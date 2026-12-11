@@ -307,6 +307,33 @@ Source runs keep Codex's `workspace-write` sandbox default and store state under
 
 The handwritten application is strict TypeScript. Messaging transports depend only on `src/core/channel.ts`; Telegram, Slack, and Discord implement the same contract.
 
+### Local Codex commands
+
+Wirebot 0.5.0 bundles Codex 0.177.1. In Docker, run the following commands as the `wirebot` user so files in the shared data volume keep the correct ownership. For a source checkout, replace `docker compose exec -T --user wirebot wirebot wirebot` with `bun src/cli/main.ts`.
+
+```sh
+docker compose exec -T --user wirebot wirebot wirebot providers list
+docker compose exec -T --user wirebot wirebot wirebot providers write < provider.json
+docker compose exec -T --user wirebot wirebot wirebot providers default openai
+```
+
+The write command reads a Codex provider settings patch and returns the saved provider ID. For example, a custom gateway can use this `provider.json` file.
+
+```json
+{"type":"customGateway","name":"Team gateway","baseUrl":"https://gateway.example.com/v1","envKey":"TEAM_API_KEY"}
+```
+
+Supply the environment variable name only and configure its value in the service environment. Include `providerId` to update an existing gateway. Omitted fields keep their values and explicit `null` clears nullable settings. The CLI also accepts `bedrock` patches with a provider ID, profile and region, and `gcp` patches with provider ID `gcp`, project ID, location and credential file path. Changing the default affects shared inference settings. Restart the bridge after changes and start a new task with `/new` to use the new provider. Only choose endpoints you trust with conversation data.
+
+These commands access the instance's shared history. Search and section listings return a page with a `nextCursor` you can pass as the last argument. Sampling uses the latest finished turn and can incur model usage. It prints the final sample locally without sending it to the conversation. To remove a thread from its section, use `-` as the section ID.
+
+```sh
+docker compose exec -T --user wirebot wirebot wirebot threads search "meeting notes"
+docker compose exec -T --user wirebot wirebot wirebot threads sections
+docker compose exec -T --user wirebot wirebot wirebot threads move THREAD_ID SECTION_ID
+echo "Summarize the result" | docker compose exec -T --user wirebot wirebot wirebot threads sample THREAD_ID
+```
+
 ### Codex protocol updates
 
 Application updates and Codex protocol updates are intentionally separate. Each Wirebot release bundles the exact compatible Codex CLI version recorded in `codex.version`, fetched directly from the npm registry's platform tarball and verified against the registry integrity digest — no Node or npm involved.
@@ -314,14 +341,14 @@ Application updates and Codex protocol updates are intentionally separate. Each 
 Maintainers can test a newer Codex protocol from a source checkout:
 
 ```sh
-# Generate the candidate protocol and compile Wirebot against it.
+# Compare the candidate RPC surface with the pinned manifest.
 bun run codex:check
 
 # Apply it only after compatibility checks succeed.
 bun run codex:update
 ```
 
-The check uses the candidate binary's `app-server generate-ts` output and compares the RPC surface; removed methods are never applied. Applying installs the bindings, typechecks the repository against them, and rolls the bindings back if the typecheck fails.
+The check uses `app-server generate-ts --experimental` to match the live connection. It blocks removals referenced by the bridge and reports unused removals. Applying installs the bindings and typechecks the repository. Run `bun run compile` and `bun scripts/smoke-codex.ts` to exercise the compiled commands and a real app-server with an isolated home and a local Responses fixture.
 
 ### Publishing a release
 
