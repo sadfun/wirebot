@@ -325,7 +325,7 @@ The write command reads a Codex provider settings patch and returns the saved pr
 
 Supply the environment variable name only and configure its value in the service environment. Include `providerId` to update an existing gateway. Omitted fields keep their values and explicit `null` clears nullable settings. The CLI also accepts `bedrock` patches with a provider ID, profile and region, and `gcp` patches with provider ID `gcp`, project ID, location and credential file path. Changing the default affects shared inference settings. Restart the bridge after changes and start a new task with `/new` to use the new provider. Only choose endpoints you trust with conversation data.
 
-These commands access the instance's shared history. Search and section listings return a page with a `nextCursor` you can pass as the last argument. Sampling uses the latest finished turn and can incur model usage. It prints the final sample locally without sending it to the conversation. To remove a thread from its section, use `-` as the section ID.
+These commands access the instance's shared history. Search and section listings return a page with a `nextCursor` you can pass as the last argument. Sampling uses the latest finished turn and can incur model usage. Codex 0.177.1 [limits samples to 30 seconds](https://github.com/openai/codex/blob/rust-v0.177.1/codex-rs/app-server/src/thread_sample.rs#L62). It prints the final sample locally without sending it to the conversation. To remove a thread from its section, use `-` as the section ID.
 
 ```sh
 docker compose exec -T --user wirebot wirebot wirebot threads search "meeting notes"

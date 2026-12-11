@@ -1,4 +1,5 @@
 import { text } from "node:stream/consumers";
+import { CodexRpcError } from "../codex/rpc.js";
 import type { ThreadReadResponse } from "../generated/codex/v2/ThreadReadResponse.js";
 import type { ThreadSampleResponse } from "../generated/codex/v2/ThreadSampleResponse.js";
 import type { ThreadSearchResponse } from "../generated/codex/v2/ThreadSearchResponse.js";
@@ -22,12 +23,10 @@ export async function threads(args: readonly string[]): Promise<void> {
             ...(extra ? { cursor: extra } : {}),
           },
         },
-        {
-          progress: (event) => {
-            if (event.method !== "thread/search/partial") return;
-            count += event.params.data.length;
-            if (process.stderr.isTTY) console.error(`Searching… ${count} provisional matches`);
-          },
+        (event) => {
+          if (event.method !== "thread/search/partial") return;
+          count += event.params.data.length;
+          if (process.stderr.isTTY) console.error(`Searching… ${count} provisional matches`);
         },
       );
       console.log(
@@ -60,22 +59,30 @@ export async function threads(args: readonly string[]): Promise<void> {
       const latest = data[0];
       if (!latest || latest.status === "inProgress") throw new Error("A finished turn is required");
       let length = 0;
-      const sample = await rpc.request<ThreadSampleResponse>(
-        {
-          method: "thread/sample",
-          params: { threadId, expectedTurnId: latest.id, prompt, stream: true },
-        },
-        {
-          // A sample performs inference and can outlast the ordinary RPC deadline.
-          timeoutMs: 15 * 60_000,
-          progress: (event) => {
+      let sample: ThreadSampleResponse;
+      try {
+        sample = await rpc.request<ThreadSampleResponse>(
+          {
+            method: "thread/sample",
+            params: { threadId, expectedTurnId: latest.id, prompt, stream: true },
+          },
+          (event) => {
             if (event.method !== "thread/sample/textDelta" || !process.stderr.isTTY) return;
             length += event.params.delta.length;
             process.stderr.write(`\rSampling… ${length} characters`);
           },
-        },
-      );
-      if (length) console.error();
+        );
+      } catch (error) {
+        // The pinned app-server enforces SAMPLE_TIMEOUT before the transport deadline.
+        if (error instanceof CodexRpcError && error.message === "sample timed out") {
+          throw new Error(
+            "Codex reached its 30-second sample limit. Try a shorter prompt or use a regular turn.",
+          );
+        }
+        throw error;
+      } finally {
+        if (length) console.error();
+      }
       if (sample.text === null) throw new Error("Codex returned no usable sample");
       console.log(sample.text);
     });

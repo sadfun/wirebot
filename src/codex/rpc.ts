@@ -48,11 +48,6 @@ const wireMessageSchema = z
   })
   .loose();
 
-interface RequestOptions {
-  readonly progress?: NotificationListener;
-  readonly timeoutMs?: number;
-}
-
 interface PendingRequest {
   readonly deferred: Deferred<unknown>;
   readonly progress: NotificationListener | undefined;
@@ -226,11 +221,11 @@ export class CodexAppServer {
 
   public async request<Result>(
     request: ClientRequestInput,
-    options: RequestOptions = {},
+    progress?: NotificationListener,
   ): Promise<Result> {
     for (let attempt = 0; ; attempt += 1) {
       try {
-        return (await this.requestOnce(request, options)) as Result;
+        return (await this.requestOnce(request, progress)) as Result;
       } catch (error) {
         if (
           !(error instanceof CodexRpcError) ||
@@ -261,7 +256,7 @@ export class CodexAppServer {
 
   private async requestOnce(
     request: ClientRequestInput,
-    { progress, timeoutMs = 60_000 }: RequestOptions,
+    progress?: NotificationListener,
   ): Promise<unknown> {
     const id = this.#nextId;
     this.#nextId += 1;
@@ -269,7 +264,7 @@ export class CodexAppServer {
     this.#pending.set(id, { deferred: pending, progress });
     try {
       await this.write({ ...request, id });
-      return await withTimeout(pending.promise, timeoutMs, `Codex RPC ${request.method} timed out`);
+      return await withTimeout(pending.promise, 60_000, `Codex RPC ${request.method} timed out`);
     } finally {
       this.#pending.delete(id);
     }
