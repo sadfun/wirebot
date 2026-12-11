@@ -14,6 +14,13 @@ interface CodexCheckArguments {
 const usage = `Usage:
   wirebot start
   wirebot version
+  wirebot threads search QUERY [CURSOR]
+  wirebot threads sample THREAD_ID < prompt.txt
+  wirebot threads sections [CURSOR]
+  wirebot threads move THREAD_ID SECTION_ID|-
+  wirebot providers list
+  wirebot providers default ID
+  wirebot providers write < patch.json
   wirebot codex check [--version latest|VERSION] [--apply]
 
 Codex protocol checks are maintainer commands for updating the separately
@@ -35,6 +42,16 @@ async function main(args: readonly string[]): Promise<number> {
     case "version": {
       if (args.length !== 1) throw new Error(usage);
       console.log(wirebotVersion);
+      return 0;
+    }
+    case "threads": {
+      const { threads } = await import("./threads.js");
+      await threads(args.slice(1));
+      return 0;
+    }
+    case "providers": {
+      const { providers } = await import("./providers.js");
+      await providers(args.slice(1));
       return 0;
     }
     case "codex": {

@@ -1,6 +1,15 @@
 /** Small helpers shared by the Mini App screens. */
 import { useEffect, useState } from "react";
 
+import type { CodexUsageLimits } from "../codex/runtime-service.js";
+
+export function spendSummary(limit: NonNullable<CodexUsageLimits["individualLimit"]>): string {
+  const unit = limit.unit === "usd" ? "USD" : "credits";
+  return limit.limit === "unlimited"
+    ? `${limit.used} ${unit} used · no spend cap`
+    : `${limit.used} of ${limit.limit} ${unit} used`;
+}
+
 export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
 }

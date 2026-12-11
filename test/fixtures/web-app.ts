@@ -45,7 +45,10 @@ export const snapshot: EditableConfigSnapshot = {
         isDefault: true,
       },
     ],
-    modelProviders: [{ id: "openai", displayName: "OpenAI", description: "", allowed: true }],
+    canChangeDefaultProvider: true,
+    modelProviders: [
+      { id: "openai", isDefault: true, displayName: "OpenAI", description: "", allowed: true },
+    ],
     permissionProfiles: [],
     features: [],
     requirements: null,

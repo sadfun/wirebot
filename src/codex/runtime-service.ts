@@ -57,6 +57,7 @@ export interface CodexBankedResets {
 }
 
 export interface CodexUsageLimits {
+  readonly individualLimit: RateLimitSnapshot["individualLimit"];
   readonly weekly: CodexUsageLimitWindow | null;
   readonly fiveHour: CodexUsageLimitWindow | null;
   readonly bankedResets: CodexBankedResets | null;
@@ -387,6 +388,9 @@ export class CodexRuntimeService {
   }
 
   private handleNotification(notification: ServerNotification): void {
+    if (notification.method === "account/updated") {
+      this.#configService.invalidateCapabilities();
+    }
     if (notification.method === "skills/changed" && !this.#stopped) {
       void this.refreshSkillsAfterChange();
     }
@@ -500,7 +504,12 @@ function usageLimitsFromSnapshot(
       fiveHour = usageLimitWindow(window);
     }
   }
-  return { weekly, fiveHour, bankedResets: bankedResets(resetCredits) };
+  return {
+    individualLimit: snapshot.individualLimit ?? null,
+    weekly,
+    fiveHour,
+    bankedResets: bankedResets(resetCredits),
+  };
 }
 
 function usageLimitWindow(window: RateLimitWindow): CodexUsageLimitWindow {

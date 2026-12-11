@@ -94,7 +94,6 @@ export async function runWirebot(): Promise<void> {
       mcpConnection,
     );
     resources.push(rpc);
-    await rpc.start();
 
     const conversations = new ConversationStore(
       statePath,
@@ -152,6 +151,8 @@ export async function runWirebot(): Promise<void> {
             }),
       },
     );
+    // Install the approval handler before Codex can replay requests during initialization.
+    await rpc.start();
     if (chatgptAuth !== undefined) {
       await codex.loginWithChatgptTokens(chatgptAuth.accessToken, chatgptAuth.accountId);
       logger.info("Codex is authenticated with the ChatGPT token from CODEX_CHATGPT_TOKEN");

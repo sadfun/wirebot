@@ -836,6 +836,7 @@ function ModelFields({
   const { draft, issues, changes } = form;
   const capabilities = snapshot.capabilities;
   const selectedModel = resolveSelectedModel(draft.model, capabilities.models);
+  const provider = capabilities.modelProviders.find((entry) => entry.isDefault);
   const models = capabilities.models.map((model) => ({
     value: model.model,
     label: model.displayName,
@@ -844,6 +845,12 @@ function ModelFields({
     selectedModel?.serviceTiers.map((tier) => ({ value: tier.id, label: tier.name })) ?? [];
   return (
     <>
+      {provider ? (
+        <Hint>
+          Default provider: {provider.displayName}
+          {capabilities.canChangeDefaultProvider ? "" : " (managed)"}
+        </Hint>
+      ) : undefined}
       {models.length === 0 ? (
         <Banner
           header="Model catalog unavailable"

@@ -13,6 +13,7 @@ import type { ExperimentalFeatureListResponse } from "../generated/codex/v2/Expe
 import type { ExperimentalFeatureStage } from "../generated/codex/v2/ExperimentalFeatureStage.js";
 import type { Model } from "../generated/codex/v2/Model.js";
 import type { ModelListResponse } from "../generated/codex/v2/ModelListResponse.js";
+import type { ModelProviderListResponse } from "../generated/codex/v2/ModelProviderListResponse.js";
 import type { PermissionProfileListResponse } from "../generated/codex/v2/PermissionProfileListResponse.js";
 import type { PermissionProfileSummary } from "../generated/codex/v2/PermissionProfileSummary.js";
 import { BridgeError } from "../shared/errors.js";
@@ -124,6 +125,7 @@ export type ModelCapability = Readonly<
 
 export interface ModelProviderCapability {
   readonly id: string;
+  readonly isDefault: boolean;
   readonly displayName: string;
   readonly description: string;
   readonly allowed: boolean;
@@ -143,6 +145,7 @@ export interface ConfigCapabilities {
   readonly platform: NodeJS.Platform;
   readonly models: readonly ModelCapability[];
   readonly modelProviders: readonly ModelProviderCapability[];
+  readonly canChangeDefaultProvider: boolean;
   readonly permissionProfiles: readonly PermissionProfileSummary[];
   readonly features: readonly FeatureCapability[];
   readonly requirements: ConfigRequirements | null;
@@ -189,7 +192,10 @@ interface CapabilitiesCache {
   readonly value: Promise<CachedConfigCapabilities>;
 }
 
-type CachedConfigCapabilities = Omit<ConfigCapabilities, "modelProviders">;
+type CachedConfigCapabilities = Omit<
+  ConfigCapabilities,
+  "modelProviders" | "canChangeDefaultProvider"
+>;
 
 const CAPABILITIES_CACHE_MS = 30_000;
 const PAGE_SIZE = 100;
@@ -266,17 +272,28 @@ export class CodexConfigService {
   }
 
   private async readState(): Promise<ConfigState> {
-    const [response, cachedCapabilities] = await Promise.all([
+    const [response, cachedCapabilities, providers] = await Promise.all([
       this.#rpc.request<ConfigReadResponse>({
         method: "config/read",
         params: { includeLayers: true, cwd: this.#cwd },
       }),
       this.capabilities(),
+      this.#rpc.request<ModelProviderListResponse>({ method: "modelProvider/list", params: {} }),
     ]);
     const userLayer = findBaseUserLayer(response.layers);
     const capabilities: ConfigCapabilities = {
       ...cachedCapabilities,
-      modelProviders: toModelProviderCapabilities(response),
+      canChangeDefaultProvider: providers.canChangeDefault,
+      modelProviders: providers.data.map(({ id, name, settings }) => ({
+        id,
+        displayName: name,
+        description: settings.type,
+        isDefault: id === providers.defaultProviderId,
+        allowed:
+          (providers.canChangeDefault || id === providers.defaultProviderId) &&
+          (cachedCapabilities.requirements?.allowedModelProviders?.includes(id) ?? true) &&
+          (cachedCapabilities.requirements?.modelProvider ?? id) === id,
+      })),
     };
     return {
       version: userLayer?.version ?? null,
@@ -426,28 +443,6 @@ function toModelCapability(model: Model): ModelCapability {
     defaultServiceTier: model.defaultServiceTier,
     isDefault: model.isDefault,
   };
-}
-
-/** Wirebot is OpenAI-official-API-only; offer the builtin provider plus the one Codex runs with. */
-function toModelProviderCapabilities(response: ConfigReadResponse): ModelProviderCapability[] {
-  const providers: ModelProviderCapability[] = [
-    {
-      id: "openai",
-      displayName: "OpenAI",
-      description: "Built-in OpenAI model provider.",
-      allowed: true,
-    },
-  ];
-  const current = nullableIdentifierSchema.safeParse(response.config.model_provider);
-  if (current.success && current.data !== null && current.data !== "openai") {
-    providers.push({
-      id: current.data,
-      displayName: current.data,
-      description: "Current model provider reported by Codex.",
-      allowed: true,
-    });
-  }
-  return providers;
 }
 
 /** The feature catalog comes from the running app-server, not a handwritten list. */

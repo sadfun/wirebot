@@ -21,6 +21,7 @@ jobs:
       - run: bun run check
       - run: bun test
       - run: bun run compile
+      - run: bun scripts/smoke-codex.ts
       - name: Compiled binary smoke test
         run: |
           test "$(./dist/wirebot version)" = "$(bun -p 'require("./package.json").version')"

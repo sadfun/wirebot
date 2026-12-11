@@ -89,6 +89,7 @@ export interface TurnView extends TurnPresentation {
   /** Messages cancelled mid-stream, whose late deltas must not bring them back. */
   readonly cutOffAnswers: Set<string>;
   answerStreamed: boolean;
+  withheld: boolean;
   readonly actions: Map<string, readonly ProgressAction[]>;
   readonly reasoning: Map<string, string[]>;
   readonly generatedPaths: string[];
@@ -288,7 +289,7 @@ export class ThreadSession {
         return;
       case "item/agentMessage/delta": {
         const view = this.#views.get(notification.params.turnId);
-        if (view === undefined) return;
+        if (view === undefined || view.withheld) return;
         const { itemId, delta } = notification.params;
         const phase = view.phases.get(itemId) ?? null;
         if (phase === "commentary") {
@@ -405,6 +406,7 @@ export class ThreadSession {
       openAnswers: new Set(),
       cutOffAnswers: new Set(),
       answerStreamed: false,
+      withheld: false,
       actions: new Map(),
       reasoning: new Map(),
       generatedPaths: [],
@@ -432,6 +434,13 @@ export class ThreadSession {
       view.statusSummary = undefined;
     }
     if (item.type === "agentMessage") {
+      if (withholdMessage(item)) {
+        view.withheld = true;
+        view.progressMessage = "";
+        view.answers.clear();
+        this.publishProgress(view);
+      }
+      if (view.withheld) return;
       if (lifecycle === "started") {
         // A newer message means the response streaming the open answers was cancelled.
         dropOpenAnswers(view);
@@ -491,6 +500,19 @@ export class ThreadSession {
         });
         return;
       }
+      // A recovered answer may override previously accumulated text, including file links.
+      if (view.withheld || turn.items.some(withholdMessage)) {
+        const finalText = "Codex withheld this response.";
+        if (view.origin !== "scheduled") await view.stream.complete(finalText, []);
+        view.terminal.resolve({
+          turn,
+          finalText,
+          attachments: [],
+          unavailableAttachments: [],
+          dispose: async () => undefined,
+        });
+        return;
+      }
       // turn/completed carries only a summary of the items, without partial answers.
       // Scheduled turns keep to it: their terminal answer alone is the schema-bound JSON.
       const answers = finalTextFromMessages([...view.answers.values()]);
@@ -539,6 +561,12 @@ export class ThreadSession {
   }
 }
 
+function withholdMessage(item: ThreadItem): boolean {
+  if (item.type !== "agentMessage" || !item.moderation) return false;
+  const { display, moderated } = item.moderation;
+  return display ? display.mode !== "show" : moderated;
+}
+
 /** Forget messages whose response was cancelled, including any deltas still on their way. */
 export function dropOpenAnswers(view: TurnView): void {
   for (const id of view.openAnswers) {
@@ -563,6 +591,12 @@ function failureHint(
       return `Free up space with ${commandText("compact")}, or start over with ${commandText("new")}.`;
     case "tooManyDenials":
       return `Review the approval and sandbox settings with ${commandText("config")}.`;
+    case "apiKeySpendLimitExceeded":
+      return "Check the spending limit for this API key.";
+    case "projectSpendLimitExceeded":
+      return "Ask your project administrator to check the project spending limit.";
+    case "organizationSpendLimitExceeded":
+      return "Ask your organization administrator to check the organization spending limit.";
     case "unauthorized":
       return `Sign in again with ${commandText("login")}.`;
     default:

@@ -19,6 +19,18 @@ test("retired personality config is left untouched by Wirebot settings", async (
               },
             ],
           };
+        case "modelProvider/list":
+          return {
+            data: [
+              {
+                id: "corp",
+                name: "Corporate",
+                settings: { type: "customGateway", auth: { envKey: "PRIVATE" } },
+              },
+            ],
+            defaultProviderId: "corp",
+            canChangeDefault: false,
+          };
         case "model/list":
         case "permissionProfile/list":
         case "experimentalFeature/list":
@@ -36,6 +48,15 @@ test("retired personality config is left untouched by Wirebot settings", async (
   const service = new CodexConfigService(rpc);
 
   const snapshot = await service.read();
+  expect(snapshot.capabilities.modelProviders).toEqual([
+    {
+      id: "corp",
+      displayName: "Corporate",
+      description: "customGateway",
+      isDefault: true,
+      allowed: true,
+    },
+  ]);
   expect(snapshot.values.model).toBe("gpt-6");
   expect("personality" in snapshot.values).toBe(false);
 

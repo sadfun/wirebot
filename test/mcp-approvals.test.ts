@@ -13,19 +13,18 @@ import type { ChoiceOption, MessageResponder } from "../src/core/channel.js";
 import { ConversationStore } from "../src/core/conversation-store.js";
 import type { RequestId } from "../src/generated/codex/RequestId.js";
 import type { McpServerElicitationRequestParams } from "../src/generated/codex/v2/McpServerElicitationRequestParams.js";
-import type { McpServerElicitationRequestResponse } from "../src/generated/codex/v2/McpServerElicitationRequestResponse.js";
 import type { Turn } from "../src/generated/codex/v2/Turn.js";
 import { deferred } from "../src/shared/async.js";
 import { Logger } from "../src/shared/logger.js";
 
-test("MCP approvals use the active user's choices and preserve Codex's approval scope", async () => {
+test("MCP, human approvals and dynamic tools respect active turn scope and negotiated formats", async () => {
   const directory = await mkdtemp(join(tmpdir(), "wirebot-approvals-"));
   const logger = new Logger("error");
   const listeners: NotificationListener[] = [];
   let handleRequest: ServerRequestHandler = async () => {
     throw new Error("Server request handler not installed");
   };
-  const replies = new Map<RequestId, McpServerElicitationRequestResponse>();
+  const replies = new Map<RequestId, unknown>();
   let started = deferred<Turn>();
   let nextTurn = 0;
   const rpc = {
@@ -37,7 +36,7 @@ test("MCP approvals use the active user's choices and preserve Codex's approval 
     setServerRequestHandler: (handler: ServerRequestHandler) => {
       handleRequest = handler;
     },
-    reply: async (id: RequestId, response: McpServerElicitationRequestResponse) => {
+    reply: async (id: RequestId, response: unknown) => {
       replies.set(id, response);
     },
     request: async ({ method }: { method: string }) => {
@@ -46,6 +45,8 @@ test("MCP approvals use the active user's choices and preserve Codex's approval 
       if (method !== "turn/start") throw new Error(`Unexpected RPC: ${method}`);
       const turn: Turn = {
         id: `turn-${++nextTurn}`,
+        clientTurnId: null,
+        rootTurnId: null,
         items: [],
         itemsView: "full",
         status: "inProgress",
@@ -84,6 +85,16 @@ test("MCP approvals use the active user's choices and preserve Codex's approval 
       });
     },
   };
+  service.registerDynamicTool({
+    spec: {
+      type: "function",
+      name: "test_tool",
+      description: "Return a result",
+      inputSchema: { type: "object" },
+      outputSchema: { type: "object" },
+    },
+    execute: async () => ({ answer: 42 }),
+  });
   const run = service.runTurn("chat", "telegram", "Hello", responder, false, [], {});
   const turn = await started.promise;
   const metadata = {
@@ -95,6 +106,7 @@ test("MCP approvals use the active user's choices and preserve Codex's approval 
   const params: McpServerElicitationRequestParams = {
     threadId: "thread",
     turnId: turn.id,
+    environmentId: null,
     serverName: "external",
     mode: "form",
     message: 'Allow tool "update_issue"?',
@@ -146,7 +158,60 @@ test("MCP approvals use the active user's choices and preserve Codex's approval 
     decision = "session";
     expect(await request({ _meta: { ...metadata, persist: [] } })).toEqual(declined);
 
+    const command = async (turnId: string) => {
+      const id = ++requestId;
+      await handleRequest({
+        id,
+        method: "item/commandExecution/requestApproval",
+        params: {
+          threadId: "thread",
+          turnId,
+          itemId: "item",
+          kind: "humanCommand",
+          startedAtMs: 0,
+          environmentId: "local",
+          cwd: "/work",
+          command: "echo hello",
+          availableDecisions: ["accept", "acceptForSession", "decline"],
+        },
+      });
+      return replies.get(id);
+    };
+    decision = "once";
+    expect(await command(turn.id)).toEqual({ decision: "accept" });
+    expect(prompts.at(-1)?.options.map(({ id }) => id)).toEqual(["once", "decline"]);
+    expect(prompts.at(-1)?.text).toContain("echo hello");
+    decision = "session";
+    expect(await command(turn.id)).toEqual({ decision: "decline" });
     const promptCount = prompts.length;
+    expect(await command("stale")).toEqual({ decision: "decline" });
+
+    const call = async (structured: boolean, tool = "test_tool") => {
+      const id = ++requestId;
+      await handleRequest({
+        id,
+        method: "item/tool/call",
+        params: {
+          threadId: "thread",
+          turnId: turn.id,
+          callId: "call",
+          namespace: null,
+          tool,
+          arguments: {},
+          ...(structured ? { supportedResultFormat: "structuredContent" as const } : {}),
+        },
+      });
+      return replies.get(id);
+    };
+    expect(await call(true)).toEqual({ success: true, structuredContent: { answer: 42 } });
+    expect(await call(false)).toEqual({
+      success: true,
+      contentItems: [{ type: "inputText", text: '{"answer":42}' }],
+    });
+    expect(await call(true, "missing")).toEqual({
+      success: false,
+      errorMessage: "Unknown dynamic tool: missing",
+    });
     for (const overrides of [
       { turnId: null },
       { turnId: "stale" },
@@ -187,6 +252,7 @@ test("MCP approvals use the active user's choices and preserve Codex's approval 
     });
     const unattended = await started.promise;
     expect(await request({ turnId: unattended.id })).toEqual(declined);
+    expect(await command(unattended.id)).toEqual({ decision: "decline" });
     expect(prompts).toHaveLength(afterCompletion);
     complete(unattended);
     await (await scheduled).dispose();

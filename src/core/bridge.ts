@@ -275,7 +275,7 @@ export class CodexBridge {
         return;
       }
       case "status":
-        await message.responder.sendText(await this.statusText(message.address.channel));
+        await message.responder.sendText(await this.statusText(message));
         return;
       case "schedules":
         await this.handleSchedules(message);
@@ -614,7 +614,8 @@ export class CodexBridge {
     return false;
   }
 
-  private async statusText(channel: string): Promise<string> {
+  private async statusText(message: InboundMessage): Promise<string> {
+    const channel = message.address.channel;
     const runtime = runtimeStatusSummary(this.#runtimeCommand.status());
     const response = await this.#codex.account().catch((error: unknown) => {
       throw new BridgeError(
@@ -629,9 +630,15 @@ export class CodexBridge {
           ? `Codex app-server is connected. Not signed in — send ${commandText(channel, "login")} to connect ChatGPT.`
           : "Codex app-server is connected. This configuration does not require OpenAI sign-in."
         : `Codex app-server is connected. You're ${accountSummary(account)}.`;
-    return runtime.degraded
-      ? `${accountStatus}\nRuntime needs attention: ${runtime.detail}`
-      : accountStatus;
+    const lines = [accountStatus];
+    if (runtime.degraded) lines.push(`Runtime needs attention: ${runtime.detail}`);
+    if (message.isAdmin && isPrivate(message) && account?.type === "chatgpt" && response.userId) {
+      const reminder = await this.#codex
+        .securityReminder(response.userId, response.workspaceRouting?.chatgptAccountId)
+        .catch(() => undefined);
+      if (reminder) lines.push(reminder);
+    }
+    return lines.join("\n");
   }
 }
 
