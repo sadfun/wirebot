@@ -438,6 +438,7 @@ export class ThreadSession {
         view.withheld = true;
         view.progressMessage = "";
         view.answers.clear();
+        view.stream.clearFinal?.();
         this.publishProgress(view);
       }
       if (view.withheld) return;
@@ -502,6 +503,7 @@ export class ThreadSession {
       }
       // A recovered answer may override previously accumulated text, including file links.
       if (view.withheld || turn.items.some(withholdMessage)) {
+        if (!view.withheld) view.stream.clearFinal?.();
         const finalText = "Codex withheld this response.";
         if (view.origin !== "scheduled") await view.stream.complete(finalText, []);
         view.terminal.resolve({

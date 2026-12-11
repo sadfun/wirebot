@@ -43,39 +43,66 @@ function cli(args: string[], input = ""): Promise<string> {
   });
 }
 
+let calls = 0;
+let requests = 0;
+let toolOutput: unknown;
 const endpoint = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   maxRequestBodySize: 8 * 1024 * 1024,
-  fetch(request) {
+  async fetch(request) {
     if (new URL(request.url).pathname !== "/v1/responses")
       return new Response(null, { status: 404 });
-    const item = {
-      type: "message",
-      id: "msg_1",
-      role: "assistant",
-      phase: "final_answer",
-      status: "completed",
-      content: [{ type: "output_text", text: reply, annotations: [] }],
-    };
+    requests++;
+    if (requests === 2) {
+      const body = (await request.json()) as {
+        input: { type: string; call_id?: string; output?: unknown }[];
+      };
+      toolOutput = body.input.find(
+        (row) => row.type === "function_call_output" && row.call_id === "call_1",
+      )?.output;
+    }
+    const tool = requests === 1;
+    const item = tool
+      ? {
+          type: "function_call",
+          id: "fc_1",
+          call_id: "call_1",
+          name: "example",
+          arguments: "{}",
+          status: "completed",
+        }
+      : {
+          type: "message",
+          id: "msg_1",
+          role: "assistant",
+          phase: "final_answer",
+          status: "completed",
+          content: [{ type: "output_text", text: reply, annotations: [] }],
+        };
+    const id = `resp_${requests}`;
     const events = [
-      { type: "response.created", response: { id: "resp_1" } },
-      {
-        type: "response.output_item.added",
-        output_index: 0,
-        item: { ...item, content: [], status: "in_progress" },
-      },
-      {
-        type: "response.output_text.delta",
-        delta: reply,
-        output_index: 0,
-        content_index: 0,
-        item_id: item.id,
-      },
+      { type: "response.created", response: { id } },
+      ...(tool
+        ? []
+        : [
+            {
+              type: "response.output_item.added",
+              output_index: 0,
+              item: { ...item, content: [], status: "in_progress" },
+            },
+            {
+              type: "response.output_text.delta",
+              delta: reply,
+              output_index: 0,
+              content_index: 0,
+              item_id: item.id,
+            },
+          ]),
       { type: "response.output_item.done", output_index: 0, item },
       {
         type: "response.completed",
-        response: { id: "resp_1", status: "completed", output: [item] },
+        response: { id, status: "completed", output: [item] },
       },
     ];
     return new Response(
@@ -111,7 +138,10 @@ try {
       inputSchema: { type: "object", properties: {} },
       outputSchema: { type: "object" },
     },
-    execute: async () => ({ ok: true }),
+    execute: async () => {
+      calls++;
+      return { ok: true };
+    },
   });
   const messages: string[] = [];
   const deltas: string[] = [];
@@ -143,6 +173,8 @@ try {
     30000,
     "Turn timed out",
   );
+  assert.equal(calls, 1);
+  assert.equal(toolOutput, JSON.stringify({ ok: true }));
   assert.deepEqual(messages, [reply]);
   assert.equal(deltas.join(""), reply);
   const threadId = store.get("test");

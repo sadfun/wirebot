@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import type { Api } from "grammy";
+import { TelegramResponder } from "../src/channels/telegram/reply.js";
 import { parseProviderPatch } from "../src/cli/providers.js";
 import type { CodexAppServer } from "../src/codex/rpc.js";
 import { CodexService } from "../src/codex/service.js";
@@ -6,6 +8,7 @@ import { silentStream, ThreadSession } from "../src/codex/thread-session.js";
 import { ConversationStore } from "../src/core/conversation-store.js";
 import type { ThreadItem } from "../src/generated/codex/v2/ThreadItem.js";
 import { spendSummary } from "../src/miniapp/shared.js";
+import { deferred, withTimeout } from "../src/shared/async.js";
 import { Logger } from "../src/shared/logger.js";
 
 test("provider patches preserve omitted fields and explicit clears, and reject inline credentials", () => {
@@ -82,6 +85,21 @@ test("hidden and blocked answers override partial text and never deliver generat
       outboundDirectory: ".",
     });
     const deliveries: string[] = [];
+    const drafts: string[] = [];
+    const flushed = deferred<void>();
+    const telegram = new TelegramResponder(
+      {
+        sendRichMessageDraft: async (_chat: number, _id: number, draft: unknown) => {
+          drafts.push(JSON.stringify(draft));
+          if (drafts.length === 2) flushed.resolve();
+        },
+      } as unknown as Api,
+      { type: "private", id: 1, first_name: "User" },
+      { destination: { kind: "chat" } },
+      1,
+      async () => "decline",
+      new Logger("error"),
+    ).createStream();
     const view = session
       .expectTurn({
         origin: "user",
@@ -91,6 +109,9 @@ test("hidden and blocked answers override partial text and never deliver generat
         responder: undefined,
         stream: {
           ...silentStream,
+          appendFinal: (delta) => telegram.appendFinal(delta),
+          clearFinal: () => telegram.clearFinal?.(),
+          setProgress: (progress) => telegram.setProgress(progress),
           complete: async (text) => {
             deliveries.push(text);
           },
@@ -123,6 +144,12 @@ test("hidden and blocked answers override partial text and never deliver generat
         method: "item/completed",
         params: { ...ids, item, completedAtMs: 100 },
       });
+    if (!summaryOnly) {
+      await withTimeout(flushed.promise, 2000, "Telegram draft was not refreshed");
+      expect(drafts[0]).toContain("partial");
+      expect(drafts[1]).not.toContain("partial");
+      expect(drafts[1]).not.toContain("sensitive");
+    }
     view.generatedPaths.push("hidden.png");
     session.handleNotification({
       method: "turn/completed",

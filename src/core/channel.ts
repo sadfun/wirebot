@@ -97,6 +97,8 @@ export interface OutboundStream {
   start(initialProgress?: ProgressSnapshot): Promise<void>;
   setProgress(progress: ProgressSnapshot): void;
   appendFinal(delta: string): void;
+  /** Discard buffered answer text before the next progress update on transports that preview it. */
+  clearFinal?(): void;
   complete(text: string, attachments?: readonly OutboundAttachment[]): Promise<void>;
   fail(message: string): Promise<void>;
 }

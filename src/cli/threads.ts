@@ -22,10 +22,12 @@ export async function threads(args: readonly string[]): Promise<void> {
             ...(extra ? { cursor: extra } : {}),
           },
         },
-        (event) => {
-          if (event.method !== "thread/search/partial") return;
-          count += event.params.data.length;
-          if (process.stderr.isTTY) console.error(`Searching… ${count} provisional matches`);
+        {
+          progress: (event) => {
+            if (event.method !== "thread/search/partial") return;
+            count += event.params.data.length;
+            if (process.stderr.isTTY) console.error(`Searching… ${count} provisional matches`);
+          },
         },
       );
       console.log(
@@ -63,10 +65,14 @@ export async function threads(args: readonly string[]): Promise<void> {
           method: "thread/sample",
           params: { threadId, expectedTurnId: latest.id, prompt, stream: true },
         },
-        (event) => {
-          if (event.method !== "thread/sample/textDelta" || !process.stderr.isTTY) return;
-          length += event.params.delta.length;
-          process.stderr.write(`\rSampling… ${length} characters`);
+        {
+          // A sample performs inference and can outlast the ordinary RPC deadline.
+          timeoutMs: 15 * 60_000,
+          progress: (event) => {
+            if (event.method !== "thread/sample/textDelta" || !process.stderr.isTTY) return;
+            length += event.params.delta.length;
+            process.stderr.write(`\rSampling… ${length} characters`);
+          },
         },
       );
       if (length) console.error();
