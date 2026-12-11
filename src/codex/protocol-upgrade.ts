@@ -76,7 +76,6 @@ export async function checkCodexProtocol(
     `${candidateVersion}-${crypto.randomUUID()}`,
   );
   const bindingsDirectory = join(stageRoot, "bindings");
-  const experimentalBindingsDirectory = join(stageRoot, "experimental-bindings");
 
   await ensureDirectory(stageRoot);
   try {
@@ -89,13 +88,6 @@ export async function checkCodexProtocol(
       join(stageRoot, "codex-home"),
       bindingsDirectory,
     );
-    await validateExperimentalProtocol(
-      codexBinary,
-      projectRoot,
-      join(stageRoot, "codex-home"),
-      experimentalBindingsDirectory,
-    );
-
     const generatedTypeFiles = (await listFiles(bindingsDirectory, ".ts")).length;
     if (generatedTypeFiles === 0) {
       throw new Error(`Codex generated no TypeScript files in ${bindingsDirectory}`);
@@ -151,20 +143,7 @@ async function generateProtocol(
 ): Promise<void> {
   await ensureDirectory(codexHome);
   await ensureDirectory(bindingsDirectory);
-  await runCommand(codexBinary, ["app-server", "generate-ts", "--out", bindingsDirectory], {
-    cwd: projectRoot,
-    env: externalProcessEnvironment({ CODEX_HOME: codexHome }),
-  });
-}
-
-/** Asserts the experimental fields that rpc.ts hand-augments; the typecheck covers the rest. */
-async function validateExperimentalProtocol(
-  codexBinary: string,
-  projectRoot: string,
-  codexHome: string,
-  bindingsDirectory: string,
-): Promise<void> {
-  await ensureDirectory(bindingsDirectory);
+  // Match initialize.capabilities.experimentalApi in CodexAppServer.
   await runCommand(
     codexBinary,
     ["app-server", "generate-ts", "--experimental", "--out", bindingsDirectory],

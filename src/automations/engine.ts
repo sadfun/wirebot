@@ -102,7 +102,7 @@ const scheduledResultSchema = z.strictObject({
 
 const scheduledResultJsonSchema = toolJsonSchema(scheduledResultSchema);
 
-export interface ManagedSchedule {
+export type ManagedSchedule = {
   readonly id: string;
   readonly kind: "cron" | "heartbeat";
   readonly name: string;
@@ -119,7 +119,7 @@ export interface ManagedSchedule {
   readonly created_at: string;
   readonly updated_at: string;
   readonly revision: number;
-}
+};
 
 export class AutomationManagementError extends Error {
   public override readonly name = "AutomationManagementError";
@@ -136,6 +136,7 @@ const automationUpdateSpec = {
   name: "automation_update",
   description: `Manage Wirebot scheduled runs. Use this whenever the user asks to schedule, repeat, monitor, remind, follow up later, list schedules, pause, resume, change, or delete a scheduled task. Use kind "heartbeat" to revisit this same Codex thread; use "cron" for a fresh persistent thread on every run. Wirebot accepts a bounded RFC 5545 RRULE subset: MINUTELY with INTERVAL; HOURLY with optional BYMINUTE; DAILY or WEEKLY with optional BYMINUTE, BYHOUR, and BYDAY; plus UNTIL, and WKST for WEEKLY. Use one line, no DTSTART, and keep BY lists small. New schedules and unfiltered lists bind to the current conversation; an existing schedule explicitly identified by id can be viewed, updated, or deleted from any conversation owned by the same authenticated user. Do not invent owners, destinations, or thread IDs.`,
   inputSchema: toolJsonSchema(automationOperationSchema),
+  outputSchema: { type: "object", additionalProperties: true },
 } as const satisfies CodexDynamicTool["spec"];
 
 export interface ScheduledRunsEngineOptions {
@@ -687,7 +688,7 @@ export class ScheduledRunsEngine {
   private async executeTool(
     argumentsValue: unknown,
     context: CodexDynamicToolContext,
-  ): Promise<unknown> {
+  ): Promise<JsonValue> {
     const operation = automationOperationSchema.parse(argumentsValue);
     const owner = context.owner;
     if (owner === undefined) throw new Error("Scheduled runs require an authenticated user");

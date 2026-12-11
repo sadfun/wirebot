@@ -358,6 +358,10 @@ class TelegramGuestReplyStream implements OutboundStream {
     this.scheduleDraft();
   }
 
+  public clearFinal(): void {
+    this.#finalText = "";
+  }
+
   public appendFinal(delta: string): void {
     if (this.#lifecycle.closed) return;
     this.#finalText += delta;
@@ -466,6 +470,10 @@ class TelegramReplyStream implements OutboundStream {
   public setProgress(progress: ProgressSnapshot): void {
     this.#progress = progress;
     this.scheduleDraft(!this.#hasPublishedContent);
+  }
+
+  public clearFinal(): void {
+    this.#finalText = "";
   }
 
   public appendFinal(delta: string): void {

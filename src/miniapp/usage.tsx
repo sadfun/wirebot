@@ -9,7 +9,7 @@ import { requestApplyBankedReset } from "./api.js";
 import { cn } from "./cn.js";
 import { useAppData } from "./data.js";
 import { ConfirmDialog, Sheet } from "./dialogs.js";
-import { isDefined, messageOf } from "./shared.js";
+import { isDefined, messageOf, spendSummary } from "./shared.js";
 import { notifyHaptic } from "./telegram.js";
 import { Badge, Button, Group, Hint, Notice, RowButton, SectionLabel, Spinner } from "./ui.js";
 
@@ -218,7 +218,7 @@ export function UsageCard(): ReactElement {
         <span>{usage.error}</span>
       </div>
     );
-  } else if (windows.length === 0) {
+  } else if (windows.length === 0 && !usage.value.individualLimit) {
     body = (
       <div className="usage-status" role="status">
         <strong>No active limits</strong>
@@ -228,6 +228,9 @@ export function UsageCard(): ReactElement {
   } else {
     body = (
       <>
+        {usage.value.individualLimit ? (
+          <div className="usage-window">{spendSummary(usage.value.individualLimit)}</div>
+        ) : undefined}
         {windows.map(([label, window]) => (
           <UsageWindow key={label} label={label} window={window} />
         ))}
@@ -271,13 +274,16 @@ export function UsageRail(): ReactElement {
       </div>
       {usage.value === undefined ? (
         <div className="railUsage-note">{usage.error ?? "Checking Codex usage…"}</div>
-      ) : windows.length === 0 ? (
+      ) : windows.length === 0 && !usage.value.individualLimit ? (
         <div className="railUsage-note">No active limits.</div>
       ) : (
         windows.map(([label, window]) => (
           <UsageWindow key={label} label={label} window={window} compact />
         ))
       )}
+      {usage.value?.individualLimit ? (
+        <div className="railUsage-note">{spendSummary(usage.value.individualLimit)}</div>
+      ) : undefined}
       {usage.value?.ordinaryUsageAllowed === false ? (
         <div className="railUsage-note railUsage-error">{usageBlockedText}</div>
       ) : undefined}

@@ -4,6 +4,21 @@ All notable changes to Wirebot are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-11
+
+### Added
+
+- Local operators can list, configure and select model providers, search saved threads, sample a reply, and move threads between sections. See the [CLI examples](README.md#local-codex-commands).
+- Private admin `/status` requests show applicable ChatGPT security reminders. Settings show the default provider and individual spending limits in credits or USD.
+- Human-only command approvals offer a one-time choice tied to the active turn. Scheduled runs and stale requests cannot grant them.
+- CI runs a complete turn against the pinned app-server and a local Responses fixture, then searches and samples the saved thread.
+
+### Changed
+
+- Bundled Codex CLI 0.177.1, up from 0.166.0. Generated bindings and protocol checks now use the same experimental API that Wirebot negotiates at startup.
+- Dynamic tools support structured results and errors when requested. Older callers still receive text.
+- Thread resume skips unused history. Final delivery respects hidden and blocked answers, including their attachments.
+
 ## [0.4.0] - 2026-10-30
 
 ### Added

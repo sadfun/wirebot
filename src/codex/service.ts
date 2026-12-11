@@ -16,10 +16,11 @@ import type { ChatgptAuthTokensRefreshParams } from "../generated/codex/v2/Chatg
 import type { ChatgptAuthTokensRefreshResponse } from "../generated/codex/v2/ChatgptAuthTokensRefreshResponse.js";
 import type { CommandExecutionRequestApprovalResponse } from "../generated/codex/v2/CommandExecutionRequestApprovalResponse.js";
 import type { DynamicToolCallParams } from "../generated/codex/v2/DynamicToolCallParams.js";
-import type { DynamicToolCallResponse } from "../generated/codex/v2/DynamicToolCallResponse.js";
+import type { DynamicToolCallResult } from "../generated/codex/v2/DynamicToolCallResult.js";
 import type { DynamicToolSpec } from "../generated/codex/v2/DynamicToolSpec.js";
 import type { FileChangeRequestApprovalResponse } from "../generated/codex/v2/FileChangeRequestApprovalResponse.js";
 import type { GetAccountResponse } from "../generated/codex/v2/GetAccountResponse.js";
+import type { GetAccountSecuritySetupResponse } from "../generated/codex/v2/GetAccountSecuritySetupResponse.js";
 import type { LoginAccountResponse } from "../generated/codex/v2/LoginAccountResponse.js";
 import type { McpServerElicitationRequestResponse } from "../generated/codex/v2/McpServerElicitationRequestResponse.js";
 import type { PermissionsRequestApprovalResponse } from "../generated/codex/v2/PermissionsRequestApprovalResponse.js";
@@ -70,7 +71,7 @@ export interface CodexDynamicToolContext extends CodexInvocationContext {
 
 export interface CodexDynamicTool {
   readonly spec: DynamicToolSpec & { readonly type: "function" };
-  execute(argumentsValue: JsonValue, context: CodexDynamicToolContext): Promise<unknown>;
+  execute(argumentsValue: JsonValue, context: CodexDynamicToolContext): Promise<JsonValue>;
 }
 
 export interface ScheduledTurnRequest {
@@ -793,6 +794,26 @@ export class CodexService {
     );
   }
 
+  /** A reminder is private to the signed-in user and may race a login change. */
+  public async securityReminder(userId: string, accountId?: string): Promise<string | undefined> {
+    const { notice } = await this.#rpc.request<GetAccountSecuritySetupResponse>({
+      method: "account/securitySetup/read",
+      params: undefined,
+    });
+    if (!notice || notice.userId !== userId || (accountId && notice.accountId !== accountId))
+      return undefined;
+    if (!URL.canParse(notice.action.url)) return undefined;
+    const url = new URL(notice.action.url);
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      !/(^|\.)(openai\.com|chatgpt\.com)$/i.test(url.hostname)
+    )
+      return undefined;
+    return [notice.title, notice.description, `${notice.action.label}: ${url.href}`].join("\n");
+  }
+
   public async account(refreshToken = false): Promise<GetAccountResponse> {
     return await this.#rpc.request<GetAccountResponse>({
       method: "account/read",
@@ -896,7 +917,7 @@ export class CodexService {
     if (this.#sessions.has(threadId)) return threadId;
     const resumed = await this.#rpc.request<ThreadResumeResponse>({
       method: "thread/resume",
-      params: { ...settings, threadId, cwd: this.#workspace },
+      params: { ...settings, threadId, cwd: this.#workspace, excludeTurns: true },
     });
     this.openSession(resumed.thread.id, conversationKey, connector);
     return resumed.thread.id;
@@ -1001,16 +1022,31 @@ export class CodexService {
   private async handleServerRequest(request: ServerRequest): Promise<void> {
     switch (request.method) {
       case "item/commandExecution/requestApproval": {
-        const choice = await this.askApproval(
-          request.id,
-          request.params.threadId,
-          request.params.turnId,
-          `Codex wants to run:\n\n${request.params.command ?? "(unknown command)"}${
-            request.params.reason === undefined || request.params.reason === null
-              ? ""
-              : `\n\nReason: ${request.params.reason}`
-          }`,
-        );
+        const { threadId, turnId, command, reason, kind, cwd, environmentId } = request.params;
+        const human = kind === "humanCommand";
+        const decisions = request.params.availableDecisions;
+        const canAccept = decisions?.includes("accept") ?? true;
+        const canPersist = !human && (decisions?.includes("acceptForSession") ?? true);
+        // Replayed human approvals must never fall back to another turn's presenter.
+        if (
+          !canAccept ||
+          (human && (!command || !this.#sessions.get(threadId)?.view(turnId)?.responder))
+        ) {
+          await this.#rpc.reply(request.id, { decision: "decline" });
+          break;
+        }
+        const title = human
+          ? "Your one-time approval is required to run"
+          : kind === "writeStdin"
+            ? "Codex wants to send terminal input"
+            : "Codex wants to run";
+        const prompt = [
+          `${title}:\n\n${command ?? "(unknown command)"}`,
+          ...(cwd ? [`Directory: ${cwd}`] : []),
+          ...(environmentId ? [`Environment: ${environmentId}`] : []),
+          ...(reason ? [`Reason: ${reason}`] : []),
+        ].join("\n\n");
+        const choice = await this.askApproval(request.id, threadId, turnId, prompt, canPersist);
         const response: CommandExecutionRequestApprovalResponse = {
           decision: approvalDecision(choice),
         };
@@ -1059,7 +1095,7 @@ export class CodexService {
         break;
       }
       case "mcpServer/elicitation/request": {
-        const { threadId, turnId, serverName, message, _meta: metadata } = request.params;
+        const { threadId, turnId, serverName, _meta: metadata } = request.params;
         const response: McpServerElicitationRequestResponse = {
           action: "decline",
           content: null,
@@ -1080,7 +1116,7 @@ export class CodexService {
               request.id,
               threadId,
               turnId,
-              `MCP server: ${serverName}\n\n${message}${
+              `MCP server: ${serverName}${request.params.environmentId ? ` (scope: ${request.params.environmentId})` : ""}\n\n${request.params.message}${
                 typeof metadata.tool_description === "string"
                   ? `\n\n${metadata.tool_description}`
                   : ""
@@ -1155,14 +1191,21 @@ export class CodexService {
     params: DynamicToolCallParams,
     requestId: ServerRequest["id"],
   ): Promise<void> {
+    const structured = params.supportedResultFormat === "structuredContent";
+    const fail = async (text: string): Promise<void> => {
+      const response: DynamicToolCallResult = structured
+        ? { success: false, errorMessage: text }
+        : { success: false, contentItems: [{ type: "inputText", text }] };
+      await this.#rpc.reply(requestId, response);
+    };
     const view = this.#sessions.get(params.threadId)?.view(params.turnId);
     if (view === undefined || params.namespace !== null) {
-      await this.replyDynamicTool(requestId, false, "This tool call has no active Wirebot turn.");
+      await fail("This tool call has no active Wirebot turn.");
       return;
     }
     const tool = this.#dynamicTools.get(params.tool);
     if (tool === undefined) {
-      await this.replyDynamicTool(requestId, false, `Unknown dynamic tool: ${params.tool}`);
+      await fail(`Unknown dynamic tool: ${params.tool}`);
       return;
     }
     try {
@@ -1174,26 +1217,17 @@ export class CodexService {
         turnId: params.turnId,
         callId: params.callId,
       });
-      await this.replyDynamicTool(requestId, true, JSON.stringify(result));
+      const response: DynamicToolCallResult = structured
+        ? { success: true, structuredContent: result }
+        : { success: true, contentItems: [{ type: "inputText", text: JSON.stringify(result) }] };
+      await this.#rpc.reply(requestId, response);
     } catch (error) {
       this.#logger.warn("Dynamic tool call failed", {
         tool: params.tool,
         error: errorMessage(error),
       });
-      await this.replyDynamicTool(requestId, false, errorMessage(error));
+      await fail(errorMessage(error));
     }
-  }
-
-  private async replyDynamicTool(
-    requestId: ServerRequest["id"],
-    success: boolean,
-    text: string,
-  ): Promise<void> {
-    const response: DynamicToolCallResponse = {
-      success,
-      contentItems: [{ type: "inputText", text }],
-    };
-    await this.#rpc.reply(requestId, response);
   }
 
   private turnResponder(threadId: string, turnId: string): MessageResponder | undefined {
