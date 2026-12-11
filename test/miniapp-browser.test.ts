@@ -29,6 +29,7 @@ describe("Browser HTTP app", () => {
       "/app",
       "/app/",
       "/app/settings",
+      "/app/settings/providers",
       "/app/skills",
       "/app/schedules",
       "/miniapp",
@@ -47,6 +48,7 @@ describe("Browser HTTP app", () => {
       "/api/auth/session",
       "/api/config",
       "/api/config/validate",
+      "/api/providers",
       "/api/skills",
       "/api/skills/resource?skill=test",
       "/api/usage",
@@ -177,4 +179,18 @@ describe("Browser HTTP app", () => {
       id: "42",
     });
   });
+});
+
+test("provider changes require an authenticated admin and CSRF header", async () => {
+  app = await startTestApp();
+  const { cookie } = await signIn();
+  const update = { action: "default", providerId: "openai", expectedVersion: "test-version" };
+  const put = (headers: Record<string, string>) =>
+    request("/api/providers", { method: "PUT", headers, body: JSON.stringify(update) });
+  const Cookie = cookie.split(";")[0] as string;
+  expect((await put(browserHeaders)).status).toBe(401);
+  expect((await put({ Cookie, "Content-Type": "application/json" })).status).toBe(401);
+  expect(app.providerUpdates).toEqual([]);
+  expect((await put({ ...browserHeaders, Cookie })).status).toBe(200);
+  expect(app.providerUpdates).toEqual([update]);
 });

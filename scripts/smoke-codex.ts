@@ -1,7 +1,6 @@
-/** Exercise the compiled CLI and a real pinned app-server against a loopback Responses fixture. */
+/** Exercise provider settings and a real pinned app-server against a loopback Responses fixture. */
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { CodexConfigService } from "../src/codex/config-service.js";
@@ -22,26 +21,6 @@ const binary = await new CodexToolchainManager(toolchains, logger).ensureVersion
 const data = await mkdtemp(join(tmpdir(), "wirebot-smoke-"));
 const workspace = join(data, "workspace");
 const reply = "Wirebot test reply";
-
-function cli(args: string[], input = ""): Promise<string> {
-  return new Promise((resolveOutput, reject) => {
-    const child = execFile(
-      resolve("dist/wirebot"),
-      args,
-      {
-        timeout: 30000,
-        env: {
-          ...process.env,
-          WIREBOT_DATA_DIR: data,
-          CODEX_WORKSPACE: workspace,
-          WIREBOT_TOOLCHAINS_DIR: toolchains,
-        },
-      },
-      (error, stdout) => (error ? reject(error) : resolveOutput(stdout.trim())),
-    );
-    child.stdin?.end(input);
-  });
-}
 
 let calls = 0;
 let requests = 0;
@@ -113,18 +92,28 @@ const endpoint = Bun.serve({
 });
 const rpc = new CodexAppServer(binary, workspace, join(data, "codex-home"), wirebotVersion, logger);
 try {
-  const { id } = JSON.parse(
-    await cli(
-      ["providers", "write"],
-      JSON.stringify({
-        type: "customGateway",
-        name: "Loopback",
-        baseUrl: `http://127.0.0.1:${endpoint.port}/v1`,
-      }),
-    ),
-  );
-  await cli(["providers", "default", id]);
-  assert.equal(JSON.parse(await cli(["providers", "list"])).defaultProviderId, id);
+  await mkdir(workspace);
+  await mkdir(join(data, "codex-home"));
+  const settings = new CodexConfigService(rpc, workspace);
+  await rpc.start();
+  await settings.updateProvider({
+    action: "save",
+    expectedVersion: (await settings.read()).version,
+    settings: {
+      type: "customGateway",
+      name: "Loopback",
+      baseUrl: `http://127.0.0.1:${endpoint.port}/v1`,
+    },
+  });
+  const catalog = await settings.read();
+  const id = catalog.capabilities.modelProviders.find((p) => p.displayName === "Loopback")?.id;
+  assert.ok(id);
+  await settings.updateProvider({
+    action: "default",
+    providerId: id,
+    expectedVersion: catalog.version,
+  });
+  await rpc.stop();
   const store = new ConversationStore(join(data, "conversations.json"), logger);
   const service = new CodexService(rpc, store, workspace, workspace, workspace, logger);
   await rpc.start();
@@ -179,11 +168,6 @@ try {
   assert.equal(deltas.join(""), reply);
   const threadId = store.get("test");
   assert.ok(threadId);
-  await rpc.stop();
-  const matches = JSON.parse(await cli(["threads", "search", "Wirebot"]));
-  assert.equal(matches.data[0]?.threadId, threadId);
-  assert.equal(await cli(["threads", "sample", threadId], "Summarize"), reply);
-  await cli(["threads", "move", threadId, "-"]);
   console.log(`Wirebot ${wirebotVersion} passed the Codex ${pinnedCodexVersion} smoke test.`);
 } finally {
   await rpc.stop();

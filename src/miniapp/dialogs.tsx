@@ -51,6 +51,7 @@ interface ConfirmDialogProps {
   readonly error: string | undefined;
   readonly busy: boolean;
   readonly confirmLabel: string;
+  readonly variant?: "primary" | "destructive";
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }
@@ -96,7 +97,12 @@ export function ConfirmDialog(props: ConfirmDialogProps): ReactElement {
           <Button variant="secondary" disabled={props.busy} onClick={props.onCancel}>
             Cancel
           </Button>
-          <Button variant="destructive" loading={props.busy} autoFocus onClick={props.onConfirm}>
+          <Button
+            variant={props.variant ?? "destructive"}
+            loading={props.busy}
+            autoFocus
+            onClick={props.onConfirm}
+          >
             {props.confirmLabel}
           </Button>
         </div>

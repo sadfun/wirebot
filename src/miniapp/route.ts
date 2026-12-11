@@ -8,7 +8,7 @@ import { useSyncExternalStore } from "react";
 import { navigateWithUnsavedGuard, telegramReady } from "./telegram.js";
 
 export type AppTab = "settings" | "skills" | "schedules";
-export type SettingsPage = "model" | "access" | "features" | "environment" | "remote";
+export type SettingsPage = "model" | "providers" | "access" | "features" | "environment" | "remote";
 
 export interface Route {
   readonly tab: AppTab;
@@ -19,6 +19,7 @@ export interface Route {
 const tabs: readonly AppTab[] = ["settings", "skills", "schedules"];
 export const settingsPages: readonly SettingsPage[] = [
   "model",
+  "providers",
   "access",
   "features",
   "environment",

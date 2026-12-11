@@ -47,7 +47,15 @@ export const snapshot: EditableConfigSnapshot = {
     ],
     canChangeDefaultProvider: true,
     modelProviders: [
-      { id: "openai", isDefault: true, displayName: "OpenAI", description: "", allowed: true },
+      {
+        id: "openai",
+        isDefault: true,
+        displayName: "OpenAI",
+        baseUrl: null,
+        canEdit: false,
+        settings: { type: "openai" },
+        allowed: true,
+      },
     ],
     permissionProfiles: [],
     features: [],
@@ -74,6 +82,7 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
       ),
     );
   }
+  const providerUpdates: unknown[] = [];
   const scheduleScopes: unknown[][] = [];
   const status: CodexRuntimeStatus = {
     state: "ready",
@@ -116,6 +125,9 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
     runtime,
     configService: {
       read: async () => snapshot,
+      updateProvider: async (input) => {
+        providerUpdates.push(input);
+      },
       validate: async () => ({ valid: true, issues: [] }),
       update: async () => ({
         status: "ok",
@@ -154,6 +166,7 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
     url,
     auth,
     scheduleScopes,
+    providerUpdates,
     setAdmin: (value: boolean) => {
       admin = value;
     },

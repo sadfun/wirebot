@@ -10,6 +10,7 @@ import type {
   EditableCodexConfig,
   EditableConfigSnapshot,
 } from "../codex/config-service.js";
+import type { ProviderUpdate } from "../codex/providers.js";
 import type {
   ApplyBankedResetOutcome,
   AvailableSkill,
@@ -93,6 +94,10 @@ export async function requestSnapshot(
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   return value as LoadedSnapshot;
+}
+
+export async function requestProviderUpdate(update: ProviderUpdate): Promise<void> {
+  await requestJson("/api/providers", { method: "PUT", body: JSON.stringify(update) });
 }
 
 export async function requestValidation(
