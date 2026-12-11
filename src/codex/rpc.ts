@@ -50,7 +50,6 @@ const wireMessageSchema = z
 
 interface PendingRequest {
   readonly deferred: Deferred<unknown>;
-  readonly progress: NotificationListener | undefined;
 }
 
 export class CodexRpcError extends BridgeError {
@@ -219,13 +218,10 @@ export class CodexAppServer {
     this.#serverRequestHandler = handler;
   }
 
-  public async request<Result>(
-    request: ClientRequestInput,
-    progress?: NotificationListener,
-  ): Promise<Result> {
+  public async request<Result>(request: ClientRequestInput): Promise<Result> {
     for (let attempt = 0; ; attempt += 1) {
       try {
-        return (await this.requestOnce(request, progress)) as Result;
+        return (await this.requestOnce(request)) as Result;
       } catch (error) {
         if (
           !(error instanceof CodexRpcError) ||
@@ -254,14 +250,11 @@ export class CodexAppServer {
     await terminateChild(child);
   }
 
-  private async requestOnce(
-    request: ClientRequestInput,
-    progress?: NotificationListener,
-  ): Promise<unknown> {
+  private async requestOnce(request: ClientRequestInput): Promise<unknown> {
     const id = this.#nextId;
     this.#nextId += 1;
     const pending = deferred<unknown>();
-    this.#pending.set(id, { deferred: pending, progress });
+    this.#pending.set(id, { deferred: pending });
     try {
       await this.write({ ...request, id });
       return await withTimeout(pending.promise, 60_000, `Codex RPC ${request.method} timed out`);
@@ -323,13 +316,6 @@ export class CodexAppServer {
 
     if (message.method !== undefined) {
       const notification = message as ServerNotification;
-      if (
-        notification.method === "thread/sample/textDelta" ||
-        notification.method === "thread/search/partial"
-      ) {
-        this.#pending.get(notification.params.requestId)?.progress?.(notification);
-        return;
-      }
       for (const listener of this.#notificationListeners) listener(notification);
     }
   }

@@ -44,6 +44,7 @@ import {
   useSubpageBack,
 } from "./layout.js";
 import { WirebotLogo } from "./logo.js";
+import { Providers } from "./providers.js";
 import { isSettingsPage, type Route, routeLink, type SettingsPage, useRoute } from "./route.js";
 import { messageOf } from "./shared.js";
 import { notifyHaptic, telegramReady, useUnsavedChanges } from "./telegram.js";
@@ -86,6 +87,7 @@ interface PageNotice {
 
 const pageTitles: Readonly<Record<SettingsPage, string>> = {
   model: "Model",
+  providers: "Providers",
   access: "Access & approvals",
   features: "Features",
   environment: "Environment",
@@ -210,6 +212,11 @@ export function settingsRailPages(snapshot: LoadedSnapshot): readonly RailSettin
   const patterns = values.shell_environment_include_only;
   return [
     { page: "model", label: "Model", value: modelValue },
+    {
+      page: "providers",
+      label: "Providers",
+      value: capabilities.modelProviders.find((p) => p.isDefault)?.displayName ?? "Default",
+    },
     { page: "access", label: "Access & approvals", value: accessValue },
     {
       page: "features",
@@ -305,7 +312,16 @@ function SettingsPageView({ page, desktop }: SettingsPageViewProps): ReactElemen
   useSubpageBack(settingsRoute);
   const title = pageTitles[page];
   const body =
-    page === "remote" ? <RemotePage /> : <ConfigPage key={page} page={page} desktop={desktop} />;
+    page === "remote" ? (
+      <RemotePage />
+    ) : page === "providers" ? (
+      <PageFrame page={page} desktop={desktop}>
+        <Providers />
+        <RuntimeBlock variant={desktop ? "inline" : "rows"} />
+      </PageFrame>
+    ) : (
+      <ConfigPage key={page} page={page} desktop={desktop} />
+    );
   if (desktop) return body;
   return (
     <Screen className="screen-subpage">
@@ -744,7 +760,7 @@ function ConfigPage({
   page,
   desktop,
 }: {
-  readonly page: Exclude<SettingsPage, "remote">;
+  readonly page: Exclude<SettingsPage, "remote" | "providers">;
   readonly desktop: boolean;
 }): ReactElement {
   const data = useAppData();

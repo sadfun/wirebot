@@ -232,7 +232,7 @@ Wirebot's design rule is to use Codex's native app-server behavior instead of bu
 
 ## Web app and Telegram Mini App
 
-Open `https://your-wirebot-origin/app` in a normal browser. Settings, Skills, and Schedules have bookmarkable URLs at `/app/settings`, `/app/skills`, and `/app/schedules`, and so do their detail pages: `/app/settings/model`, `/app/settings/access`, `/app/settings/features`, `/app/settings/environment`, `/app/settings/remote`, `/app/skills/<name>`, `/app/schedules/<id>`, and `/app/schedules/new`; `/` and the existing `/miniapp` URL work too. Wide browsers (900px and up) use a left rail that lists the Settings pages with their current values and shows usage limits, and open Skills and Schedules as a list beside the detail. Phones use bottom navigation on the three tab roots; sub-pages drop the tab bar in favor of a back link and a single bottom action, so a Save button never stacks on the tab bar. Browser colors follow the system light/dark preference, independently of Telegram. Mobile layouts support safe areas, dynamic viewport height, readable form controls, and pinch zoom.
+Open `https://your-wirebot-origin/app` in a normal browser. Settings, Skills, and Schedules have bookmarkable URLs at `/app/settings`, `/app/skills`, and `/app/schedules`, and so do their detail pages: `/app/settings/model`, `/app/settings/providers`, `/app/settings/access`, `/app/settings/features`, `/app/settings/environment`, `/app/settings/remote`, `/app/skills/<name>`, `/app/schedules/<id>`, and `/app/schedules/new`; `/` and the existing `/miniapp` URL work too. Wide browsers (900px and up) use a left rail that lists the Settings pages with their current values and shows usage limits, and open Skills and Schedules as a list beside the detail. Phones use bottom navigation on the three tab roots; sub-pages drop the tab bar in favor of a back link and a single bottom action, so a Save button never stacks on the tab bar. Browser colors follow the system light/dark preference, independently of Telegram. Mobile layouts support safe areas, dynamic viewport height, readable form controls, and pinch zoom.
 
 For browser sign-in, send `/wirebot web` (or `/wirebot config`) in a private Slack or Discord bot chat; Telegram users can send `/web`. The bot replies with a private, one-use link that expires in 5 minutes. Open it in your preferred browser. Requesting a new link invalidates your previous unused link. After signing in, ordinary URLs work for 12 hours, including across reloads and new tabs. **Sign out** revokes that browser session; restarting Wirebot invalidates all links and sessions.
 
@@ -247,9 +247,9 @@ rendering keeps the in-page back controls. Every multiline input can open a focu
 editor with a local draft and explicit Apply action. Unsaved Settings and Schedule drafts are
 protected on back navigation, tab changes, browser unload, and Telegram Mini App close.
 
-The Settings tab opens as a summary: usage limits, the Codex configuration pages (Model, Access & approvals, Features, Environment) with their current values, the default-on remote session context toggle, and the runtime controls. Each page saves on its own with one Save action. Together they cover the everyday settings from Codex's [basic configuration guide](https://learn.chatgpt.com/docs/config-file/config-basic), including models, reasoning, approval policy, permission profiles, sandboxing, web search, shell environment, and supported feature flags. Turning remote session context off stops Wirebot from adding its connector-aware instructions to Codex turns.
+The Settings tab opens as a summary: usage limits, the Codex configuration pages (Model, Providers, Access & approvals, Features, Environment) with their current values, the default-on remote session context toggle, and the runtime controls. Each page saves on its own with one Save action. Together they cover the everyday settings from Codex's [basic configuration guide](https://learn.chatgpt.com/docs/config-file/config-basic), including models, reasoning, approval policy, permission profiles, sandboxing, web search, shell environment, and supported feature flags. Turning remote session context off stops Wirebot from adding its connector-aware instructions to Codex turns.
 
-Choices come from the running app-server and active configuration layers instead of a handwritten catalog. Codex itself is the validator: a save is a version-checked `config/batchWrite`, so all changes either pass Codex validation and land together or leave `config.toml` untouched. The app-server runs with `--strict-config`, so unknown configuration keys fail loudly.
+Choices come from the running app-server and active configuration layers instead of a handwritten catalog. General configuration changes use a version-checked `config/batchWrite`, so all changes either pass Codex validation and land together or leave `config.toml` untouched. The app-server runs with `--strict-config`, so unknown configuration keys fail loudly.
 
 Wirebot keeps the running Codex process synchronized using the [app-server mechanisms designed for this purpose](https://learn.chatgpt.com/docs/app-server#api-overview):
 
@@ -261,6 +261,15 @@ Wirebot keeps the running Codex process synchronized using the [app-server mecha
 The runtime card in the Mini App shows the current outcome and offers **Apply changes** and **Restart Codex**. `/reload` and `/restart` provide the same private-chat controls. Restart is the fallback for startup-only state: Wirebot pauses new turns, lets active turns finish, restarts its child app-server with the same `CODEX_HOME`, reloads its resources, and lazily resumes persisted thread IDs. It does not restart the messaging bridges or discard authentication and conversation history.
 
 If the app-server exits on its own — for example the kernel OOM-killer or a stray `kill -9` takes it out — Wirebot relaunches it automatically, retrying five times over roughly 50 seconds while new turns wait. Only when those attempts fail does the runtime stay degraded and ask for a manual `/restart`.
+
+### Model providers
+
+Open **Settings → Providers** in the Mini App or the signed-in web app. **Add provider** supports Responses API gateways, Amazon Bedrock, Bedrock Runtime and Google Cloud. Select an editable row to update its settings. Wirebot checks the user configuration version before calling Codex’s provider API. Saving a new provider leaves the current default in place.
+
+- For a gateway, enter a name and a trusted HTTP(S) base URL without credentials, query parameters or fragments. If it needs a key, set a variable such as `WIREBOT_PROVIDER_GATEWAY_KEY` in the service environment (in Docker Compose, use `.env` and recreate the container). Enter only the variable name in **Key variable**. Reserve the `WIREBOT_PROVIDER_` prefix for credentials that trusted app users may assign to gateways. Existing gateways with other key names or external authentication remain selectable when allowed and are read-only here.
+- Bedrock uses a host AWS profile and region. Google Cloud uses a project ID, location and optional path to a credential file on the Codex host. Keep credential contents on the host.
+
+Choose **Default provider** and confirm the destination. This choice applies to everyone using the bot. Only use providers you trust with messages and conversation context. If prompted, select **Restart Codex**, then start a new task with `/new`. Codex policy can restrict which providers you can select.
 
 ### Message reactions
 
@@ -306,33 +315,6 @@ docker build .     # the release image
 Source runs keep Codex's `workspace-write` sandbox default and store state under `./.wirebot`. They download the pinned Codex CLI on first start; cloudflared and curl-impersonate are invoked from PATH, where the container image bakes the pinned builds. Without cloudflared (or `PUBLIC_URL`) the quick tunnel is skipped, and without curl-impersonate voice messages are forwarded to Codex untranscribed. The compiled executable embeds the app version, the Codex pin, and bytecode with maximum optimizations; Mini App assets and the pinned toolchains are baked into the image alongside it.
 
 The handwritten application is strict TypeScript. Messaging transports depend only on `src/core/channel.ts`; Telegram, Slack, and Discord implement the same contract.
-
-### Local Codex commands
-
-Wirebot 0.5.0 bundles Codex 0.177.1. In Docker, run the following commands as the `wirebot` user so files in the shared data volume keep the correct ownership. For a source checkout, replace `docker compose exec -T --user wirebot wirebot wirebot` with `bun src/cli/main.ts`.
-
-```sh
-docker compose exec -T --user wirebot wirebot wirebot providers list
-docker compose exec -T --user wirebot wirebot wirebot providers write < provider.json
-docker compose exec -T --user wirebot wirebot wirebot providers default openai
-```
-
-The write command reads a Codex provider settings patch and returns the saved provider ID. For example, a custom gateway can use this `provider.json` file.
-
-```json
-{"type":"customGateway","name":"Team gateway","baseUrl":"https://gateway.example.com/v1","envKey":"TEAM_API_KEY"}
-```
-
-Supply the environment variable name only and configure its value in the service environment. Include `providerId` to update an existing gateway. Omitted fields keep their values and explicit `null` clears nullable settings. The CLI also accepts `bedrock` patches with a provider ID, profile and region, and `gcp` patches with provider ID `gcp`, project ID, location and credential file path. Changing the default affects shared inference settings. Restart the bridge after changes and start a new task with `/new` to use the new provider. Only choose endpoints you trust with conversation data.
-
-These commands access the instance's shared history. Search and section listings return a page with a `nextCursor` you can pass as the last argument. Sampling uses the latest finished turn and can incur model usage. Codex 0.177.1 [limits samples to 30 seconds](https://github.com/openai/codex/blob/rust-v0.177.1/codex-rs/app-server/src/thread_sample.rs#L62). It prints the final sample locally without sending it to the conversation. To remove a thread from its section, use `-` as the section ID.
-
-```sh
-docker compose exec -T --user wirebot wirebot wirebot threads search "meeting notes"
-docker compose exec -T --user wirebot wirebot wirebot threads sections
-docker compose exec -T --user wirebot wirebot wirebot threads move THREAD_ID SECTION_ID
-echo "Summarize the result" | docker compose exec -T --user wirebot wirebot wirebot threads sample THREAD_ID
-```
 
 ### Codex protocol updates
 

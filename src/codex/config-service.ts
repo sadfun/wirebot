@@ -16,8 +16,12 @@ import type { ModelListResponse } from "../generated/codex/v2/ModelListResponse.
 import type { ModelProviderListResponse } from "../generated/codex/v2/ModelProviderListResponse.js";
 import type { PermissionProfileListResponse } from "../generated/codex/v2/PermissionProfileListResponse.js";
 import type { PermissionProfileSummary } from "../generated/codex/v2/PermissionProfileSummary.js";
+import type { ProviderSettings } from "../generated/codex/v2/ProviderSettings.js";
+import type { ProviderSettingsPatch } from "../generated/codex/v2/ProviderSettingsPatch.js";
+import { KeyedSerialQueue } from "../shared/async.js";
 import { BridgeError } from "../shared/errors.js";
 import { capitalize } from "../shared/text.js";
+import { checkProviderUpdate, parseProviderUpdate, visibleSettings } from "./providers.js";
 import type { CodexAppServer } from "./rpc.js";
 
 // Loose: pass through granular fields future Codex versions add instead of rejecting the write.
@@ -96,6 +100,7 @@ const editableCodexConfigSchema = z.strictObject({
 });
 
 const configPatchSchema = editableCodexConfigSchema.partial().extend({
+  model_provider: z.never().optional(),
   features: featurePatchSchema.optional(),
 });
 
@@ -127,7 +132,9 @@ export interface ModelProviderCapability {
   readonly id: string;
   readonly isDefault: boolean;
   readonly displayName: string;
-  readonly description: string;
+  readonly canEdit: boolean;
+  readonly baseUrl: string | null;
+  readonly settings: ProviderSettings;
   readonly allowed: boolean;
 }
 
@@ -223,6 +230,7 @@ const scalarConfigPaths = Object.freeze([
 export class CodexConfigService {
   readonly #rpc: CodexAppServer;
   readonly #cwd: string;
+  readonly #writes = new KeyedSerialQueue();
   #capabilitiesCache: CapabilitiesCache | undefined;
 
   public constructor(rpc: CodexAppServer, cwd = process.cwd()) {
@@ -263,12 +271,40 @@ export class CodexConfigService {
       expectedVersion: update.expectedVersion,
       reloadUserConfig: true,
     };
-    const response = await this.#rpc.request<ConfigWriteResponse>({
-      method: "config/batchWrite",
-      params,
+    return this.#writes.run("config", async () => {
+      const response = await this.#rpc.request<ConfigWriteResponse>({
+        method: "config/batchWrite",
+        params,
+      });
+      this.#capabilitiesCache = undefined;
+      return response;
     });
-    this.#capabilitiesCache = undefined;
-    return response;
+  }
+
+  public async updateProvider(input: unknown): Promise<void> {
+    const update = parseProviderUpdate(input);
+    // Provider RPCs lack expectedVersion. Serialize with other Mini App writes
+    // and check the current user layer before calling either native method.
+    await this.#writes.run("config", async () => {
+      this.invalidateCapabilities();
+      const state = await this.readState();
+      if (state.version !== update.expectedVersion) {
+        throw new BridgeError("Settings changed. Reload before saving.", "CONFIG_VERSION_CONFLICT");
+      }
+      checkProviderUpdate(update, state.capabilities.modelProviders);
+      if (update.action === "default") {
+        await this.#rpc.request({
+          method: "modelProvider/default/set",
+          params: { providerId: update.providerId },
+        });
+      } else {
+        await this.#rpc.request({
+          method: "modelProvider/config/write",
+          params: { settings: update.settings as ProviderSettingsPatch },
+        });
+      }
+      this.invalidateCapabilities();
+    });
   }
 
   private async readState(): Promise<ConfigState> {
@@ -284,16 +320,24 @@ export class CodexConfigService {
     const capabilities: ConfigCapabilities = {
       ...cachedCapabilities,
       canChangeDefaultProvider: providers.canChangeDefault,
-      modelProviders: providers.data.map(({ id, name, settings }) => ({
-        id,
-        displayName: name,
-        description: settings.type,
-        isDefault: id === providers.defaultProviderId,
-        allowed:
-          (providers.canChangeDefault || id === providers.defaultProviderId) &&
-          (cachedCapabilities.requirements?.allowedModelProviders?.includes(id) ?? true) &&
-          (cachedCapabilities.requirements?.modelProvider ?? id) === id,
-      })),
+      modelProviders: providers.data.map(({ id, name, settings, canEdit, baseUrl }) => {
+        const visible = visibleSettings(settings);
+        return {
+          id,
+          displayName: name,
+          settings: visible,
+          baseUrl,
+          canEdit:
+            canEdit &&
+            visible.type !== "openai" &&
+            !(visible.type === "customGateway" && visible.auth.mode === "externallyConfigured"),
+          isDefault: id === providers.defaultProviderId,
+          allowed:
+            (providers.canChangeDefault || id === providers.defaultProviderId) &&
+            (cachedCapabilities.requirements?.allowedModelProviders?.includes(id) ?? true) &&
+            (cachedCapabilities.requirements?.modelProvider ?? id) === id,
+        };
+      }),
     };
     return {
       version: userLayer?.version ?? null,

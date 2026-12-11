@@ -45,7 +45,7 @@ const staticAssets = new Map<string, StaticAsset>([
 ]);
 /** Browser deep links: a tab, optionally with a Settings page, skill name, or schedule id. */
 const appRoutePattern =
-  /^\/app\/(?:settings(?:\/(?:model|access|features|environment|remote))?|skills(?:\/[^/]+)?|schedules(?:\/[^/]+)?)\/?$/u;
+  /^\/app\/(?:settings(?:\/(?:model|providers|access|features|environment|remote))?|skills(?:\/[^/]+)?|schedules(?:\/[^/]+)?)\/?$/u;
 
 function staticAssetFor(pathname: string): StaticAsset | undefined {
   return staticAssets.get(pathname) ?? (appRoutePattern.test(pathname) ? htmlAsset : undefined);
@@ -75,7 +75,10 @@ export interface MiniAppServerOptions {
   };
   readonly browserAuth?: BrowserAuth;
   readonly codex: Pick<CodexService, "account" | "busy">;
-  readonly configService: Pick<CodexConfigService, "read" | "update" | "validate">;
+  readonly configService: Pick<
+    CodexConfigService,
+    "read" | "update" | "updateProvider" | "validate"
+  >;
   readonly runtime: MiniAppRuntimeController;
   readonly settings: Pick<WirebotSettingsStore, "read" | "update">;
   readonly logger: Logger;
@@ -259,6 +262,17 @@ export class MiniAppServer {
       return;
     }
 
+    if (url.pathname === "/api/providers") {
+      if (request.method !== "PUT") {
+        this.methodNotAllowed(response, "PUT");
+        return;
+      }
+      await this.options.configService.updateProvider(await this.readJson(request));
+      await this.refreshAfterWrite();
+      this.sendJson(response, 200, { saved: true });
+      return;
+    }
+
     if (url.pathname === "/api/config/validate") {
       if (request.method === "POST") {
         const input = await this.readJson(request);
@@ -290,15 +304,7 @@ export class MiniAppServer {
             : await this.options.configService.update({ expectedVersion, values });
         if (wirebot !== undefined) await this.options.settings.update(wirebot);
         if (writeOutcome !== undefined) {
-          try {
-            await this.options.runtime.afterConfigWrite();
-          } catch (error) {
-            // The version-checked config write has already committed. Preserve that
-            // success and surface the runtime's degraded state in the response.
-            this.options.logger.warn("Codex resources did not fully refresh after config save", {
-              error: errorMessage(error),
-            });
-          }
+          await this.refreshAfterWrite();
         }
         const snapshot = await this.options.configService.read();
         this.sendJson(response, 200, {
@@ -562,6 +568,18 @@ export class MiniAppServer {
     this.sendJson(response, status, { error: message });
   }
 
+  private async refreshAfterWrite(): Promise<void> {
+    try {
+      await this.options.runtime.afterConfigWrite();
+    } catch (error) {
+      // The version-checked config write has already committed. Preserve that
+      // success and surface the runtime's degraded state in the response.
+      this.options.logger.warn("Codex resources did not fully refresh after config save", {
+        error: errorMessage(error),
+      });
+    }
+  }
+
   private handleError(response: ServerResponse, error: unknown): void {
     if (error instanceof HttpError) {
       this.sendError(response, error.status, error.message);
@@ -609,6 +627,14 @@ export class MiniAppServer {
       return;
     }
     if (error instanceof BridgeError) {
+      if (error.code === "CONFIG_VERSION_CONFLICT" || error.code === "INVALID_PROVIDER") {
+        this.sendError(
+          response,
+          error.code === "CONFIG_VERSION_CONFLICT" ? 409 : 422,
+          error.message,
+        );
+        return;
+      }
       if (error.code === "MINIAPP_UNAUTHORIZED") {
         response.setHeader("WWW-Authenticate", "tma");
         this.sendJson(response, 401, { error: error.message, code: error.code });

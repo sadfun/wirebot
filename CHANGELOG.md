@@ -4,11 +4,22 @@ All notable changes to Wirebot are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-11
+
+### Changed
+
+- Manage Codex providers in **Settings → Providers** in the Mini App and web app. Add or edit a gateway, Amazon Bedrock or Google Cloud configuration and confirm the shared default.
+- Gateway keys stay on the host. The app accepts designated `WIREBOT_PROVIDER_` environment variable names.
+
+### Removed
+
+- Removed the `wirebot providers` and `wirebot threads` CLI commands introduced in 0.5.0. Existing providers and saved conversations are preserved.
+
 ## [0.5.0] - 2026-12-11
 
 ### Added
 
-- Local operators can list, configure and select model providers, search saved threads, sample a reply, and move threads between sections. See the [CLI examples](README.md#local-codex-commands).
+- Local operators can list, configure and select model providers, search saved threads, sample a reply, and move threads between sections. See the [CLI examples](https://github.com/sadfun/wirebot/blob/v0.5.0/README.md#local-codex-commands).
 - Private admin `/status` requests show applicable ChatGPT security reminders. Settings show the default provider and individual spending limits in credits or USD.
 - Human-only command approvals offer a one-time choice tied to the active turn. Scheduled runs and stale requests cannot grant them.
 - CI runs a complete turn against the pinned app-server and a local Responses fixture, then searches and samples the saved thread.

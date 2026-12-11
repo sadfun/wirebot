@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Api } from "grammy";
 import { TelegramResponder } from "../src/channels/telegram/reply.js";
-import { parseProviderPatch } from "../src/cli/providers.js";
+import { parseProviderUpdate } from "../src/codex/providers.js";
 import type { CodexAppServer } from "../src/codex/rpc.js";
 import { CodexService } from "../src/codex/service.js";
 import { silentStream, ThreadSession } from "../src/codex/thread-session.js";
@@ -12,17 +12,21 @@ import { deferred, withTimeout } from "../src/shared/async.js";
 import { Logger } from "../src/shared/logger.js";
 
 test("provider patches preserve omitted fields and explicit clears, and reject inline credentials", () => {
+  const parseProviderPatch = (settings: unknown) => {
+    const update = parseProviderUpdate({ action: "save", expectedVersion: null, settings });
+    if (update.action === "save") return update.settings;
+  };
   const patch = { type: "customGateway", providerId: "local", envKey: null };
-  expect(parseProviderPatch(JSON.stringify(patch))).toEqual(patch);
+  expect(parseProviderPatch(patch)).toEqual(patch);
   for (const entry of [
     { apiKey: "secret" },
     { baseUrl: "https://user:secret@example.com" },
     { baseUrl: "https://example.com/?token=secret" },
     { envKey: "not a key" },
+    { envKey: "WIREBOT_MCP_TOKEN" },
+    { envKey: "OPENAI_API_KEY" },
   ]) {
-    expect(() => parseProviderPatch(JSON.stringify({ ...patch, ...entry }))).toThrow(
-      "Invalid provider settings",
-    );
+    expect(() => parseProviderPatch({ ...patch, ...entry })).toThrow("Invalid provider settings");
   }
 });
 
