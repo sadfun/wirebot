@@ -22,7 +22,7 @@ type Dialog = { action: "default"; provider: Provider } | { action: "save"; prov
 
 export function Providers(): ReactElement {
   const data = useAppData();
-  const [dialog, setDialog] = useState<Dialog>();
+  const [dialog, setDialog] = useState<Dialog & { expectedVersion: string | null }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<{ tone: "success" | "warning"; text: string }>();
@@ -30,21 +30,22 @@ export function Providers(): ReactElement {
   if (!snapshot) throw new Error("Providers need a loaded snapshot");
   const { modelProviders: providers, canChangeDefaultProvider } = snapshot.capabilities;
   const current = providers.find((p) => p.isDefault);
-  const expectedVersion = snapshot.version;
+  const version = snapshot.version;
   function open(next?: Dialog): void {
     setError(undefined);
     setNotice(undefined);
-    setDialog(next);
+    setDialog(next && { ...next, expectedVersion: version });
   }
   async function submit(
     action:
       | { action: "default"; providerId: string }
       | { action: "save"; settings: ProviderSettingsPatch },
   ): Promise<void> {
+    if (!dialog || busy) return;
     setBusy(true);
     setError(undefined);
     try {
-      await requestProviderUpdate({ ...action, expectedVersion });
+      await requestProviderUpdate({ ...action, expectedVersion: dialog.expectedVersion });
     } catch (reason) {
       notifyHaptic("error");
       if (reason instanceof ConfigApiError && reason.status === 409) {
@@ -187,7 +188,8 @@ function Editor({
   const initialKind =
     existing?.type === "customGateway" ? "customGateway" : (provider?.id ?? "customGateway");
   const [kind, setKind] = useState(initialKind);
-  const [changes, setChanges] = useState<Record<string, string>>({});
+  const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>({});
+  const changes = drafts[kind] ?? {};
   const initial: Record<string, string | null> =
     existing?.type === "customGateway"
       ? {
@@ -199,10 +201,11 @@ function Editor({
         ? existing
         : {};
   const dirty = Object.keys(changes).length > 0;
-  useUnsavedChanges(dirty);
+  const hasDrafts = Object.values(drafts).some((draft) => Object.keys(draft).length > 0);
+  useUnsavedChanges(hasDrafts);
   function dismiss(): void {
     if (busy) return;
-    if (!dirty) close();
+    if (!hasDrafts) close();
     else
       void confirmDiscardChanges().then((ok) => {
         if (ok) close();
@@ -235,7 +238,7 @@ function Editor({
           onChange={(event) => {
             const next = { ...changes, [key]: event.currentTarget.value };
             if (next[key] === (initial[key] ?? "")) delete next[key];
-            setChanges(next);
+            setDrafts((previous) => ({ ...previous, [kind]: next }));
           }}
         />
       </Field>
@@ -281,7 +284,6 @@ function Editor({
               disabled={busy}
               onChange={(event) => {
                 setKind(event.currentTarget.value);
-                setChanges({});
               }}
             >
               {kinds
