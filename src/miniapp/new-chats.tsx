@@ -1,9 +1,11 @@
 /**
- * Defaults for new chats: the agent they start with, then each agent's
- * starting values for the options it reports (model, effort, mode…). Every
- * field is drawn from its own choices, so a new agent or model needs no change
- * here. A change saves at once, one at a time, since each answer is the whole
- * settings view and an earlier answer arriving late would undo a later one.
+ * Defaults for new chats: the agent they start with, then that agent's
+ * starting values for the options it reports (model, effort, mode…). The other
+ * agents' values, which a chat moved there with /model starts with, fold away
+ * below. Every field is drawn from its own choices, so a new agent or model
+ * needs no change here. A change saves at once, one at a time, since each
+ * answer is the whole settings view and an earlier answer arriving late would
+ * undo a later one.
  */
 import { Fragment, type ReactElement, useState } from "react";
 import type { SettingChoice, SettingField } from "../agents/settings.js";
@@ -14,9 +16,6 @@ import { useAppData } from "./data.js";
 import { messageOf } from "./shared.js";
 import { notifyHaptic } from "./telegram.js";
 import { Field, FormHeading, Hint, Notice, Rule, Segmented } from "./ui.js";
-
-/** The choice that clears a field, so the agent's own default applies. */
-const agentDefault = "";
 
 interface AgentFields {
   readonly id: string;
@@ -37,13 +36,11 @@ export function NewChatDefaults({ settings }: { readonly settings: SettingsView 
   const agentField = settings.fields.find((field) => field.agent === undefined);
 
   const save = async (field: SettingField, choice: string): Promise<void> => {
-    if (saving !== undefined || choice === selectedChoice(field)) return;
+    if (saving !== undefined || choice === field.selected) return;
     setSaving({ key: field.key, choice });
     setErrors(({ [field.key]: _previous, ...others }) => others);
     try {
-      data.setSettings(
-        await requestFieldUpdate(field.key, choice === agentDefault ? null : choice),
-      );
+      data.setSettings(await requestFieldUpdate(field.key, choice));
       notifyHaptic("success");
     } catch (error) {
       setErrors((current) => ({ ...current, [field.key]: messageOf(error) }));
@@ -56,11 +53,29 @@ export function NewChatDefaults({ settings }: { readonly settings: SettingsView 
     <SettingControl
       key={field.key}
       field={field}
-      selected={saving?.key === field.key ? saving.choice : selectedChoice(field)}
+      selected={saving?.key === field.key ? saving.choice : field.selected}
       disabled={saving !== undefined}
       error={errors[field.key]}
       onChange={(choice) => void save(field, choice)}
     />
+  );
+
+  // The agent being picked shows its own values at once, before the server answers.
+  const startingId =
+    agentField === undefined
+      ? undefined
+      : saving?.key === agentField.key
+        ? saving.choice
+        : agentField.selected;
+  const agents = agentFields(settings);
+  const starting = agents.find((agent) => agent.id === startingId);
+  const others = agents.filter((agent) => agent !== starting);
+  const section = (agent: AgentFields): ReactElement => (
+    <Fragment key={agent.id}>
+      <Rule />
+      <FormHeading>{agent.name}</FormHeading>
+      {agent.fields.map(control)}
+    </Fragment>
   );
 
   return (
@@ -72,23 +87,30 @@ export function NewChatDefaults({ settings }: { readonly settings: SettingsView 
       ))}
       {agentField === undefined ? undefined : control(agentField)}
       <Hint>
-        New chats start with this agent, and each agent starts its sessions with the values below.
+        {starting === undefined
+          ? "New chats start with this agent."
+          : `New chats start with ${starting.name} and the values below.`}{" "}
         Send /model in a chat to change that chat’s own.
       </Hint>
-      {agentFields(settings).map((agent) => (
-        <Fragment key={agent.id}>
-          <Rule />
-          <FormHeading>{agent.name}</FormHeading>
-          {agent.fields.map(control)}
-        </Fragment>
-      ))}
+      {starting === undefined ? undefined : section(starting)}
+      {others.length === 0 ? undefined : starting === undefined ? (
+        others.map(section)
+      ) : (
+        <details>
+          <summary className="cursor-pointer text-[13px] leading-[18px] text-muted-foreground">
+            {others.map((agent) => agent.name).join(", ")} settings, for chats you move there with
+            /model
+          </summary>
+          <div className="form mt-[22px]">{others.map(section)}</div>
+        </details>
+      )}
     </>
   );
 }
 
 interface SettingControlProps {
   readonly field: SettingField;
-  readonly selected: string;
+  readonly selected: string | undefined;
   readonly disabled: boolean;
   readonly error: string | undefined;
   readonly onChange: (choice: string) => void;
@@ -99,18 +121,14 @@ function SettingControl(props: SettingControlProps): ReactElement {
   const { field } = props;
   const id = `setting-${field.key}`;
   const choices = field.choices;
-  const segmented = fitsSegmented(field);
-  const hint = fieldHint(field);
-  if (segmented) {
-    const options: readonly SettingChoice[] = field.resettable
-      ? [{ value: agentDefault, label: "Default" }, ...choices]
-      : choices;
+  const hint = field.description;
+  if (fitsSegmented(choices)) {
     return (
       <Field label={field.label} as="span" hint={hint} issue={props.error}>
         <Segmented
           aria-label={field.label}
-          options={options}
-          value={props.selected}
+          options={choices}
+          value={props.selected ?? ""}
           disabled={props.disabled}
           onChange={props.onChange}
         />
@@ -122,14 +140,12 @@ function SettingControl(props: SettingControlProps): ReactElement {
       <select
         id={id}
         className={cn("control control-select", props.error !== undefined && "control-error")}
-        value={props.selected}
+        value={props.selected ?? ""}
         disabled={props.disabled}
         onChange={(event) => props.onChange(event.currentTarget.value)}
       >
-        {field.resettable ? (
-          <option value={agentDefault}>Agent’s default</option>
-        ) : field.chosen === undefined ? (
-          <option value={agentDefault} disabled>
+        {props.selected === undefined ? (
+          <option value="" disabled>
             Choose…
           </option>
         ) : undefined}
@@ -143,21 +159,9 @@ function SettingControl(props: SettingControlProps): ReactElement {
   );
 }
 
-function selectedChoice(field: SettingField): string {
-  return field.chosen ?? agentDefault;
-}
-
 /** Up to four short choices fit side by side on a phone; more get a select. */
-function fitsSegmented(field: SettingField): boolean {
-  const count = field.choices.length + (field.resettable ? 1 : 0);
-  return count <= 4 && field.choices.every((choice) => choice.label.length <= 10);
-}
-
-/** The field's description, and what applies when the agent's default does. */
-function fieldHint(field: SettingField): string | undefined {
-  const now = field.resettable && field.chosen === undefined ? `Now ${field.value}.` : undefined;
-  const parts = [field.description, now].filter((part) => part !== undefined && part.length > 0);
-  return parts.length === 0 ? undefined : parts.join(" ");
+function fitsSegmented(choices: readonly SettingChoice[]): boolean {
+  return choices.length <= 4 && choices.every((choice) => choice.label.length <= 10);
 }
 
 /** Each agent's fields, in the order the server lists them. */

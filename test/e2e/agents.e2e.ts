@@ -133,7 +133,7 @@ describe("Wirebot with the real agents", () => {
       // The mode Wirebot gives Claude outside a container, whatever this computer's own default.
       expect(await choose("claude.mode", /accept/iu)).toBeDefined();
       const view = await wirebot.controller.view();
-      expect(view.fields.find((field) => field.key === "agent")?.chosen).toBe("claude");
+      expect(view.fields.find((field) => field.key === "agent")?.selected).toBe("claude");
     },
     minute,
   );

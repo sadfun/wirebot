@@ -2,6 +2,17 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.6.0-beta3] - 2026-12-14
+
+### Changed
+
+- **Settings → New chats** shows the agent new chats start with and its own options right under the choice of agent; the other agents' options fold away below. Picking Claude shows Claude's models at once.
+- A setting shows the value that applies, from the agent's own choices, with no second "default" beside the agent's. Picking the agent's default value lets the setting follow the agent's default again. Slack's and Discord's settings pickers likewise.
+
+### Fixed
+
+- `bun test` again passes: a test still built the sign-in with its old arguments.
+
 ## [0.6.0-beta2] - 2026-12-14
 
 ### Changed

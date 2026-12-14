@@ -12,8 +12,6 @@ export interface SettingsAccess {
   set(key: string, value: string | undefined): Promise<void>;
 }
 
-const defaultValue = "__default__";
-
 export interface ConfigOverviewModel {
   readonly title: string;
   readonly status?: string;
@@ -56,24 +54,15 @@ export function findField(
 }
 
 export function pickerModel(field: SettingField): ConfigPickerModel {
-  const options = field.choices.map((choice) => ({
-    label: `${choice.value === field.chosen ? "✓ " : ""}${choice.label}`,
-    encodedValue: encodeURIComponent(choice.value),
-  }));
   return {
     field: field.key,
     label: fieldLabel(field),
     currentValue: field.value,
     ...(field.description === undefined ? {} : { note: field.description }),
-    options: field.resettable
-      ? [
-          ...options,
-          {
-            label: `${field.chosen === undefined ? "✓ " : ""}agent's default`,
-            encodedValue: defaultValue,
-          },
-        ]
-      : options,
+    options: field.choices.map((choice) => ({
+      label: `${choice.value === field.selected ? "✓ " : ""}${choice.label}`,
+      encodedValue: encodeURIComponent(choice.value),
+    })),
   };
 }
 
@@ -89,7 +78,7 @@ export async function applyConfigValue(
   encoded: string,
 ): Promise<string> {
   try {
-    await settings.set(field, encoded === defaultValue ? undefined : decodeURIComponent(encoded));
+    await settings.set(field, decodeURIComponent(encoded));
     return "✅ Saved. New chats start with it.";
   } catch (error) {
     return `⚠️ ${errorMessage(error)}`;

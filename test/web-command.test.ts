@@ -1,6 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import type { AcpAgent } from "../src/acp/agent.js";
 import type { Agents } from "../src/agents/registry.js";
+import type { AgentSettings } from "../src/agents/settings.js";
 import type { ScheduledRunsEngine } from "../src/automations/engine.js";
 import type { Conversations } from "../src/conversation/service.js";
 import { Bridge } from "../src/core/bridge.js";
@@ -33,7 +34,7 @@ function setup(provider: string, command: string, admin = true, isPrivate = true
   const bridge = new Bridge({
     conversations,
     agents,
-    signIn: new SignIn(agents, logger),
+    signIn: new SignIn({ agents, conversations, settings: {} as AgentSettings, logger }),
     scheduledRuns: {} as ScheduledRunsEngine,
     chats: { seen: async () => undefined } as unknown as Chats,
     publicUrl: "https://wirebot.example",

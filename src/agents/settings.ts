@@ -31,11 +31,9 @@ export interface SettingField {
   readonly description?: string;
   /** What applies now, as a person reads it. */
   readonly value: string;
-  /** The value chosen here; absent when the agent's own default applies. */
-  readonly chosen?: string;
+  /** The choice that applies now: the one made here, or else the agent's own default. */
+  readonly selected?: string;
   readonly choices: readonly SettingChoice[];
-  /** Whether the field can go back to the agent's default. */
-  readonly resettable: boolean;
 }
 
 export interface SettingsSnapshot {
@@ -91,8 +89,10 @@ export class AgentSettings {
     if (parsed !== undefined && !offers(option, parsed)) {
       throw new BridgeError(`${option.name} has no value ${value}.`, "UNKNOWN_VALUE");
     }
+    // The agent's own default is no choice: picked, it goes on following the agent's default.
+    const chosen = parsed === option.currentValue ? undefined : parsed;
     await this.#store.update((settings) => {
-      const values = { ...settings.agentOptions[agentId], [configId]: parsed };
+      const values = { ...settings.agentOptions[agentId], [configId]: chosen };
       return {
         ...settings,
         agentOptions: { ...settings.agentOptions, [agentId]: inAgentOrder(values, options) },
@@ -107,25 +107,21 @@ export class AgentSettings {
       key: agentField,
       label: "Agent for new chats",
       value: current?.name ?? "none",
-      ...(current === undefined ? {} : { chosen: current.id }),
+      ...(current === undefined ? {} : { selected: current.id }),
       choices: agents.map((agent) => ({ value: agent.id, label: agent.name })),
-      resettable: false,
     };
   }
 
   private optionField(agentId: string, agentName: string, option: KnownOption): SettingField {
     const chosen = this.#store.read().agentOptions[agentId]?.[option.configId];
-    const applies = chosenValue(option, chosen);
+    const applies = chosenValue(option, chosen) ?? option.currentValue;
     return {
       key: `${agentId}.${option.configId}`,
       agent: { id: agentId, name: agentName },
       label: option.name,
       ...(option.description == null ? {} : { description: option.description }),
-      value:
-        applies === undefined
-          ? `${valueName(option, option.currentValue)} (default)`
-          : valueName(option, applies),
-      ...(applies === undefined ? {} : { chosen: String(applies) }),
+      value: valueName(option, applies),
+      selected: String(applies),
       choices:
         option.type === "boolean"
           ? [true, false].map((value) => ({
@@ -133,7 +129,6 @@ export class AgentSettings {
               label: valueName(option, value),
             }))
           : selectValues(option).map((entry) => ({ value: entry.value, label: entry.name })),
-      resettable: true,
     };
   }
 }
