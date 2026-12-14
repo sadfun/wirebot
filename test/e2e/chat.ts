@@ -8,7 +8,9 @@ import type {
   InboundAttachment,
   InboundMessage,
   MessageHandler,
+  MessageResponder,
   MessagingChannel,
+  OpenedChat,
   OutboundMessage,
   OutboundStream,
   ProgressSnapshot,
@@ -45,9 +47,19 @@ export interface Published {
   readonly at: number;
 }
 
+/** A chat Wirebot opened beside another, as a messenger's topic or thread, and what it showed there. */
+export interface OpenedTestChat {
+  readonly key: string;
+  readonly title: string;
+  readonly exchange: Exchange;
+}
+
 export class TestChannel implements MessagingChannel {
   public readonly name = channelName;
   public readonly published: Published[] = [];
+  public readonly opened: OpenedTestChat[] = [];
+  /** Whether a chat has room for chats beside it, as a Telegram chat with topics has. */
+  public roomForChats = true;
   #handler: MessageHandler | undefined;
 
   public isAuthorized(): boolean {
@@ -64,6 +76,23 @@ export class TestChannel implements MessagingChannel {
 
   public async publish(target: ProviderReference, message: OutboundMessage): Promise<void> {
     this.published.push({ target, message, at: Date.now() });
+  }
+
+  public async openChat(
+    beside: ProviderReference,
+    _owner: ProviderReference,
+    title: string,
+  ): Promise<OpenedChat | undefined> {
+    if (!this.roomForChats) return undefined;
+    const key = `${beside.id}/${this.opened.length + 1}`;
+    const exchange = emptyExchange();
+    this.opened.push({ key, title, exchange });
+    return {
+      key,
+      title,
+      target: { provider: channelName, resource: "destination", id: key },
+      responder: recordingResponder(exchange, [], allowOnce),
+    };
   }
 
   public async stop(): Promise<void> {}
@@ -115,14 +144,7 @@ export class Chat {
     text: string,
     attachments: readonly InboundAttachment[] = [],
   ): { readonly exchange: Exchange; readonly done: Promise<void> } {
-    const exchange: Exchange = {
-      texts: [],
-      replies: [],
-      failures: [],
-      progress: [],
-      reactions: [],
-      choices: [],
-    };
+    const exchange = emptyExchange();
     const streams: Promise<void>[] = [];
     const handled = this.#handler(this.message(text, attachments, exchange, streams));
     const done = handled.then(async () => {
@@ -162,22 +184,37 @@ export class Chat {
       react: async (reaction) => {
         exchange.reactions.push(reaction);
       },
-      responder: {
-        sendText: async (sent, options) => {
-          exchange.texts.push({ text: sent, options });
-        },
-        askChoice: async (prompt, options) => {
-          exchange.choices.push({ prompt, options });
-          return this.chooser(prompt, options);
-        },
-        createStream: () => {
-          const stream = recordingStream(exchange);
-          streams.push(stream.ended);
-          return stream;
-        },
-      },
+      responder: recordingResponder(exchange, streams, (prompt, options) =>
+        this.chooser(prompt, options),
+      ),
     };
   }
+}
+
+function emptyExchange(): Exchange {
+  return { texts: [], replies: [], failures: [], progress: [], reactions: [], choices: [] };
+}
+
+/** Records what Wirebot shows in a chat into its exchange, and answers its choices with `chooser`. */
+function recordingResponder(
+  exchange: Exchange,
+  streams: Promise<void>[],
+  chooser: Chooser,
+): MessageResponder {
+  return {
+    sendText: async (sent, options) => {
+      exchange.texts.push({ text: sent, options });
+    },
+    askChoice: async (prompt, options) => {
+      exchange.choices.push({ prompt, options });
+      return chooser(prompt, options);
+    },
+    createStream: () => {
+      const stream = recordingStream(exchange);
+      streams.push(stream.ended);
+      return stream;
+    },
+  };
 }
 
 function recordingStream(exchange: Exchange): OutboundStream & { readonly ended: Promise<void> } {

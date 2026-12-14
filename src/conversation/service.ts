@@ -1,7 +1,8 @@
 /**
  * Chats and the agent sessions behind them: which session a chat is in,
  * sending its messages in order, switching agents and models, running
- * scheduled work without stepping on the user, and consulting another model.
+ * scheduled work without stepping on the user, and starting work one session
+ * hands to another.
  */
 import type {
   AvailableCommand,
@@ -27,7 +28,7 @@ import type { VoiceTranscriber } from "../transcription/service.js";
 import type { Invocation } from "./invocation.js";
 import { isInlineImage, messageText, promptBlocks, withTranscripts } from "./prompt.js";
 import type { FinishedReply } from "./reply.js";
-import type { LiveSession, Sent, SessionRef } from "./session.js";
+import { type LiveSession, type Sent, type SessionRef, sessionKey } from "./session.js";
 import type { OpenRequest, Sessions } from "./sessions.js";
 import { queuedNote, transcribingNote, WaitingNote } from "./waiting.js";
 
@@ -65,6 +66,29 @@ export interface ScheduledTurn {
   started(session: SessionRef): Promise<void>;
 }
 
+/** Work one session hands to a session of its own. */
+export interface HandOver {
+  /** The chat it came from. */
+  readonly from: string;
+  /** The chat it runs in: one of its own, or the chat it came from. */
+  readonly chat: ChatRequest;
+  /** Whether the chat is its own: the session becomes the chat's. */
+  readonly own: boolean;
+  readonly agent: string;
+  readonly options: Readonly<Record<string, OptionValue | undefined>>;
+  /** The mode the session must have taken, such as read-only: refused when it did not. */
+  readonly mode?: string | undefined;
+  readonly instructions: string;
+  readonly title: string;
+  readonly task: string;
+  readonly invocation: Invocation;
+}
+
+export interface HandedOver {
+  readonly session: LiveSession;
+  readonly reply: Promise<FinishedReply>;
+}
+
 export type BackgroundLease =
   | { readonly acquired: true; readonly release: () => void; readonly signal: AbortSignal }
   | { readonly acquired: false; readonly reason: string; readonly retryAt: Date };
@@ -95,7 +119,6 @@ export interface ConversationsOptions {
 
 /** A scheduled run waits this long after the user last wrote in its chat. */
 const quietPeriodMs = 30_000;
-const consultationTimeoutMs = 10 * 60 * 1_000;
 
 export class Conversations {
   readonly #agents: Agents;
@@ -111,9 +134,9 @@ export class Conversations {
    */
   readonly #lanes = new KeyedSerialQueue();
   /**
-   * Work Wirebot runs for each chat in a session of its own (a scheduled run,
-   * a consultation): a stop of the chat ends it, also while its session is
-   * still opening and there is nothing to cancel yet.
+   * Work Wirebot runs for each chat in a session of its own (a scheduled
+   * run): a stop of the chat ends it, also while its session is still opening
+   * and there is nothing to cancel yet.
    */
   readonly #sideWork = new Map<string, Set<AbortController>>();
   /** A restart under way; new messages and scheduled runs wait for it. */
@@ -178,7 +201,7 @@ export class Conversations {
     await sent.taken;
   }
 
-  /** Stop all of the chat's work: its own session's, and a scheduled run's or a consultation's. */
+  /** Stop all of the chat's work: its own session's, a scheduled run's, a task's handed over in it. */
   public async stop(conversationKey: string): Promise<boolean> {
     const sideWork = [...(this.#sideWork.get(conversationKey) ?? [])];
     for (const work of sideWork) work.abort();
@@ -369,60 +392,123 @@ export class Conversations {
     }
   }
 
-  /** Stop every scheduled run and consultation, and keep new runs from starting, for shutdown. */
+  /** Stop every scheduled run, and keep new runs from starting, for shutdown. */
   public async interruptScheduled(): Promise<void> {
     this.#stopping = true;
     await Promise.all([...this.#sideWork.keys()].map(async (key) => await this.stop(key)));
   }
 
-  /** Ask another model, in a session of its own that can read the chat but changes nothing. */
-  public async consult(
-    from: LiveSession,
-    agentId: string,
-    model: string | undefined,
-    question: string,
-  ): Promise<string> {
-    const profile = this.#agents.profile(agentId);
-    const work = this.sideWork(from.origin.conversationKey);
-    try {
-      const session = await this.#sessions.create(agentId, {
-        ...from.origin,
-        instructions: `${from.agent.name} is asking for your view on the user's work. Answer it directly; you can read files and this chat's history, but you cannot change anything.`,
-        options: { mode: profile.readOnlyMode, model },
-        consultation: true,
+  /** Whether the agents are restarting or Wirebot is shutting down: new work waits or is refused. */
+  public get restarting(): boolean {
+    return this.#restart !== undefined || this.#stopping;
+  }
+
+  /**
+   * Start work one session hands to another (a delegated task), in a session
+   * of its own. In a chat of its own the session becomes that chat's, for the
+   * person to go on there; in the chat it came from it is a session apart.
+   * Resolves once the agent has taken the task in, with its reply.
+   */
+  public async handOver(work: HandOver): Promise<HandedOver> {
+    // Asked from a session's work, which a restart waits for: waiting for the restart would hang both.
+    if (this.restarting) {
+      throw new BridgeError(
+        "The agents are restarting. Hand the task over once they are back.",
+        "RESTARTING",
+      );
+    }
+    const key = work.chat.conversationKey;
+    // A stop where the task came from, or where it runs, ends it while its session opens.
+    const opening = [...new Set([work.from, key])].map((chat) => this.sideWork(chat));
+    const start = async (): Promise<{ readonly session: LiveSession; readonly sent: Sent }> => {
+      const session = await this.#sessions.create(work.agent, {
+        ...work.chat,
+        instructions: work.instructions,
+        options: work.options,
       });
       try {
-        if (findOption(session.configOptions, "mode")?.currentValue !== profile.readOnlyMode) {
+        const mode = findOption(session.configOptions, "mode")?.currentValue;
+        if (work.mode !== undefined && mode !== work.mode) {
           throw new BridgeError(
-            `${profile.name} has no mode that keeps it from changing anything.`,
-            "NO_READ_ONLY_MODE",
+            `${session.agent.name} did not take the mode ${work.mode}.`,
+            "MODE_NOT_TAKEN",
           );
         }
-        await this.#sessions.title(session, `Asked by ${from.agent.name}: ${question}`);
-        const stopped = (): BridgeError =>
-          new BridgeError(
-            work.signal.aborted ? "The chat was stopped." : "The consulted model took too long.",
-            "INTERRUPTED",
-          );
-        if (work.signal.aborted) throw stopped();
-        // Past its time it is stopped as a stop of the chat stops it, and ends as stopped work does.
-        const late = setTimeout(
-          () => void session.cancel().catch(() => undefined),
-          consultationTimeoutMs,
-        );
-        const reply = await this.promptAlone(
-          session,
-          [{ type: "text", text: question }],
-          question,
-          {},
-        ).finally(() => clearTimeout(late));
-        if (reply.stopReason === "cancelled") throw stopped();
-        return reply.text.length > 0 ? reply.text : `${profile.name} gave no answer.`;
-      } finally {
+        await this.#sessions.title(session, work.title);
+        if (work.own) await this.#store.switchTo(key, session.ref);
+        const blocks = await promptBlocks(work.task, []);
+        // Checked with nothing awaited before the prompt: once sent, a stop cancels the session's work.
+        if (opening.some((chat) => chat.signal.aborted)) {
+          throw new BridgeError("The task was stopped before it began.", "INTERRUPTED");
+        }
+        return { session, sent: await session.prompt(blocks, work.task, work.invocation) };
+      } catch (error) {
         await this.#sessions.discard(session);
+        throw error;
       }
+    };
+    let started: { readonly session: LiveSession; readonly sent: Sent };
+    try {
+      // A chat of its own takes messages in its lane from now on; a session apart takes none.
+      started = work.own ? await this.#lanes.run(key, start) : await start();
     } finally {
-      work.done();
+      for (const chat of opening) chat.done();
+    }
+    const { session, sent } = started;
+    try {
+      await sent.taken;
+      // Always there: a new session is not busy, so the task opens a reply.
+      if (sent.view === undefined) throw new BridgeError("The session was busy.", "SESSION_BUSY");
+      return { session, reply: sent.view.result.promise };
+    } catch (error) {
+      // A chat of its own keeps its session, to go on in; a session apart is nobody's.
+      if (!work.own) await this.#sessions.discard(session);
+      throw error;
+    }
+  }
+
+  /**
+   * Send a session a message Wirebot writes, such as how a task it handed
+   * over ended. A session that answered a person gets it while it is still
+   * the chat's: into its work for that person, or once it is idle; false
+   * when the chat has moved on, or a stop cancelled the message before the
+   * session took it in, for the caller to tell the person instead. A
+   * session that answered nobody (a scheduled run's) gets it once it is idle,
+   * in a turn that holds its lane to the end, so that no person's message
+   * joins work nobody watches.
+   */
+  public async tell(
+    ref: SessionRef,
+    chat: ChatRequest,
+    text: string,
+    invocation: Invocation,
+  ): Promise<boolean> {
+    if (this.#restart !== undefined) await this.#restart;
+    const attended = invocation.responder !== undefined;
+    for (;;) {
+      const chats = this.isCurrent(chat.conversationKey, ref);
+      if (attended && !chats) return false;
+      // Taken at once: the chat stays busy from the task's end to its word arriving.
+      const told = await this.#lanes.run(
+        chats ? chat.conversationKey : sessionKey(ref),
+        async () => {
+          const blocks = await promptBlocks(text, []);
+          for (;;) {
+            const session = await this.#sessions.resume(ref, chat);
+            // Checked again with nothing awaited before the prompt: the chat may have moved meanwhile.
+            if (this.isCurrent(chat.conversationKey, ref) !== chats) return undefined;
+            if (attended ? !joins(session, invocation) : session.busy) {
+              await session.idle();
+              continue;
+            }
+            const sent = await session.prompt(blocks, text, invocation);
+            const taken = await sent.taken;
+            if (!attended) await sent.view?.result.promise.catch(() => undefined);
+            return taken;
+          }
+        },
+      );
+      if (told !== undefined) return told;
     }
   }
 
@@ -467,11 +553,17 @@ export class Conversations {
     }
   }
 
-  /** The chat's sessions that are working: its own, a scheduled run's, a consultation's. */
+  /** The chat's sessions that are working: its own, a scheduled run's, a task's handed over in it. */
   private working(conversationKey: string): readonly LiveSession[] {
     return this.#sessions
       .all()
       .filter((session) => session.busy && session.origin.conversationKey === conversationKey);
+  }
+
+  /** Whether the session is the chat's. */
+  private isCurrent(conversationKey: string, ref: SessionRef): boolean {
+    const current = this.current(conversationKey);
+    return current !== undefined && sessionKey(current) === sessionKey(ref);
   }
 
   /** Track work the chat's stop must end, until `done`. */

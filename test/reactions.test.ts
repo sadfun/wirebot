@@ -8,7 +8,6 @@ import {
   slackReaction,
   unicodeReaction,
 } from "../src/channels/reactions.js";
-import type { Conversations } from "../src/conversation/service.js";
 import type { LiveSession } from "../src/conversation/session.js";
 import { conversationTools } from "../src/conversation/tools.js";
 import type { Transcripts } from "../src/conversation/transcript.js";
@@ -101,22 +100,17 @@ describe("Message reactions", () => {
   test("MCP serves each session its own tools and refuses everyone else", async () => {
     const server = new WirebotMcpServer(logger);
     const reactions: string[] = [];
-    server.start(
-      conversationTools({} as Conversations, {} as Transcripts, [{ id: "codex", name: "Codex" }]),
-    );
-    const target = (text: string, consultation = false) => ({
-      consultation,
-      session: Promise.resolve({
+    server.start(conversationTools({} as Transcripts));
+    const session = (text: string) =>
+      Promise.resolve({
         invocation: {
           react: async (reaction: string) => {
             reactions.push(`${text}:${reaction}`);
           },
         },
-      } as unknown as LiveSession),
-    });
-    server.grant("chat-a", target("first"));
-    server.grant("chat-b", target("other"));
-    server.grant("consulted", target("consulted", true));
+      } as unknown as LiveSession);
+    server.grant("chat-a", session("first"));
+    server.grant("chat-b", session("other"));
     const request = async <Result = CallToolResult>(
       token: string,
       method: string,
@@ -161,12 +155,6 @@ describe("Message reactions", () => {
       const tools = await request<ListToolsResult>("chat-a", "tools/list");
       expect(tools.body.result.tools.map((tool) => tool.name)).toEqual([
         "react_to_last_message",
-        "conversation_history",
-        "conversation_search",
-        "ask_model",
-      ]);
-      const consulted = await request<ListToolsResult>("consulted", "tools/list");
-      expect(consulted.body.result.tools.map((tool) => tool.name)).toEqual([
         "conversation_history",
         "conversation_search",
       ]);

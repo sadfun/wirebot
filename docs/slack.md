@@ -20,6 +20,10 @@ What works in Slack:
   buttons.
 - Scheduled runs write to the channel or thread they were created in, with a
   Continue button, or to the chats their prompt names.
+- A task one agent hands to another (`delegate_task`) runs in a new thread of
+  the channel, under a message that names it; mention the bot there to go on
+  with that agent. From the bot DM, which has no threads of its own, it runs in
+  the DM.
 - Writing to other chats: an agent can post to any channel the bot is in, and
   to any DM or thread where someone has written to it (`chats`,
   `send_message`). Listing the channels and naming them needs `channels:read`

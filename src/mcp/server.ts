@@ -15,7 +15,7 @@ import {
 } from "@modelcontextprotocol/server";
 import type { z } from "zod";
 import type { LiveSession } from "../conversation/session.js";
-import type { ToolAccess, ToolTarget } from "../conversation/sessions.js";
+import type { ToolAccess } from "../conversation/sessions.js";
 import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { wirebotVersion } from "../shared/version.js";
@@ -25,8 +25,6 @@ export interface WirebotTool<Input extends z.ZodObject = z.ZodObject> {
   readonly description: string;
   /** The server checks a call's input against it before `execute` sees it. */
   readonly inputSchema: Input;
-  /** Only the chat's own sessions get it: a consulted model reads, and asks no one else. */
-  readonly chatOnly: boolean;
   execute(input: z.infer<Input>, session: LiveSession): Promise<unknown>;
 }
 
@@ -40,22 +38,22 @@ const maxRequestBytes = 64 * 1_024;
 export class WirebotMcpServer implements ToolAccess {
   #server: ReturnType<typeof Bun.serve> | undefined;
   readonly #handler: McpHttpHandler;
-  readonly #targets = new Map<string, ToolTarget>();
+  readonly #sessions = new Map<string, Promise<LiveSession>>();
   #tools: readonly WirebotTool[] = [];
 
   public constructor(logger: Logger) {
     this.#handler = createMcpHandler(
       ({ authInfo }) => {
         const server = new McpServer({ name: "wirebot", version: wirebotVersion });
-        const target = authInfo === undefined ? undefined : this.#targets.get(authInfo.token);
+        const session = authInfo === undefined ? undefined : this.#sessions.get(authInfo.token);
+        if (session === undefined) return server;
         for (const tool of this.#tools) {
-          if (target === undefined || (tool.chatOnly && target.consultation)) continue;
           server.registerTool(
             tool.name,
             { description: tool.description, inputSchema: tool.inputSchema },
             async (input: Record<string, unknown>) => {
               try {
-                const result = await tool.execute(input, await target.session);
+                const result = await tool.execute(input, await session);
                 const text = typeof result === "string" ? result : JSON.stringify(result, null, 2);
                 return { content: [{ type: "text" as const, text }] };
               } catch (error) {
@@ -82,12 +80,12 @@ export class WirebotMcpServer implements ToolAccess {
     return `http://127.0.0.1:${this.#server.port}/mcp`;
   }
 
-  public grant(token: string, target: ToolTarget): void {
-    this.#targets.set(token, target);
+  public grant(token: string, session: Promise<LiveSession>): void {
+    this.#sessions.set(token, session);
   }
 
   public revoke(token: string): void {
-    this.#targets.delete(token);
+    this.#sessions.delete(token);
   }
 
   /** Serve the tools; sessions opened before this cannot reach it. */
@@ -97,7 +95,7 @@ export class WirebotMcpServer implements ToolAccess {
       hostname: "127.0.0.1",
       port: 0,
       maxRequestBodySize: maxRequestBytes,
-      // A tool answers when it is done, which for ask_model can take minutes.
+      // A tool answers when it is done: opening a task's session can take a while.
       idleTimeout: 0,
       fetch: async (request) => {
         const rejected =
@@ -124,7 +122,7 @@ export class WirebotMcpServer implements ToolAccess {
   /** The session token a request carries, compared in constant time. */
   private authorized(header: string): string | undefined {
     const supplied = Buffer.from(header);
-    for (const token of this.#targets.keys()) {
+    for (const token of this.#sessions.keys()) {
       const expected = Buffer.from(`Bearer ${token}`);
       if (supplied.length === expected.length && timingSafeEqual(supplied, expected)) return token;
     }

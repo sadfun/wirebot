@@ -209,6 +209,16 @@ export function channelTraits(channel: string): ChannelTraits {
   return connectorTraits[channel] ?? defaultTraits;
 }
 
+/** A chat a messenger opened beside another, for work that runs apart from it. */
+export interface OpenedChat {
+  /** Its id among the chats, as `ConversationAddress.key` names a chat. */
+  readonly key: string;
+  readonly title: string;
+  readonly target: ProviderReference;
+  /** Posts there, asking its choices of the person the chat was opened for. */
+  readonly responder: MessageResponder;
+}
+
 export interface MessagingChannel {
   readonly name: string;
   /** Re-check a persisted provider principal before unattended work executes. */
@@ -219,5 +229,16 @@ export interface MessagingChannel {
   publish(target: ProviderReference, message: OutboundMessage): Promise<void>;
   /** The channels the bot is in, where the messenger can list them. */
   channels?(): Promise<readonly ListedChannel[]>;
+  /**
+   * Open a chat beside the one `beside` names, for `owner` to follow and
+   * answer: a topic in Telegram, a thread in a Slack or Discord channel.
+   * Undefined where there is no room for one, as in a direct chat without
+   * topics.
+   */
+  openChat?(
+    beside: ProviderReference,
+    owner: ProviderReference,
+    title: string,
+  ): Promise<OpenedChat | undefined>;
   stop(): Promise<void>;
 }

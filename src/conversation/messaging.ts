@@ -39,7 +39,6 @@ export function messagingTools(options: MessagingOptions): readonly WirebotTool[
           .optional()
           .describe("Only chats whose title, people or id contain this, in any case."),
       }),
-      chatOnly: true,
       execute: async (input, session) => {
         if (session.invocation.owner === undefined) throw new Error(forNobody);
         const found = (await options.chats.list()).filter(
@@ -60,7 +59,6 @@ export function messagingTools(options: MessagingOptions): readonly WirebotTool[
         chat: z.string().trim().min(1).max(2_048).describe("A chat's id from chats."),
         text: z.string().trim().min(1).max(20_000),
       }),
-      chatOnly: true,
       execute: async (input, session) => await send(options, session, input.chat, input.text),
     }),
   ];

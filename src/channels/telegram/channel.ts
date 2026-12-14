@@ -18,6 +18,7 @@ import type {
   MessageContext,
   MessageHandler,
   MessagingChannel,
+  OpenedChat,
   OutboundMessage,
   ProviderReference,
 } from "../../core/channel.js";
@@ -233,6 +234,42 @@ export class TelegramChannel implements MessagingChannel {
     const target = parseTelegramDeliveryTarget(targetReference);
     const route: TelegramReplyRoute = { destination: target.destination };
     await publishTelegramMessage(this.#bot.api, target.chatId, route, message, this.#logger);
+  }
+
+  /**
+   * A new topic in the chat: in a private chat once the bot's threaded mode is
+   * on in BotFather, and in a forum where the bot may manage topics.
+   */
+  public async openChat(
+    beside: ProviderReference,
+    owner: ProviderReference,
+    title: string,
+  ): Promise<OpenedChat | undefined> {
+    const { chatId, destination } = parseTelegramDeliveryTarget(beside);
+    if (destination.kind !== "chat" && destination.kind !== "topic") return undefined;
+    if (!this.isAuthorized(owner)) return undefined;
+    const isPrivate = chatId > 0;
+    if (isPrivate && this.#bot.botInfo.has_topics_enabled !== true) return undefined;
+    const name = title.slice(0, 128);
+    // Read first, so that a failure leaves no topic behind.
+    const chat = await this.#bot.api.getChat(chatId);
+    const topic = await this.#bot.api.createForumTopic(chatId, name);
+    const route: TelegramReplyRoute = {
+      destination: { kind: "topic", messageThreadId: topic.message_thread_id },
+    };
+    return {
+      key: telegramConversationKey(chatId, String(topic.message_thread_id)),
+      title: topic.name,
+      target: telegramDeliveryTarget(chatId, route),
+      responder: new TelegramResponder(
+        this.#bot.api,
+        chat,
+        route,
+        Number(owner.id),
+        this.requestChoice,
+        this.#logger,
+      ),
+    };
   }
 
   private async handleMessage(

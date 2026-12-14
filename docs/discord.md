@@ -33,6 +33,10 @@ missing permission and does not run the task in the shared parent channel. Exist
 private, announcement, forum, and media-post threads are already conversation boundaries. The bot
 must be added to a private thread before it can read or answer there.
 
+A task one agent hands to another (`delegate_task`) gets a new public thread of its own in the
+same text channel, with the same two thread permissions; without them, or from a DM, it runs in
+the conversation it came from.
+
 ## 3. Copy allowed user IDs
 
 Wirebot authorizes people by Discord user snowflake, never by mutable username or server role.

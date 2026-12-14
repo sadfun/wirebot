@@ -172,7 +172,13 @@ Voice messages use Codex's ChatGPT sign-in. Wirebot briefly shows a **Transcribi
 
 A chat talks to one agent at a time. `/model` lists every agent's models; choosing one of the chat's own agent changes the model in place, and choosing another agent's moves the chat to a new session there. `/model claude`, `/model claude opus` or `/model opus` choose by name. `/back` returns to the previous session. A session is closed after ten minutes with nothing sent and nothing running, so it holds no agent process, and the agent opens it again where it was on its next use; after a restart, each chat resumes its own session the same way.
 
-Wirebot keeps a transcript of each chat, so nothing is lost when a chat moves: every session gets tools to read and search what was said in the chat with any agent, and to ask another agent for a second opinion (`ask_model`), which answers without changing anything.
+Wirebot keeps a transcript of each chat, so nothing is lost when a chat moves: every session gets tools to read and search what was said in the chat with any agent.
+
+### Handing a task to another agent
+
+An agent can hand a task to another agent, or to itself on another model or effort, as T3 Code's delegated tasks do: `delegate_task` starts it as a session of its own with every tool that agent has — files, commands, MCP servers — in your settings for that agent, or in its read-only mode when the task asks for it. `agents` lists the agents, whether each is signed in, and the models and options a task can choose. The call returns at once; when the task ends, its last message comes back to the agent that handed it over as a new message in the chat, and that agent answers there. `task_status` reads a task, and `task_cancel` stops one.
+
+Where the messenger has room, the task runs in a chat of its own beside yours, named after the agent and the task: a new topic in Telegram (in a private chat once topics are on for the bot in BotFather, or in a forum where the bot may manage topics), a new thread in a Slack or Discord server channel. It opens with the task as it was handed over, so you see what was asked, follow the work, answer its permission requests, and can go on talking to that agent there afterwards. In a chat without room — a direct chat without topics, a Slack DM, a Discord DM — the task runs in your chat, as a reply of its own. The agents' own subagents (Claude's Task tool, Codex's subagents) work as before; `delegate_task` is for what they cannot do: another agent, model or effort.
 
 An agent can also write to other chats: `chats` lists the chats Wirebot is in — every direct chat, group, channel and thread where someone has written to it, with who did, and the Slack and Discord channels the bot is a member of — and `send_message` posts to one as the bot, attaching workspace files the text links, as a reply does. People answer it as they answer the bot. The message is kept in that chat's transcript, so the agent there can read what was sent and from where; the history tools take a chat's id too. Any session of yours may write to any chat, without asking; a Telegram guest mention may not. The agents use Wirebot's tools without asking: Claude's sessions open with them allowed (`mcp__wirebot`), whatever its `settings.json` says, so a scheduled run, which has nobody to ask, can use them too. A new session after a switch is told which agent the chat was with.
 
@@ -333,7 +339,7 @@ The handwritten application is strict TypeScript. Messaging transports depend on
 
 ### End-to-end tests
 
-`bun run e2e` runs Wirebot with the real agents, signed in as you on your computer, and a chat kept in memory in place of a messenger: chatting, a follow-up during a turn, switching models and agents, Wirebot's tools and `ask_model` across agents, permission requests, `/stop`, restarts, and a scheduled run. It uses the agents' own homes (`~/.codex`, `~/.claude`) in place — a copied sign-in would sign the original out — and puts back everything Wirebot changes there. It spends a few minutes of each subscription.
+`bun run e2e` runs Wirebot with the real agents, signed in as you on your computer, and a chat kept in memory in place of a messenger: chatting, a follow-up during a turn, switching models and agents, Wirebot's tools, a task handed from one agent to the other, permission requests, `/stop`, restarts, and a scheduled run. It uses the agents' own homes (`~/.codex`, `~/.claude`) in place — a copied sign-in would sign the original out — and puts back everything Wirebot changes there. It spends a few minutes of each subscription.
 
 ### Updating the agents
 

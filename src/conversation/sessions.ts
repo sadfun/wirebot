@@ -32,18 +32,11 @@ import type { Invocation } from "./invocation.js";
 import { LiveSession, type SessionRef, sessionKey } from "./session.js";
 import type { Transcripts } from "./transcript.js";
 
-/** Whom a grant to Wirebot's tools speaks for. */
-export interface ToolTarget {
-  /** The session, once the agent has opened it. */
-  readonly session: Promise<LiveSession>;
-  /** A consulted model reads the chat but acts on nothing. */
-  readonly consultation: boolean;
-}
-
 /** Wirebot's MCP server, as sessions reach it: each session holds its own bearer token. */
 export interface ToolAccess {
   readonly url: string;
-  grant(token: string, target: ToolTarget): void;
+  /** Let a token speak for a session, which settles once the agent has opened it. */
+  grant(token: string, session: Promise<LiveSession>): void;
   revoke(token: string): void;
 }
 
@@ -56,7 +49,6 @@ export interface OpenRequest {
   readonly handoff?: string | undefined;
   /** Option values for this session, by option id or category, over the user's defaults. */
   readonly options?: OptionValues;
-  readonly consultation?: boolean;
   /** A guest's message: nothing said in its session is kept. */
   readonly guest?: boolean;
 }
@@ -147,7 +139,7 @@ export class Sessions {
       agent.context(),
       agent.capabilities(),
     ]);
-    const grant = this.grant(request);
+    const grant = this.grant();
     const starting = this.#options.settings().agentOptions[agent.id] ?? {};
     const response = await context
       .request("session/new", {
@@ -200,7 +192,7 @@ export class Sessions {
       return await this.resume(ref, request);
     }
     const agent = this.#options.agents.get(ref.agent);
-    const grant = this.grant(request);
+    const grant = this.grant();
     const entry = this.register(agent, ref.sessionId, request, grant);
     entry.opened = (async () => {
       const [, context, capabilities] = await Promise.all([
@@ -223,7 +215,7 @@ export class Sessions {
     }
   }
 
-  /** End a session for good: a consultation or a guest's message. */
+  /** End a session for good: a guest's message's, or one that could not start its work. */
   public async discard(session: LiveSession): Promise<void> {
     const entry = this.#live.get(sessionKey(session.ref));
     if (entry?.session === session) this.forget(entry);
@@ -370,13 +362,10 @@ export class Sessions {
    * A token to Wirebot's tools for a session about to open. It is granted
    * first, since an agent may connect to its MCP servers while it opens one.
    */
-  private grant(request: OpenRequest): Grant {
+  private grant(): Grant {
     const token = crypto.randomUUID();
     const session = Promise.withResolvers<LiveSession>();
-    this.#options.tools.grant(token, {
-      session: session.promise,
-      consultation: request.consultation === true,
-    });
+    this.#options.tools.grant(token, session.promise);
     return { token, bind: session.resolve };
   }
 
@@ -407,10 +396,11 @@ export class Sessions {
       url: this.#options.tools.url,
       headers: [{ name: "Authorization", value: bearer(token) }],
     };
-    const shared = request.consultation === true ? [] : settings.mcpServers;
     return {
       cwd: this.#options.workspace,
-      mcpServers: [wirebot, ...shared].filter((server) => supportsMcp(capabilities, server)),
+      mcpServers: [wirebot, ...settings.mcpServers].filter((server) =>
+        supportsMcp(capabilities, server),
+      ),
       ...(meta === undefined ? {} : { _meta: meta }),
       ...(capabilities.systemPrompt == null || instructions.length === 0
         ? {}

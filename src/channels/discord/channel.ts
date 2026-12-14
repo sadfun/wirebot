@@ -21,6 +21,7 @@ import type {
   MessageContext,
   MessageHandler,
   MessagingChannel,
+  OpenedChat,
   OutboundMessage,
   ProviderReference,
 } from "../../core/channel.js";
@@ -181,6 +182,39 @@ export class DiscordChannel implements MessagingChannel {
   ): Promise<void> {
     const channelId = parseDiscordDeliveryTarget(targetReference);
     await publishDiscordMessage(this.#api, channelId, message, this.#logger);
+  }
+
+  /**
+   * A new public thread in the server channel the chat is in, as a mention
+   * there starts one. A direct message has no threads, and a private
+   * thread's work stays where only its members see it.
+   */
+  public async openChat(
+    beside: ProviderReference,
+    owner: ProviderReference,
+    title: string,
+  ): Promise<OpenedChat | undefined> {
+    if (!this.isAuthorized(owner)) return undefined;
+    const chat = await this.#client.channels.fetch(parseDiscordDeliveryTarget(beside));
+    if (chat?.type === ChannelType.PrivateThread) return undefined;
+    const parent = chat?.isThread() === true ? chat.parent : chat;
+    const me = this.#client.user;
+    if (parent?.type !== ChannelType.GuildText || me === null) return undefined;
+    const allowed = parent
+      .permissionsFor(me)
+      ?.has([PermissionFlagsBits.CreatePublicThreads, PermissionFlagsBits.SendMessagesInThreads]);
+    if (allowed !== true) return undefined;
+    const thread = await parent.threads.create({
+      name: discordThreadName(title),
+      reason: "A task one agent handed another",
+    });
+    this.rememberEngagedThread(thread.id);
+    return {
+      key: `discord:${thread.id}`,
+      title: thread.name,
+      target: discordDeliveryTarget(thread.id),
+      responder: this.responder(thread.id, owner.id, undefined, owner.id),
+    };
   }
 
   /** The server text channels the bot can post in. */

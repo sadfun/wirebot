@@ -10,6 +10,8 @@ import { DiscordChannel } from "./channels/discord/channel.js";
 import { SlackChannel } from "./channels/slack/channel.js";
 import { TelegramChannel } from "./channels/telegram/channel.js";
 import { type AppConfig, loadAppConfig } from "./config/env.js";
+import { Delegations } from "./conversation/delegation.js";
+import { delegationTools } from "./conversation/delegation-tools.js";
 import { messagingTools } from "./conversation/messaging.js";
 import { Conversations } from "./conversation/service.js";
 import { Sessions } from "./conversation/sessions.js";
@@ -171,8 +173,16 @@ export async function startWirebot(
       logger: logger.child({ component: "scheduled-runs" }),
     });
     miniApp.setScheduledRuns(scheduledRuns);
+    const delegations = new Delegations({
+      agents,
+      conversations,
+      chats,
+      settings: () => settings.read(),
+      logger: logger.child({ component: "delegation" }),
+    });
     mcp.start([
-      ...conversationTools(conversations, transcripts, agents.list()),
+      ...conversationTools(transcripts),
+      ...delegationTools(delegations, agents.list()),
       ...messagingTools({
         chats,
         transcripts,

@@ -29,7 +29,7 @@ export interface RenderContext {
   readonly logger: Logger;
 }
 
-/** How a reply ended, for callers that wait for it (scheduled runs, consultations). */
+/** How a reply ended, for callers that wait for it (scheduled runs, delegated tasks). */
 export interface FinishedReply {
   /** Why the agent stopped, when it says. */
   readonly stopReason: string | undefined;

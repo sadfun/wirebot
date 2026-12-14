@@ -10,6 +10,7 @@ import type {
   MessageContext,
   MessageHandler,
   MessagingChannel,
+  OpenedChat,
   OutboundMessage,
   ProviderReference,
 } from "../../core/channel.js";
@@ -290,6 +291,35 @@ export class SlackChannel implements MessagingChannel {
   ): Promise<void> {
     const target = parseSlackDeliveryTarget(targetReference);
     await publishSlackMessage(this.#api, target, message, this.#logger);
+  }
+
+  /**
+   * A new thread in the channel, under a message that names it. A direct chat
+   * with the app is one conversation, with no threads of its own.
+   */
+  public async openChat(
+    beside: ProviderReference,
+    owner: ProviderReference,
+    title: string,
+  ): Promise<OpenedChat | undefined> {
+    const { channel, channelType } = parseSlackDeliveryTarget(beside);
+    if (channelType === "im" || !(await this.isAuthorized(owner))) return undefined;
+    const root = await this.#api.postMessage({ channel, text: escapeSlackEntities(title) });
+    const thread = `${channel}:${root}`;
+    this.rememberEngagedThread(thread);
+    return {
+      key: `slack:${thread}`,
+      title,
+      target: slackDeliveryTarget(channel, channelType, root),
+      responder: new SlackResponder(
+        this.#api,
+        channel,
+        root,
+        owner.id,
+        this.requestChoice,
+        this.#logger.child({ userId: owner.id, conversation: `slack:${thread}` }),
+      ),
+    };
   }
 
   private async withAck(envelope: SocketEnvelope, work: () => Promise<void>): Promise<void> {

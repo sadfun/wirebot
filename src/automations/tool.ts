@@ -12,7 +12,6 @@ export function automationTool(engine: ScheduledRunsEngine): WirebotTool {
     name: "automation_update",
     description,
     inputSchema: z.strictObject({ operation: automationOperationSchema }),
-    chatOnly: true,
     execute: async (input, session) => {
       const { owner, deliveryTarget } = session.invocation;
       if (owner === undefined) throw new Error("Scheduled runs need a user to belong to.");

@@ -191,16 +191,42 @@ describe("Wirebot with the real agents", () => {
   );
 
   test(
-    "Codex reacts and asks Claude through Wirebot's tools",
+    "Codex hands Claude a task, which runs in a chat of its own and reports back",
     async () => {
+      channel.roomForChats = true;
+      const file = join(data, "workspace", "delegated.txt");
       const exchange = await first.say(
-        "Use the ask_model tool to ask the claude agent: “What is 17 times 23? Reply with the number only.” Then react to my message with 👍 using react_to_last_message, and reply with the number Claude gave.",
+        `Use the delegate_task tool to hand the claude agent this task: “Write the word BANANA into the file ${file}, then reply with the file's contents.” React to my message with 👍 using react_to_last_message, then end your turn. When the task's result comes back to you, reply with the word it wrote.`,
       );
       console.log(report(exchange));
+      const task = channel.opened.at(-1);
+      if (task !== undefined) console.log(report(task.exchange));
       expect(exchange.reactions.length).toBeGreaterThan(0);
-      expect(exchange.replies.join("\n")).toContain("391");
+      expect((await readFile(file, "utf8")).trim()).toBe("BANANA");
+      expect(task?.title).toMatch(/^Claude: /u);
+      expect(seen(task?.exchange ?? exchange)).toContain("Codex handed this to Claude");
+      expect(task?.exchange.replies.join("\n")).toContain("BANANA");
+      // The person goes on with the task in its chat.
+      expect(wirebot.conversations.current(task?.key ?? "")?.agent).toBe("claude");
+      expect(exchange.replies.at(-1)).toContain("BANANA");
     },
-    6 * minute,
+    8 * minute,
+  );
+
+  test(
+    "Claude asks Codex a read-only question in the chat it came from, where there is no room beside it",
+    async () => {
+      channel.roomForChats = false;
+      const opened = channel.opened.length;
+      const exchange = await talk("question").say(
+        "Use the delegate_task tool with read_only set to ask the codex agent: “What is 17 times 23? Reply with the number only.” Then end your turn. When its answer comes back to you, reply with that number.",
+      );
+      console.log(report(exchange));
+      expect(channel.opened.length).toBe(opened);
+      expect(seen(exchange)).toContain("Claude handed");
+      expect(exchange.replies.at(-1)).toContain("391");
+    },
+    8 * minute,
   );
 
   test(

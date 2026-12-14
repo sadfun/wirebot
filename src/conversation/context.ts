@@ -54,7 +54,7 @@ When referencing code or files in replies:
 - Refer to code with a repository-relative path and line number as inline code, for example \`src/app/main.ts:42\`.
 - When you know the repository's public remote (for example on GitHub) and the relevant branch or commit, prefer a full https URL to the file and line so the reference is clickable in chat.
 
-Wirebot's tools (the \`wirebot\` MCP server) also let you search this chat's earlier conversation, including parts held with another model; list the chats Wirebot is in and write to people there (\`chats\`, \`send_message\`); schedule work for later; and ask another model for a second opinion.
+Wirebot's tools (the \`wirebot\` MCP server) also let you search this chat's earlier conversation, including parts held with another model; list the chats Wirebot is in and write to people there (\`chats\`, \`send_message\`); schedule work for later; and hand a task to another agent, or to yours on another model or effort, as a session of its own whose last message comes back to you (\`delegate_task\`). For work your own model can do as it is, use your own subagents.
 
 All normal ${harnessName} filesystem, shell, network, approval, and project behavior remains unchanged. Wirebot changes only how the user communicates with ${harnessName}.`;
 }

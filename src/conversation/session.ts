@@ -73,8 +73,8 @@ interface Pending {
 export interface Sent {
   /** The reply the message opened, when the agent was not working. */
   readonly view: ReplyView | undefined;
-  /** Settles once the agent has taken the message in. */
-  readonly taken: Promise<void>;
+  /** Settles once the agent has taken the message in: false when a stop cancelled it first. */
+  readonly taken: Promise<boolean>;
 }
 
 const acknowledgement = "👀";
@@ -249,7 +249,7 @@ export class LiveSession implements SessionListener {
    * A stop cancelled the message before the agent took it in: its work ends
    * as stopped work does, and the session goes on as it is.
    */
-  private stopped(pending: Pending, view: ReplyView | undefined): void {
+  private stopped(pending: Pending, view: ReplyView | undefined): false {
     this.forget(pending);
     // Unless the agent's own idle already delivered it.
     if (view !== undefined && this.#view === view) {
@@ -257,10 +257,11 @@ export class LiveSession implements SessionListener {
       void this.deliver(view, { state: "idle", stopReason: "cancelled" });
     }
     this.settle();
+    return false;
   }
 
   /** The agent took a message in: the reply now answers it. */
-  private taken(pending: Pending): void {
+  private taken(pending: Pending): true {
     this.forget(pending);
     if (pending.invocation.responder !== undefined) this.#last = pending.invocation;
     this.#events.accepted(pending.text, pending.invocation);
@@ -274,6 +275,7 @@ export class LiveSession implements SessionListener {
       void pending.invocation.react?.(acknowledgement).catch(() => undefined);
     }
     this.settle();
+    return true;
   }
 
   private state(received: StateUpdate): void {

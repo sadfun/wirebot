@@ -2,6 +2,17 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.6.0-beta4] - 2026-12-14
+
+### Added
+
+- An agent hands a task to another agent, or to itself on another model or effort, with `delegate_task`: a session of its own with every tool that agent has, in your settings for it or read-only. The task's last message comes back to the agent that handed it over, which answers in the chat. `agents` lists the agents with their models and options, as the agents report them; `task_status` and `task_cancel` follow and stop a task.
+- A task runs in a chat of its own beside yours where the messenger has room: a new Telegram topic, a new Slack or Discord thread. You follow it there, answer its requests, and can go on with that agent afterwards.
+
+### Removed
+
+- `ask_model`, the read-only second opinion: `delegate_task` with `read_only` does the same, as a full session you can see. The agents' own subagents are untouched.
+
 ## [0.6.0-beta3] - 2026-12-14
 
 ### Changed

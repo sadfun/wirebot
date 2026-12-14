@@ -9,6 +9,7 @@ import type { Logger } from "../shared/logger.js";
 import {
   type InboundMessage,
   type MessagingChannel,
+  type OpenedChat,
   type OutboundMessage,
   type ProviderReference,
   providerReferenceSchema,
@@ -100,6 +101,36 @@ export class Chats extends JsonStore<Stored> {
     const known = this.state.chats[id];
     if (known !== undefined) return knownChat(id, known);
     return (await this.list()).find((chat) => chat.id === id);
+  }
+
+  /**
+   * Open a chat beside another, where its messenger has room for one, and
+   * note it among the chats. Undefined where there is none, or it could not
+   * be opened.
+   */
+  public async openBeside(
+    besideKey: string,
+    beside: ProviderReference,
+    owner: ProviderReference,
+    title: string,
+  ): Promise<OpenedChat | undefined> {
+    const channel = this.#channels.get(beside.provider);
+    const opened = await channel?.openChat?.(beside, owner, title).catch((error: unknown) => {
+      this.#logger.warn("Could not open a chat beside another", { chat: besideKey, error });
+      return undefined;
+    });
+    if (channel === undefined || opened === undefined) return undefined;
+    const known = this.state.chats[besideKey];
+    const chat: StoredChat = {
+      channel: channel.name,
+      title: opened.title,
+      direct: known?.direct ?? false,
+      target: opened.target,
+      people: known?.people ?? [],
+      lastActive: new Date().toISOString(),
+    };
+    await this.persist({ version: 1, chats: latest({ ...this.state.chats, [opened.key]: chat }) });
+    return opened;
   }
 
   /** Post a message as the bot. */
