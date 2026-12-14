@@ -2,7 +2,7 @@
 
 All notable changes to Wirebot are documented in this file.
 
-## [Unreleased]
+## [0.6.0-beta1] - 2026-12-14
 
 ### Added
 
