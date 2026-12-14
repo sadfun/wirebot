@@ -1,6 +1,12 @@
+/**
+ * Voice messages transcribed with the ChatGPT subscription Codex is signed
+ * in with. Wirebot reads Codex's stored sign-in; when it has expired, asking
+ * Codex to sign in again refreshes it without asking the user anything.
+ */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import type { AcpAgent } from "../acp/agent.js";
 import { BridgeError } from "../shared/errors.js";
 import { jwtPayload } from "../shared/text.js";
 import type { TranscriptionTransport } from "./transport.js";
@@ -24,30 +30,20 @@ export interface ChatGptCredentials {
   readonly accountId: string;
 }
 
-export type ChatGptCredentialsProvider = () => Promise<ChatGptCredentials>;
-
 export interface VoiceTranscriber {
   transcribe(path: string): Promise<string>;
 }
 
-/** Uses the active Codex ChatGPT subscription to transcribe voice messages. */
 export class ChatGptVoiceTranscriber implements VoiceTranscriber {
   readonly #authPath: string;
   readonly #transport: TranscriptionTransport;
-  readonly #refreshCredentials: () => Promise<void>;
-  readonly #credentialsProvider: ChatGptCredentialsProvider | undefined;
+  readonly #codex: AcpAgent;
   #refreshPromise: Promise<void> | undefined;
 
-  public constructor(
-    codexHome: string,
-    transport: TranscriptionTransport,
-    refreshCredentials: () => Promise<void>,
-    credentialsProvider?: ChatGptCredentialsProvider,
-  ) {
+  public constructor(codex: AcpAgent, codexHome: string, transport: TranscriptionTransport) {
+    this.#codex = codex;
     this.#authPath = join(codexHome, "auth.json");
     this.#transport = transport;
-    this.#refreshCredentials = refreshCredentials;
-    this.#credentialsProvider = credentialsProvider;
   }
 
   public async transcribe(path: string): Promise<string> {
@@ -88,13 +84,12 @@ export class ChatGptVoiceTranscriber implements VoiceTranscriber {
   }
 
   private async readCredentials(): Promise<ChatGptCredentials> {
-    if (this.#credentialsProvider !== undefined) return await this.#credentialsProvider();
     let auth: z.infer<typeof authSchema>;
     try {
       auth = authSchema.parse(JSON.parse(await readFile(this.#authPath, "utf8")));
     } catch (error) {
       throw new BridgeError(
-        "Voice transcription requires a ChatGPT subscription sign-in through /login",
+        "Voice transcription needs Codex signed in with a ChatGPT subscription (/login codex)",
         "TRANSCRIPTION_CHATGPT_AUTH_REQUIRED",
         { cause: error },
       );
@@ -107,11 +102,23 @@ export class ChatGptVoiceTranscriber implements VoiceTranscriber {
 
   private async refresh(): Promise<void> {
     if (this.#refreshPromise !== undefined) return await this.#refreshPromise;
-    const refresh = this.#refreshCredentials().finally(() => {
+    const refresh = this.refreshSignIn().finally(() => {
       if (this.#refreshPromise === refresh) this.#refreshPromise = undefined;
     });
     this.#refreshPromise = refresh;
     await refresh;
+  }
+
+  /**
+   * Codex's device-code sign-in refreshes a sign-in that still works and
+   * returns; one that does not would ask the user, which is declined here.
+   */
+  private async refreshSignIn(): Promise<void> {
+    const context = await this.#codex.context();
+    await this.#codex.withRequestElicitations(
+      async () => ({ action: "decline" }),
+      async () => await context.request("auth/login", { methodId: "chat-gpt-device-code" }),
+    );
   }
 }
 

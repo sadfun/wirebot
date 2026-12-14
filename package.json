@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.4",
-  "description": "Wirebot — a Telegram, Slack, and Discord bridge for the OpenAI Codex app-server.",
+  "description": "Wirebot — a Telegram, Slack, and Discord bridge to coding agents (Codex, Claude) over the Agent Client Protocol.",
   "license": "MIT",
   "homepage": "https://github.com/sadfun/wirebot#readme",
   "bugs": {
@@ -21,13 +21,13 @@
     "build": "bun scripts/build-assets.ts && tailwindcss -i ./src/miniapp/styles.css -o ./dist/miniapp/public/app.css --minify",
     "compile": "bun run build && bun build --compile --minify --bytecode --sourcemap --define WIREBOT_COMPILED=true src/cli/main.ts --outfile dist/wirebot",
     "check": "tsc -p tsconfig.json && biome check .",
+    "e2e": "bun test --timeout 600000 ./test/e2e/agents.e2e.ts",
     "dev": "bun run build && bun --watch src/cli/main.ts start",
     "start": "bun src/cli/main.ts start",
-    "protocol:generate-bindings": "bun src/cli/main.ts codex check --apply --version $(cat codex.version)",
-    "codex:check": "bun src/cli/main.ts codex check",
-    "codex:update": "bun src/cli/main.ts codex check --apply"
+    "agents:update": "cd agents && bun update --latest && bun install"
   },
   "dependencies": {
+    "@agentclientprotocol/sdk": "2.14.0",
     "@emoji-mart/data": "^1.2.1",
     "@grammyjs/runner": "^2.0.3",
     "@modelcontextprotocol/server": "^2.0.0",

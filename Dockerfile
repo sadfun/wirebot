@@ -1,8 +1,9 @@
 # syntax=docker/dockerfile:1
 
-# Build stage: compiles the Mini App assets, the wirebot executable, and
-# downloads the pinned Codex CLI for the target architecture. Runs on the
-# build platform and cross-compiles, so no emulation is needed here.
+# Build stage: compiles the Mini App assets and the wirebot executable, and
+# installs the agents' ACP adapters exactly as agents/bun.lock pins them, with
+# the agents' own binaries for the target architecture. Runs on the build
+# platform and cross-compiles, so no emulation is needed here.
 FROM --platform=$BUILDPLATFORM oven/bun:1.4.4 AS build
 ARG TARGETARCH
 WORKDIR /app
@@ -10,7 +11,11 @@ WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 
-COPY codex.version tsconfig.json ./
+COPY agents/package.json agents/bun.lock ./agents/
+RUN cd agents && bun install --frozen-lockfile --production --os=linux \
+      --cpu="$([ "$TARGETARCH" = "arm64" ] && echo arm64 || echo x64)"
+
+COPY tsconfig.json ./
 COPY scripts ./scripts
 COPY src ./src
 
@@ -19,10 +24,9 @@ RUN bun build --compile --minify --bytecode --sourcemap \
       --define WIREBOT_COMPILED=true \
       --target="bun-linux-$([ "$TARGETARCH" = "arm64" ] && echo arm64 || echo x64)" \
       src/cli/main.ts --outfile dist/wirebot
-RUN bun scripts/bake-toolchains.ts /toolchains "$([ "$TARGETARCH" = "arm64" ] && echo arm64 || echo x64)"
 
-# Runtime stage: an Ubuntu machine for the agent. Wirebot and its pinned
-# toolchains live in the image under /opt/wirebot; everything the user should
+# Runtime stage: an Ubuntu machine for the agents. Wirebot, the agents'
+# adapters and Wirebot's skills live in the image under /opt/wirebot; everything the user should
 # keep across image updates lives in the /data volume, with /usr/local and
 # /home/linuxbrew symlinked into it.
 FROM ubuntu:24.04
@@ -85,21 +89,21 @@ RUN mkdir -p /opt/wirebot/seed \
 
 COPY --from=build /app/dist/wirebot /opt/wirebot/bin/wirebot
 COPY --from=build /app/dist/miniapp/public /opt/wirebot/miniapp
-COPY --from=build /toolchains /opt/wirebot/toolchains
-COPY capabilities/skills /etc/codex/skills
+COPY --from=build /app/agents /opt/wirebot/agents
+COPY capabilities/skills /opt/wirebot/skills
 COPY docker/entrypoint.sh /opt/wirebot/bin/entrypoint.sh
 RUN chmod 0755 /opt/wirebot/bin/wirebot /opt/wirebot/bin/entrypoint.sh \
-    # The bake runs as root; the agent user only needs to read and execute.
-    && chmod -R a+rX /opt/wirebot/toolchains /opt/wirebot/miniapp /opt/wirebot/seed
+    # The build runs as root; the agent user only needs to read and execute.
+    && chmod -R a+rX /opt/wirebot/agents /opt/wirebot/skills /opt/wirebot/miniapp /opt/wirebot/seed
 
 ENV WIREBOT_CONTAINER=1 \
     WIREBOT_DATA_DIR=/data \
-    CODEX_WORKSPACE=/data/workspace \
-    WIREBOT_TOOLCHAINS_DIR=/opt/wirebot/toolchains \
+    WIREBOT_WORKSPACE=/data/workspace \
+    WIREBOT_AGENTS_DIR=/opt/wirebot/agents \
+    WIREBOT_SKILLS_DIR=/opt/wirebot/skills \
     WIREBOT_ASSETS_DIR=/opt/wirebot/miniapp \
     HOME=/data/home \
     HOST=0.0.0.0 \
-    CODEX_CHECK_UPDATES=false \
     LANG=en_US.UTF-8 \
     PATH=/opt/wirebot/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 

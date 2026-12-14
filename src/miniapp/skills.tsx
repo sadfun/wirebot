@@ -1,5 +1,6 @@
 /**
- * The Skills tab: a searchable list, and a skill's SKILL.md instructions with
+ * The Skills tab: the skills every agent shares (Wirebot's built-in ones and
+ * the user's), a searchable list, and a skill's SKILL.md instructions with
  * its bundled files. Phones use Instructions/Files tabs; desktop shows the
  * instructions beside an expandable file tree.
  */
@@ -7,8 +8,8 @@ import { ChevronRight, File, FileText, Folder } from "lucide-react";
 import { type ReactElement, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { AvailableSkill } from "../codex/runtime-service.js";
-import type { SkillDirectory, SkillDirectoryEntry, SkillFile } from "../codex/skill-browser.js";
+import type { SharedSkill } from "../agents/shared.js";
+import type { SkillDirectory, SkillDirectoryEntry, SkillFile } from "../agents/skill-browser.js";
 import { requestSkillResource } from "./api.js";
 import { cn } from "./cn.js";
 import { useAppData } from "./data.js";
@@ -28,6 +29,7 @@ import { navigate, type Route, routeLink, useRoute } from "./route.js";
 import { type AsyncState, messageOf, useAsync } from "./shared.js";
 import { useTelegramBackButton } from "./telegram.js";
 import {
+  Badge,
   Banner,
   Group,
   Hint,
@@ -52,8 +54,8 @@ export function SkillsTab(): ReactElement {
   if (skills === undefined) {
     const loading = (
       <LoadingState
-        header={data.skillsError === undefined ? "Loading Codex skills" : "Couldn’t load skills"}
-        description="Reading the skills currently available to this workspace…"
+        header={data.skillsError === undefined ? "Loading skills" : "Couldn’t load skills"}
+        description="Reading the shared skills…"
         error={data.skillsError}
         onRetry={data.reloadSkills}
       />
@@ -85,7 +87,7 @@ export function SkillsTab(): ReactElement {
             </ListColHeader>
             <div className="listCol-body">
               {skills.length === 0 ? (
-                <Hint>No skills are available. Reload Codex after installing or enabling one.</Hint>
+                <Hint>No skills yet.</Hint>
               ) : filtered.length === 0 ? (
                 <Hint>No skills match “{query}”.</Hint>
               ) : (
@@ -96,7 +98,9 @@ export function SkillsTab(): ReactElement {
                     aria-current={active?.name === skill.name ? "page" : undefined}
                     {...routeLink({ tab: "skills", detail: skill.name })}
                   >
-                    <span className="skillItem-name">{skill.name}</span>
+                    <span className="skillItem-name">
+                      {skill.name} {skill.builtIn ? <Badge>Built-in</Badge> : undefined}
+                    </span>
                     <span className="skillItem-desc">{skill.description}</span>
                   </a>
                 ))
@@ -111,10 +115,7 @@ export function SkillsTab(): ReactElement {
           <SkillMissing name={selectedName} />
         ) : (
           <div className="paneBody">
-            <Placeholder
-              header="No skills available"
-              description="Reload Codex after installing or enabling a skill."
-            />
+            <Placeholder header="No skills yet" description={<SkillsFolderNote />} />
           </div>
         )}
       </SplitView>
@@ -132,10 +133,7 @@ export function SkillsTab(): ReactElement {
   }
   return (
     <Screen>
-      <PageTitle
-        title="Skills"
-        subtitle={`${skills.length} available to Codex in this workspace`}
-      />
+      <PageTitle title="Skills" subtitle={`${skills.length} shared with every agent`} />
       <ScreenBody className="stack-sm">
         <SearchField
           placeholder="Search skills"
@@ -144,10 +142,7 @@ export function SkillsTab(): ReactElement {
           onChange={(event) => setQuery(event.currentTarget.value)}
         />
         {skills.length === 0 ? (
-          <Placeholder
-            header="No skills available"
-            description="Reload Codex after installing or enabling a skill."
-          />
+          <Placeholder header="No skills yet" />
         ) : filtered.length === 0 ? (
           <Hint>No skills match “{query}”.</Hint>
         ) : (
@@ -155,7 +150,12 @@ export function SkillsTab(): ReactElement {
             {filtered.map((skill) => (
               <RowLink
                 key={skill.name}
-                label={skill.name}
+                label={
+                  <>
+                    {skill.name}
+                    {skill.builtIn ? <Badge>Built-in</Badge> : undefined}
+                  </>
+                }
                 detail={skill.description}
                 chevron
                 {...routeLink({ tab: "skills", detail: skill.name })}
@@ -163,10 +163,23 @@ export function SkillsTab(): ReactElement {
             ))}
           </Group>
         )}
-        <Hint>Reload Codex after installing or enabling a skill.</Hint>
+        <Hint>
+          <SkillsFolderNote />
+        </Hint>
       </ScreenBody>
       <TabBar route={route} />
     </Screen>
+  );
+}
+
+/** Where the user's skills and the shared instructions live, and who sees them. */
+export function SkillsFolderNote(): ReactElement {
+  return (
+    <>
+      Your skills live in <code>&lt;data dir&gt;/shared/skills</code> (
+      <code>/data/shared/skills</code> in Docker), which every agent sees. The instructions every
+      agent reads are in <code>&lt;data dir&gt;/shared/AGENTS.md</code>.
+    </>
   );
 }
 
@@ -175,13 +188,17 @@ function SkillMissing({ name }: { readonly name: string }): ReactElement {
     <div className="paneBody">
       <Placeholder
         header="Skill not found"
-        description={`“${name}” is not available to Codex right now. Reload Codex after installing or enabling it.`}
+        description={`“${name}” is not among the shared skills.`}
       />
     </div>
   );
 }
 
-function filterSkills(skills: readonly AvailableSkill[], query: string): readonly AvailableSkill[] {
+function skillOrigin(skill: SharedSkill): string {
+  return skill.builtIn ? "Built into Wirebot." : "Yours, in the shared skills folder.";
+}
+
+function filterSkills(skills: readonly SharedSkill[], query: string): readonly SharedSkill[] {
   const needle = query.trim().toLowerCase();
   if (needle.length === 0) return skills;
   return skills.filter(
@@ -243,7 +260,7 @@ function useSkillFile(skill: string, path: string | undefined): AsyncState<Skill
   );
 }
 
-function SkillDetailMobile({ skill }: { readonly skill: AvailableSkill }): ReactElement {
+function SkillDetailMobile({ skill }: { readonly skill: SharedSkill }): ReactElement {
   const [tab, setTab] = useState<"instructions" | "files">("instructions");
   const [directoryPath, setDirectoryPath] = useState("");
   const [previewPath, setPreviewPath] = useState<string>();
@@ -285,7 +302,7 @@ function SkillDetailMobile({ skill }: { readonly skill: AvailableSkill }): React
           <>
             <Instructions document={document} />
             <Hint className="skillFootnote">
-              These are the instructions Codex reads when the skill is selected.
+              {`${skillOrigin(skill)} These are the instructions an agent reads when it uses the skill.`}
             </Hint>
           </>
         ) : (
@@ -397,7 +414,7 @@ function EntryIcon({ entry }: { readonly entry: SkillDirectoryEntry }): ReactEle
   return <Icon className="entryIcon" aria-hidden="true" />;
 }
 
-function SkillDetailDesktop({ skill }: { readonly skill: AvailableSkill }): ReactElement {
+function SkillDetailDesktop({ skill }: { readonly skill: SharedSkill }): ReactElement {
   const [selectedPath, setSelectedPath] = useState<string>();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const document = useSkillDocument(skill.name);
@@ -427,9 +444,14 @@ function SkillDetailDesktop({ skill }: { readonly skill: AvailableSkill }): Reac
           </span>,
         ]}
       >
-        {count === undefined ? undefined : (
-          <span className="contentHeader-status">{`${count} ${count === 1 ? "file" : "files"}`}</span>
-        )}
+        <span className="contentHeader-status">
+          {[
+            skill.builtIn ? "Built-in" : "Yours",
+            count === undefined ? undefined : fileCount(count),
+          ]
+            .filter((part) => part !== undefined)
+            .join(" · ")}
+        </span>
       </ContentHeader>
       <div className="skillDesk">
         <main className="skillDesk-main">
@@ -598,6 +620,10 @@ function parentDirectory(path: string): string {
   const parts = path.split("/").filter((part) => part.length > 0);
   parts.pop();
   return parts.join("/");
+}
+
+function fileCount(count: number): string {
+  return `${count} ${count === 1 ? "file" : "files"}`;
 }
 
 function formatBytes(bytes: number): string {

@@ -3,11 +3,6 @@ import { join } from "node:path";
 import { SocketModeClient } from "@slack/socket-mode";
 import { LogLevel, WebClient } from "@slack/web-api";
 import type { SlackConfig } from "../../config/env.js";
-import {
-  botCommands,
-  conversationScopedCommands,
-  instanceAdminOnlyText,
-} from "../../core/bridge.js";
 import type {
   DeliveryReceipt,
   InboundAttachment,
@@ -17,6 +12,7 @@ import type {
   OutboundMessage,
   ProviderReference,
 } from "../../core/channel.js";
+import { botCommands, instanceAdminOnlyText, isConversationCommand } from "../../core/commands.js";
 import { trimInsertionOrdered, trimInsertionOrderedMap } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
@@ -24,7 +20,7 @@ import { PendingChoices } from "../choices.js";
 import { decodeCommandAction } from "../command-actions.js";
 import { reactToSlackMessage } from "../reactions.js";
 import { isWorkspaceMember } from "./authorization.js";
-import { type CodexConfigAccess, SlackConfigUi, slackConfigActionPrefix } from "./config-ui.js";
+import { type SettingsAccess, SlackConfigUi, slackConfigActionPrefix } from "./config-ui.js";
 import { downloadSlackFile, SlackFileDownloadError } from "./file.js";
 import { escapeSlackEntities } from "./format.js";
 import {
@@ -130,7 +126,7 @@ export class SlackChannel implements MessagingChannel {
   /**
    * Conversation key → Slack ts of the `new` command that restarted it. The
    * next ordinary message there carries the messages before that ts as
-   * context, so the fresh Codex task knows the discussion without the old
+   * context, so the fresh session knows the discussion without the old
    * task's memory.
    */
   readonly #restartedConversations = new Map<string, string>();
@@ -149,7 +145,7 @@ export class SlackChannel implements MessagingChannel {
     config: SlackConfig,
     attachmentDirectory: string,
     logger: Logger,
-    configAccess?: CodexConfigAccess,
+    configAccess?: SettingsAccess,
   ) {
     this.#botToken = config.botToken;
     this.#allowedUserIds = config.allowedUserIds;
@@ -250,7 +246,7 @@ export class SlackChannel implements MessagingChannel {
         return;
       }
       if (!inbound.address.isPrivate) {
-        await inbound.responder.sendText("Open Codex settings in a direct message with the bot.");
+        await inbound.responder.sendText("Open Wirebot settings in a direct message with the bot.");
         return;
       }
       await this.#configUi.open(channelId);
@@ -386,7 +382,7 @@ export class SlackChannel implements MessagingChannel {
 
     const caption = [normalized.text, ...failures].filter((part) => part.length > 0).join("\n\n");
     // A bare file upload has no text; describe the attachments so the message
-    // still reaches Codex instead of being dropped after the download.
+    // still reaches the agent instead of being dropped after the download.
     const text =
       caption.length > 0
         ? caption
@@ -471,7 +467,7 @@ export class SlackChannel implements MessagingChannel {
 
   /**
    * A first mention inside an existing thread calls the bot into a running
-   * discussion; fetch the earlier messages so Codex sees what it is about.
+   * discussion; fetch the earlier messages so the agent sees what it is about.
    * Commands stay bare — a context prefix would defeat command parsing.
    */
   private async withThreadContext(
@@ -517,7 +513,7 @@ export class SlackChannel implements MessagingChannel {
   /**
    * First ordinary message after `new`: replay the conversation as it stood
    * before the restart — the thread's replies, or the DM's recent messages —
-   * so the fresh Codex task starts informed but without the old task's memory.
+   * so the fresh session starts informed but without the old session's memory.
    */
   private async withRestartContext(
     event: SlackMessageEvent,
@@ -539,7 +535,7 @@ export class SlackChannel implements MessagingChannel {
       );
       if (context === undefined) return text;
       const scope = isDirect ? "conversation" : "thread";
-      return `[Context — messages in this Slack ${scope} before the session restart, for reference only; the previous Codex task's memory is gone:]\n${context}\n[End of ${scope} context]\n\n${text}`;
+      return `[Context — messages in this Slack ${scope} before the session restart, for reference only; the previous session's memory is gone:]\n${context}\n[End of ${scope} context]\n\n${text}`;
     } catch (error) {
       this.#logger.warn("Could not fetch Slack context after a restart", {
         channel: event.channel,
@@ -611,11 +607,11 @@ export class SlackChannel implements MessagingChannel {
     // Conversation IDs starting with D are direct messages; channel_name is
     // spoofable (a channel can literally be named "directmessage").
     const isDirect = channelId.startsWith("D");
-    if (!isDirect && conversationScopedCommands.has(name)) {
+    if (!isDirect && isConversationCommand(name)) {
       // In channels every thread is its own conversation, and a slash command
       // carries no thread information, so these commands cannot pick a target.
       await respondEphemerally(
-        `In channels each thread is its own Codex conversation, so \`/wirebot ${name}\` cannot tell which one you mean. Mention the bot inside the thread instead (\`@Wirebot /${name}\`), or run it in a direct message with the bot.`,
+        `In channels each thread is its own conversation, so \`/wirebot ${name}\` cannot tell which one you mean. Mention the bot inside the thread instead (\`@Wirebot /${name}\`), or run it in a direct message with the bot.`,
       );
       return;
     }
@@ -682,7 +678,7 @@ export class SlackChannel implements MessagingChannel {
           .postEphemeral({
             channel: channelId,
             user: userId,
-            text: "Codex settings are limited to Wirebot admins.",
+            text: "Wirebot settings are limited to its admins.",
           })
           .catch(() => undefined);
         return;

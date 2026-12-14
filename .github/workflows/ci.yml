@@ -21,10 +21,12 @@ jobs:
       - run: bun run check
       - run: bun test
       - run: bun run compile
-      - run: bun scripts/smoke-codex.ts
       - name: Compiled binary smoke test
         run: |
           test "$(./dist/wirebot version)" = "$(bun -p 'require("./package.json").version')"
+      # The binary installs the pinned adapters as Bun and starts each agent; none is signed in here.
+      - name: Agents start from the compiled binary
+        run: WIREBOT_DATA_DIR="$RUNNER_TEMP/wirebot" ./dist/wirebot check
   docker:
     runs-on: ubuntu-latest
     steps:
@@ -37,4 +39,6 @@ jobs:
           load: true
           tags: wirebot:ci
       - name: Image smoke test
-        run: docker run --rm wirebot:ci version
+        run: |
+          docker run --rm wirebot:ci version
+          docker run --rm wirebot:ci check

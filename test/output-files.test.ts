@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveOutboundAttachments } from "../src/codex/output-files.js";
+import { resolveOutboundAttachments } from "../src/conversation/output-files.js";
 
 const temporaryDirectories: string[] = [];
 

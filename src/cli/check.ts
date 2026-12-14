@@ -1,0 +1,34 @@
+/**
+ * `wirebot check`: start every agent Wirebot runs and say whether it is
+ * signed in, without connecting a messenger. It proves the agents' adapters
+ * run where Wirebot is installed.
+ */
+import { loadAppConfig } from "../config/env.js";
+import { accountSummary } from "../core/sign-in.js";
+import { createAgents } from "../index.js";
+import { errorMessage } from "../shared/errors.js";
+import { Logger } from "../shared/logger.js";
+
+export async function checkAgents(): Promise<number> {
+  const config = loadAppConfig();
+  const agents = await createAgents(config, new Logger("warn", { service: "wirebot" }));
+  try {
+    const results = await Promise.all(
+      agents.list().map(async (agent) => {
+        try {
+          const { info } = await agent.initialize();
+          const status = await agent.authStatus();
+          const summary = accountSummary({ state: status.state });
+          console.log(`${agent.name} (${info.name} ${info.version}): ${summary}.`);
+          return true;
+        } catch (error) {
+          console.log(`${agent.name}: did not start: ${errorMessage(error)}`);
+          return false;
+        }
+      }),
+    );
+    return results.every(Boolean) ? 0 : 1;
+  } finally {
+    await agents.stop();
+  }
+}

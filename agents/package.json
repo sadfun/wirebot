@@ -1,0 +1,9 @@
+{
+  "name": "wirebot-agents",
+  "private": true,
+  "description": "The ACP agents Wirebot runs. bun.lock pins their whole dependency tree, including the Codex CLI and Claude Agent SDK binaries.",
+  "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.117.1",
+    "@agentclientprotocol/codex-acp": "2.14.1"
+  }
+}

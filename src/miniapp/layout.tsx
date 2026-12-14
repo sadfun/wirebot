@@ -6,7 +6,7 @@ import { CalendarClock, ChevronLeft, LogOut, SlidersHorizontal, Sparkles } from 
 import { type ReactElement, type ReactNode, useSyncExternalStore } from "react";
 import { cn } from "./cn.js";
 import { WirebotLogo } from "./logo.js";
-import { navigate, type Route, routeLink, type SettingsPage } from "./route.js";
+import { navigate, type Route, routeLink, type SettingsPage, settingsPages } from "./route.js";
 import { nativeTelegramNavigation, telegramReady, useTelegramBackButton } from "./telegram.js";
 
 const desktopQuery = window.matchMedia("(min-width: 900px)");
@@ -154,7 +154,8 @@ interface RailProps {
 
 /** The desktop left rail: tabs, Settings pages with their values, and a footer. */
 export function Rail(props: RailProps): ReactElement {
-  const activePage = props.route.tab === "settings" ? (props.route.detail ?? "model") : undefined;
+  const activePage =
+    props.route.tab === "settings" ? (props.route.detail ?? settingsPages[0]) : undefined;
   const meta = {
     settings: undefined,
     skills: props.skillsCount === undefined ? undefined : String(props.skillsCount),

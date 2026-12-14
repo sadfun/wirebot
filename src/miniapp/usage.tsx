@@ -1,184 +1,19 @@
 /**
- * Usage limits: the weekly and five-hour windows plus the banked-reset flow,
- * rendered as a card on the phone Settings home and compactly in the desktop
- * rail. Polling lives in the app data provider.
+ * Usage as each agent reports it: its quota pools and their meters (a
+ * five-hour window, a weekly one, a balance…), as a card on the phone
+ * Settings home and compactly in the desktop rail. What a meter measures is
+ * the agent's to say, so nothing here assumes a particular window or unit.
+ * Polling lives in the app data provider.
  */
-import { type ReactElement, type ReactNode, useState } from "react";
-import type { CodexBankedReset, CodexUsageLimitWindow } from "../codex/runtime-service.js";
-import { requestApplyBankedReset } from "./api.js";
+import type { QuotaMeter, QuotaPool } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import { Fragment, type ReactElement } from "react";
 import { cn } from "./cn.js";
+import type { AgentUsage } from "./controller.js";
 import { useAppData } from "./data.js";
-import { ConfirmDialog, Sheet } from "./dialogs.js";
-import { isDefined, messageOf, spendSummary } from "./shared.js";
-import { notifyHaptic } from "./telegram.js";
-import { Badge, Button, Group, Hint, Notice, RowButton, SectionLabel, Spinner } from "./ui.js";
+import { isDefined } from "./shared.js";
+import { Group, Hint, Row, SectionLabel, Spinner } from "./ui.js";
 
-interface ResetConfirmation {
-  readonly credit: CodexBankedReset;
-  readonly idempotencyKey: string;
-}
-
-interface BankedResetFlow {
-  readonly count: number;
-  readonly notice: string | undefined;
-  readonly start: () => void;
-  readonly dialogs: ReactNode;
-}
-
-function useBankedResetFlow(): BankedResetFlow {
-  const { usage } = useAppData();
-  const [choosing, setChoosing] = useState(false);
-  const [confirmation, setConfirmation] = useState<ResetConfirmation>();
-  const [applying, setApplying] = useState(false);
-  const [error, setError] = useState<string>();
-  const [notice, setNotice] = useState<string>();
-  const resets = usage.value?.bankedResets ?? null;
-  const count = resets?.availableCount ?? 0;
-  const credits = resets?.credits ?? null;
-  const available = credits?.filter((credit) => credit.status === "available") ?? [];
-
-  const choose = (credit: CodexBankedReset): void => {
-    setError(undefined);
-    setChoosing(false);
-    setConfirmation({ credit, idempotencyKey: resetAttemptId() });
-  };
-  const start = (): void => {
-    setNotice(undefined);
-    if (available.length === 1 && available[0] !== undefined) choose(available[0]);
-    else setChoosing(true);
-  };
-  const closeConfirmation = (): void => {
-    if (applying) return;
-    setConfirmation(undefined);
-    setError(undefined);
-  };
-  const apply = async (): Promise<void> => {
-    if (confirmation === undefined || applying) return;
-    setApplying(true);
-    setError(undefined);
-    try {
-      const creditId = confirmation.credit.id;
-      const outcome = await requestApplyBankedReset(creditId, confirmation.idempotencyKey);
-      if (outcome === "reset" || outcome === "alreadyRedeemed") {
-        usage.update((current) =>
-          current?.bankedResets === null || current === undefined
-            ? current
-            : {
-                ...current,
-                bankedResets: {
-                  availableCount: Math.max(0, current.bankedResets.availableCount - 1),
-                  credits:
-                    current.bankedResets.credits?.filter((credit) => credit.id !== creditId) ??
-                    null,
-                },
-              },
-        );
-        setConfirmation(undefined);
-        notifyHaptic("success");
-        setNotice(
-          outcome === "reset"
-            ? "Banked reset applied. Refreshing your usage limits…"
-            : "This banked reset was already applied. Refreshing your usage limits…",
-        );
-        await usage.refresh();
-        setNotice(
-          outcome === "reset" ? "Banked reset applied." : "This banked reset was already applied.",
-        );
-        return;
-      }
-      if (outcome === "nothingToReset") {
-        setError("None of your current usage windows are eligible for a reset yet.");
-      } else {
-        usage.update((current) =>
-          current === undefined
-            ? current
-            : { ...current, bankedResets: { availableCount: 0, credits: [] } },
-        );
-        setError("This banked reset is no longer available.");
-      }
-      notifyHaptic("warning");
-    } catch (applyError) {
-      setError(messageOf(applyError));
-      notifyHaptic("error");
-    } finally {
-      setApplying(false);
-    }
-  };
-
-  const dialogs = (
-    <>
-      {choosing ? (
-        <Sheet
-          title="Banked resets"
-          description="Use one to restore every currently eligible Codex usage window."
-          onClose={() => setChoosing(false)}
-        >
-          {credits === null || credits.length === 0 ? (
-            <Hint>
-              Codex reported {count} banked reset{count === 1 ? "" : "s"} without details.
-            </Hint>
-          ) : (
-            <Group>
-              {credits.map((credit) => (
-                <div key={credit.id} className="row row-static">
-                  <span className="row-copy">
-                    <span className="row-label">
-                      {credit.title ?? resetTypeLabel(credit.resetType)}
-                      <Badge>{resetStatusLabel(credit.status)}</Badge>
-                    </span>
-                    <span className="row-detail">
-                      {credit.description ?? resetTypeLabel(credit.resetType)} · Expires{" "}
-                      {formatExpiry(credit.expiresAt)}
-                    </span>
-                  </span>
-                  <Button
-                    size="s"
-                    variant="secondary"
-                    disabled={credit.status !== "available"}
-                    onClick={() => choose(credit)}
-                  >
-                    Apply
-                  </Button>
-                </div>
-              ))}
-            </Group>
-          )}
-          {credits !== null && credits.length > 0 && credits.length < count ? (
-            <Hint>{`Codex returned details for ${credits.length} of ${count} banked resets.`}</Hint>
-          ) : undefined}
-        </Sheet>
-      ) : undefined}
-      {confirmation === undefined ? undefined : (
-        <ConfirmDialog
-          title="Apply banked reset?"
-          description="This immediately spends one banked reset and restores every eligible Codex usage window. It cannot be undone."
-          facts={[
-            ["Type", resetTypeLabel(confirmation.credit.resetType)],
-            ["Expiration", formatExpiry(confirmation.credit.expiresAt)],
-          ]}
-          error={error}
-          busy={applying}
-          confirmLabel="Apply reset"
-          onCancel={closeConfirmation}
-          onConfirm={() => void apply()}
-        />
-      )}
-    </>
-  );
-  return { count, notice, start, dialogs };
-}
-
-function useUsageWindows(): readonly (readonly [string, CodexUsageLimitWindow])[] {
-  const { usage } = useAppData();
-  return [
-    usage.value?.weekly === null || usage.value?.weekly === undefined
-      ? undefined
-      : (["Weekly", usage.value.weekly] as const),
-    usage.value?.fiveHour === null || usage.value?.fiveHour === undefined
-      ? undefined
-      : (["5 hours", usage.value.fiveHour] as const),
-  ].filter(isDefined);
-}
+type Level = "healthy" | "medium" | "low";
 
 function RefreshLink(): ReactElement {
   const { usage } = useAppData();
@@ -187,7 +22,7 @@ function RefreshLink(): ReactElement {
       type="button"
       className="linkButton"
       disabled={usage.refreshing}
-      aria-label="Refresh usage limits"
+      aria-label="Refresh usage"
       onClick={() => void usage.refresh()}
     >
       {usage.refreshing ? "Refreshing…" : "Refresh"}
@@ -195,68 +30,51 @@ function RefreshLink(): ReactElement {
   );
 }
 
-/** Stated outright because the backend's answer can't be read from the percentages. */
-const usageBlockedText = "Included usage isn't available on this account right now.";
-
-/** The Usage card on the phone Settings home. */
+/** The Usage card on the phone Settings home: a group per agent. */
 export function UsageCard(): ReactElement {
   const { usage } = useAppData();
-  const windows = useUsageWindows();
-  const flow = useBankedResetFlow();
-  let body: ReactNode;
-  if (usage.value === undefined && usage.error === undefined) {
-    body = (
-      <div className="usage-status" aria-live="polite">
-        <Spinner />
-        <span>Checking Codex usage…</span>
-      </div>
-    );
-  } else if (usage.value === undefined) {
-    body = (
-      <div className="usage-status" role="status">
-        <strong>Usage unavailable</strong>
-        <span>{usage.error}</span>
-      </div>
-    );
-  } else if (windows.length === 0 && !usage.value.individualLimit) {
-    body = (
-      <div className="usage-status" role="status">
-        <strong>No active limits</strong>
-        <span>Codex is not reporting a weekly or five-hour usage window.</span>
-      </div>
-    );
-  } else {
-    body = (
-      <>
-        {usage.value.individualLimit ? (
-          <div className="usage-window">{spendSummary(usage.value.individualLimit)}</div>
-        ) : undefined}
-        {windows.map(([label, window]) => (
-          <UsageWindow key={label} label={label} window={window} />
-        ))}
-        {flow.count > 0 ? (
-          <RowButton
-            label={`${flow.count} banked reset${flow.count === 1 ? "" : "s"} available`}
-            value={<span className="row-action">Use</span>}
-            chevron
-            onClick={flow.start}
-          />
-        ) : undefined}
-      </>
-    );
-  }
   return (
     <section className="section">
       <SectionLabel action={<RefreshLink />}>Usage</SectionLabel>
-      {flow.notice === undefined ? undefined : <Notice tone="success">{flow.notice}</Notice>}
-      {usage.value?.ordinaryUsageAllowed === false ? (
-        <Notice tone="warning">{usageBlockedText}</Notice>
-      ) : undefined}
-      <Group aria-live="polite">{body}</Group>
+      {usage.value === undefined ? (
+        <Group aria-live="polite">
+          {usage.error === undefined ? (
+            <div className="usage-status">
+              <Spinner />
+              <span>Checking usage…</span>
+            </div>
+          ) : (
+            <div className="usage-status" role="status">
+              <strong>Usage unavailable</strong>
+              <span>{usage.error}</span>
+            </div>
+          )}
+        </Group>
+      ) : (
+        usage.value.map((agent) => (
+          <Group key={agent.id} aria-label={`${agent.name} usage`}>
+            <Row label={agent.name} detail={agentNote(agent)} />
+            {agent.pools.map((pool) => (
+              <Fragment key={pool.poolId}>
+                {showsPoolHeader(agent, pool) ? (
+                  <Row
+                    tone="muted"
+                    label={pool.label ?? "Usage"}
+                    detail={pool.description ?? undefined}
+                    value={poolStateLabel(pool)}
+                  />
+                ) : undefined}
+                {pool.meters.map((meter) => (
+                  <UsageMeter key={meter.meterId} meter={meter} />
+                ))}
+              </Fragment>
+            ))}
+          </Group>
+        ))
+      )}
       {usage.value !== undefined && usage.error !== undefined ? (
         <Hint className="hint-error">{`Could not refresh: ${usage.error}`}</Hint>
       ) : undefined}
-      {flow.dialogs}
     </section>
   );
 }
@@ -264,8 +82,6 @@ export function UsageCard(): ReactElement {
 /** The compact usage block in the desktop rail footer. */
 export function UsageRail(): ReactElement {
   const { usage } = useAppData();
-  const windows = useUsageWindows();
-  const flow = useBankedResetFlow();
   return (
     <div className="railUsage">
       <div className="railUsage-head">
@@ -273,127 +89,169 @@ export function UsageRail(): ReactElement {
         <RefreshLink />
       </div>
       {usage.value === undefined ? (
-        <div className="railUsage-note">{usage.error ?? "Checking Codex usage…"}</div>
-      ) : windows.length === 0 && !usage.value.individualLimit ? (
-        <div className="railUsage-note">No active limits.</div>
+        <div className="railUsage-note">{usage.error ?? "Checking usage…"}</div>
       ) : (
-        windows.map(([label, window]) => (
-          <UsageWindow key={label} label={label} window={window} compact />
-        ))
-      )}
-      {usage.value?.individualLimit ? (
-        <div className="railUsage-note">{spendSummary(usage.value.individualLimit)}</div>
-      ) : undefined}
-      {usage.value?.ordinaryUsageAllowed === false ? (
-        <div className="railUsage-note railUsage-error">{usageBlockedText}</div>
-      ) : undefined}
-      {flow.count > 0 ? (
-        <button type="button" className="railUsage-reset" onClick={flow.start}>
-          <span>{`${flow.count} banked reset${flow.count === 1 ? "" : "s"}`}</span>
-          <span className="railUsage-use">Use</span>
-        </button>
-      ) : undefined}
-      {flow.notice === undefined ? undefined : (
-        <div className="railUsage-note railUsage-notice">{flow.notice}</div>
+        usage.value.map((agent) => <AgentUsageRail key={agent.id} agent={agent} />)
       )}
       {usage.value !== undefined && usage.error !== undefined ? (
         <div className="railUsage-note railUsage-error">{`Could not refresh: ${usage.error}`}</div>
       ) : undefined}
-      {flow.dialogs}
     </div>
   );
 }
 
-interface UsageWindowProps {
-  readonly label: string;
-  readonly window: CodexUsageLimitWindow;
-  readonly compact?: boolean;
+function AgentUsageRail({ agent }: { readonly agent: AgentUsage }): ReactElement {
+  const note = agentNote(agent);
+  return (
+    <>
+      <span className="railUsage-label">{agent.name}</span>
+      {note === undefined ? undefined : (
+        <div className={cn("railUsage-note", agent.error !== undefined && "railUsage-error")}>
+          {note}
+        </div>
+      )}
+      {agent.pools.map((pool) => (
+        <Fragment key={pool.poolId}>
+          {showsPoolHeader(agent, pool) ? (
+            <div className="railUsage-note">
+              {[pool.label ?? "Usage", poolStateLabel(pool), pool.description]
+                .filter((part) => isDefined(part ?? undefined))
+                .join(" · ")}
+            </div>
+          ) : undefined}
+          {pool.meters.map((meter) => (
+            <UsageMeter key={meter.meterId} meter={meter} compact />
+          ))}
+        </Fragment>
+      ))}
+    </>
+  );
 }
 
-function UsageWindow({ label, window, compact }: UsageWindowProps): ReactElement {
-  const percent = Math.max(0, Math.min(100, window.remainingPercent));
-  const level = percent <= 20 ? "low" : percent <= 50 ? "medium" : "healthy";
+function UsageMeter({
+  meter,
+  compact,
+}: {
+  readonly meter: QuotaMeter;
+  readonly compact?: boolean;
+}): ReactElement {
+  const label = meter.label ?? meter.meterId;
+  const percent = meter.usedPercent ?? undefined;
+  const level = meterLevel(meter);
+  const amount = amountText(meter);
+  const reset = formatResetTime(meter.resetsAt ?? undefined, compact === true);
+  const headline = percent === undefined ? (amount ?? statusLabel(meter)) : percentText(percent);
+  const details = [percent === undefined ? undefined : amount, reset].filter(isDefined);
   return (
     <div className={cn("usage-window", compact && "usage-compact")}>
       <div className="usage-head">
         <span className="usage-name">{label}</span>
-        <span className={`usage-remaining usage-${level}`}>{formatRemainingPercent(percent)}</span>
+        {headline === undefined ? undefined : (
+          <span className={`usage-remaining usage-${level}`}>{headline}</span>
+        )}
       </div>
-      <div
-        className="usage-track"
-        role="progressbar"
-        aria-label={`${label} usage remaining`}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(percent)}
-      >
-        <span className={`usage-fill usage-${level}`} style={{ width: `${percent}%` }} />
-      </div>
-      <div className="usage-reset">{formatResetTime(window.resetsAt, compact === true)}</div>
+      {percent === undefined ? undefined : (
+        <div
+          className="usage-track"
+          role="progressbar"
+          aria-label={`${label} used`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(clampPercent(percent))}
+        >
+          <span
+            className={`usage-fill usage-${level}`}
+            style={{ width: `${clampPercent(percent)}%` }}
+          />
+        </div>
+      )}
+      {details.length === 0 ? undefined : (
+        <div className="usage-reset">{details.join(compact ? " " : " · ")}</div>
+      )}
     </div>
   );
 }
 
-function resetTypeLabel(type: CodexBankedReset["resetType"]): string {
-  return type === "codexRateLimits" ? "Codex usage limits" : "Unknown reset type";
+function agentNote(agent: AgentUsage): string | undefined {
+  if (agent.error !== undefined) return agent.error;
+  return agent.pools.length === 0 ? "No usage reported." : undefined;
 }
 
-function resetStatusLabel(status: CodexBankedReset["status"]): string {
-  switch (status) {
-    case "available":
-      return "Available";
-    case "redeeming":
-      return "Applying";
-    case "redeemed":
-      return "Applied";
-    default:
-      return "Unavailable";
+/** A lone pool with nothing to add needs no header: its meters say it all. */
+function showsPoolHeader(agent: AgentUsage, pool: QuotaPool): boolean {
+  return (
+    agent.pools.length > 1 ||
+    pool.meters.length === 0 ||
+    Boolean(pool.description) ||
+    poolStateLabel(pool) !== undefined
+  );
+}
+
+function poolStateLabel(pool: QuotaPool): string | undefined {
+  // ACP: a state the client does not know reads as unavailable; none means unknown.
+  if (pool.state == null || pool.state === "available") return undefined;
+  return pool.state === "exhausted" ? "Exhausted" : "Unavailable";
+}
+
+/** The agent's own judgement wins; the thresholds only fill in when it gives none. */
+function meterLevel(meter: QuotaMeter): Level {
+  if (meter.status === "exceeded") return "low";
+  if (meter.status === "warning") return "medium";
+  if (meter.status === "ok") return "healthy";
+  const percent = meter.usedPercent ?? 0;
+  return percent >= 80 ? "low" : percent >= 50 ? "medium" : "healthy";
+}
+
+function statusLabel(meter: QuotaMeter): string | undefined {
+  if (meter.status === "exceeded") return "Limit reached";
+  if (meter.status === "warning") return "Near limit";
+  return undefined;
+}
+
+function clampPercent(percent: number): number {
+  return Math.max(0, Math.min(100, percent));
+}
+
+function percentText(percent: number): string {
+  if (percent > 0 && percent < 1) return "<1% used";
+  return `${Math.round(percent)}% used`;
+}
+
+function amountText(meter: QuotaMeter): string | undefined {
+  const unit = meter.unit ?? undefined;
+  if (meter.used != null && meter.limit != null) {
+    return `${formatAmount(meter.used, unit)} of ${formatAmount(meter.limit, unit)}`;
   }
+  if (meter.remaining != null) return `${formatAmount(meter.remaining, unit)} left`;
+  if (meter.used != null) return `${formatAmount(meter.used, unit)} used`;
+  return undefined;
 }
 
-function formatUnixDate(seconds: number, withYear: boolean): string | undefined {
-  const date = new Date(seconds * 1_000);
+/** ACP's units are an ISO 4217 code (`USD`) or a lowercase word (`requests`). */
+function formatAmount(value: number, unit: string | undefined): string {
+  if (unit !== undefined && /^[A-Z]{3}$/u.test(unit)) {
+    try {
+      return new Intl.NumberFormat(undefined, { style: "currency", currency: unit }).format(value);
+    } catch {
+      return `${value} ${unit}`;
+    }
+  }
+  const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value);
+  return unit === undefined ? number : `${number} ${unit}`;
+}
+
+function formatResetTime(resetsAt: string | undefined, compact: boolean): string | undefined {
+  if (resetsAt === undefined) return undefined;
+  const date = new Date(resetsAt);
   if (Number.isNaN(date.getTime())) return undefined;
-  return new Intl.DateTimeFormat(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    ...(withYear ? { year: "numeric" as const } : {}),
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(date);
-}
-
-function formatExpiry(expiresAt: number | null): string {
-  if (expiresAt === null) return "Does not expire";
-  return formatUnixDate(expiresAt, true) ?? "Unavailable";
-}
-
-function formatResetTime(resetsAt: number | null, compact: boolean): string {
-  if (resetsAt === null) return "Reset time unavailable";
-  const date = new Date(resetsAt * 1_000);
-  if (Number.isNaN(date.getTime())) return "Reset time unavailable";
-  const today = new Date();
-  const sameDay = date.toDateString() === today.toDateString();
+  const separator = compact ? " " : " · ";
   const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(
     date,
   );
-  if (sameDay) return `Resets today${compact ? " " : " · "}${time}`;
+  if (date.toDateString() === new Date().toDateString()) return `Resets today${separator}${time}`;
   const day = new Intl.DateTimeFormat(undefined, {
     weekday: "short",
     ...(compact ? {} : { month: "short" as const, day: "numeric" as const }),
   }).format(date);
-  return `Resets ${day}${compact ? " " : " · "}${time}`;
-}
-
-function formatRemainingPercent(percent: number): string {
-  if (percent > 0 && percent < 1) return "<1% left";
-  return `${Math.round(percent)}% left`;
-}
-
-function resetAttemptId(): string {
-  return (
-    globalThis.crypto?.randomUUID?.() ??
-    `reset-${Date.now()}-${Math.random().toString(16).slice(2)}`
-  );
+  return `Resets ${day}${separator}${time}`;
 }

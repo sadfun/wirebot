@@ -100,6 +100,7 @@ export interface OutboundStream {
   /** Discard buffered answer text before the next progress update on transports that preview it. */
   clearFinal?(): void;
   complete(text: string, attachments?: readonly OutboundAttachment[]): Promise<void>;
+  /** End with an error; `message` is shown as written, naming its source. */
   fail(message: string): Promise<void>;
 }
 

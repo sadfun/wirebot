@@ -16,17 +16,17 @@ TG_API=${TELEGRAM_API_BASE:-https://api.telegram.org}
 # preserved. Each can also arrive through the environment or a flag.
 MANAGED="TELEGRAM_BOT_TOKEN TELEGRAM_ALLOWED_USER_IDS SLACK_BOT_TOKEN SLACK_APP_TOKEN
 SLACK_ALLOWED_USER_IDS DISCORD_BOT_TOKEN DISCORD_ALLOWED_USER_IDS PUBLIC_URL CODEX_API_KEY
-CODEX_CHATGPT_TOKEN"
+ANTHROPIC_API_KEY"
 for key in $MANAGED; do eval "$key=\${$key:-}"; done
 
-AUTO=0 LOGIN=1 AUTO_UPDATE=1 CADDY='' SELF_TEST=0
-STEP=0 STEPS=7 DOMAIN='' PROXIED=0 TG_BOT='' SLACK_TEAM='' DISCORD_APP='' DISCORD_APP_ID=''
+AUTO=0 AUTO_UPDATE=1 CADDY='' SELF_TEST=0
+STEP=0 STEPS=6 DOMAIN='' PROXIED=0 TG_BOT='' SLACK_TEAM='' DISCORD_APP='' DISCORD_APP_ID=''
 HTTP_CODE='' HTTP_BODY='' REPLY='' ERR='' SPIN_HINT='' SPIN_QUIET=0
 BOLD='' DIM='' RED='' GREEN='' YELLOW='' CYAN='' RESET='' FANCY=0 G_FAIL=x
 NL='
 '
 
-SLACK_MANIFEST_URL='https://api.slack.com/apps?new_app=1&manifest_json=%7B%22display_information%22%3A%7B%22name%22%3A%22Wirebot%22%2C%22description%22%3A%22Codex%20in%20your%20Slack%22%2C%22background_color%22%3A%22%231a1d21%22%7D%2C%22features%22%3A%7B%22app_home%22%3A%7B%22messages_tab_enabled%22%3Atrue%2C%22messages_tab_read_only_enabled%22%3Afalse%7D%2C%22bot_user%22%3A%7B%22display_name%22%3A%22Wirebot%22%2C%22always_online%22%3Atrue%7D%2C%22slash_commands%22%3A%5B%7B%22command%22%3A%22%2Fwirebot%22%2C%22description%22%3A%22Control%20Wirebot%20%28new%2C%20stop%2C%20status%2C%20help%E2%80%A6%29%22%2C%22usage_hint%22%3A%22new%20%7C%20back%20%7C%20stop%20%7C%20compact%20%7C%20schedules%20%7C%20status%20%7C%20help%22%2C%22should_escape%22%3Afalse%7D%5D%7D%2C%22oauth_config%22%3A%7B%22scopes%22%3A%7B%22bot%22%3A%5B%22chat%3Awrite%22%2C%22im%3Ahistory%22%2C%22channels%3Ahistory%22%2C%22groups%3Ahistory%22%2C%22mpim%3Ahistory%22%2C%22files%3Aread%22%2C%22files%3Awrite%22%2C%22users%3Aread%22%2C%22commands%22%5D%7D%7D%2C%22settings%22%3A%7B%22event_subscriptions%22%3A%7B%22bot_events%22%3A%5B%22message.channels%22%2C%22message.groups%22%2C%22message.im%22%2C%22message.mpim%22%5D%7D%2C%22interactivity%22%3A%7B%22is_enabled%22%3Atrue%7D%2C%22org_deploy_enabled%22%3Afalse%2C%22socket_mode_enabled%22%3Atrue%2C%22token_rotation_enabled%22%3Afalse%7D%7D'
+SLACK_MANIFEST_URL='https://api.slack.com/apps?new_app=1&manifest_json=%7B%22display_information%22%3A%7B%22name%22%3A%22Wirebot%22%2C%22description%22%3A%22Codex%20and%20Claude%20in%20your%20Slack%22%2C%22background_color%22%3A%22%231a1d21%22%7D%2C%22features%22%3A%7B%22app_home%22%3A%7B%22messages_tab_enabled%22%3Atrue%2C%22messages_tab_read_only_enabled%22%3Afalse%7D%2C%22bot_user%22%3A%7B%22display_name%22%3A%22Wirebot%22%2C%22always_online%22%3Atrue%7D%2C%22slash_commands%22%3A%5B%7B%22command%22%3A%22%2Fwirebot%22%2C%22description%22%3A%22Control%20Wirebot%20%28new%2C%20stop%2C%20status%2C%20help%E2%80%A6%29%22%2C%22usage_hint%22%3A%22new%20%7C%20back%20%7C%20stop%20%7C%20model%20%7C%20schedules%20%7C%20status%20%7C%20help%22%2C%22should_escape%22%3Afalse%7D%5D%7D%2C%22oauth_config%22%3A%7B%22scopes%22%3A%7B%22bot%22%3A%5B%22chat%3Awrite%22%2C%22im%3Ahistory%22%2C%22channels%3Ahistory%22%2C%22groups%3Ahistory%22%2C%22mpim%3Ahistory%22%2C%22files%3Aread%22%2C%22files%3Awrite%22%2C%22users%3Aread%22%2C%22commands%22%5D%7D%7D%2C%22settings%22%3A%7B%22event_subscriptions%22%3A%7B%22bot_events%22%3A%5B%22message.channels%22%2C%22message.groups%22%2C%22message.im%22%2C%22message.mpim%22%5D%7D%2C%22interactivity%22%3A%7B%22is_enabled%22%3Atrue%7D%2C%22org_deploy_enabled%22%3Afalse%2C%22socket_mode_enabled%22%3Atrue%2C%22token_rotation_enabled%22%3Afalse%7D%7D'
 # View Channels, Send Messages, Read Message History, Create Public Threads,
 # Send Messages in Threads: the set docs/discord.md asks for.
 DISCORD_PERMISSIONS=309237713920
@@ -51,11 +51,11 @@ variable shown, which keeps secrets out of the process list.
       --discord-token T         DISCORD_BOT_TOKEN
       --discord-user-ids IDS    DISCORD_ALLOWED_USER_IDS   (comma-separated snowflakes)
 
-Codex sign-in: the wizard runs the ChatGPT device-code login. With --yes it is
-skipped unless a credential is given; send /login to the bot afterwards.
+Agents: Codex and Claude use your ChatGPT and Claude plans. Once Wirebot runs,
+your first message to the bot signs in the chat's agent; /login codex or
+/login claude signs one in any time. API keys instead of plans:
       --codex-api-key KEY       CODEX_API_KEY
-      --codex-chatgpt-token T   CODEX_CHATGPT_TOKEN
-      --no-login                Skip sign-in
+      --anthropic-api-key KEY   ANTHROPIC_API_KEY
 
 Web app:
       --public-url URL          PUBLIC_URL, e.g. https://bot.example.com
@@ -77,11 +77,11 @@ setup_ui() {
   fi
   case ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} in
     *[Uu][Tt][Ff]8* | *[Uu][Tt][Ff]-8*)
-      G_OK='✔' G_FAIL='✖' G_WARN='▲' G_INFO='›' G_FULL='━' G_EMPTY='─' G_PIPE='│'
+      G_OK='✔' G_FAIL='✖' G_WARN='▲' G_INFO='›' G_FULL='━' G_EMPTY='─'
       FRAMES='⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏'
       ;;
     *)
-      G_OK='ok' G_FAIL='x' G_WARN='!' G_INFO='>' G_FULL='#' G_EMPTY='-' G_PIPE='|'
+      G_OK='ok' G_FAIL='x' G_WARN='!' G_INFO='>' G_FULL='#' G_EMPTY='-'
       FRAMES='| / - \'
       ;;
   esac
@@ -115,7 +115,7 @@ step() {
 }
 
 banner() {
-  printf '\n  %s%sWirebot%s  Codex in your messenger\n' "$BOLD" "$CYAN" "$RESET"
+  printf '\n  %s%sWirebot%s  Codex and Claude in your messenger\n' "$BOLD" "$CYAN" "$RESET"
   printf '  %sThis wizard installs Wirebot into %s and takes about five minutes.%s\n' "$DIM" "$DIR" "$RESET"
 }
 
@@ -260,7 +260,6 @@ parse_args() {
     esac
     case $1 in
       -y | --yes | --non-interactive) AUTO=1 ;;
-      --no-login) LOGIN=0 ;;
       --no-auto-update) AUTO_UPDATE=0 ;;
       --caddy) CADDY=1 ;;
       --no-caddy) CADDY=0 ;;
@@ -269,16 +268,17 @@ parse_args() {
         usage
         exit 0
         ;;
-      --dir | --image | --public-url | --codex-api-key | --codex-chatgpt-token | --telegram-token | \
+      --dir | --image | --public-url | --codex-api-key | --anthropic-api-key | --telegram-token | \
         --telegram-user-ids | --slack-bot-token | --slack-app-token | --slack-user-ids | \
         --discord-token | --discord-user-ids)
         [ $# -ge 2 ] || die "$1 needs a value."
+        # shellcheck disable=SC2034 # the API keys reach .env through $MANAGED
         case $1 in
           --dir) DIR=$2 ;;
           --image) IMAGE=$2 ;;
           --public-url) PUBLIC_URL=$2 ;;
           --codex-api-key) CODEX_API_KEY=$2 ;;
-          --codex-chatgpt-token) CODEX_CHATGPT_TOKEN=$2 ;;
+          --anthropic-api-key) ANTHROPIC_API_KEY=$2 ;;
           --telegram-token) TELEGRAM_BOT_TOKEN=$2 ;;
           --telegram-user-ids) TELEGRAM_ALLOWED_USER_IDS=$2 ;;
           --slack-bot-token) SLACK_BOT_TOKEN=$2 ;;
@@ -306,8 +306,6 @@ preflight() {
   command -v curl >/dev/null 2>&1 || die "curl is required. Install it and run again."
   [ "$AUTO" = 1 ] || (: </dev/tty) 2>/dev/null ||
     die "No terminal to ask questions on. Use --yes with flags; see --help."
-  [ -z "$CODEX_API_KEY" ] || [ -z "$CODEX_CHATGPT_TOKEN" ] ||
-    die "CODEX_API_KEY and CODEX_CHATGPT_TOKEN are mutually exclusive."
 }
 
 ensure_docker() {
@@ -418,45 +416,6 @@ pull_image() {
   spin "Downloading the Wirebot image" docker pull "$IMAGE" ||
     docker image inspect "$IMAGE" >/dev/null 2>&1 || die "Could not pull $IMAGE."
   SPIN_HINT=''
-}
-
-# Runs the image's pinned Codex CLI as the agent user against the data volume,
-# which is exactly where Wirebot looks for the login afterwards.
-codex_in_image() {
-  docker compose run --rm --no-deps -T --entrypoint sh wirebot -c '
-    mkdir -p /data/home /data/codex-home
-    chown wirebot:wirebot /data /data/home /data/codex-home
-    exec setpriv --reuid wirebot --regid wirebot --init-groups \
-      env CODEX_HOME=/data/codex-home /opt/wirebot/toolchains/*/vendor/*/bin/codex "$@"' sh "$@"
-}
-
-codex_login() {
-  if [ -n "$CODEX_API_KEY$CODEX_CHATGPT_TOKEN" ]; then
-    ok "Codex signs in from the credential in .env on every start."
-    return
-  fi
-  if codex_in_image login status >/dev/null 2>&1; then
-    ok "Already signed in to Codex."
-    return
-  fi
-  if [ "$LOGIN" = 0 ] || [ "$AUTO" = 1 ]; then
-    info "Skipped. Send /login to the bot once it is running."
-    return
-  fi
-  say "Wirebot uses your ChatGPT plan: no API key needed. Open the link below in any"
-  say "browser, sign in, and enter the one-time code. This waits until you are done."
-  say "${DIM}If ChatGPT refuses the code, enable device code login under Settings > Security.$RESET"
-  while :; do
-    printf '\n'
-    codex_in_image login --device-auth 2>&1 | sed "s/^/  $DIM$G_PIPE$RESET /" || true
-    printf '\n'
-    if codex_in_image login status >/dev/null 2>&1; then
-      ok "Signed in to Codex."
-      return
-    fi
-    confirm "Sign-in did not complete. Try again?" Y || break
-  done
-  info "Skipped. Send /login to the bot once it is running."
 }
 
 # ── Messengers ───────────────────────────────────────────────────────────────
@@ -781,7 +740,7 @@ setup_channels() {
       printf '\n'
       confirm "Connect another messenger?" N || return 0
     fi
-    say "Where do you want to talk to Codex?"
+    say "Where do you want to talk to your agents?"
     say "  ${BOLD}1$RESET  Telegram  ${DIM}richest: files, voice, Mini App$RESET"
     say "  ${BOLD}2$RESET  Slack     ${DIM}DMs and channel threads$RESET"
     say "  ${BOLD}3$RESET  Discord   ${DIM}text-only DMs and threads$RESET"
@@ -937,10 +896,6 @@ launch() {
     docker compose logs --tail 30 wirebot 2>&1 | sed 's/^/    /' >&2
     die "Wirebot did not become healthy. Its last log lines are above."
   }
-  case $(json_str codex "$(health)") in
-    authenticated | not_required) ok "Codex is signed in." ;;
-    *) info "Codex is not signed in yet: send /login to the bot." ;;
-  esac
   [ -n "$PUBLIC_URL" ] || return 0
   if [ "$CADDY" = 1 ]; then
     # A re-run may have rewritten the Caddyfile under a Caddy that is already up.
@@ -1037,6 +992,7 @@ EOF
 
 summary() {
   printf '\n  %s%s Wirebot is running%s\n\n' "$GREEN$BOLD" "$G_OK" "$RESET"
+  say "Your first message to the bot signs in its agent; /login claude or /login codex any time."
   [ -z "$TG_BOT" ] || say "Telegram   open https://t.me/$TG_BOT and send /start"
   [ -z "$SLACK_TEAM" ] || say "Slack      DM the app in $SLACK_TEAM and send /wirebot start"
   [ -z "$DISCORD_APP" ] || say "Discord    DM $DISCORD_APP and send /wirebot start"
@@ -1099,8 +1055,6 @@ main() {
   step "Wirebot image"
   prepare_dir
   pull_image
-  step "Sign in to Codex"
-  codex_login
   step "Connect a messenger"
   setup_channels
   step "Web address"

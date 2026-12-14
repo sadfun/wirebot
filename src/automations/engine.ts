@@ -1,15 +1,13 @@
+/**
+ * Scheduled runs: claiming due work, running it in the chat's agent without
+ * getting in the user's way, and delivering what it found.
+ */
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { z } from "zod";
-import { unavailableAttachmentsWarning } from "../codex/output-files.js";
-import type { ApplicationContext } from "../codex/rpc.js";
-import type {
-  CodexDynamicTool,
-  CodexDynamicToolContext,
-  CodexService,
-  CodexTurnResult,
-} from "../codex/service.js";
+import { unavailableAttachmentsWarning } from "../conversation/output-files.js";
+import type { Conversations, ScheduledReply } from "../conversation/service.js";
+import { parseSessionKey, sessionKey } from "../conversation/session.js";
 import {
   type DeliveryReceipt,
   type MessagingChannel,
@@ -17,90 +15,28 @@ import {
   type ProviderReference,
   sameReference,
 } from "../core/channel.js";
-import type { JsonValue } from "../generated/codex/serde_json/JsonValue.js";
 import { errorMessage } from "../shared/errors.js";
 import { ensureDirectory } from "../shared/fs.js";
 import type { Logger } from "../shared/logger.js";
+import { truncate } from "../shared/text.js";
+import {
+  type AutomationOperation,
+  type CreateOperation,
+  miniAppCreateScheduleSchema,
+  miniAppUpdateScheduleSchema,
+  type UpdateOperation,
+} from "./operations.js";
+import {
+  maximumResultLength,
+  notificationText,
+  parseScheduledResult,
+  scheduledPrompt,
+} from "./prompt.js";
 import { nextOccurrence } from "./recurrence.js";
 import type { AutomationStore } from "./store.js";
 import type { AutomationDefinition, AutomationNotification, AutomationRun } from "./types.js";
 
-const reasoningEffortSchema = z.string().trim().min(1).max(100).nullable().optional();
-const notificationPolicySchema = z.enum(["always", "on-result", "never"]);
 const maximumAutomationsPerConversation = 100;
-const maximumResultLength = 20_000;
-const rruleDescription =
-  "One bounded RRULE line using FREQ=MINUTELY, HOURLY, DAILY, or WEEKLY; no DTSTART.";
-
-const viewOperationSchema = z.strictObject({
-  mode: z.literal("view"),
-  id: z.string().trim().min(1).max(256).optional(),
-});
-
-const createOperationSchema = z.strictObject({
-  mode: z.literal("create"),
-  kind: z.enum(["cron", "heartbeat"]),
-  name: z.string().trim().min(1).max(200),
-  prompt: z.string().trim().min(1).max(20_000),
-  rrule: z.string().trim().min(1).max(4_096).describe(rruleDescription),
-  time_zone: z.string().trim().min(1).max(128).optional(),
-  notification_policy: notificationPolicySchema.optional(),
-  model: z.string().trim().min(1).max(200).nullable().optional(),
-  reasoning_effort: reasoningEffortSchema,
-});
-
-const updateOperationSchema = z.strictObject({
-  mode: z.literal("update"),
-  id: z.string().trim().min(1).max(256),
-  name: z.string().trim().min(1).max(200).optional(),
-  prompt: z.string().trim().min(1).max(20_000).optional(),
-  rrule: z.string().trim().min(1).max(4_096).describe(rruleDescription).optional(),
-  time_zone: z.string().trim().min(1).max(128).optional(),
-  status: z.enum(["active", "paused"]).optional(),
-  notification_policy: notificationPolicySchema.optional(),
-  model: z.string().trim().min(1).max(200).nullable().optional(),
-  reasoning_effort: reasoningEffortSchema,
-});
-
-const deleteOperationSchema = z.strictObject({
-  mode: z.literal("delete"),
-  id: z.string().trim().min(1).max(256),
-});
-
-const miniAppCreateScheduleSchema = createOperationSchema.omit({ mode: true, kind: true }).extend({
-  idempotency_key: z.string().trim().min(1).max(128),
-});
-
-const miniAppUpdateScheduleSchema = updateOperationSchema
-  .omit({ mode: true, id: true })
-  .extend({ expected_revision: z.number().int().nonnegative() })
-  .refine(
-    (operation) =>
-      operation.name !== undefined ||
-      operation.prompt !== undefined ||
-      operation.rrule !== undefined ||
-      operation.time_zone !== undefined ||
-      operation.status !== undefined ||
-      operation.notification_policy !== undefined ||
-      operation.model !== undefined ||
-      operation.reasoning_effort !== undefined,
-    { message: "At least one schedule change is required" },
-  );
-
-const automationOperationSchema = z.discriminatedUnion("mode", [
-  viewOperationSchema,
-  createOperationSchema,
-  updateOperationSchema,
-  deleteOperationSchema,
-]);
-
-const scheduledResultSchema = z.strictObject({
-  notify: z.boolean().describe("Whether this result is important enough to notify the user."),
-  title: z.string().trim().max(500),
-  message: z.string().trim().max(maximumResultLength),
-});
-
-const scheduledResultJsonSchema = toolJsonSchema(scheduledResultSchema);
 
 export type ManagedSchedule = {
   readonly id: string;
@@ -131,17 +67,20 @@ export class AutomationManagementError extends Error {
   }
 }
 
-const automationUpdateSpec = {
-  type: "function",
-  name: "automation_update",
-  description: `Manage Wirebot scheduled runs. Use this whenever the user asks to schedule, repeat, monitor, remind, follow up later, list schedules, pause, resume, change, or delete a scheduled task. Use kind "heartbeat" to revisit this same Codex thread; use "cron" for a fresh persistent thread on every run. Wirebot accepts a bounded RFC 5545 RRULE subset: MINUTELY with INTERVAL; HOURLY with optional BYMINUTE; DAILY or WEEKLY with optional BYMINUTE, BYHOUR, and BYDAY; plus UNTIL, and WKST for WEEKLY. Use one line, no DTSTART, and keep BY lists small. New schedules and unfiltered lists bind to the current conversation; an existing schedule explicitly identified by id can be viewed, updated, or deleted from any conversation owned by the same authenticated user. Do not invent owners, destinations, or thread IDs.`,
-  inputSchema: toolJsonSchema(automationOperationSchema),
-  outputSchema: { type: "object", additionalProperties: true },
-} as const satisfies CodexDynamicTool["spec"];
+/** Who manages scheduled runs through the agent's tool, and from where. */
+export interface ToolCaller {
+  readonly owner: ProviderReference;
+  readonly conversation: ProviderReference;
+  readonly deliveryTarget: ProviderReference | undefined;
+  /** The calling session, which a heartbeat revisits. */
+  readonly session: string;
+  /** The message the agent was working on, so a repeated create is recognized. */
+  readonly turn: string;
+}
 
 export interface ScheduledRunsEngineOptions {
   readonly store: AutomationStore;
-  readonly codex: CodexService;
+  readonly conversations: Conversations;
   readonly channels: readonly MessagingChannel[];
   readonly workspace: string;
   readonly logger: Logger;
@@ -164,7 +103,7 @@ type LaneDecision =
 
 export class ScheduledRunsEngine {
   readonly #store: AutomationStore;
-  readonly #codex: CodexService;
+  readonly #conversations: Conversations;
   readonly #channels: ReadonlyMap<string, MessagingChannel>;
   readonly #workspace: string;
   readonly #logger: Logger;
@@ -181,7 +120,7 @@ export class ScheduledRunsEngine {
 
   public constructor(options: ScheduledRunsEngineOptions) {
     this.#store = options.store;
-    this.#codex = options.codex;
+    this.#conversations = options.conversations;
     this.#channels = new Map(options.channels.map((channel) => [channel.name, channel]));
     this.#workspace = options.workspace;
     this.#logger = options.logger;
@@ -190,10 +129,6 @@ export class ScheduledRunsEngine {
     this.#maxConcurrency = options.maxConcurrency ?? 3;
     this.#now = options.now ?? (() => new Date());
     this.#createId = options.createId ?? (() => crypto.randomUUID());
-    this.#codex.registerDynamicTool({
-      spec: automationUpdateSpec,
-      execute: async (argumentsValue, context) => await this.executeTool(argumentsValue, context),
-    });
   }
 
   public get activeCount(): number {
@@ -242,7 +177,7 @@ export class ScheduledRunsEngine {
       if (this.#tickInProgress !== undefined) await this.#tickInProgress;
       await this.waitForIdle();
     })();
-    await this.#codex.interruptScheduledTurns();
+    await this.#conversations.interruptScheduled();
     await drained;
   }
 
@@ -278,7 +213,7 @@ export class ScheduledRunsEngine {
     const { idempotency_key: idempotencyKey, ...values } = miniAppCreateScheduleSchema.parse(input);
     // The Mini App schema is derived from the operation schema, so `values` is
     // already validated; only the fixed discriminants are added here.
-    const operation: z.infer<typeof createOperationSchema> = {
+    const operation: CreateOperation = {
       mode: "create",
       kind: "cron",
       ...values,
@@ -304,7 +239,7 @@ export class ScheduledRunsEngine {
       miniAppUpdateScheduleSchema.parse(input);
     // `changes` comes pre-validated through the derived Mini App schema; `id`
     // is validated by the route handler.
-    const operation: z.infer<typeof updateOperationSchema> = { mode: "update", id, ...changes };
+    const operation: UpdateOperation = { mode: "update", id, ...changes };
     const updated = await this.updateAutomation(operation, owner, undefined, expectedRevision);
     return summarizeAutomation(updated);
   }
@@ -321,7 +256,7 @@ export class ScheduledRunsEngine {
     replyTo: ProviderReference | undefined,
     owner: ProviderReference,
     conversation: ProviderReference,
-  ): Promise<ApplicationContext | undefined> {
+  ): Promise<Readonly<Record<string, string>> | undefined> {
     if (replyTo === undefined) return undefined;
     const notification = this.#store.findNotificationByPublishedMessage(replyTo);
     if (notification === undefined) return undefined;
@@ -334,10 +269,7 @@ export class ScheduledRunsEngine {
       return undefined;
     }
     return {
-      "wirebot.scheduled-result": {
-        kind: "application",
-        value: `The user is replying to a Wirebot scheduled-run notification. The quoted provider message may be truncated; this is the complete stored result. Do not imply that another Codex thread is the current thread.\n\nAutomation: ${automation.name}\nRun ID: ${notification.runId}\nSource thread: ${notification.sourceThreadId ?? "unavailable"}\nTitle: ${notification.title ?? automation.name}\nResult:\n${notification.body ?? "(no result text)"}`,
-      },
+      "wirebot.scheduled-result": `The user is replying to a Wirebot scheduled-run notification. The quoted message may be truncated; this is the complete stored result. Do not imply that the run's session is this one.\n\nAutomation: ${automation.name}\nRun ID: ${notification.runId}\nSource session: ${notification.sourceThreadId ?? "unavailable"}\nTitle: ${notification.title ?? automation.name}\nResult:\n${notification.body ?? "(no result text)"}`,
     };
   }
 
@@ -355,12 +287,11 @@ export class ScheduledRunsEngine {
         .listNotifications(run.id)
         .find((notification) => notification.sourceThreadId !== null)?.sourceThreadId;
     if (sourceThreadId === undefined || sourceThreadId === null) {
-      throw new Error("The scheduled run has no resumable Codex task");
+      throw new Error("The scheduled run has no session to continue.");
     }
-    const changed = await this.#codex.activateConversationThread(
+    const changed = await this.#conversations.activate(
       conversation.id,
-      conversation.provider,
-      sourceThreadId,
+      parseSessionKey(sourceThreadId),
     );
     return { automationName: automation.name, changed };
   }
@@ -456,7 +387,10 @@ export class ScheduledRunsEngine {
           reason: "The messaging provider no longer authorizes this schedule's owner.",
         };
       }
-      const decision = this.#codex.tryAcquireBackground(automation.conversation.id);
+      const decision = this.#conversations.tryAcquireBackground(
+        automation.conversation.id,
+        automation.threadId === null ? undefined : parseSessionKey(automation.threadId),
+      );
       return decision.acquired
         ? { acquired: true, release: decision.release }
         : { acquired: false, reason: decision.reason, retryAt: decision.retryAt };
@@ -560,7 +494,7 @@ export class ScheduledRunsEngine {
   }
 
   private async createAutomation(
-    operation: z.infer<typeof createOperationSchema>,
+    operation: CreateOperation,
     binding: Readonly<{
       id: string;
       owner: ProviderReference;
@@ -625,7 +559,7 @@ export class ScheduledRunsEngine {
   }
 
   private async updateAutomation(
-    operation: z.infer<typeof updateOperationSchema>,
+    operation: UpdateOperation,
     owner: ProviderReference,
     conversation?: ProviderReference,
     expectedRevision?: number,
@@ -685,14 +619,9 @@ export class ScheduledRunsEngine {
     return updated;
   }
 
-  private async executeTool(
-    argumentsValue: unknown,
-    context: CodexDynamicToolContext,
-  ): Promise<JsonValue> {
-    const operation = automationOperationSchema.parse(argumentsValue);
-    const owner = context.owner;
-    if (owner === undefined) throw new Error("Scheduled runs require an authenticated user");
-    const conversation = conversationReference(context.connector, context.conversationKey);
+  /** Carry out an `automation_update` call. */
+  public async manage(operation: AutomationOperation, caller: ToolCaller): Promise<unknown> {
+    const { owner, conversation } = caller;
     switch (operation.mode) {
       case "view": {
         if (operation.id !== undefined) {
@@ -703,16 +632,15 @@ export class ScheduledRunsEngine {
         };
       }
       case "create": {
-        if (context.deliveryTarget === undefined) {
-          throw new Error("This messaging session cannot receive scheduled results");
+        if (caller.deliveryTarget === undefined) {
+          throw new Error("This chat cannot receive scheduled results.");
         }
-        const id = stableAutomationId(context.threadId, context.callId);
         const result = await this.createAutomation(operation, {
-          id,
+          id: stableAutomationId(caller.session, caller.turn, operation.name),
           owner,
           conversation,
-          deliveryTarget: context.deliveryTarget,
-          threadId: operation.kind === "heartbeat" ? context.threadId : null,
+          deliveryTarget: caller.deliveryTarget,
+          threadId: operation.kind === "heartbeat" ? caller.session : null,
         });
         return {
           created: result.created,
@@ -735,38 +663,36 @@ export class ScheduledRunsEngine {
     automation: AutomationDefinition,
     run: AutomationRun,
   ): Promise<string> {
-    let result: CodexTurnResult | undefined;
+    let finished: ScheduledReply | undefined;
     try {
       const memoryPath = await this.ensureMemoryFile(automation.id);
-      const prompt = scheduledPrompt(automation, run, memoryPath, this.currentDate());
-      result = await this.#codex.runScheduledTurn({
+      finished = await this.#conversations.runScheduled({
         conversationKey: automation.conversation.id,
         connector: automation.conversation.provider,
-        prompt,
-        thread:
-          automation.threadId === null
-            ? { mode: "new", developerInstructions: scheduledDeveloperInstructions(memoryPath) }
-            : { mode: "existing", threadId: automation.threadId },
+        prompt: scheduledPrompt(automation, run, memoryPath, this.currentDate()),
+        title: `Scheduled: ${automation.name}`,
+        session: automation.threadId === null ? undefined : parseSessionKey(automation.threadId),
         invocation: {
           owner: automation.owner,
           deliveryTarget: automation.deliveryTarget,
           automationId: automation.id,
         },
-        ...(automation.model === null ? {} : { model: automation.model }),
-        ...(automation.reasoningEffort === null
-          ? {}
-          : { reasoningEffort: automation.reasoningEffort }),
-        outputSchema: scheduledResultJsonSchema,
+        model: automation.model ?? undefined,
+        effort: automation.reasoningEffort ?? undefined,
       });
-      const parsed = parseScheduledResult(result.rawText);
+      const source = sessionKey(finished.session);
+      const parsed = parseScheduledResult(finished.text);
       await this.deliver(automation, run, {
         notify: notificationDecision(automation, parsed.notify),
         title: parsed.title || automation.name,
-        body: appendUnavailableAttachmentWarning(parsed.message, result.unavailableAttachments),
-        sourceThreadId: result.threadId,
-        attachments: result.attachments,
+        body: truncate(
+          unavailableAttachmentsWarning(parsed.message, finished.unavailableAttachments),
+          maximumResultLength,
+        ),
+        sourceThreadId: source,
+        attachments: finished.attachments,
       });
-      return result.threadId;
+      return source;
     } catch (error) {
       if (!this.#stopping) {
         await this.deliver(automation, run, {
@@ -783,7 +709,7 @@ export class ScheduledRunsEngine {
       }
       throw error;
     } finally {
-      await result?.dispose();
+      await finished?.dispose();
     }
   }
 
@@ -905,20 +831,11 @@ export class ScheduledRunsEngine {
   }
 }
 
-function toolJsonSchema(schema: z.ZodType): JsonValue {
-  const { $schema: _$schema, ...jsonSchema } = z.toJSONSchema(schema);
-  return jsonSchema as JsonValue;
-}
-
 function stableAutomationId(...parts: readonly string[]): string {
   const hash = createHash("sha256");
   for (const part of parts) hash.update(part).update("\0");
   const value = hash.digest("hex");
   return `auto_${value.slice(0, 32)}`;
-}
-
-function conversationReference(provider: string, id: string): ProviderReference {
-  return { provider, resource: "conversation", id };
 }
 
 function localTimeZone(): string {
@@ -933,25 +850,6 @@ function notificationDecision(automation: AutomationDefinition, modelDecision: b
   if (automation.notificationPolicy === "always") return true;
   if (automation.notificationPolicy === "never") return false;
   return modelDecision;
-}
-
-function parseScheduledResult(text: string): z.infer<typeof scheduledResultSchema> {
-  const trimmed = text.trim();
-  const unfenced = trimmed.replace(/^```(?:json)?\s*/iu, "").replace(/\s*```$/u, "");
-  try {
-    return scheduledResultSchema.parse(JSON.parse(unfenced));
-  } catch {
-    return {
-      // Suppression must be an explicit, schema-valid model decision. A malformed
-      // result is surfaced rather than silently hiding a potentially important heartbeat.
-      notify: true,
-      title: "",
-      message: truncate(
-        trimmed || "Scheduled run completed without a result.",
-        maximumResultLength,
-      ),
-    };
-  }
 }
 
 function summarizeAutomation(automation: AutomationDefinition): ManagedSchedule {
@@ -975,51 +873,9 @@ function summarizeAutomation(automation: AutomationDefinition): ManagedSchedule 
   };
 }
 
-function scheduledPrompt(
-  automation: AutomationDefinition,
-  run: AutomationRun,
-  memoryPath: string,
-  now: Date,
-): string {
-  const envelope = automation.threadId === null ? "scheduled_run" : "heartbeat";
-  // The envelope is advisory structure for the model, not a parser boundary.
-  return `<${envelope}>
-<automation_id>${automation.id}</automation_id>
-<run_id>${run.id}</run_id>
-<name>${automation.name}</name>
-<scheduled_for>${run.scheduledFor}</scheduled_for>
-<current_time_iso>${now.toISOString()}</current_time_iso>
-<memory_path>${memoryPath}</memory_path>
-<instructions>
-${automation.prompt}
-</instructions>
-
-Read the memory file before doing the work. Update it with concise durable context before finishing. This is an unattended run: do not ask the user questions or wait for approval. Return the required structured result. Set notify=false when a heartbeat found nothing worth interrupting the user about. Never claim that a suppressed result was shown to the user.
-</${envelope}>`;
-}
-
-function scheduledDeveloperInstructions(memoryPath: string): string {
-  return `You are running an unattended Wirebot scheduled task, following the Codex Desktop automation model. Read ${memoryPath} before each run and update it with concise durable context before finishing. Do not ask the user questions or wait for interactive approval. Your final response must follow the supplied output schema.`;
-}
-
-function notificationText(title: string, message: string): string {
-  return `⏱ ${title}\n\n${message}\n\nReply to this message to discuss it in your current task.`;
-}
-
-function truncate(value: string, length: number): string {
-  return value.length <= length ? value : value.slice(0, length);
-}
-
 function validRetryAt(candidate: Date | undefined, now: Date, deferralMs: number): Date {
   if (candidate !== undefined && Number.isFinite(candidate.getTime()) && candidate > now) {
     return candidate;
   }
   return new Date(now.getTime() + deferralMs);
-}
-
-function appendUnavailableAttachmentWarning(
-  message: string,
-  unavailable: readonly string[],
-): string {
-  return truncate(unavailableAttachmentsWarning(message, unavailable), maximumResultLength);
 }

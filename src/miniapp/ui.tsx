@@ -355,6 +355,15 @@ export function SectionLabel({ children, action }: SectionLabelProps): ReactElem
   );
 }
 
+/** A caption over a run of fields in a form: SectionLabel's look, flush with the fields. */
+export function FormHeading({ children }: { readonly children: ReactNode }): ReactElement {
+  return (
+    <h2 className="text-[13px] leading-[18px] font-semibold tracking-[0.04em] uppercase text-muted-foreground">
+      {children}
+    </h2>
+  );
+}
+
 export function Hint({
   className,
   children,

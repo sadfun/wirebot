@@ -4,6 +4,30 @@ All notable changes to Wirebot are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Claude, beside Codex. Wirebot now runs every agent through its official [Agent Client Protocol](https://agentclientprotocol.com) adapter (pinned in `agents/`), so each agent's own harness handles turns, tools, skills, approvals and sign-in. Adding another ACP agent is one entry in `src/agents/profiles.ts`.
+- `/model` chooses the chat's agent and model from every agent's list. Another agent's model moves the chat to a new session there, which is told what came before.
+- Every session can read and search the chat's history with any agent, and ask another agent for a second opinion (`ask_model`), which answers without changing anything.
+- Skills and instructions in `/data/shared` and the MCP servers in Settings are shared by every agent, each loading them its own way.
+- **Settings → New chats** chooses the agent new chats start with and each agent's starting options (model, effort, mode…), as the agents report them. **Settings → Agents** shows each agent's sign-in; usage shows each agent's limits.
+- `/login` and `/logout` take an agent: `/login claude`. An admin's first message in a private chat signs in the chat's agent.
+- `wirebot check` starts every agent and says whether it is signed in.
+- `bun run e2e` runs Wirebot end to end with the real agents and your own subscriptions.
+
+### Changed
+
+- Any command Wirebot does not handle goes to the chat's agent as written, so `/compact`, `/review` and skill commands are the agent's own; `/help` lists them.
+- `/new` starts a fresh session with the chat's agent and model. `/restart` restarts every agent once its running work finishes, and each chat then resumes its own session.
+- A session a chat leaves (`/new`, `/model`, `/back`, a scheduled run's own) is closed once its work ends, so it holds no agent process; the agent opens it again when the chat comes back.
+- Voice transcription is Codex's own feature: it needs Codex signed in with ChatGPT, whichever agent the chat is on.
+- `CODEX_WORKSPACE` is now `WIREBOT_WORKSPACE`; the old name still works.
+- The installer no longer signs Codex in; the bot does, for every agent. `--anthropic-api-key` joins `--codex-api-key`.
+
+### Removed
+
+- The Codex-specific settings pages (Model, Providers, Access & approvals, Features, Environment), `/reload`, and `CODEX_CHATGPT_TOKEN`. An agent's own configuration lives in its home (`/data/codex-home/config.toml`, `/data/claude-home/settings.json`), and API keys are the agents' own variables (`CODEX_API_KEY`, `ANTHROPIC_API_KEY`).
+
 ## [0.5.1] - 2026-12-11
 
 ### Changed
