@@ -186,7 +186,12 @@ export async function startWirebot(
     const bridge = new Bridge({
       conversations,
       agents,
-      signIn: new SignIn(agents, logger.child({ component: "sign-in" })),
+      signIn: new SignIn({
+        agents,
+        conversations,
+        settings: agentSettings,
+        logger: logger.child({ component: "sign-in" }),
+      }),
       scheduledRuns,
       chats,
       publicUrl,

@@ -2,6 +2,13 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.6.0-beta2] - 2026-12-14
+
+### Changed
+
+- A first start greets you and asks which agent you use, then signs it in; that agent becomes the one new chats use. Later, a message to an agent that is not signed in offers its sign-in or a switch to an agent that is.
+- A message sent while a sign-in waits is no longer held in silence: Wirebot says where the sign-in waits, sends the message once it is done, and says so if it does not go through.
+
 ## [0.6.0-beta1] - 2026-12-14
 
 ### Added

@@ -37,7 +37,7 @@ The wizard takes about five minutes and is safe to re-run. It:
 4. Writes `docker-compose.yml` and `.env` to `/opt/wirebot`, starts Wirebot, and waits for it to report healthy.
 5. Registers `wirebot-updater.service`, which keeps Wirebot current without interrupting work (see [Updates](#updates)).
 
-Then open the bot and say hello: your first message signs the chat's agent in to your ChatGPT or Claude plan.
+Then open the bot and say hello: Wirebot asks which agent you use and signs it in to your ChatGPT or Claude plan.
 
 For unattended installs, pass `--yes` and give everything as flags or as the environment variables from the [configuration reference](#configuration-reference) (the environment keeps secrets out of the process list):
 
@@ -86,8 +86,8 @@ docker compose up -d
 ```
 
 Open a private chat with the bot and start setup: send `/start` on Telegram or `/wirebot start` on
-Slack and Discord. No API key is required: your first message signs the agent in to your ChatGPT
-or Claude plan.
+Slack and Discord. No API key is required: your first message asks which agent you use and signs
+it in to your ChatGPT or Claude plan.
 
 ### The machine model
 
@@ -159,7 +159,7 @@ Every variable Wirebot does not own reaches the agents' environment, so an agent
 
 ## Sign in the agents
 
-Each agent signs in its own way, to your own plan, and keeps its credentials in its home in the volume, so restarts and image updates need no new sign-in. Your first message to the bot signs in the chat's agent; `/login codex` or `/login claude` signs one in any time, in a private chat with the bot, and only for an admin:
+Each agent signs in its own way, to your own plan, and keeps its credentials in its home in the volume, so restarts and image updates need no new sign-in. Your first message to the bot asks which agent you use and signs it in. Later, a message to an agent that is not signed in offers its sign-in or a switch to an agent that is, and a message sent while a sign-in waits is told where it waits. `/login codex` or `/login claude` signs one in any time, in a private chat with the bot, and only for an admin:
 
 - **Codex** signs in to your ChatGPT plan with a device code: open the link, enter the code shown.
 - **Claude** signs in to your Claude plan: open the link, sign in, and paste the code it shows back into the chat.

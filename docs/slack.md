@@ -170,9 +170,11 @@ variables set, Wirebot runs Slack-only with the same web app. Restart Wirebot an
   restart — or, in the DM, the recent messages — as plain-text context (newest
   8,000 characters), so the agent knows the discussion without the previous session's
   memory. `@Wirebot /new` and `/wirebot new` behave the same way.
-- **Sign-in**: if the chat's agent is not signed in yet, your first message in
-  the bot DM starts its sign-in; `/wirebot login claude` or `/wirebot login codex`
-  signs one in any time, exactly like `/login` on Telegram.
+- **Sign-in**: if no agent is signed in yet, your first message in the bot DM
+  asks which agent you use and starts its sign-in; later, a message to an agent
+  that is not signed in offers its sign-in or a switch to one that is.
+  `/wirebot login claude` or `/wirebot login codex` signs one in any time,
+  exactly like `/login` on Telegram.
 
 ## Notes and limits
 
