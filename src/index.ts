@@ -10,12 +10,14 @@ import { DiscordChannel } from "./channels/discord/channel.js";
 import { SlackChannel } from "./channels/slack/channel.js";
 import { TelegramChannel } from "./channels/telegram/channel.js";
 import { type AppConfig, loadAppConfig } from "./config/env.js";
+import { messagingTools } from "./conversation/messaging.js";
 import { Conversations } from "./conversation/service.js";
 import { Sessions } from "./conversation/sessions.js";
 import { conversationTools } from "./conversation/tools.js";
 import { Transcripts } from "./conversation/transcript.js";
 import { Bridge } from "./core/bridge.js";
 import type { MessagingChannel } from "./core/channel.js";
+import { Chats } from "./core/chats.js";
 import { ConversationStore } from "./core/conversation-store.js";
 import { WirebotSettingsStore } from "./core/settings-store.js";
 import { SignIn } from "./core/sign-in.js";
@@ -154,6 +156,12 @@ export async function startWirebot(
       logger,
     );
     for (const channel of channels) authChannels.set(channel.name, channel);
+    const chats = new Chats(
+      join(data, "chats.json"),
+      channels,
+      logger.child({ component: "chats" }),
+    );
+    await chats.load();
 
     const scheduledRuns = new ScheduledRunsEngine({
       store: automations,
@@ -165,6 +173,13 @@ export async function startWirebot(
     miniApp.setScheduledRuns(scheduledRuns);
     mcp.start([
       ...conversationTools(conversations, transcripts, agents.list()),
+      ...messagingTools({
+        chats,
+        transcripts,
+        workspace: config.workspace,
+        outboundDirectory,
+        logger: logger.child({ component: "messaging" }),
+      }),
       automationTool(scheduledRuns),
     ]);
 
@@ -173,6 +188,7 @@ export async function startWirebot(
       agents,
       signIn: new SignIn(agents, logger.child({ component: "sign-in" })),
       scheduledRuns,
+      chats,
       publicUrl,
       browserAuth,
       logger: logger.child({ component: "bridge" }),

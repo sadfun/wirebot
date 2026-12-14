@@ -11,8 +11,8 @@ Think of it as OpenClaw or Hermes Agent with a different philosophy:
 Out of the box:
 
 * **Rich Telegram I/O** — photos and files in both directions, voice messages with automatic transcription, forwarded and replied-to context, polls and other structured messages.
-* **Slack over Socket Mode** — direct messages, channel threads, approvals, files, commands, and scheduled notifications without a public webhook.
-* **Text-only Discord** — direct messages, isolated server threads, streaming, approvals, commands, settings, and scheduled notifications with no public endpoint.
+* **Slack over Socket Mode** — direct messages, channel threads, approvals, files, commands, and scheduled runs without a public webhook.
+* **Text-only Discord** — direct messages, isolated server threads, streaming, approvals, commands, settings, and scheduled runs with no public endpoint.
 * **A real agent experience** — streamed replies and thinking, interactive approvals, persistent sessions, private conversations, and guest mentions.
 * **Every agent, every model** — pick the agent and model for each chat with `/model`, and the defaults for new chats in Settings.
 * **Scheduled runs** — describe an automation in plain language and Wirebot keeps it running, following Codex Desktop's scheduled-task model.
@@ -172,7 +172,9 @@ Voice messages use Codex's ChatGPT sign-in. Wirebot briefly shows a **Transcribi
 
 A chat talks to one agent at a time. `/model` lists every agent's models; choosing one of the chat's own agent changes the model in place, and choosing another agent's moves the chat to a new session there. `/model claude`, `/model claude opus` or `/model opus` choose by name. `/back` returns to the previous session. A session is closed after ten minutes with nothing sent and nothing running, so it holds no agent process, and the agent opens it again where it was on its next use; after a restart, each chat resumes its own session the same way.
 
-Wirebot keeps a transcript of each chat, so nothing is lost when a chat moves: every session gets tools to read and search what was said in the chat with any agent, and to ask another agent for a second opinion (`ask_model`), which answers without changing anything. The agents use Wirebot's tools without asking; on a first start Wirebot writes Claude's `settings.json` with them allowed (`mcp__wirebot`), and an existing one is left as it is. A new session after a switch is told which agent the chat was with.
+Wirebot keeps a transcript of each chat, so nothing is lost when a chat moves: every session gets tools to read and search what was said in the chat with any agent, and to ask another agent for a second opinion (`ask_model`), which answers without changing anything.
+
+An agent can also write to other chats: `chats` lists the chats Wirebot is in — every direct chat, group, channel and thread where someone has written to it, with who did, and the Slack and Discord channels the bot is a member of — and `send_message` posts to one as the bot, attaching workspace files the text links, as a reply does. People answer it as they answer the bot. The message is kept in that chat's transcript, so the agent there can read what was sent and from where; the history tools take a chat's id too. Any session of yours may write to any chat, without asking; a Telegram guest mention may not. The agents use Wirebot's tools without asking: Claude's sessions open with them allowed (`mcp__wirebot`), whatever its `settings.json` says, so a scheduled run, which has nobody to ask, can use them too. A new session after a switch is told which agent the chat was with.
 
 **Settings → New chats** chooses the agent new chats start with, and each agent's starting values for the options it reports — model, reasoning effort, mode and so on. The choices come from the agents themselves, so a new model shows up without a Wirebot update. `/new` starts a fresh session with the chat's agent and model.
 
@@ -220,19 +222,19 @@ Telegram's hosted Bot API only allows bots to download files up to 20 MB and upl
 
 ## Slack connector
 
-Wirebot can additionally bridge the agents into Slack over [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode) — no public URL required. Direct messages stream progress like the Telegram private chat; in channels the bot answers mentions in threads, with each thread acting as its own conversation. Approvals arrive as buttons, files flow in both directions, and commands are available as `/wirebot <subcommand>` (Slack reserves bare `/new`-style messages for its own slash-command system). `@Wirebot new` in a thread, or `new` in the bot DM, starts a fresh session for that conversation and replays the messages before the restart into the next turn as plain-text context. Scheduled runs created from Slack notify back into the originating channel or thread.
+Wirebot can additionally bridge the agents into Slack over [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode) — no public URL required. Direct messages stream progress like the Telegram private chat; in channels the bot answers mentions in threads, with each thread acting as its own conversation. Approvals arrive as buttons, files flow in both directions, and commands are available as `/wirebot <subcommand>` (Slack reserves bare `/new`-style messages for its own slash-command system). `@Wirebot new` in a thread, or `new` in the bot DM, starts a fresh session for that conversation and replays the messages before the restart into the next turn as plain-text context. A scheduled run created from Slack writes to the channel or thread it was created in, unless its prompt names other chats.
 
 Set `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, and `SLACK_ALLOWED_USER_IDS` together to enable it. [docs/slack.md](docs/slack.md) walks through creating the Slack app from a pasteable manifest, collecting both tokens, and first steps. Admins can open the full web app using `/wirebot config` or `/wirebot web` in a bot DM. No Telegram account is needed.
 
 ## Discord connector
 
-Wirebot connects through the Discord Gateway with [discord.js](https://github.com/discordjs/discord.js), so it needs no inbound webhook or public URL. Direct messages are ordinary conversations. In a server, mention the bot in a text channel and Wirebot creates a dedicated public thread when Discord permissions allow it; subsequent messages in that bot-owned thread need no repeated mention. Mentions inside existing threads keep that thread as the conversation boundary. Native `/wirebot` commands, streamed progress, approval buttons, interactive settings in DMs, and scheduled notifications all use the same persistent sessions as the other connectors.
+Wirebot connects through the Discord Gateway with [discord.js](https://github.com/discordjs/discord.js), so it needs no inbound webhook or public URL. Direct messages are ordinary conversations. In a server, mention the bot in a text channel and Wirebot creates a dedicated public thread when Discord permissions allow it; subsequent messages in that bot-owned thread need no repeated mention. Mentions inside existing threads keep that thread as the conversation boundary. Native `/wirebot` commands, streamed progress, approval buttons, interactive settings in DMs, and scheduled runs all use the same persistent sessions as the other connectors.
 
 The connector is deliberately text-only. It does not download Discord attachments, stickers, or polls, and it never uploads generated files; both inbound and outbound omissions are stated in the conversation. Model-authored mentions and link previews are suppressed on every outbound create and edit. Set `DISCORD_BOT_TOKEN` and `DISCORD_ALLOWED_USER_IDS` together to enable it, then follow [docs/discord.md](docs/discord.md) for the Developer Portal intent, invite permissions, user IDs, and first run.
 
 ## Scheduled runs
 
-Ask the agent naturally, for example, “Every weekday at 9, check this project for failed CI runs” or “Revisit this task every hour and notify me only if something changed.” Every chat session gets Wirebot's `automation_update` tool, and Wirebot stores each schedule with an explicit time zone. `/schedules` lists them.
+Ask the agent naturally, for example, “Every weekday at 9, check this project for failed CI runs”, “Revisit this task every hour and tell me only if something changed”, “In two hours, remind Anna in Slack about the release” or “Every Monday, post the open issues to #team”. Every chat session gets Wirebot's `automation_update` tool, and Wirebot stores each schedule with an explicit time zone and a first run (`start_at`, the next minute when not given), so a schedule can start later or run once. `/schedules` lists them.
 
 The Mini App's **Schedules** tab lists every schedule owned by the authenticated user, including schedules created in other topics. It can create fresh-session schedules with friendly minute, hourly, daily, weekday, and weekly presets or a custom RRULE; existing schedules can be edited, paused, resumed, or deleted with revision checks and confirmation for destructive actions.
 
@@ -241,21 +243,21 @@ The recurrence engine accepts a bounded RRULE subset covering minutely, hourly, 
 Scheduled runs follow the [Codex Desktop scheduled-task model](https://developers.openai.com/codex/app/automations):
 
 - A cron run starts a fresh session for each occurrence, with the chat's agent. A heartbeat revisits the session in which it was created.
-- When the scheduler claims work, an active or waiting user message makes it defer and retry. If an unattended run has already started, a later message shows a queued status and begins as soon as that run finishes.
-- Heartbeats can suppress unimportant results. Cron results notify by default, and delivery failures are recorded without rerunning already completed work.
+- A heartbeat waits for its chat to be quiet, as it continues one of the chat's sessions; a message sent meanwhile waits for it. A cron run has a session of its own and does not hold the chat up.
+- Nobody reads a run's answer. A run tells people what it has to with `send_message`: in the chat the schedule belongs to, or in the chats and to the people its prompt names. When it has nothing it was asked to tell, it sends nothing. If a run fails, or the agent stops it short, Wirebot says so in the schedule's chat; a run the chat stopped with `/stop` is not reported.
 - Each schedule gets a small durable memory file under the workspace's `.wirebot/automations` directory, which the run reads and may update.
 
-Notifications deliberately do not change the active session. Your next ordinary message still goes to the session you were already using. Replying to a scheduled notification also stays in that session, but Wirebot supplies the complete stored result as additional context even when the provider split or truncated the visible message. **Continue this run** explicitly switches to the notification's source session when the conversation is idle; `/back` returns to the previous session.
+A run's messages do not change the chat's session: your next message still goes to the session you were using, and its agent can read what the run sent in the chat's transcript. A run's message in its own chat carries **Continue this run**, which switches the chat to the run's session when the conversation is idle; `/back` returns to the previous session.
 
 Scheduling and delivery state use opaque provider references rather than provider-specific message or chat fields. Telegram, Slack, and Discord each define their own destination and message identifier formats without changing the scheduler.
 
-Wirebot retains the latest 100 run and notification records for each schedule so local state stays bounded. Since there is no systemd in the container, processes the agent starts do not survive restarts — scheduled runs are the supported way to re-establish or monitor long-lived work.
+Wirebot retains the latest 100 run records for each schedule so local state stays bounded. Since there is no systemd in the container, processes the agent starts do not survive restarts — scheduled runs are the supported way to re-establish or monitor long-lived work.
 
 The service must be running when work becomes due; this is not a cloud scheduler and it does not wake a powered-off machine.
 
 ### The one custom-harness exception
 
-Wirebot's design rule is to use the agents' own behavior instead of building a custom agent harness. The scheduled-runs engine is the one exception, because ACP has no scheduling and Codex Desktop implements it in its host application rather than in the agent. Wirebot mirrors that approach nearly 1:1: the host claims due work, applies foreground priority, persists run and notification state, and asks the agent to work in an ordinary session. A run ends its answer with a small JSON object saying whether to notify, which Wirebot reads.
+Wirebot's design rule is to use the agents' own behavior instead of building a custom agent harness. The scheduled-runs engine is the one exception, because ACP has no scheduling and Codex Desktop implements it in its host application rather than in the agent. Wirebot mirrors that approach: the host claims due work, applies foreground priority, keeps each run's record, and asks the agent to work in an ordinary session, which says what it has to with `send_message`.
 
 ## Web app and Telegram Mini App
 

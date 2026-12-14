@@ -14,12 +14,7 @@ import type {
   ToolCallContent,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { known } from "../acp/known.js";
-import type {
-  OutboundAttachment,
-  OutboundStream,
-  ProgressPlanStep,
-  ProgressSnapshot,
-} from "../core/channel.js";
+import type { OutboundStream, ProgressPlanStep, ProgressSnapshot } from "../core/channel.js";
 import { deferred } from "../shared/async.js";
 import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
@@ -34,14 +29,11 @@ export interface RenderContext {
   readonly logger: Logger;
 }
 
-/** What a finished reply delivered, for callers that act on it (scheduled runs). */
+/** How a reply ended, for callers that wait for it (scheduled runs, consultations). */
 export interface FinishedReply {
   /** Why the agent stopped, when it says. */
   readonly stopReason: string | undefined;
   readonly text: string;
-  readonly attachments: readonly OutboundAttachment[];
-  readonly unavailableAttachments: readonly string[];
-  dispose(): Promise<void>;
 }
 
 interface Message {
@@ -66,19 +58,11 @@ export class ReplyView {
   #status: string | undefined;
   #compacted = false;
   #ended = false;
-  /** Whether the caller that sent the message reads the reply, and so disposes of its files. */
-  readonly #claimed: boolean;
 
-  public constructor(
-    stream: OutboundStream,
-    invocation: Invocation,
-    context: RenderContext,
-    claimed: boolean,
-  ) {
+  public constructor(stream: OutboundStream, invocation: Invocation, context: RenderContext) {
     this.#stream = stream;
     this.invocation = invocation;
     this.#context = context;
-    this.#claimed = claimed;
     this.#directory = join(context.outboundDirectory, crypto.randomUUID());
     void this.result.promise.catch(() => undefined);
   }
@@ -168,30 +152,24 @@ export class ReplyView {
   private async deliver(idle: IdleStateUpdate): Promise<FinishedReply> {
     const stopReason = idle.stopReason ?? undefined;
     const text = this.answerText();
+    // Nobody reads an unattended reply: its caller takes the text alone.
+    if (!this.unattended) await this.complete(stopReason, text).finally(() => this.dispose());
+    return { stopReason, text };
+  }
+
+  /** Show the finished reply, with the files it generated or links. */
+  private async complete(stopReason: string | undefined, text: string): Promise<void> {
     const generated = join(this.#directory, "generated");
-    const images = await this.writeImages(generated);
     const resolution = await resolveOutboundAttachments(
       this.#context.workspace,
-      generated,
       join(this.#directory, "staged"),
       text,
-      images,
+      { directory: generated, paths: await this.writeImages(generated) },
     );
-    if (!this.unattended) {
-      await this.#stream.complete(
-        this.deliveryText(stopReason, text, resolution.unavailable),
-        resolution.attachments,
-      );
-    }
-    // Files stay only for a caller that sends the reply on itself, such as a scheduled run.
-    if (!(this.unattended && this.#claimed)) await this.dispose();
-    return {
-      stopReason,
-      text,
-      attachments: resolution.attachments,
-      unavailableAttachments: resolution.unavailable,
-      dispose: async () => await this.dispose(),
-    };
+    await this.#stream.complete(
+      this.deliveryText(stopReason, text, resolution.unavailable),
+      resolution.attachments,
+    );
   }
 
   /** Remove the reply's files: generated images and attachments staged for the chat. */

@@ -14,11 +14,16 @@ All notable changes to Wirebot are documented in this file.
 - `/login` and `/logout` take an agent: `/login claude`. An admin's first message in a private chat signs in the chat's agent.
 - `wirebot check` starts every agent and says whether it is signed in.
 - `bun run e2e` runs Wirebot end to end with the real agents and your own subscriptions.
+- Agents write to other chats: `chats` lists the direct chats, groups, channels and threads Wirebot is in, with who wrote there, and `send_message` posts to one as the bot, with workspace files the text links. The history tools read another chat by its id. Slack lists the bot's channels with `channels:read` and `groups:read`, now in the app manifest.
+- A schedule can start later or run once: `start_at` sets its first run.
+- Each chat message tells the agent when it came and the time zone schedules use, so “in two hours” works.
 
 ### Changed
 
 - Any command Wirebot does not handle goes to the chat's agent as written, so `/compact`, `/review` and skill commands (`/review-branch`, `/prompts:draft`) are the agent's own; `/help` lists them. In Slack, `/wirebot <command>` runs any of them.
 - `/stop` and `/new` also stop a scheduled run or a second opinion under way in the chat, so a message waiting behind it goes ahead.
+- A scheduled run says what it has to with `send_message`, to its chat or to the chats its prompt names, and sends nothing when it has nothing to tell; Wirebot reports a failed run. The notification policy, the JSON a run ended with, and the stored notifications are gone; existing schedules carry over. A cron run no longer holds its chat up.
+- A reply to a scheduled run's message no longer adds the run's stored result: the run's message is in the chat's transcript, which the agent reads.
 - A Telegram guest-mode mention goes to the agent as written: Wirebot's commands act on the bot's own chats.
 - `/new` starts a fresh session with the chat's agent and model. `/restart` restarts every agent once its running work finishes; messages sent meanwhile wait for it, and each chat then resumes its own session.
 - A session is closed after ten quiet minutes, so it holds no agent process; the agent opens it again where it was on its next use.

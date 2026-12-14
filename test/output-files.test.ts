@@ -27,7 +27,6 @@ describe("resolveOutboundAttachments", () => {
 
     const resolution = await resolveOutboundAttachments(
       workspace,
-      join(root, "generated"),
       join(root, "staging"),
       [
         "[report](report.pdf)",
@@ -35,7 +34,6 @@ describe("resolveOutboundAttachments", () => {
         "[escaped](docs/a\\(1\\).pdf)",
         "[remote](https://example.com/file.txt)",
       ].join("\n"),
-      [],
     );
 
     expect(resolution.attachments.map(({ filename }) => filename)).toEqual([

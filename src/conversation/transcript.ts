@@ -17,6 +17,8 @@ export interface TranscriptEntry {
   readonly agent: string;
   readonly model?: string;
   readonly session: string;
+  /** The chat an agent sent the message from, when it sent it here from another. */
+  readonly from?: string;
   readonly text: string;
 }
 

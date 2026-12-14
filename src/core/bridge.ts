@@ -8,6 +8,7 @@ import type { Agents } from "../agents/registry.js";
 import type { ScheduledRunsEngine } from "../automations/engine.js";
 import type { Conversations } from "../conversation/service.js";
 import type { BrowserAuth } from "../miniapp/browser-auth.js";
+import { localTimeZone } from "../shared/environment.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import {
@@ -17,6 +18,7 @@ import {
   type MessageHandler,
   type ProviderReference,
 } from "./channel.js";
+import type { Chats } from "./chats.js";
 import {
   commandText,
   helpText,
@@ -35,6 +37,7 @@ export interface BridgeOptions {
   readonly agents: Agents;
   readonly signIn: SignIn;
   readonly scheduledRuns: ScheduledRunsEngine;
+  readonly chats: Chats;
   readonly publicUrl: string | undefined;
   readonly browserAuth?: BrowserAuth | undefined;
   readonly logger: Logger;
@@ -44,6 +47,11 @@ export class Bridge {
   readonly #options: BridgeOptions;
 
   public readonly handleMessage: MessageHandler = async (message) => {
+    const received = new Date();
+    // Noted first: whatever the message is, the chat is one an agent can write to.
+    await this.#options.chats.seen(message).catch((error: unknown) => {
+      this.#options.logger.warn("Could not note a chat", { error });
+    });
     try {
       if (this.#options.signIn.takeCode(message)) return;
       const command = message.command;
@@ -51,7 +59,7 @@ export class Bridge {
         await this.handleCommand(message, command);
         return;
       }
-      await this.sendToAgent(message);
+      await this.sendToAgent(message, received);
     } catch (error) {
       await this.report(message, error);
     }
@@ -62,35 +70,26 @@ export class Bridge {
   }
 
   /** Send a message once its agent is signed in. */
-  private async sendToAgent(message: InboundMessage): Promise<void> {
+  private async sendToAgent(message: InboundMessage, received: Date): Promise<void> {
     const conversations = this.#options.conversations;
     const agent = message.address.isGuest
       ? conversations.defaultAgent()
       : conversations.agentOf(message.address.key);
     const gate = await this.#options.signIn.gate(agent, message);
-    if (gate.state === "ready") await this.send(message);
+    if (gate.state === "ready") await this.send(message, received);
     if (gate.state !== "signing-in") return;
     // Sent as it came: the chat may have moved to another agent meanwhile.
     void gate.signedIn
       .then(async (signedIn) => {
-        if (signedIn) await this.sendToAgent(message);
+        if (signedIn) await this.sendToAgent(message, received);
       })
       .catch(async (error: unknown) => await this.report(message, error));
   }
 
-  private async send(message: InboundMessage): Promise<void> {
+  private async send(message: InboundMessage, received: Date): Promise<void> {
     const guest = message.address.isGuest;
     // A guest's message acts for nobody: Wirebot's tools give it no schedules and no chat.
     const owner = guest ? undefined : messageOwner(message);
-    // A command goes alone: an agent reads one only from a message that is the command alone.
-    const replied =
-      owner === undefined || message.command !== undefined
-        ? undefined
-        : this.#options.scheduledRuns.contextForReply(
-            message.replyTo,
-            owner,
-            messageConversation(message),
-          );
     await this.#options.conversations.send({
       conversationKey: message.address.key,
       connector: message.address.channel,
@@ -98,7 +97,11 @@ export class Bridge {
       syntheticText: message.syntheticText === true,
       attachments: message.attachments,
       guest,
-      context: { ...message.context, ...replied },
+      // A command goes alone: the agents read it only as the prompt's one block.
+      context:
+        message.command === undefined
+          ? { ...message.context, "wirebot.received": receivedAt(received) }
+          : message.context,
       invocation: {
         responder: message.responder,
         react: message.react,
@@ -321,6 +324,11 @@ function messageText(message: InboundMessage): string {
   const command = message.command;
   if (command === undefined) return message.text;
   return `/${command.name}${command.args.length === 0 ? "" : ` ${command.args}`}`;
+}
+
+/** When a message came, for work it asks for later; a schedule's clock is this computer's. */
+function receivedAt(now: Date): string {
+  return `Received at ${now.toISOString()}. This computer's time zone, which schedules use unless given another, is ${localTimeZone()}.`;
 }
 
 function messageOwner(message: InboundMessage): ProviderReference {

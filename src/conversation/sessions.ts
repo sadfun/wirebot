@@ -151,7 +151,7 @@ export class Sessions {
     const starting = this.#options.settings().agentOptions[agent.id] ?? {};
     const response = await context
       .request("session/new", {
-        ...this.params(capabilities, agent.name, request, grant.token),
+        ...this.params(capabilities, agent, request, grant.token),
         ...(capabilities.options == null ? {} : { configOptions: initialOptions(starting) }),
       })
       .catch((error: unknown) => {
@@ -210,7 +210,7 @@ export class Sessions {
       ]);
       const response = await context.request("session/resume", {
         sessionId: ref.sessionId,
-        ...this.params(capabilities, agent.name, request, grant.token),
+        ...this.params(capabilities, agent, request, grant.token),
       });
       opened(entry.session, response);
     })();
@@ -383,15 +383,16 @@ export class Sessions {
   /** What opening a session sends, new or resumed. */
   private params(
     capabilities: SessionCapabilities,
-    agentName: string,
+    agent: Readonly<{ id: string; name: string }>,
     request: OpenRequest,
     token: string,
   ) {
     const settings = this.#options.settings();
+    const meta = this.#options.agents.profile(agent.id).sessionMeta;
     const instructions = [
       sessionInstructions({
         connector: request.connector,
-        agentName,
+        agentName: agent.name,
         remoteClient: settings.remoteClientContext,
         container: this.#options.container,
         handoff: request.handoff,
@@ -410,6 +411,7 @@ export class Sessions {
     return {
       cwd: this.#options.workspace,
       mcpServers: [wirebot, ...shared].filter((server) => supportsMcp(capabilities, server)),
+      ...(meta === undefined ? {} : { _meta: meta }),
       ...(capabilities.systemPrompt == null || instructions.length === 0
         ? {}
         : {
@@ -457,7 +459,8 @@ function initialOptions(
   return Object.entries(values).map(([configId, value]) => ({ configId, ...configValue(value) }));
 }
 
-function modelOf(options: readonly SessionConfigOption[]): { readonly model?: string } {
+/** The model a session's options name, as the chat's record keeps it. */
+export function modelOf(options: readonly SessionConfigOption[]): { readonly model?: string } {
   const model = findOption(options, "model");
   return model === undefined ? {} : { model: valueName(model, model.currentValue) };
 }

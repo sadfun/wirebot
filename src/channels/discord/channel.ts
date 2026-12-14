@@ -16,8 +16,8 @@ import {
 import type { DiscordConfig } from "../../config/env.js";
 import type {
   ChoiceOption,
-  DeliveryReceipt,
   InboundMessage,
+  ListedChannel,
   MessageContext,
   MessageHandler,
   MessagingChannel,
@@ -47,11 +47,7 @@ import {
   routeDiscordMessage,
   withDiscordMediaNotices,
 } from "./message.js";
-import {
-  discordDeliveryTarget,
-  discordMessageReference,
-  parseDiscordDeliveryTarget,
-} from "./references.js";
+import { discordDeliveryTarget, parseDiscordDeliveryTarget } from "./references.js";
 import {
   choicePromptText,
   choiceRows,
@@ -182,20 +178,46 @@ export class DiscordChannel implements MessagingChannel {
   public async publish(
     targetReference: ProviderReference,
     message: OutboundMessage,
-  ): Promise<DeliveryReceipt> {
+  ): Promise<void> {
     const channelId = parseDiscordDeliveryTarget(targetReference);
-    const messageIds = await publishDiscordMessage(this.#api, channelId, message, this.#logger);
-    return {
-      publishedMessages: messageIds.map((messageId) =>
-        discordMessageReference(channelId, messageId),
-      ),
-    };
+    await publishDiscordMessage(this.#api, channelId, message, this.#logger);
+  }
+
+  /** The server text channels the bot can post in. */
+  public async channels(): Promise<readonly ListedChannel[]> {
+    const me = this.#client.user;
+    if (me === null) return [];
+    return [...this.#client.channels.cache.values()].flatMap((channel): ListedChannel[] =>
+      (channel.type === ChannelType.GuildText || channel.type === ChannelType.GuildAnnouncement) &&
+      channel
+        .permissionsFor(me)
+        ?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages]) === true
+        ? [
+            {
+              key: `discord:${channel.id}`,
+              title: `${channel.guild.name} › #${channel.name}`,
+              target: discordDeliveryTarget(channel.id),
+            },
+          ]
+        : [],
+    );
   }
 
   public async stop(): Promise<void> {
     this.#handler = undefined;
     await this.#pendingChoices.declineAll("Request cancelled");
     await this.#client.destroy();
+  }
+
+  /** What people call a chat: the person for a direct chat, the thread or channel otherwise. */
+  private chatTitle(channelId: string, direct: boolean, personName: string): string | undefined {
+    if (direct) return personName;
+    const channel = this.#client.channels.cache.get(channelId);
+    if (channel === undefined || channel.isDMBased() || !("guild" in channel)) return undefined;
+    const parent =
+      channel.isThread() && channel.parent !== null ? ` › #${channel.parent.name}` : "";
+    const name = channel.isThread() ? ` › ${channel.name}` : ` › #${channel.name}`;
+    return `${channel.guild.name}${parent}${name}`;
   }
 
   private async registerCommands(client: Client<true>): Promise<void> {
@@ -254,17 +276,9 @@ export class DiscordChannel implements MessagingChannel {
         isPrivate: route.isPrivate,
         isGuest: false,
         deliveryTarget: discordDeliveryTarget(replyRoute.channelId),
+        title: this.chatTitle(replyRoute.channelId, route.isPrivate, displayName),
       },
-      reference: discordMessageReference(message.channelId, message.id),
       react: (reaction) => reactToDiscordMessage(message, reaction),
-      ...(message.reference?.messageId === undefined
-        ? {}
-        : {
-            replyTo: discordMessageReference(
-              message.reference.channelId,
-              message.reference.messageId,
-            ),
-          }),
       sender: { id: userId, displayName },
       text: baseText,
       ...(command === undefined ? {} : { command }),
@@ -538,6 +552,11 @@ export class DiscordChannel implements MessagingChannel {
         isPrivate,
         isGuest: false,
         deliveryTarget: discordDeliveryTarget(channelId),
+        title: this.chatTitle(
+          channelId,
+          isPrivate,
+          interaction.user.globalName ?? interaction.user.username,
+        ),
       },
       sender: {
         id: userId,
@@ -646,8 +665,8 @@ export class DiscordChannel implements MessagingChannel {
         isPrivate,
         isGuest: false,
         deliveryTarget: discordDeliveryTarget(channelId),
+        title: this.chatTitle(channelId, isPrivate, displayName),
       },
-      reference: discordMessageReference(channelId, interaction.message.id),
       sender: { id: userId, displayName },
       text: `/${command.name}${command.args.length === 0 ? "" : ` ${command.args}`}`,
       command,

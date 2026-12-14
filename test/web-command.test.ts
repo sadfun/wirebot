@@ -5,6 +5,7 @@ import type { ScheduledRunsEngine } from "../src/automations/engine.js";
 import type { Conversations } from "../src/conversation/service.js";
 import { Bridge } from "../src/core/bridge.js";
 import type { InboundMessage, SendOptions } from "../src/core/channel.js";
+import type { Chats } from "../src/core/chats.js";
 import { SignIn } from "../src/core/sign-in.js";
 import { BrowserAuth } from "../src/miniapp/browser-auth.js";
 import { Logger } from "../src/shared/logger.js";
@@ -34,6 +35,7 @@ function setup(provider: string, command: string, admin = true, isPrivate = true
     agents,
     signIn: new SignIn(agents, logger),
     scheduledRuns: {} as ScheduledRunsEngine,
+    chats: { seen: async () => undefined } as unknown as Chats,
     publicUrl: "https://wirebot.example",
     browserAuth: auth,
     logger,

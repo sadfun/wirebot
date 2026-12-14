@@ -12,7 +12,6 @@ import type {
 } from "grammy/types";
 import type {
   ChoiceOption,
-  DeliveryReceipt,
   InboundAttachment,
   InboundCommand,
   InboundMessage,
@@ -33,12 +32,12 @@ import {
   describeTelegramFile,
   isTelegramTopicLifecycleMessage,
   normalizeTelegramMessage,
+  telegramChatTitle,
 } from "./message.js";
 import {
   parseTelegramDeliveryTarget,
   telegramConversationKey,
   telegramDeliveryTarget,
-  telegramMessageReference,
 } from "./references.js";
 import {
   type ChoiceRequester,
@@ -230,21 +229,10 @@ export class TelegramChannel implements MessagingChannel {
   public async publish(
     targetReference: ProviderReference,
     message: OutboundMessage,
-  ): Promise<DeliveryReceipt> {
+  ): Promise<void> {
     const target = parseTelegramDeliveryTarget(targetReference);
     const route: TelegramReplyRoute = { destination: target.destination };
-    const messageIds = await publishTelegramMessage(
-      this.#bot.api,
-      target.chatId,
-      route,
-      message,
-      this.#logger,
-    );
-    return {
-      publishedMessages: messageIds.map((messageId) =>
-        telegramMessageReference(target.chatId, messageId),
-      ),
-    };
+    await publishTelegramMessage(this.#bot.api, target.chatId, route, message, this.#logger);
   }
 
   private async handleMessage(
@@ -367,7 +355,6 @@ export class TelegramChannel implements MessagingChannel {
       ...context,
       ...(command === undefined ? {} : { command }),
       attachments,
-      replyToMessageId: message.reply_to_message?.message_id,
     });
   }
 
@@ -383,7 +370,6 @@ export class TelegramChannel implements MessagingChannel {
       readonly context?: MessageContext;
       readonly command?: InboundCommand;
       readonly attachments: readonly InboundAttachment[];
-      readonly replyToMessageId?: number | undefined;
     },
   ): Promise<void> {
     const responder = new TelegramResponder(
@@ -402,13 +388,10 @@ export class TelegramChannel implements MessagingChannel {
         isPrivate: message.chat.type === "private",
         isGuest: false,
         deliveryTarget: telegramDeliveryTarget(message.chat.id, incomingRoute.reply),
+        title: telegramChatTitle(message, incomingRoute.reply.destination),
       },
-      reference: telegramMessageReference(message.chat.id, message.message_id),
       react: (reaction) =>
         reactToTelegramMessage(api, message.chat.id, message.message_id, reaction),
-      ...(content.replyToMessageId === undefined
-        ? {}
-        : { replyTo: telegramMessageReference(message.chat.id, content.replyToMessageId) }),
       sender: senderIdentity(from),
       text: content.text,
       syntheticText: content.syntheticText === true,

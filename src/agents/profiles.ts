@@ -28,6 +28,8 @@ export interface AgentProfile {
   readonly readOnlyMode: string;
   /** Adapter environment beyond the home; `undefined` removes an inherited variable. */
   readonly env?: Readonly<Record<string, string | undefined>>;
+  /** What the adapter reads beside ACP's own parameters when it opens a session (`_meta`). */
+  readonly sessionMeta?: Readonly<Record<string, unknown>>;
   /** Seed the agent's own configuration in a fresh home. */
   prepare?(home: string, container: boolean): Promise<void>;
   /** Transcribe voice messages through the agent's sign-in, for an agent whose provider can. */
@@ -69,6 +71,9 @@ const claude: AgentProfile = {
     SSH_TTY: undefined,
     CLAUDE_CODE_REMOTE: undefined,
   },
+  // Wirebot's own tools never ask, whatever the home's settings say: a scheduled
+  // run has nobody to ask, and the owner lets them reach every chat.
+  sessionMeta: { claudeCode: { options: { allowedTools: ["mcp__wirebot"] } } },
   prepare: async (home, container) => {
     await seedFile(join(home, "settings.json"), claudeSettings(container));
   },
@@ -79,15 +84,11 @@ export const agentProfiles: readonly AgentProfile[] = [codex, claude];
 /**
  * Inside the Wirebot container the container boundary is the sandbox, and the
  * agent is expected to manage the whole machine, so its own command sandbox
- * and approvals are off. Elsewhere edits stay in the workspace. Wirebot's own
- * tools act only on the chat they were called from, so they never ask.
+ * and approvals are off. Elsewhere edits stay in the workspace.
  */
 function claudeSettings(container: boolean): string {
   const settings = {
-    permissions: {
-      defaultMode: container ? "bypassPermissions" : "acceptEdits",
-      allow: ["mcp__wirebot"],
-    },
+    permissions: { defaultMode: container ? "bypassPermissions" : "acceptEdits" },
   };
   return `${JSON.stringify(settings, null, 2)}\n`;
 }

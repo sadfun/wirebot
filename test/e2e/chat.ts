@@ -5,7 +5,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type {
   ChoiceOption,
-  DeliveryReceipt,
   InboundAttachment,
   InboundMessage,
   MessageHandler,
@@ -39,9 +38,16 @@ export const allowOnce: Chooser = (_prompt, options) =>
   options.find((option) => /allow|approve|yes/iu.test(`${option.id} ${option.label}`))?.id ??
   "decline";
 
+/** A message Wirebot posted as the bot, and where. */
+export interface Published {
+  readonly target: ProviderReference;
+  readonly message: OutboundMessage;
+  readonly at: number;
+}
+
 export class TestChannel implements MessagingChannel {
   public readonly name = channelName;
-  public readonly published: OutboundMessage[] = [];
+  public readonly published: Published[] = [];
   #handler: MessageHandler | undefined;
 
   public isAuthorized(): boolean {
@@ -56,21 +62,20 @@ export class TestChannel implements MessagingChannel {
     this.#handler = handler;
   }
 
-  public async publish(
-    _target: ProviderReference,
-    message: OutboundMessage,
-  ): Promise<DeliveryReceipt> {
-    this.published.push(message);
-    return { publishedMessages: [] };
+  public async publish(target: ProviderReference, message: OutboundMessage): Promise<void> {
+    this.published.push({ target, message, at: Date.now() });
   }
 
   public async stop(): Promise<void> {}
 
-  /** A chat with Wirebot; `busy` says whether any agent still works on something shown. */
-  public chat(key: string, busy: () => boolean): Chat {
+  /**
+   * A direct chat with Wirebot, named for the person in it; `busy` says
+   * whether any agent still works on something shown.
+   */
+  public chat(key: string, busy: () => boolean, person = "Owner"): Chat {
     const handler = this.#handler;
     if (handler === undefined) throw new Error("Wirebot has not started the e2e channel.");
-    return new Chat(handler, key, busy);
+    return new Chat(handler, key, busy, person);
   }
 }
 
@@ -82,11 +87,13 @@ export class Chat {
   readonly #handler: MessageHandler;
   readonly #key: string;
   readonly #busy: () => boolean;
+  readonly #person: string;
 
-  public constructor(handler: MessageHandler, key: string, busy: () => boolean) {
+  public constructor(handler: MessageHandler, key: string, busy: () => boolean, person: string) {
     this.#handler = handler;
     this.#key = key;
     this.#busy = busy;
+    this.#person = person;
   }
 
   /** Send a message and wait until Wirebot has answered it. */
@@ -140,12 +147,12 @@ export class Chat {
       address: {
         channel: channelName,
         key: this.#key,
+        title: this.#person,
         isPrivate: true,
         isGuest: false,
         deliveryTarget: { provider: channelName, resource: "destination", id: this.#key },
       },
-      reference: { provider: channelName, resource: "message", id },
-      sender: { id: "owner", displayName: "Owner" },
+      sender: { id: this.#person.toLowerCase(), displayName: this.#person },
       text,
       ...(command === null
         ? {}

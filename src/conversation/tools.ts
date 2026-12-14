@@ -1,11 +1,21 @@
-/** The tools every session gets for its chat: reacting, reading the chat, and consulting another model. */
+/** The tools every session gets for its chat: reacting, reading a chat, and consulting another model. */
 import { z } from "zod";
 import { type WirebotTool, wirebotTool } from "../mcp/server.js";
 import { truncate } from "../shared/text.js";
+import { forNobody } from "./messaging.js";
 import type { Conversations } from "./service.js";
+import type { LiveSession } from "./session.js";
 import type { Transcripts } from "./transcript.js";
 
 const longestEntry = 4_000;
+
+const chat = z
+  .string()
+  .trim()
+  .min(1)
+  .max(2_048)
+  .optional()
+  .describe("A chat's id from chats; this chat when omitted.");
 
 export function conversationTools(
   conversations: Conversations,
@@ -30,8 +40,9 @@ export function conversationTools(
     wirebotTool({
       name: "conversation_history",
       description:
-        "Read this chat's history, including what the user said with other models (each entry names its agent and model). Returns entries in order, newest last.",
+        "Read this chat's history, or another chat's, including what was said with other models (each entry names its agent and model). Returns entries in order, newest last.",
       inputSchema: z.strictObject({
+        chat,
         before: z
           .number()
           .int()
@@ -49,20 +60,21 @@ export function conversationTools(
       chatOnly: false,
       execute: async (input, session) =>
         (
-          await transcripts.history(session.origin.conversationKey, input.before, input.limit ?? 20)
+          await transcripts.history(readable(session, input.chat), input.before, input.limit ?? 20)
         ).map((entry) => ({ ...entry, text: truncate(entry.text, longestEntry) })),
     }),
     wirebotTool({
       name: "conversation_search",
       description:
-        "Search this chat's history, including what the user discussed with other models, for messages containing all the given words. Newest first.",
+        "Search this chat's history, or another chat's, including what was discussed with other models, for messages containing all the given words. Newest first.",
       inputSchema: z.strictObject({
+        chat,
         query: z.string().trim().min(1).max(500),
         limit: z.number().int().min(1).max(50).optional(),
       }),
       chatOnly: false,
       execute: async (input, session) =>
-        await transcripts.search(session.origin.conversationKey, input.query, input.limit ?? 10),
+        await transcripts.search(readable(session, input.chat), input.query, input.limit ?? 10),
     }),
     wirebotTool({
       name: "ask_model",
@@ -82,4 +94,13 @@ export function conversationTools(
         await conversations.consult(session, input.agent, input.model, input.question),
     }),
   ];
+}
+
+/** The chat a read names: this one when it names none, another only for work that is someone's. */
+function readable(session: LiveSession, chat: string | undefined): string {
+  if (chat === undefined || chat === session.origin.conversationKey) {
+    return session.origin.conversationKey;
+  }
+  if (session.invocation.owner === undefined) throw new Error(forNobody);
+  return chat;
 }

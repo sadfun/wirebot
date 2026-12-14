@@ -8,4 +8,12 @@ export interface Invocation {
   readonly react?: ((reaction: string) => Promise<void>) | undefined;
   readonly owner?: ProviderReference | undefined;
   readonly deliveryTarget?: ProviderReference | undefined;
+  /** The scheduled run the work is, whose messages say so. */
+  readonly run?: ScheduledRunName | undefined;
+}
+
+export interface ScheduledRunName {
+  readonly id: string;
+  /** The schedule's name. */
+  readonly name: string;
 }

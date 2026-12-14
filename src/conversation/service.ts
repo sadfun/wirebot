@@ -61,10 +61,8 @@ export interface ScheduledTurn {
   readonly effort?: string | undefined;
   /** The lease's signal: a stop of the chat ends the run. */
   readonly signal: AbortSignal;
-}
-
-export interface ScheduledReply extends FinishedReply {
-  readonly session: SessionRef;
+  /** Told the run's session before the run's prompt goes, so it can be continued however it ends. */
+  started(session: SessionRef): Promise<void>;
 }
 
 export type BackgroundLease =
@@ -298,17 +296,25 @@ export class Conversations {
   }
 
   /**
-   * Whether scheduled work may run now without getting in the user's way: the
-   * chat has had nothing sent and nothing running for a while.
+   * Whether a scheduled run may start now. One that revisits a session of the
+   * chat's (a heartbeat) waits until the chat has had nothing sent and nothing
+   * running for a while, so as not to step on the user, and holds the chat's
+   * lane while it runs. One in a session of its own (a cron run) holds
+   * `ownLane` instead, and the chat goes on meanwhile. A restart waits for
+   * either, as for any lane.
    */
-  public tryAcquireBackground(conversationKey: string): BackgroundLease {
+  public tryAcquireBackground(conversationKey: string, ownLane?: string): BackgroundLease {
     const now = Date.now();
     if (this.#stopping || this.#restart !== undefined) {
       const retryAt = new Date(now + quietPeriodMs);
       return { acquired: false, reason: "The agents are restarting.", retryAt };
     }
-    const quietFor = this.#sessions.quietFor(conversationKey);
-    const lease = quietFor < quietPeriodMs ? undefined : this.#lanes.tryAcquire(conversationKey);
+    // A heartbeat continues one of the chat's sessions, so it takes the chat's lane once the
+    // chat is quiet. A cron run's lane is its own, and the engine runs a schedule once at a time.
+    const quietFor =
+      ownLane === undefined ? this.#sessions.quietFor(conversationKey) : Number.POSITIVE_INFINITY;
+    const lease =
+      quietFor < quietPeriodMs ? undefined : this.#lanes.tryAcquire(ownLane ?? conversationKey);
     if (lease === undefined) {
       return {
         acquired: false,
@@ -328,8 +334,8 @@ export class Conversations {
     };
   }
 
-  /** Run scheduled work, in the chat's lane that `tryAcquireBackground` gave it. */
-  public async runScheduled(turn: ScheduledTurn): Promise<ScheduledReply> {
+  /** Run scheduled work, in the lane that `tryAcquireBackground` gave it. */
+  public async runScheduled(turn: ScheduledTurn): Promise<void> {
     const request: OpenRequest = {
       conversationKey: turn.conversationKey,
       connector: turn.connector,
@@ -410,7 +416,6 @@ export class Conversations {
           question,
           {},
         ).finally(() => clearTimeout(late));
-        await reply.dispose();
         if (reply.stopReason === "cancelled") throw stopped();
         return reply.text.length > 0 ? reply.text : `${profile.name} gave no answer.`;
       } finally {
@@ -443,8 +448,9 @@ export class Conversations {
     await Promise.all(this.#agents.list().map(async (agent) => await agent.restart()));
   }
 
-  private async runIn(session: LiveSession, turn: ScheduledTurn): Promise<ScheduledReply> {
+  private async runIn(session: LiveSession, turn: ScheduledTurn): Promise<void> {
     await this.#sessions.title(session, turn.title);
+    await turn.started(session.ref);
     const blocks = await promptBlocks(turn.prompt, []);
     const stopped = new BridgeError("The scheduled run was stopped.", "INTERRUPTED");
     if (turn.signal.aborted) {
@@ -452,12 +458,13 @@ export class Conversations {
       if (turn.session === undefined) await this.#sessions.discard(session);
       throw stopped;
     }
+    // The run says what it has to with `send_message`; its reply is read by nobody.
     const reply = await this.promptAlone(session, blocks, turn.prompt, turn.invocation);
-    if (reply.stopReason === "cancelled") {
-      await reply.dispose();
-      throw stopped;
+    if (reply.stopReason === "cancelled") throw stopped;
+    // Cut short, it may not have said what it had to: it fails, which its chat is told.
+    if (reply.stopReason !== "end_turn") {
+      throw new Error(`The agent stopped before the run finished (${reply.stopReason}).`);
     }
-    return { ...reply, session: session.ref };
   }
 
   /** The chat's sessions that are working: its own, a scheduled run's, a consultation's. */

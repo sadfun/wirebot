@@ -157,7 +157,7 @@ export class LiveSession implements SessionListener {
   ): Promise<Sent> {
     const pending: Pending = { invocation, text };
     this.#pending.push(pending);
-    const view = this.#view === undefined ? this.open(invocation, true) : undefined;
+    const view = this.#view === undefined ? this.open(invocation) : undefined;
     try {
       const context = await this.agent.context();
       // ACP answers a prompt once the agent has taken the message in.
@@ -299,16 +299,12 @@ export class LiveSession implements SessionListener {
     }
   }
 
-  /**
-   * Show the agent's work in a new reply; the reply keeps what arrives before
-   * it is up. A claimed one is the reply `prompt` hands to its caller.
-   */
-  private open(invocation: Invocation, claimed = false): ReplyView {
+  /** Show the agent's work in a new reply; the reply keeps what arrives before it is up. */
+  private open(invocation: Invocation): ReplyView {
     const view = new ReplyView(
       invocation.responder?.createStream() ?? silentStream,
       invocation,
       this.#render,
-      claimed,
     );
     this.#view = view;
     void view

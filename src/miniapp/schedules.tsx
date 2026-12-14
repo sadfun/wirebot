@@ -53,7 +53,6 @@ interface ScheduleDraft {
   readonly days: readonly string[];
   readonly customRrule: string;
   readonly timeZone: string;
-  readonly notificationPolicy: ManagedSchedule["notification_policy"];
 }
 
 interface PageNotice {
@@ -404,7 +403,6 @@ function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
         prompt: draft.prompt.trim(),
         rrule: rruleFromDraft(draft),
         time_zone: draft.timeZone.trim(),
-        notification_policy: draft.notificationPolicy,
       };
       const schedule =
         existing === undefined
@@ -519,8 +517,8 @@ function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
         htmlFor="schedule-prompt"
         hint={
           existing?.kind === "heartbeat"
-            ? "The full prompt the agent receives on every run. This heartbeat continues its original session."
-            : "The full prompt the agent receives on every run. Each run starts a fresh session."
+            ? "The full prompt the agent receives on every run. This heartbeat continues its original session. What the run has to tell, it sends to this chat, or wherever the prompt says."
+            : "The full prompt the agent receives on every run. Each run starts a fresh session. What the run has to tell, it sends to this chat, or wherever the prompt says."
         }
       >
         <ExpandableTextarea
@@ -645,29 +643,6 @@ function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
           />
         </Field>
       ) : undefined}
-      <Rule />
-      <Field
-        label="Notify me"
-        htmlFor="schedule-notifications"
-        hint="Runs still happen when notifications are off."
-      >
-        <select
-          id="schedule-notifications"
-          className="control control-select"
-          value={draft.notificationPolicy}
-          disabled={saving}
-          onChange={(event) =>
-            setValue(
-              "notificationPolicy",
-              event.currentTarget.value as ManagedSchedule["notification_policy"],
-            )
-          }
-        >
-          <option value="always">After every run</option>
-          <option value="on-result">Only when there is something to report</option>
-          <option value="never">Never</option>
-        </select>
-      </Field>
     </>
   );
 
@@ -768,7 +743,6 @@ function scheduleDraft(schedule: ManagedSchedule | undefined): ScheduleDraft {
       days: ["MO"],
       customRrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0",
       timeZone: defaultTimeZone,
-      notificationPolicy: "always",
     };
   }
 
@@ -823,7 +797,6 @@ function scheduleDraft(schedule: ManagedSchedule | undefined): ScheduleDraft {
     days,
     customRrule: schedule.rrule,
     timeZone: schedule.time_zone,
-    notificationPolicy: schedule.notification_policy,
   };
 }
 

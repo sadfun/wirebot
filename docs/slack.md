@@ -18,8 +18,13 @@ What works in Slack:
   understands the discussion it was called into.
 - Approvals: when the agent asks for confirmation, the question arrives as Slack
   buttons.
-- Scheduled runs: results are delivered to the channel or thread that created
-  them, with a Continue button.
+- Scheduled runs write to the channel or thread they were created in, with a
+  Continue button, or to the chats their prompt names.
+- Writing to other chats: an agent can post to any channel the bot is in, and
+  to any DM or thread where someone has written to it (`chats`,
+  `send_message`). Listing the channels and naming them needs `channels:read`
+  and `groups:read`; without them, only chats someone has written in are listed,
+  untitled.
 - Commands: `/wirebot new`, `/wirebot status`, and friends (Slack reserves plain
   `/new`-style messages for its own slash commands, so Wirebot registers a single
   `/wirebot` command with subcommands).
@@ -72,6 +77,8 @@ oauth_config:
       - files:read
       - files:write
       - users:read
+      - channels:read
+      - groups:read
       - commands
 settings:
   event_subscriptions:

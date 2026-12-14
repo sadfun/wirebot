@@ -1,10 +1,15 @@
 /** What the agents' `automation_update` tool and the Mini App can do to scheduled runs. */
 import { z } from "zod";
+import { instantSchema } from "./types.js";
 
 const reasoningEffortSchema = z.string().trim().min(1).max(100).nullable().optional();
-const notificationPolicySchema = z.enum(["always", "on-result", "never"]);
 const rruleDescription =
   "One bounded RRULE line using FREQ=MINUTELY, HOURLY, DAILY, or WEEKLY; no DTSTART.";
+const startAtSchema = instantSchema
+  .optional()
+  .describe(
+    "When the first run is due, an ISO 8601 instant with its offset; the rule counts from it. Omit to start at the next minute.",
+  );
 
 const viewOperationSchema = z.strictObject({
   mode: z.literal("view"),
@@ -17,8 +22,8 @@ const createOperationSchema = z.strictObject({
   name: z.string().trim().min(1).max(200),
   prompt: z.string().trim().min(1).max(20_000),
   rrule: z.string().trim().min(1).max(4_096).describe(rruleDescription),
+  start_at: startAtSchema,
   time_zone: z.string().trim().min(1).max(128).optional(),
-  notification_policy: notificationPolicySchema.optional(),
   model: z.string().trim().min(1).max(200).nullable().optional(),
   reasoning_effort: reasoningEffortSchema,
 });
@@ -29,9 +34,9 @@ const updateOperationSchema = z.strictObject({
   name: z.string().trim().min(1).max(200).optional(),
   prompt: z.string().trim().min(1).max(20_000).optional(),
   rrule: z.string().trim().min(1).max(4_096).describe(rruleDescription).optional(),
+  start_at: startAtSchema,
   time_zone: z.string().trim().min(1).max(128).optional(),
   status: z.enum(["active", "paused"]).optional(),
-  notification_policy: notificationPolicySchema.optional(),
   model: z.string().trim().min(1).max(200).nullable().optional(),
   reasoning_effort: reasoningEffortSchema,
 });
@@ -55,9 +60,9 @@ export const miniAppUpdateScheduleSchema = updateOperationSchema
       operation.name !== undefined ||
       operation.prompt !== undefined ||
       operation.rrule !== undefined ||
+      operation.start_at !== undefined ||
       operation.time_zone !== undefined ||
       operation.status !== undefined ||
-      operation.notification_policy !== undefined ||
       operation.model !== undefined ||
       operation.reasoning_effort !== undefined,
     { message: "At least one schedule change is required" },

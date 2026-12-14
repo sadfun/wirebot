@@ -119,7 +119,6 @@ export async function requestCreateSchedule(
     prompt: string;
     rrule: string;
     time_zone: string;
-    notification_policy: ManagedSchedule["notification_policy"];
     idempotency_key: string;
   }>,
 ): Promise<ManagedSchedule> {
@@ -136,7 +135,6 @@ export async function requestUpdateSchedule(
     rrule?: string;
     time_zone?: string;
     status?: ManagedSchedule["status"];
-    notification_policy?: ManagedSchedule["notification_policy"];
   }>,
 ): Promise<ManagedSchedule> {
   const value = await requestJson(`/api/schedules/${encodeURIComponent(id)}`, {

@@ -73,8 +73,8 @@ async function choose(key: string, wanted: RegExp): Promise<string | undefined> 
   return choice.label;
 }
 
-function talk(key: string): Chat {
-  return channel.chat(key, () => wirebot.conversations.busy);
+function talk(key: string, person?: string): Chat {
+  return channel.chat(key, () => wirebot.conversations.busy, person);
 }
 
 async function until(condition: () => boolean, timeoutMs: number): Promise<void> {
@@ -83,6 +83,14 @@ async function until(condition: () => boolean, timeoutMs: number): Promise<void>
     if (Date.now() > deadline) throw new Error("Timed out waiting.");
     await sleep(250);
   }
+}
+
+/** The schedules on file, as the engine keeps them. */
+async function automations(): Promise<
+  { readonly name: string; readonly nextRunAt: string | null; readonly lastRunAt: string | null }[]
+> {
+  const stored = JSON.parse(await readFile(join(data, "automations.json"), "utf8"));
+  return Object.values(stored.automations);
 }
 
 function report(exchange: Exchange): string {
@@ -260,19 +268,48 @@ describe("Wirebot with the real agents", () => {
   );
 
   test(
-    "a scheduled run delivers its result",
+    "Claude writes to another person's chat",
     async () => {
-      const chat = talk("scheduled");
-      const exchange = await chat.say(
-        "Use the automation_update tool to schedule a one-time run about one minute from now, named “e2e check”, whose prompt is: “Report that the scheduled check passed, with the word SCHEDULED-OK.” Then tell me when it will run.",
+      const mira = await talk("mira", "Mira").say("Hi! Reply with the word HELLO only.");
+      expect(mira.failures).toEqual([]);
+      const exchange = await talk("messenger").say(
+        "Find Mira's chat with the chats tool and send her the word POSTED-OK with send_message. Then reply DONE.",
       );
       console.log(report(exchange));
-      await until(
-        () => channel.published.some((message) => message.text.includes("SCHEDULED-OK")),
-        4 * minute,
-      );
+      const posted = channel.published.filter((sent) => sent.message.text.includes("POSTED-OK"));
+      expect(posted.map((sent) => sent.target.id)).toEqual(["mira"]);
+      expect(exchange.replies.join("\n")).toContain("DONE");
     },
-    7 * minute,
+    4 * minute,
+  );
+
+  test(
+    "a scheduled run writes to its chat at the time asked, once",
+    async () => {
+      const chat = talk("scheduled");
+      const asked = Date.now();
+      const exchange = await chat.say(
+        "In two minutes, send me the word SCHEDULED-OK. Schedule it with the automation_update tool.",
+      );
+      console.log(report(exchange));
+      const schedules = await automations();
+      expect(schedules.length).toBe(1);
+      const [schedule] = schedules;
+      const due = Date.parse(schedule?.nextRunAt ?? "");
+      expect(due - asked).toBeGreaterThan(minute);
+      const sent = () => channel.published.filter((p) => p.message.text.includes("SCHEDULED-OK"));
+      await until(() => sent().length > 0, due - Date.now() + 4 * minute);
+      expect(sent().map((p) => p.target.id)).toEqual(["scheduled"]);
+      expect(sent()[0]?.at).toBeGreaterThanOrEqual(due);
+      // The rule ends at its one run, or the run deleted its schedule.
+      await until(() => wirebot.conversations.busy === false, minute);
+      const [after] = await automations();
+      expect(after?.nextRunAt ?? null).toBeNull();
+      const stored = JSON.parse(await readFile(join(data, "automations.json"), "utf8"));
+      const statuses = Object.values(stored.runs).map((run) => (run as { status: string }).status);
+      expect(statuses.filter((status) => status !== "succeeded")).toEqual([]);
+    },
+    9 * minute,
   );
 
   test(

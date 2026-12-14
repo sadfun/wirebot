@@ -110,8 +110,8 @@ Schedules remain owned by the signed-in Discord user and new ones deliver to tha
 
 Approvals and user-input prompts arrive as buttons. Only the user who received a prompt can answer
 it, and controls expire after five minutes or disappear when the requesting turn ends. Scheduled
-runs publish back into the originating DM or thread; **Continue this run** switches to the run's
-session without changing its delivery destination.
+runs write to the DM or thread they were created in, or to the chats their prompt names; **Continue
+this run** switches to the run's session without changing where it writes.
 
 ## Text-only and safety behavior
 

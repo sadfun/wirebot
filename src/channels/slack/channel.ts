@@ -4,9 +4,9 @@ import { SocketModeClient } from "@slack/socket-mode";
 import { LogLevel, WebClient } from "@slack/web-api";
 import type { SlackConfig } from "../../config/env.js";
 import type {
-  DeliveryReceipt,
   InboundAttachment,
   InboundMessage,
+  ListedChannel,
   MessageContext,
   MessageHandler,
   MessagingChannel,
@@ -39,11 +39,7 @@ import {
   type SlackThreadMessage,
   slackAttachmentKind,
 } from "./message.js";
-import {
-  parseSlackDeliveryTarget,
-  slackDeliveryTarget,
-  slackMessageReference,
-} from "./references.js";
+import { parseSlackDeliveryTarget, slackDeliveryTarget } from "./references.js";
 import {
   choicePromptText,
   publishSlackMessage,
@@ -134,12 +130,8 @@ export class SlackChannel implements MessagingChannel {
   readonly #restartedConversations = new Map<string, string>();
   readonly #recentEvents = new Set<string>();
   readonly #displayNames = new Map<string, string>();
-  /**
-   * Thread root → ts of the latest scheduled-run notification published there.
-   * Slack replies in a thread reference only the root, so this restores the
-   * notification message for reply-context lookups.
-   */
-  readonly #threadNotifications = new Map<string, string>();
+  /** Channel → `#name`; undefined when the app may not read channels (no `channels:read`). */
+  readonly #channelNames = new Map<string, string | undefined>();
   #handler: MessageHandler | undefined;
   #botUserId: string | undefined;
 
@@ -295,17 +287,9 @@ export class SlackChannel implements MessagingChannel {
   public async publish(
     targetReference: ProviderReference,
     message: OutboundMessage,
-  ): Promise<DeliveryReceipt> {
+  ): Promise<void> {
     const target = parseSlackDeliveryTarget(targetReference);
-    const published = await publishSlackMessage(this.#api, target, message, this.#logger);
-    const primary = published[0];
-    if (target.threadTs !== undefined && primary !== undefined) {
-      this.#threadNotifications.set(`${target.channel}:${target.threadTs}`, primary.ts);
-      trimInsertionOrderedMap(this.#threadNotifications, engagedThreadLimit);
-    }
-    return {
-      publishedMessages: published.map((entry) => slackMessageReference(entry.channel, entry.ts)),
-    };
+    await publishSlackMessage(this.#api, target, message, this.#logger);
   }
 
   private async withAck(envelope: SocketEnvelope, work: () => Promise<void>): Promise<void> {
@@ -411,21 +395,9 @@ export class SlackChannel implements MessagingChannel {
         isPrivate: event.channel_type === "im",
         isGuest: false,
         deliveryTarget: slackDeliveryTarget(event.channel, event.channel_type, route.replyThreadTs),
+        title: await this.chatTitle(event.channel, event.channel_type === "im", senderName),
       },
-      reference: slackMessageReference(event.channel, event.ts),
       react: (reaction) => reactToSlackMessage(this.#web, event.channel, event.ts, reaction),
-      // Slack threads are flat: a reply references the thread root, not the
-      // message being answered. When a scheduled-run notification lives in
-      // this thread, point replyTo at it so its stored context resolves.
-      ...(event.thread_ts === undefined || event.thread_ts === event.ts
-        ? {}
-        : {
-            replyTo: slackMessageReference(
-              event.channel,
-              this.#threadNotifications.get(`${event.channel}:${event.thread_ts}`) ??
-                event.thread_ts,
-            ),
-          }),
       sender: {
         id: sender,
         displayName: senderName,
@@ -616,7 +588,9 @@ export class SlackChannel implements MessagingChannel {
         key: `slack:${channelId}:main`,
         isPrivate: isDirect,
         isGuest: false,
-        ...(isDirect ? { deliveryTarget: slackDeliveryTarget(channelId, "im") } : {}),
+        ...(isDirect
+          ? { deliveryTarget: slackDeliveryTarget(channelId, "im"), title: commandSenderName }
+          : {}),
       },
       sender: {
         id: userId,
@@ -743,8 +717,8 @@ export class SlackChannel implements MessagingChannel {
         isPrivate: isDirect,
         isGuest: false,
         deliveryTarget: slackDeliveryTarget(channelId, isDirect ? "im" : "channel", replyThreadTs),
+        title: await this.chatTitle(channelId, isDirect, actorName),
       },
-      reference: slackMessageReference(channelId, messageTs),
       sender: {
         id: userId,
         displayName: actorName,
@@ -793,6 +767,64 @@ export class SlackChannel implements MessagingChannel {
       return { channel, messageTs, baseText };
     });
   };
+
+  /** The channels the bot is in, which Slack lists for an app with `channels:read` and `groups:read`. */
+  public async channels(): Promise<readonly ListedChannel[]> {
+    const listed: ListedChannel[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await this.#web.users.conversations({
+        types: "public_channel,private_channel",
+        exclude_archived: true,
+        limit: 200,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      for (const channel of page.channels ?? []) {
+        if (channel.id === undefined || channel.name === undefined) continue;
+        listed.push({
+          key: `slack:${channel.id}`,
+          title: `#${channel.name}`,
+          target: slackDeliveryTarget(
+            channel.id,
+            channel.is_private === true ? "group" : "channel",
+          ),
+        });
+      }
+      cursor = page.response_metadata?.next_cursor || undefined;
+    } while (cursor !== undefined);
+    return listed;
+  }
+
+  /** What people call a chat: the person for a direct chat, the channel's thread otherwise. */
+  private async chatTitle(
+    channelId: string,
+    direct: boolean,
+    personName: string,
+  ): Promise<string | undefined> {
+    if (direct) return personName;
+    const channel = await this.channelName(channelId);
+    return channel === undefined ? undefined : `${channel} › thread`;
+  }
+
+  private async channelName(channelId: string): Promise<string | undefined> {
+    if (this.#channelNames.has(channelId)) return this.#channelNames.get(channelId);
+    try {
+      const response = await this.#web.conversations.info({ channel: channelId });
+      const name = response.channel?.name;
+      return this.rememberChannelName(channelId, name === undefined ? undefined : `#${name}`);
+    } catch (error) {
+      // Without the scope it stays nameless; any other failure is tried again next time.
+      this.#logger.debug("Slack channel lookup failed", { channelId, error: errorMessage(error) });
+      if (slackErrorCode(error) === "missing_scope") this.rememberChannelName(channelId, undefined);
+      return undefined;
+    }
+  }
+
+  private rememberChannelName(channelId: string, name: string | undefined): string | undefined {
+    if (this.#channelNames.size >= displayNameCacheLimit) this.#channelNames.clear();
+    this.#channelNames.set(channelId, name);
+    return name;
+  }
 
   private async displayName(userId: string): Promise<string> {
     const cached = this.#displayNames.get(userId);
@@ -918,4 +950,10 @@ function firstNonEmpty(...values: readonly (string | undefined)[]): string | und
     if (value !== undefined && value.trim().length > 0) return value;
   }
   return undefined;
+}
+
+/** The error Slack's Web API answered with, such as `missing_scope`. */
+function slackErrorCode(error: unknown): string | undefined {
+  const data = (error as { readonly data?: { readonly error?: unknown } } | undefined)?.data;
+  return typeof data?.error === "string" ? data.error : undefined;
 }

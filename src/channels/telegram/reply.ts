@@ -81,7 +81,7 @@ function commandKeyboard(
 ): InlineKeyboardMarkup | undefined {
   const actions = message.actions;
   if (actions === undefined || actions.length === 0) return undefined;
-  // The only producer is the scheduled-run notification ("continue" plus a
+  // The only producer is a scheduled run's message ("continue" plus a
   // UUID, ~48 bytes), comfortably inside Telegram's 64-byte callback-data cap.
   const rows = actions.flatMap((action) => {
     try {
@@ -115,28 +115,11 @@ export async function publishTelegramMessage(
   route: TelegramReplyRoute,
   message: OutboundMessage,
   logger: Logger,
-): Promise<readonly number[]> {
-  const messageIds: number[] = [];
+): Promise<void> {
   if (message.text.length > 0) {
-    const textIds = await sendFinalText(
-      api,
-      chatId,
-      route,
-      message.text,
-      commandKeyboard(message, logger),
-      logger,
-    );
-    messageIds.push(...textIds);
+    await sendFinalText(api, chatId, route, message.text, commandKeyboard(message, logger), logger);
   }
-  const attachmentIds = await sendTelegramAttachments(
-    api,
-    chatId,
-    route,
-    message.attachments ?? [],
-    logger,
-  );
-  messageIds.push(...attachmentIds);
-  return messageIds;
+  await sendTelegramAttachments(api, chatId, route, message.attachments ?? [], logger);
 }
 
 async function sendFinalText(
@@ -146,30 +129,27 @@ async function sendFinalText(
   text: string,
   replyMarkup: InlineKeyboardMarkup | undefined,
   logger: Logger,
-): Promise<readonly number[]> {
+): Promise<void> {
   const markup = replyMarkup === undefined ? {} : { reply_markup: replyMarkup };
   try {
-    const sent = await api.sendRichMessage(
+    await api.sendRichMessage(
       chatId,
       { markdown: text },
       { ...telegramSendParameters(route), ...markup },
     );
-    return [sent.message_id];
+    return;
   } catch (error) {
     logger.debug("Rich Telegram message failed; using plain chunks", {
       error: errorMessage(error),
     });
   }
-  const messageIds: number[] = [];
   const chunks = splitTelegramText(text);
   for (const [index, chunk] of chunks.entries()) {
-    const sent = await api.sendMessage(chatId, chunk, {
+    await api.sendMessage(chatId, chunk, {
       ...telegramSendParameters(route),
       ...(index === chunks.length - 1 ? markup : {}),
     });
-    messageIds.push(sent.message_id);
   }
-  return messageIds;
 }
 
 export class TelegramResponder implements MessageResponder {
@@ -600,28 +580,24 @@ async function sendTelegramAttachments(
   route: TelegramReplyRoute,
   attachments: readonly OutboundAttachment[],
   logger: Logger,
-): Promise<readonly number[]> {
-  const messageIds: number[] = [];
+): Promise<void> {
   const failed: string[] = [];
   for (const attachment of attachments) {
     const messageId = await sendTelegramAttachment(api, chatId, route, attachment, logger);
     if (messageId === undefined) failed.push(safeFileName(attachment.filename, "attachment"));
-    else messageIds.push(messageId);
   }
-  if (failed.length === 0) return messageIds;
+  if (failed.length === 0) return;
 
   const message = `Could not send ${failed.join(", ")} as ${failed.length === 1 ? "an attachment" : "attachments"}.`;
   try {
     for (const chunk of splitTelegramText(message)) {
-      const sent = await api.sendMessage(chatId, chunk, telegramSendParameters(route));
-      messageIds.push(sent.message_id);
+      await api.sendMessage(chatId, chunk, telegramSendParameters(route));
     }
   } catch (error) {
     logger.warn("Telegram attachment failure notice could not be sent", {
       error: errorMessage(error),
     });
   }
-  return messageIds;
 }
 
 async function sendTelegramAttachment(

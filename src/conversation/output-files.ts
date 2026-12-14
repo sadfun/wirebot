@@ -40,23 +40,27 @@ function unescapeMarkdownTarget(target: string): string {
   return target.replaceAll(/\\([!-/:-@[-`{-~])/gu, "$1");
 }
 
+/** Files a turn generated, such as the images in its reply, in the directory they may live in. */
+export interface GeneratedFiles {
+  readonly directory: string;
+  readonly paths: readonly string[];
+}
+
 /**
- * Snapshot the files a turn delivers: those it generated, which may also live
- * in `generatedDirectory`, and those its final text links, which must live in
- * the workspace.
+ * Snapshot the files a message delivers: those its turn generated, and those
+ * its text links, which must live in the workspace.
  */
 export async function resolveOutboundAttachments(
   workspace: string,
-  generatedDirectory: string,
   stagingDirectory: string,
   finalText: string,
-  generatedPaths: readonly string[],
+  generated: GeneratedFiles = { directory: stagingDirectory, paths: [] },
 ): Promise<OutboundAttachmentResolution> {
   const workspaceRoot = await canonicalDirectory(workspace);
   if (workspaceRoot === undefined) return { attachments: [], unavailable: [] };
-  const generatedRoot = await canonicalDirectory(generatedDirectory);
+  const generatedRoot = await canonicalDirectory(generated.directory);
   const candidates = [
-    ...generatedPaths.map((target) => ({
+    ...generated.paths.map((target) => ({
       target,
       roots: generatedRoot === undefined ? [workspaceRoot] : [workspaceRoot, generatedRoot],
     })),

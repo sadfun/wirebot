@@ -9,6 +9,7 @@ import type {
 } from "grammy/types";
 import { assertNever } from "../../shared/errors.js";
 import { capitalize, formatBytes, truncate } from "../../shared/text.js";
+import type { TelegramDestination } from "./route.js";
 
 export interface TelegramFileReference {
   readonly fileId: string;
@@ -692,6 +693,28 @@ function userName(user: {
   const fullName =
     [user.first_name, user.last_name].filter(Boolean).join(" ") || `user #${user.id}`;
   return user.username ? `${fullName} (@${user.username})` : fullName;
+}
+
+/** What people call the chat a message is in: the person, the group, or one of its topics. */
+export function telegramChatTitle(
+  message: Message,
+  destination: TelegramDestination,
+): string | undefined {
+  const chat = chatName(message.chat);
+  switch (destination.kind) {
+    case "chat":
+      return chat;
+    case "topic": {
+      // Only a message that answers none other names its topic: it answers the topic's opening.
+      // Otherwise the title stays as it was.
+      const topic = message.reply_to_message?.forum_topic_created?.name;
+      return topic === undefined ? undefined : `${chat} › ${topic}`;
+    }
+    case "genericThread":
+      return `${chat} › thread`;
+    case "directMessagesTopic":
+      return `${chat} › direct messages`;
+  }
 }
 
 function chatName(chat: {

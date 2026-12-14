@@ -8,3 +8,8 @@ export function externalProcessEnvironment(
   for (const key of bridgeOnlyEnvironmentKeys) delete environment[key];
   return environment;
 }
+
+/** This computer's time zone, which schedules use unless given another. */
+export function localTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}

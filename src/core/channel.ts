@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 export interface ConversationAddress {
   readonly channel: string;
   readonly key: string;
@@ -5,6 +7,16 @@ export interface ConversationAddress {
   readonly isGuest: boolean;
   /** Provider-owned destination for messages sent without an inbound request. */
   readonly deliveryTarget?: ProviderReference;
+  /** What people call the chat: a person's name for a direct chat, a group's, channel's or thread's otherwise. */
+  readonly title?: string | undefined;
+}
+
+/** A channel the messenger lists for the bot, where it can post though nobody has talked to it there. */
+export interface ListedChannel {
+  /** Its id among the chats, as `ConversationAddress.key` names a chat. */
+  readonly key: string;
+  readonly title: string;
+  readonly target: ProviderReference;
 }
 
 /**
@@ -15,9 +27,19 @@ export interface ConversationAddress {
  */
 export interface ProviderReference {
   readonly provider: string;
-  readonly resource: "conversation" | "destination" | "message" | "user";
+  readonly resource: "conversation" | "destination" | "user";
   readonly id: string;
 }
+
+/**
+ * An opaque provider-owned address. Wirebot core never parses `id`; an adapter may
+ * use formats such as `chat:123:topic:7` or `channel:C123:thread:456`.
+ */
+export const providerReferenceSchema: z.ZodType<ProviderReference> = z.strictObject({
+  provider: z.string().trim().min(1).max(256),
+  resource: z.enum(["conversation", "destination", "user"]),
+  id: z.string().min(1).max(2_048),
+});
 
 export function sameReference(left: ProviderReference, right: ProviderReference): boolean {
   return (
@@ -65,10 +87,6 @@ export interface OutboundMessage {
   readonly text: string;
   readonly attachments?: readonly OutboundAttachment[];
   readonly actions?: readonly MessageCommandAction[];
-}
-
-export interface DeliveryReceipt {
-  readonly publishedMessages: readonly ProviderReference[];
 }
 
 export interface ChoiceOption {
@@ -125,8 +143,6 @@ export type MessageContext = Readonly<Record<string, string>>;
 export interface InboundMessage {
   readonly id: string;
   readonly address: ConversationAddress;
-  readonly reference?: ProviderReference;
-  readonly replyTo?: ProviderReference;
   readonly sender: SenderIdentity;
   readonly text: string;
   /**
@@ -200,6 +216,8 @@ export interface MessagingChannel {
   /** Re-check bot-admin access before issuing or using a browser session. Fail closed if absent. */
   isAuthorizedAdmin?(principal: ProviderReference): boolean | Promise<boolean>;
   start(handler: MessageHandler): Promise<void>;
-  publish(target: ProviderReference, message: OutboundMessage): Promise<DeliveryReceipt>;
+  publish(target: ProviderReference, message: OutboundMessage): Promise<void>;
+  /** The channels the bot is in, where the messenger can list them. */
+  channels?(): Promise<readonly ListedChannel[]>;
   stop(): Promise<void>;
 }
