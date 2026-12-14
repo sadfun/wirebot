@@ -31,7 +31,10 @@ export function describeTelegramFile(file: TelegramFileReference): string {
 }
 
 export interface NormalizedTelegramMessage {
+  /** The message itself: what the sender wrote or sent. */
   readonly text: string;
+  /** The messages it replies to, quotes or references; empty when none. */
+  readonly context: string;
   /** True when `text` is synthesized filler (a media placeholder), not user words. */
   readonly syntheticText: boolean;
   readonly files: readonly TelegramFileReference[];
@@ -99,27 +102,48 @@ export function normalizeTelegramMessage(
     fileIds: new Set(),
     currentPlaceholder: undefined,
   };
-  const lines: string[] = [];
+  const context: string[] = [];
   for (const reference of referenceMessages) {
     if (isTelegramTopicLifecycleMessage(reference)) continue;
-    lines.push(`Referenced message from ${messageActor(reference)}:`);
-    lines.push(...indent(describeMessage(reference, state, "reference")));
+    context.push(`Referenced message from ${messageActor(reference)}:`);
+    context.push(...indent(describeMessage(reference, state, "reference")));
   }
-  lines.push(...describeMessage(message, state, "current"));
-  const joined = cleanLines(lines).join("\n").trim();
+  context.push(...describeReplies(message, state));
+  const own = [
+    ...forwarded(message),
+    ...describePayload(message, state, "current"),
+    ...describeRemainder(message),
+  ];
+  const joined = cleanLines(own).join("\n").trim();
+  const around = cleanLines(context).join("\n").trim();
   return {
     text: joined || "[Telegram message]",
-    syntheticText: joined.length === 0 || joined === state.currentPlaceholder,
+    context: around,
+    // Only a message that is nothing but its own media: a voice message replied to is not the sender's words.
+    syntheticText:
+      around.length === 0 && (joined.length === 0 || joined === state.currentPlaceholder),
     files: state.files,
   };
 }
 
 function describeMessage(message: Message, state: NormalizeState, context: ContextKind): string[] {
-  const lines: string[] = [];
+  return cleanLines([
+    ...forwarded(message),
+    ...describeReplies(message, state),
+    ...describePayload(message, state, context),
+    ...describeRemainder(message),
+  ]);
+}
 
-  if (message.forward_origin !== undefined) {
-    lines.push(`Forwarded from ${describeOrigin(message.forward_origin)}`);
-  }
+function forwarded(message: Message): string[] {
+  return message.forward_origin === undefined
+    ? []
+    : [`Forwarded from ${describeOrigin(message.forward_origin)}`];
+}
+
+/** What a message replies to, quotes or answers. */
+function describeReplies(message: Message, state: NormalizeState): string[] {
+  const lines: string[] = [];
   if (
     message.reply_to_message !== undefined &&
     !isTelegramTopicLifecycleMessage(message.reply_to_message)
@@ -147,10 +171,7 @@ function describeMessage(message: Message, state: NormalizeState, context: Conte
   if (message.reply_to_poll_option_id !== undefined) {
     lines.push(`Replying to poll option ${message.reply_to_poll_option_id}`);
   }
-
-  lines.push(...describePayload(message, state, context));
-  lines.push(...describeRemainder(message));
-  return cleanLines(lines);
+  return lines;
 }
 
 function describePayload(message: Message, state: NormalizeState, context: ContextKind): string[] {

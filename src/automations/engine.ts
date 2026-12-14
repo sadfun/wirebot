@@ -74,8 +74,6 @@ export interface ToolCaller {
   readonly deliveryTarget: ProviderReference | undefined;
   /** The calling session, which a heartbeat revisits. */
   readonly session: string;
-  /** The message the agent was working on, so a repeated create is recognized. */
-  readonly turn: string;
 }
 
 export interface ScheduledRunsEngineOptions {
@@ -92,8 +90,14 @@ export interface ScheduledRunsEngineOptions {
   readonly createId?: () => string;
 }
 
+/** The chat's lane, held for a run; a stop of the chat aborts the signal. */
+interface Lane {
+  readonly release: () => void;
+  readonly signal: AbortSignal;
+}
+
 type LaneDecision =
-  | { readonly acquired: true; readonly release: () => void }
+  | ({ readonly acquired: true } & Lane)
   | {
       readonly acquired: false;
       readonly pause?: boolean;
@@ -252,11 +256,11 @@ export class ScheduledRunsEngine {
     }
   }
 
-  public async contextForReply(
+  public contextForReply(
     replyTo: ProviderReference | undefined,
     owner: ProviderReference,
     conversation: ProviderReference,
-  ): Promise<Readonly<Record<string, string>> | undefined> {
+  ): Readonly<Record<string, string>> | undefined {
     if (replyTo === undefined) return undefined;
     const notification = this.#store.findNotificationByPublishedMessage(replyTo);
     if (notification === undefined) return undefined;
@@ -290,7 +294,7 @@ export class ScheduledRunsEngine {
       throw new Error("The scheduled run has no session to continue.");
     }
     const changed = await this.#conversations.activate(
-      conversation.id,
+      { conversationKey: conversation.id, connector: conversation.provider },
       parseSessionKey(sourceThreadId),
     );
     return { automationName: automation.name, changed };
@@ -357,18 +361,23 @@ export class ScheduledRunsEngine {
         threadId: null,
         error: null,
       };
-      const claimed = await this.#store.claimRun({
-        automationId: automation.id,
-        expectedNextRunAt: automation.nextRunAt,
-        nextRunAt: nextRunAt?.toISOString() ?? null,
-        run,
-      });
+      const claimed = await this.#store
+        .claimRun({
+          automationId: automation.id,
+          expectedNextRunAt: automation.nextRunAt,
+          nextRunAt: nextRunAt?.toISOString() ?? null,
+          run,
+        })
+        .catch((error: unknown) => {
+          this.releaseLane(decision.release);
+          throw error;
+        });
       if (!claimed) {
         this.releaseLane(decision.release);
         continue;
       }
 
-      this.launch(automation, run, decision.release);
+      this.launch(automation, run, decision);
       capacity -= 1;
     }
   }
@@ -387,12 +396,9 @@ export class ScheduledRunsEngine {
           reason: "The messaging provider no longer authorizes this schedule's owner.",
         };
       }
-      const decision = this.#conversations.tryAcquireBackground(
-        automation.conversation.id,
-        automation.threadId === null ? undefined : parseSessionKey(automation.threadId),
-      );
+      const decision = this.#conversations.tryAcquireBackground(automation.conversation.id);
       return decision.acquired
-        ? { acquired: true, release: decision.release }
+        ? { acquired: true, release: decision.release, signal: decision.signal }
         : { acquired: false, reason: decision.reason, retryAt: decision.retryAt };
     } catch (error) {
       this.#logger.warn("Could not acquire a scheduled-run conversation lease", {
@@ -407,8 +413,8 @@ export class ScheduledRunsEngine {
     }
   }
 
-  private launch(automation: AutomationDefinition, run: AutomationRun, release: () => void): void {
-    const execution = this.execute(automation, run, release);
+  private launch(automation: AutomationDefinition, run: AutomationRun, lane: Lane): void {
+    const execution = this.execute(automation, run, lane);
     this.#inFlight.set(automation.id, execution);
     void execution
       .finally(() => {
@@ -425,13 +431,16 @@ export class ScheduledRunsEngine {
   private async execute(
     automation: AutomationDefinition,
     run: AutomationRun,
-    release: () => void,
+    lane: Lane,
   ): Promise<void> {
     let completion:
       | { readonly status: "succeeded"; readonly threadId: string }
       | { readonly status: "failed" | "interrupted"; readonly error: string };
     try {
-      completion = { status: "succeeded", threadId: await this.runAutomation(automation, run) };
+      completion = {
+        status: "succeeded",
+        threadId: await this.runAutomation(automation, run, lane.signal),
+      };
     } catch (error) {
       completion = {
         status: this.#stopping ? "interrupted" : "failed",
@@ -458,7 +467,7 @@ export class ScheduledRunsEngine {
         runId: run.id,
       });
     } finally {
-      this.releaseLane(release);
+      this.releaseLane(lane.release);
     }
   }
 
@@ -636,7 +645,7 @@ export class ScheduledRunsEngine {
           throw new Error("This chat cannot receive scheduled results.");
         }
         const result = await this.createAutomation(operation, {
-          id: stableAutomationId(caller.session, caller.turn, operation.name),
+          id: `auto_${crypto.randomUUID().replaceAll("-", "")}`,
           owner,
           conversation,
           deliveryTarget: caller.deliveryTarget,
@@ -662,6 +671,7 @@ export class ScheduledRunsEngine {
   private async runAutomation(
     automation: AutomationDefinition,
     run: AutomationRun,
+    signal: AbortSignal,
   ): Promise<string> {
     let finished: ScheduledReply | undefined;
     try {
@@ -675,10 +685,10 @@ export class ScheduledRunsEngine {
         invocation: {
           owner: automation.owner,
           deliveryTarget: automation.deliveryTarget,
-          automationId: automation.id,
         },
         model: automation.model ?? undefined,
         effort: automation.reasoningEffort ?? undefined,
+        signal,
       });
       const source = sessionKey(finished.session);
       const parsed = parseScheduledResult(finished.text);

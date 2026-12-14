@@ -28,7 +28,8 @@ export async function answerPermission(
   const prompt = [request.title, request.description].filter(Boolean).join("\n\n");
   const options = request.options.map((option) => ({ id: option.optionId, label: option.name }));
   const answer = await responder.askChoice(prompt, options, signal);
-  return options.some((option) => option.id === answer) ? selected(answer) : cancelled;
+  const option = options.find((candidate) => candidate.id === answer);
+  return option === undefined ? cancelled : selected(option.id);
 }
 
 export async function answerElicitation(

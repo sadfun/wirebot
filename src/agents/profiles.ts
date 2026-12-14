@@ -110,7 +110,11 @@ async function ensureCodexConfig(path: string, container: boolean): Promise<void
     return;
   }
   const hasCredentialStore = /^\s*cli_auth_credentials_store\s*=/mu.test(contents);
-  const withoutRootMarkers = contents.replace(/^\s*project_root_markers\s*=.*(?:\r?\n|$)/gmu, "");
+  // An array may span lines.
+  const withoutRootMarkers = contents.replace(
+    /^\s*project_root_markers\s*=\s*(?:\[[^\]]*\].*|.*)(?:\r?\n|$)/gmu,
+    "",
+  );
   const firstTable = withoutRootMarkers.search(/^\s*\[/mu);
   const root = firstTable < 0 ? withoutRootMarkers : withoutRootMarkers.slice(0, firstTable);
   const tables = firstTable < 0 ? "" : withoutRootMarkers.slice(firstTable);

@@ -21,13 +21,13 @@ type SignInGate =
   | { readonly state: "refused" }
   | { readonly state: "signing-in"; readonly signedIn: Promise<boolean> };
 
-const pasteTimeoutMs = 15 * 60 * 1_000;
-
 export class SignIn {
   readonly #agents: Agents;
   readonly #logger: Logger;
   /** Sign-ins waiting for a pasted code, by chat and sender. */
   readonly #codes = new Map<string, (code: string) => void>();
+  /** The sign-in under way for each agent: one at a time, as the account is shared. */
+  readonly #running = new Map<string, Promise<boolean>>();
 
   public constructor(agents: Agents, logger: Logger) {
     this.#agents = agents;
@@ -47,19 +47,21 @@ export class SignIn {
 
   public async gate(agentId: string, message: InboundMessage): Promise<SignInGate> {
     const agent = this.#agents.get(agentId);
+    const maySignIn = message.isAdmin && isPrivate(message);
+    // Until a sign-in under way has ended, the messages that could start one wait for it, in order.
+    const running = this.#running.get(agent.id);
+    if (maySignIn && running !== undefined) return { state: "signing-in", signedIn: running };
     const status = await agent.knownAuthStatus().catch(() => undefined);
     // Without a status the message goes through, and the agent's own error shows.
     if (status?.state !== "unauthenticated") return { state: "ready" };
-    if (!message.isAdmin || !isPrivate(message)) {
+    if (!maySignIn) {
       await message.responder.sendText(
         `${agent.name} isn't signed in yet. A Wirebot admin can sign it in with ${commandText(message.address.channel, "login")} in a private chat with me.`,
       );
       return { state: "refused" };
     }
-    await message.responder.sendText(
-      `${agent.name} needs you to sign in first. I'll start on your message once you're in.`,
-    );
-    return { state: "signing-in", signedIn: this.start(agent, message) };
+    const notice = `${agent.name} needs you to sign in first. I'll start on your message once you're in.`;
+    return { state: "signing-in", signedIn: this.start(agent, message, notice) };
   }
 
   /** `/login`: sign an agent in, unless it already is. */
@@ -72,11 +74,23 @@ export class SignIn {
       );
       return;
     }
+    if (this.#running.has(agent.id)) {
+      await message.responder.sendText(
+        `A sign-in to ${agent.name} is already waiting; finish that one.`,
+      );
+      return;
+    }
     await this.start(agent, message);
   }
 
   public async logout(agentId: string, message: InboundMessage): Promise<void> {
     const agent = this.#agents.get(agentId);
+    if (this.#running.has(agent.id)) {
+      await message.responder.sendText(
+        `A sign-in to ${agent.name} is under way; finish that one first.`,
+      );
+      return;
+    }
     await agent.logout();
     await message.responder.sendText(
       `Signed out of ${agent.name}. Send ${commandText(message.address.channel, "login")} to sign in again.`,
@@ -101,10 +115,28 @@ export class SignIn {
     );
   }
 
-  /** Run a sign-in in the chat; resolves with whether it succeeded. */
-  private async start(agent: AcpAgent, message: InboundMessage): Promise<boolean> {
+  /**
+   * Join the agent's sign-in under way, or start one with `notice` as its first
+   * words; resolves with whether it succeeded.
+   */
+  private start(agent: AcpAgent, message: InboundMessage, notice?: string): Promise<boolean> {
+    let running = this.#running.get(agent.id);
+    if (running === undefined) {
+      running = this.signIn(agent, message, notice).finally(() => this.#running.delete(agent.id));
+      this.#running.set(agent.id, running);
+    }
+    return running;
+  }
+
+  private async signIn(
+    agent: AcpAgent,
+    message: InboundMessage,
+    notice: string | undefined,
+  ): Promise<boolean> {
     const responder = message.responder;
+    let account: AuthStatusResponse;
     try {
+      if (notice !== undefined) await responder.sendText(notice);
       const methods = (await agent.initialize()).authMethods ?? [];
       const chosen =
         methods.length <= 1
@@ -115,15 +147,14 @@ export class SignIn {
             );
       const method = methods.find((candidate) => candidate.methodId === chosen);
       if (method === undefined) {
-        await responder.sendText(`${agent.name} offers no sign-in that works from a chat.`);
+        await responder.sendText(
+          methods.length === 0
+            ? `${agent.name} offers no sign-in that works from a chat.`
+            : `No way to sign in was chosen. Send ${commandText(message.address.channel, "login")} to try again.`,
+        );
         return false;
       }
-      await login(agent, method, this.presenter(responder, codeKey(message)));
-      const status = await agent.authStatus().catch(() => undefined);
-      await responder.sendText(
-        `✅ ${agent.name} is ${status === undefined ? "signed in" : accountSummary(status)}.`,
-      );
-      return true;
+      account = await login(agent, method, this.presenter(responder, codeKey(message)));
     } catch (error) {
       this.#logger.warn("Sign-in failed", { agent: agent.id, error: errorMessage(error) });
       await responder
@@ -133,6 +164,13 @@ export class SignIn {
         .catch(() => undefined);
       return false;
     }
+    // Signed in, whether or not the chat hears of it.
+    await responder
+      .sendText(`✅ ${agent.name} is ${accountSummary(account)}.`)
+      .catch((error: unknown) =>
+        this.#logger.warn("Sign-in notice not delivered", { error: errorMessage(error) }),
+      );
+    return true;
   }
 
   private presenter(responder: MessageResponder, key: string): LoginPresenter {
@@ -141,6 +179,7 @@ export class SignIn {
         await responder.sendText(text, { button: { label: "Open sign-in", kind: "url", url } });
       },
       pastedCode: async (signal) => {
+        if (signal.aborted) return undefined;
         const code = deferred<string | undefined>();
         this.#codes.set(key, code.resolve);
         const abandon = (): void => {
@@ -148,11 +187,9 @@ export class SignIn {
           code.resolve(undefined);
         };
         signal.addEventListener("abort", abandon, { once: true });
-        const timer = setTimeout(abandon, pasteTimeoutMs);
         try {
           return await code.promise;
         } finally {
-          clearTimeout(timer);
           signal.removeEventListener("abort", abandon);
         }
       },

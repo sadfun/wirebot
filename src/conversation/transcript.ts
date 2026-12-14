@@ -5,10 +5,10 @@
  * the user discussed with another model. Append-only JSON lines per chat.
  */
 import { createHash } from "node:crypto";
-import { appendFile } from "node:fs/promises";
+import { appendFile, open } from "node:fs/promises";
 import { join } from "node:path";
 import { KeyedSerialQueue } from "../shared/async.js";
-import { ensureDirectory, readFileIfExists } from "../shared/fs.js";
+import { ensureDirectory } from "../shared/fs.js";
 
 export interface TranscriptEntry {
   readonly at: string;
@@ -20,8 +20,8 @@ export interface TranscriptEntry {
   readonly text: string;
 }
 
-export interface TranscriptMatch extends TranscriptEntry {
-  /** Position from the start of the chat, for reading around a match. */
+export interface IndexedEntry extends TranscriptEntry {
+  /** Position from the start of the chat, for reading around an entry. */
   readonly index: number;
 }
 
@@ -46,19 +46,18 @@ export class Transcripts {
     });
   }
 
-  public async read(conversation: string): Promise<readonly TranscriptEntry[]> {
-    const contents = await readFileIfExists(this.path(conversation));
-    if (contents === undefined) return [];
-    return contents
-      .split("\n")
-      .filter((line) => line.length > 0)
-      .flatMap((line) => {
-        try {
-          return [JSON.parse(line) as TranscriptEntry];
-        } catch {
-          return [];
-        }
-      });
+  /** Up to `limit` entries before position `before`, or the latest ones; oldest first. */
+  public async history(
+    conversation: string,
+    before: number | undefined,
+    limit: number,
+  ): Promise<readonly IndexedEntry[]> {
+    const page: IndexedEntry[] = [];
+    for await (const entry of this.entries(conversation)) {
+      if (before !== undefined && entry.index >= before) break;
+      keepLast(page, entry, limit);
+    }
+    return page;
   }
 
   /** Messages containing every word of `query`, newest first, cut around the first word. */
@@ -66,28 +65,64 @@ export class Transcripts {
     conversation: string,
     query: string,
     limit: number,
-  ): Promise<readonly TranscriptMatch[]> {
+  ): Promise<readonly IndexedEntry[]> {
     const words = query
       .toLowerCase()
       .split(/\s+/u)
       .filter((word) => word.length > 0);
     if (words.length === 0) return [];
-    const entries = await this.read(conversation);
-    const matches: TranscriptMatch[] = [];
-    for (let index = entries.length - 1; index >= 0 && matches.length < limit; index -= 1) {
-      const entry = entries[index];
-      if (entry === undefined) continue;
+    const matches: IndexedEntry[] = [];
+    for await (const entry of this.entries(conversation)) {
       const lower = entry.text.toLowerCase();
       if (!words.every((word) => lower.includes(word))) continue;
-      matches.push({ ...entry, index, text: snippet(entry.text, lower.indexOf(words[0] ?? "")) });
+      keepLast(
+        matches,
+        { ...entry, text: snippet(entry.text, lower.indexOf(words[0] ?? "")) },
+        limit,
+      );
     }
-    return matches;
+    return matches.reverse();
+  }
+
+  /** The chat's entries from its start, read a line at a time: a chat's history only grows. */
+  private async *entries(conversation: string): AsyncGenerator<IndexedEntry> {
+    const file = await open(this.path(conversation)).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (file === undefined) return;
+    try {
+      let index = 0;
+      for await (const line of file.readLines()) {
+        const entry = parse(line);
+        if (entry === undefined) continue;
+        yield { ...entry, index };
+        index += 1;
+      }
+    } finally {
+      await file.close();
+    }
   }
 
   private path(conversation: string): string {
     const name = createHash("sha256").update(conversation).digest("hex").slice(0, 32);
     return join(this.#directory, `${name}.jsonl`);
   }
+}
+
+/** A line cut short, as by a crash mid-append, is skipped. */
+function parse(line: string): TranscriptEntry | undefined {
+  if (line.length === 0) return undefined;
+  try {
+    return JSON.parse(line) as TranscriptEntry;
+  } catch {
+    return undefined;
+  }
+}
+
+function keepLast<T>(kept: T[], item: T, limit: number): void {
+  kept.push(item);
+  if (kept.length > limit) kept.shift();
 }
 
 function snippet(text: string, at: number): string {

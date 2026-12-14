@@ -17,12 +17,19 @@ All notable changes to Wirebot are documented in this file.
 
 ### Changed
 
-- Any command Wirebot does not handle goes to the chat's agent as written, so `/compact`, `/review` and skill commands are the agent's own; `/help` lists them.
-- `/new` starts a fresh session with the chat's agent and model. `/restart` restarts every agent once its running work finishes, and each chat then resumes its own session.
-- A session a chat leaves (`/new`, `/model`, `/back`, a scheduled run's own) is closed once its work ends, so it holds no agent process; the agent opens it again when the chat comes back.
+- Any command Wirebot does not handle goes to the chat's agent as written, so `/compact`, `/review` and skill commands (`/review-branch`, `/prompts:draft`) are the agent's own; `/help` lists them. In Slack, `/wirebot <command>` runs any of them.
+- `/stop` and `/new` also stop a scheduled run or a second opinion under way in the chat, so a message waiting behind it goes ahead.
+- A Telegram guest-mode mention goes to the agent as written: Wirebot's commands act on the bot's own chats.
+- `/new` starts a fresh session with the chat's agent and model. `/restart` restarts every agent once its running work finishes; messages sent meanwhile wait for it, and each chat then resumes its own session.
+- A session is closed after ten quiet minutes, so it holds no agent process; the agent opens it again where it was on its next use.
+- Files sent in Slack stay under `.wirebot/attachments` in the workspace, as Telegram's do, since the agent may open them after it has taken the message in.
 - Voice transcription is Codex's own feature: it needs Codex signed in with ChatGPT, whichever agent the chat is on.
 - `CODEX_WORKSPACE` is now `WIREBOT_WORKSPACE`; the old name still works.
 - The installer no longer signs Codex in; the bot does, for every agent. `--anthropic-api-key` joins `--codex-api-key`.
+
+### Fixed
+
+- Telegram no longer shows "typing…" after a reply whose last draft update failed as it finished.
 
 ### Removed
 

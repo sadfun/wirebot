@@ -108,16 +108,19 @@ export interface MessageResponder {
   createStream(): OutboundStream;
   sendText(text: string, options?: SendOptions): Promise<void>;
   /**
-   * Present a choice and resolve with the selected option id. When `signal`
-   * aborts (the requester no longer needs an answer), resolve promptly with
-   * "decline" and withdraw the prompt from the chat if possible.
+   * Present a choice and resolve with the selected option id, or undefined
+   * when nobody chose. When `signal` aborts (the requester no longer needs an
+   * answer), resolve promptly and withdraw the prompt from the chat if possible.
    */
   askChoice(
     prompt: string,
     options: readonly ChoiceOption[],
     signal?: AbortSignal,
-  ): Promise<string>;
+  ): Promise<string | undefined>;
 }
+
+/** Named texts the agent receives beside a message's own words. */
+export type MessageContext = Readonly<Record<string, string>>;
 
 export interface InboundMessage {
   readonly id: string;
@@ -133,6 +136,8 @@ export interface InboundMessage {
   readonly syntheticText?: boolean;
   readonly command?: InboundCommand;
   readonly attachments: readonly InboundAttachment[];
+  /** What the agent should know with the message that the sender did not write, such as a thread's earlier messages. */
+  readonly context?: MessageContext;
   /**
    * Whether the sender may run instance-admin commands. Connectors compute it
    * from their admin configuration; the bridge enforces it once.
@@ -141,12 +146,6 @@ export interface InboundMessage {
   readonly responder: MessageResponder;
   /** React to this inbound message; provider credentials and IDs stay in the connector. */
   readonly react?: (reaction: string) => Promise<void>;
-  /**
-   * Release provider-owned temporary resources after the message is fully
-   * handled. The message handler owns this callback, including across a
-   * deferred sign-in replay, and must invoke it at most once.
-   */
-  readonly dispose?: () => Promise<void>;
 }
 
 export type MessageHandler = (message: InboundMessage) => Promise<void>;
@@ -158,6 +157,8 @@ export type MessageHandler = (message: InboundMessage) => Promise<void>;
 export interface ChannelTraits {
   /** Render a bot command the way users invoke it on this connector. */
   commandText(command: string): string;
+  /** How a command of the agent's is typed: only Wirebot's are registered with Discord. */
+  agentCommandText(command: string): string;
   /** Whether Wirebot delivers local files as native attachments on this connector. */
   readonly supportsFileDelivery: boolean;
   /** Whether the first message after `new` carries the conversation so far as context. */
@@ -166,6 +167,7 @@ export interface ChannelTraits {
 
 const defaultTraits: ChannelTraits = {
   commandText: (command) => `/${command}`,
+  agentCommandText: (command) => `/${command}`,
   supportsFileDelivery: true,
   restartCarriesHistory: false,
 };
@@ -175,11 +177,13 @@ const connectorTraits: Readonly<Record<string, ChannelTraits>> = {
   telegram: defaultTraits,
   slack: {
     commandText: (command) => `/wirebot ${command}`,
+    agentCommandText: (command) => `/wirebot ${command}`,
     supportsFileDelivery: true,
     restartCarriesHistory: true,
   },
   discord: {
     commandText: (command) => `/wirebot ${command}`,
+    agentCommandText: (command) => `/${command}`,
     supportsFileDelivery: false,
     restartCarriesHistory: false,
   },

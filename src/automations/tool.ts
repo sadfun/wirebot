@@ -25,7 +25,6 @@ export function automationTool(engine: ScheduledRunsEngine): WirebotTool {
         },
         deliveryTarget,
         session: sessionKey(session.ref),
-        turn: session.lastMessageId ?? "",
       });
     },
   });

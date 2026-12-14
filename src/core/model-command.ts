@@ -94,7 +94,7 @@ async function catalog(
       agentName: choice.agentName,
       value: value.value,
       name: value.name,
-      current: choice.agent === chatAgent && value.value === option.currentValue,
+      current: choice.agent === chatAgent && value.value === choice.value,
     }));
   });
 }

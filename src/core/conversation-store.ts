@@ -86,15 +86,9 @@ export class ConversationStore extends JsonStore<Stored> {
     return true;
   }
 
-  public async back(conversationKey: string): Promise<SessionRef | undefined> {
-    const existing = this.get(conversationKey);
-    const [previous, ...rest] = existing.previous;
-    if (previous === undefined) return undefined;
-    await this.put(conversationKey, {
-      active: previous,
-      previous: existing.active === null ? rest : [existing.active, ...rest].slice(0, historyLimit),
-    });
-    return previous;
+  /** The session `/back` returns to. */
+  public previous(conversationKey: string): SessionRef | undefined {
+    return this.get(conversationKey).previous[0];
   }
 
   private get(conversationKey: string): Conversation {

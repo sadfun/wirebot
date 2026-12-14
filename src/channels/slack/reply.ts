@@ -94,7 +94,7 @@ export type SlackChoiceRequester = (
   prompt: string,
   options: readonly ChoiceOption[],
   signal?: AbortSignal,
-) => Promise<string>;
+) => Promise<string | undefined>;
 
 /**
  * Render an approval prompt for a Slack section block. The prompt and option
@@ -272,7 +272,7 @@ export class SlackResponder implements MessageResponder {
     prompt: string,
     options: readonly ChoiceOption[],
     signal?: AbortSignal,
-  ): Promise<string> {
+  ): Promise<string | undefined> {
     return await this.#requestChoice(
       this.#channel,
       this.#threadTs,

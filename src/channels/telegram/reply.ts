@@ -27,7 +27,7 @@ export type ChoiceRequester = (
   prompt: string,
   options: readonly ChoiceOption[],
   signal?: AbortSignal,
-) => Promise<string>;
+) => Promise<string | undefined>;
 
 interface TelegramSendParameters {
   readonly message_thread_id?: number;
@@ -218,7 +218,7 @@ export class TelegramResponder implements MessageResponder {
     prompt: string,
     options: readonly ChoiceOption[],
     signal?: AbortSignal,
-  ): Promise<string> {
+  ): Promise<string | undefined> {
     return await this.#requestChoice(
       this.#chat,
       this.#route,
@@ -265,8 +265,11 @@ export class TelegramGuestResponder implements MessageResponder {
     };
   }
 
-  public async askChoice(_prompt: string, _options: readonly ChoiceOption[]): Promise<string> {
-    return "decline";
+  public async askChoice(
+    _prompt: string,
+    _options: readonly ChoiceOption[],
+  ): Promise<string | undefined> {
+    return undefined;
   }
 
   public async answer(text: string): Promise<TelegramGuestMessage> {
@@ -333,6 +336,8 @@ class TelegramGuestReplyStream implements OutboundStream {
   #finalText = "";
   #inlineMessageId: string | undefined;
   #lastPublishedText = "";
+  /** The query's one answer, a preview, on its way: the reply edits it. */
+  #starting: Promise<void> | undefined;
   readonly #lifecycle = new CompletionGuard();
   readonly #responder: TelegramGuestResponder;
   readonly #throttle = new DraftThrottle(1_000, async () => await this.flushDraft());
@@ -344,11 +349,9 @@ class TelegramGuestReplyStream implements OutboundStream {
   public async start(initialProgress?: ProgressSnapshot): Promise<void> {
     if (this.#lifecycle.closed || this.#inlineMessageId !== undefined) return;
     if (initialProgress !== undefined) this.#progress = initialProgress;
-    const preview = this.preview();
-    const answer = await this.#responder.answer(preview);
-    this.#inlineMessageId = answer.inlineMessageId;
+    this.#starting = this.publish(this.preview());
+    await this.#starting;
     this.#throttle.touch();
-    this.#lastPublishedText = answer.text;
     if (this.#throttle.dirty) this.scheduleDraft(true);
   }
 
@@ -389,15 +392,21 @@ class TelegramGuestReplyStream implements OutboundStream {
             .map((attachment) => safeFileName(attachment.filename, "attachment"))
             .join(", ")}${text.length === 0 ? "" : "\n\n"}`;
     const finalText = attachmentNote + text;
+    await this.#starting?.catch(() => undefined);
     if (this.#inlineMessageId === undefined) {
-      const answer = await this.#responder.answer(finalText);
-      this.#inlineMessageId = answer.inlineMessageId;
-      this.#lastPublishedText = answer.text;
+      await this.publish(finalText);
       return;
     }
     if (finalText !== this.#lastPublishedText) {
       this.#lastPublishedText = await this.#responder.edit(this.#inlineMessageId, finalText);
     }
+  }
+
+  /** Answer the query: it takes one answer, which later text edits. */
+  private async publish(text: string): Promise<void> {
+    const answer = await this.#responder.answer(text);
+    this.#inlineMessageId = answer.inlineMessageId;
+    this.#lastPublishedText = answer.text;
   }
 
   private scheduleDraft(immediate = false): void {
@@ -564,7 +573,8 @@ class TelegramReplyStream implements OutboundStream {
   }
 
   private startTyping(): void {
-    if (this.#route.destination.kind === "directMessagesTopic") return;
+    // A draft that fails as the reply completes would otherwise type on after it.
+    if (this.#lifecycle.closed || this.#route.destination.kind === "directMessagesTopic") return;
     const send = (): void => {
       void this.#api
         .sendChatAction(this.#chat.id, "typing", { ...activityParameters(this.#route) })

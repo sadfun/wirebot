@@ -96,9 +96,11 @@ RUN chmod 0755 /opt/wirebot/bin/wirebot /opt/wirebot/bin/entrypoint.sh \
     # The build runs as root; the agent user only needs to read and execute.
     && chmod -R a+rX /opt/wirebot/agents /opt/wirebot/skills /opt/wirebot/miniapp /opt/wirebot/seed
 
+# The workspace keeps its old variable here, so a deployment that set CODEX_WORKSPACE
+# keeps its directory and WIREBOT_WORKSPACE still wins over both.
 ENV WIREBOT_CONTAINER=1 \
     WIREBOT_DATA_DIR=/data \
-    WIREBOT_WORKSPACE=/data/workspace \
+    CODEX_WORKSPACE=/data/workspace \
     WIREBOT_AGENTS_DIR=/opt/wirebot/agents \
     WIREBOT_SKILLS_DIR=/opt/wirebot/skills \
     WIREBOT_ASSETS_DIR=/opt/wirebot/miniapp \

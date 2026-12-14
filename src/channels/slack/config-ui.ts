@@ -133,7 +133,8 @@ function pickerScreen(model: ConfigPickerModel): { text: string; blocks: readonl
   };
 }
 
-function chunkButtons(buttons: readonly SlackButtonElement[]): SlackBlock[] {
+/** Rows of buttons: Slack takes at most 25 in an `actions` block, and five show in a row. */
+export function chunkButtons(buttons: readonly SlackButtonElement[]): SlackBlock[] {
   const blocks: SlackBlock[] = [];
   for (let index = 0; index < buttons.length; index += 5) {
     blocks.push({ type: "actions", elements: buttons.slice(index, index + 5) });

@@ -10,3 +10,8 @@ export function isSessionNotFound(error: unknown): boolean {
 export function isInvalidParams(error: unknown): boolean {
   return error instanceof RequestError && error.code === -32602;
 }
+
+/** The request was cancelled (`-32800`), as a message is that the agent held when its work was stopped. */
+export function isRequestCancelled(error: unknown): boolean {
+  return error instanceof RequestError && error.code === -32800;
+}

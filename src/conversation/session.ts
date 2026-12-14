@@ -17,6 +17,7 @@ import type {
   StateUpdate,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { AcpAgent, SessionListener } from "../acp/agent.js";
+import { isRequestCancelled } from "../acp/errors.js";
 import { known } from "../acp/known.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import { answerElicitation, answerPermission } from "./interaction.js";
@@ -54,11 +55,26 @@ export interface SessionEvents {
   accepted(text: string, invocation: Invocation): void;
   /** A reply was delivered. */
   replied(text: string, invocation: Invocation): void;
+  /**
+   * The session cannot go on as it is: the agent's process ended, or the
+   * agent failed its work or a message and may have stopped the session
+   * (Claude's adapter keeps a stopped one until it is resumed). Its next use
+   * resumes it.
+   */
+  ended(): void;
 }
 
 interface Pending {
   readonly invocation: Invocation;
   readonly text: string;
+}
+
+/** A message on its way to the agent. */
+export interface Sent {
+  /** The reply the message opened, when the agent was not working. */
+  readonly view: ReplyView | undefined;
+  /** Settles once the agent has taken the message in. */
+  readonly taken: Promise<void>;
 }
 
 const acknowledgement = "👀";
@@ -78,12 +94,13 @@ export class LiveSession implements SessionListener {
   readonly #idleWaiters: (() => void)[] = [];
   #state: StateUpdate["state"] = "idle";
   #view: ReplyView | undefined;
+  /** Replies the agent has finished, still being delivered. */
+  #delivering = 0;
   /** The chat that last talked here, for work the agent starts on its own. */
   #last: Invocation = {};
-  /** The id the agent gave the last message it took in. */
-  #lastMessageId: string | undefined;
-  /** Settles once the session is open on the agent's current connection. */
-  #opened: Promise<void> | undefined;
+  /** Since when nothing has been sent here and no work has run. */
+  #quietSince = Date.now();
+  #background = false;
 
   public constructor(
     agent: AcpAgent,
@@ -99,67 +116,65 @@ export class LiveSession implements SessionListener {
     this.#events = events;
   }
 
-  /**
-   * Open the session on the agent's current connection with `open`, unless
-   * it is open there already, or opening.
-   */
-  public async ensureOpen(open: () => Promise<void>): Promise<void> {
-    if (this.#opened === undefined) {
-      const opening = open().catch((error: unknown) => {
-        if (this.#opened === opening) this.#opened = undefined;
-        throw error;
-      });
-      this.#opened = opening;
-    }
-    await this.#opened;
-  }
-
-  /** Whether the agent is working on something shown here. */
+  /** Whether the agent is working on something shown here, or its reply is still on its way. */
   public get busy(): boolean {
-    return this.#view !== undefined || this.#pending.length > 0;
+    return this.#view !== undefined || this.#pending.length > 0 || this.#delivering > 0;
   }
 
-  /** Who the agent is working for now, or last worked for. */
+  /** Who the agent is working for now. */
   public get invocation(): Invocation {
-    return this.#view?.invocation ?? this.#last;
+    return this.#view?.invocation ?? {};
   }
 
-  public get lastMessageId(): string | undefined {
-    return this.#lastMessageId;
+  /** How long the session has been quiet; zero while it is busy. */
+  public get quietFor(): number {
+    return this.busy ? 0 : Date.now() - this.#quietSince;
   }
 
   /**
-   * Send a message. It opens a reply when the agent is idle; otherwise the
-   * agent takes it into its work, or after it, and the reply follows it.
-   * Resolves with the reply the message opened, if it opened one.
+   * Whether the agent last reported work that runs on after its turn, such as
+   * a command or a subagent in the background: closing the session stops it.
+   */
+  public get background(): boolean {
+    return this.#background;
+  }
+
+  /** The session is about to be used. */
+  public touch(): void {
+    this.#quietSince = Date.now();
+  }
+
+  /**
+   * Send a message. It opens a reply when the agent is not working;
+   * otherwise the agent takes it into its work, or after it, and the reply
+   * follows it. Resolves once the message is on its way: messages sent one
+   * after another reach the agent in that order.
    */
   public async prompt(
     prompt: readonly ContentBlock[],
     text: string,
     invocation: Invocation,
-    idempotencyKey?: string,
-  ): Promise<ReplyView | undefined> {
-    const view = this.#view === undefined ? await this.open(invocation) : undefined;
+  ): Promise<Sent> {
     const pending: Pending = { invocation, text };
     this.#pending.push(pending);
+    const view = this.#view === undefined ? this.open(invocation, true) : undefined;
     try {
       const context = await this.agent.context();
       // ACP answers a prompt once the agent has taken the message in.
-      const response = await context.request("session/prompt", {
+      const response = context.request("session/prompt", {
         sessionId: this.ref.sessionId,
         prompt: [...prompt],
-        ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
       });
-      this.taken(pending, response.messageId);
-      return view;
+      const taken = response.then(
+        () => this.taken(pending),
+        (error: unknown) =>
+          isRequestCancelled(error)
+            ? this.stopped(pending, view)
+            : this.refused(pending, view, error),
+      );
+      return { view, taken };
     } catch (error) {
-      this.forget(pending);
-      this.settle();
-      if (view === undefined || this.#view !== view) throw error;
-      // The reply shows the failure; the caller need not report it again.
-      this.#view = undefined;
-      view.fail(error instanceof Error ? error : new Error(errorMessage(error)));
-      throw new BridgeError(errorMessage(error), "REPORTED", { cause: error });
+      return this.refused(pending, view, error);
     }
   }
 
@@ -207,24 +222,54 @@ export class LiveSession implements SessionListener {
   }
 
   public disconnected(error: Error): void {
-    this.#opened = undefined;
     this.#state = "unknown";
     const view = this.#view;
     this.#view = undefined;
     view?.fail(error);
     this.#pending.length = 0;
     this.settle();
+    this.#events.ended();
+  }
+
+  /**
+   * The message did not reach the agent: the reply it opened shows why (unless
+   * it already ended, as when the agent's process did), or else the caller.
+   */
+  private refused(pending: Pending, view: ReplyView | undefined, error: unknown): never {
+    this.forget(pending);
+    if (this.#view === view) this.#view = undefined;
+    view?.fail(error instanceof Error ? error : new Error(errorMessage(error)));
+    this.settle();
+    if (!this.busy) this.#events.ended();
+    if (view === undefined) throw error;
+    throw new BridgeError(errorMessage(error), "REPORTED", { cause: error });
+  }
+
+  /**
+   * A stop cancelled the message before the agent took it in: its work ends
+   * as stopped work does, and the session goes on as it is.
+   */
+  private stopped(pending: Pending, view: ReplyView | undefined): void {
+    this.forget(pending);
+    // Unless the agent's own idle already delivered it.
+    if (view !== undefined && this.#view === view) {
+      this.#view = undefined;
+      void this.deliver(view, { state: "idle", stopReason: "cancelled" });
+    }
+    this.settle();
   }
 
   /** The agent took a message in: the reply now answers it. */
-  private taken(pending: Pending, messageId: string): void {
+  private taken(pending: Pending): void {
     this.forget(pending);
-    this.#lastMessageId = messageId;
     if (pending.invocation.responder !== undefined) this.#last = pending.invocation;
     this.#events.accepted(pending.text, pending.invocation);
-    // Taken into running work: its reply answers this message now. Otherwise
-    // the work it starts opens a reply when the agent reports it running.
-    if (this.#view !== undefined && this.#view.invocation !== pending.invocation) {
+    if (this.#view === undefined) {
+      // Held until the work before it ended: the work it starts now is its reply,
+      // whether or not the agent has reported it running yet.
+      this.open(pending.invocation);
+    } else if (this.#view.invocation !== pending.invocation) {
+      // Taken into running work: its reply answers this message now.
       this.#view.invocation = pending.invocation;
       void pending.invocation.react?.(acknowledgement).catch(() => undefined);
     }
@@ -235,9 +280,10 @@ export class LiveSession implements SessionListener {
     const update = known(received, "state");
     const previous = this.#state;
     this.#state = update.state;
+    this.#background = Array.isArray(update.background) && update.background.length > 0;
     if (update.state === "running" && this.#view === undefined) {
       // Work the agent started without a message of ours, or before taking it in.
-      void this.open(this.#pending[0]?.invocation ?? this.#last);
+      this.open(this.#pending[0]?.invocation ?? this.#last);
     } else if (update.state === "requires_action") {
       this.#view?.setStatus("Waiting for you…");
     } else if (update.state === "idle" && previous !== "idle") {
@@ -253,14 +299,21 @@ export class LiveSession implements SessionListener {
     }
   }
 
-  private async open(invocation: Invocation): Promise<ReplyView> {
+  /**
+   * Show the agent's work in a new reply; the reply keeps what arrives before
+   * it is up. A claimed one is the reply `prompt` hands to its caller.
+   */
+  private open(invocation: Invocation, claimed = false): ReplyView {
     const view = new ReplyView(
       invocation.responder?.createStream() ?? silentStream,
       invocation,
       this.#render,
+      claimed,
     );
     this.#view = view;
-    await view.start();
+    void view
+      .start()
+      .catch((error: unknown) => this.#render.logger.warn("Could not show a reply", { error }));
     return view;
   }
 
@@ -268,7 +321,14 @@ export class LiveSession implements SessionListener {
     view: ReplyView,
     idle: Extract<StateUpdate, { state: "idle" }>,
   ): Promise<void> {
-    await view.finish(idle);
+    this.#delivering += 1;
+    try {
+      await view.finish(idle);
+    } finally {
+      this.#delivering -= 1;
+      this.settle();
+    }
+    if (idle.stopReason === "error" && !this.busy) this.#events.ended();
     const reply = await view.result.promise.catch(() => undefined);
     if (reply !== undefined && reply.text.length > 0)
       this.#events.replied(reply.text, view.invocation);
@@ -281,6 +341,7 @@ export class LiveSession implements SessionListener {
 
   private settle(): void {
     if (this.busy) return;
+    this.#quietSince = Date.now();
     for (const resolve of this.#idleWaiters.splice(0)) resolve();
   }
 }

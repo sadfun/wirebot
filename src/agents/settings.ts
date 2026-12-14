@@ -5,6 +5,7 @@
  * agent or model shows up here without a change to Wirebot.
  */
 import {
+  chosenValue,
   isKnown,
   type KnownOption,
   type OptionValue,
@@ -59,7 +60,7 @@ export class AgentSettings {
     const perAgent = await Promise.all(
       this.#agents.list().map(async (agent) => {
         try {
-          return (await agent.sessionOptions())
+          return (await agent.sessionSetup()).configOptions
             .filter(isKnown)
             .map((option) => this.optionField(agent.id, agent.name, option));
         } catch (error) {
@@ -73,31 +74,29 @@ export class AgentSettings {
 
   /** Set a field; `undefined` goes back to the agent's default. */
   public async set(key: string, value: string | undefined): Promise<void> {
-    const settings = this.#store.read();
     if (key === agentField) {
       if (value !== undefined && this.#agents.find(value) === undefined) {
         throw new BridgeError(`There is no agent ${value}.`, "UNKNOWN_AGENT");
       }
-      await this.#store.update({ ...settings, defaultAgent: value ?? null });
+      await this.#store.update((settings) => ({ ...settings, defaultAgent: value ?? null }));
       return;
     }
     const [agentId = "", configId = ""] = splitKey(key);
-    const options = await this.#agents.get(agentId).sessionOptions();
+    const { configOptions: options } = await this.#agents.get(agentId).sessionSetup();
     const option = options.filter(isKnown).find((candidate) => candidate.configId === configId);
     if (option === undefined) {
       throw new BridgeError(`There is no setting ${key}.`, "UNKNOWN_SETTING");
     }
-    const { [configId]: _previous, ...others } = settings.agentOptions[agentId] ?? {};
     const parsed = value === undefined ? undefined : parse(option, value);
     if (parsed !== undefined && !offers(option, parsed)) {
       throw new BridgeError(`${option.name} has no value ${value}.`, "UNKNOWN_VALUE");
     }
-    await this.#store.update({
-      ...settings,
-      agentOptions: {
-        ...settings.agentOptions,
-        [agentId]: parsed === undefined ? others : { ...others, [configId]: parsed },
-      },
+    await this.#store.update((settings) => {
+      const values = { ...settings.agentOptions[agentId], [configId]: parsed };
+      return {
+        ...settings,
+        agentOptions: { ...settings.agentOptions, [agentId]: inAgentOrder(values, options) },
+      };
     });
   }
 
@@ -116,7 +115,7 @@ export class AgentSettings {
 
   private optionField(agentId: string, agentName: string, option: KnownOption): SettingField {
     const chosen = this.#store.read().agentOptions[agentId]?.[option.configId];
-    const applies = chosen !== undefined && offers(option, chosen) ? chosen : undefined;
+    const applies = chosenValue(option, chosen);
     return {
       key: `${agentId}.${option.configId}`,
       agent: { id: agentId, name: agentName },
@@ -139,11 +138,31 @@ export class AgentSettings {
   }
 }
 
+/**
+ * The values set, in the order the agent lists its options: it applies them in
+ * that order, each against the ones before, so a model comes before the
+ * efforts it offers.
+ */
+function inAgentOrder(
+  values: Readonly<Record<string, OptionValue | undefined>>,
+  options: readonly { readonly configId: string }[],
+): Record<string, OptionValue> {
+  const order = new Set([...options.map((option) => option.configId), ...Object.keys(values)]);
+  return Object.fromEntries(
+    [...order].flatMap((id) => {
+      const value = values[id];
+      return value === undefined ? [] : [[id, value]];
+    }),
+  );
+}
+
 function splitKey(key: string): readonly string[] {
   const dot = key.indexOf(".");
   return dot < 0 ? [key] : [key.slice(0, dot), key.slice(dot + 1)];
 }
 
+/** Anything but `true` or `false` stays a string, which no boolean option offers. */
 function parse(option: KnownOption, value: string): OptionValue {
-  return option.type === "boolean" ? value === "true" : value;
+  if (option.type !== "boolean" || (value !== "true" && value !== "false")) return value;
+  return value === "true";
 }

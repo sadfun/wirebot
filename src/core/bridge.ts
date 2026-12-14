@@ -44,7 +44,6 @@ export class Bridge {
   readonly #options: BridgeOptions;
 
   public readonly handleMessage: MessageHandler = async (message) => {
-    let held = false;
     try {
       if (this.#options.signIn.takeCode(message)) return;
       const command = message.command;
@@ -52,11 +51,9 @@ export class Bridge {
         await this.handleCommand(message, command);
         return;
       }
-      held = await this.sendToAgent(message);
+      await this.sendToAgent(message);
     } catch (error) {
       await this.report(message, error);
-    } finally {
-      if (!held) await this.dispose(message);
     }
   };
 
@@ -64,47 +61,49 @@ export class Bridge {
     this.#options = options;
   }
 
-  /** Send a message once its agent is signed in; true while it waits for a sign-in. */
-  private async sendToAgent(message: InboundMessage): Promise<boolean> {
+  /** Send a message once its agent is signed in. */
+  private async sendToAgent(message: InboundMessage): Promise<void> {
     const conversations = this.#options.conversations;
     const agent = message.address.isGuest
       ? conversations.defaultAgent()
       : conversations.agentOf(message.address.key);
     const gate = await this.#options.signIn.gate(agent, message);
     if (gate.state === "ready") await this.send(message);
-    if (gate.state !== "signing-in") return false;
+    if (gate.state !== "signing-in") return;
+    // Sent as it came: the chat may have moved to another agent meanwhile.
     void gate.signedIn
       .then(async (signedIn) => {
-        if (signedIn) await this.send(message);
+        if (signedIn) await this.sendToAgent(message);
       })
-      .catch(async (error: unknown) => await this.report(message, error))
-      .finally(async () => await this.dispose(message));
-    return true;
+      .catch(async (error: unknown) => await this.report(message, error));
   }
 
   private async send(message: InboundMessage): Promise<void> {
-    const owner = messageOwner(message);
-    const context = message.address.isGuest
-      ? undefined
-      : await this.#options.scheduledRuns.contextForReply(
-          message.replyTo,
-          owner,
-          messageConversation(message),
-        );
+    const guest = message.address.isGuest;
+    // A guest's message acts for nobody: Wirebot's tools give it no schedules and no chat.
+    const owner = guest ? undefined : messageOwner(message);
+    // A command goes alone: an agent reads one only from a message that is the command alone.
+    const replied =
+      owner === undefined || message.command !== undefined
+        ? undefined
+        : this.#options.scheduledRuns.contextForReply(
+            message.replyTo,
+            owner,
+            messageConversation(message),
+          );
     await this.#options.conversations.send({
       conversationKey: message.address.key,
       connector: message.address.channel,
-      messageId: message.id,
       text: messageText(message),
       syntheticText: message.syntheticText === true,
       attachments: message.attachments,
-      guest: message.address.isGuest,
-      context,
+      guest,
+      context: { ...message.context, ...replied },
       invocation: {
         responder: message.responder,
         react: message.react,
         owner,
-        deliveryTarget: message.address.deliveryTarget,
+        deliveryTarget: guest ? undefined : message.address.deliveryTarget,
       },
     });
   }
@@ -128,7 +127,8 @@ export class Bridge {
         await reply(
           helpText(
             channel,
-            conversations.commands(key).map((entry) => entry.name),
+            // The agent's own commands, as far as it can tell them now.
+            (await conversations.commands(key).catch(() => [])).map((entry) => entry.name),
           ),
         );
         return;
@@ -141,11 +141,11 @@ export class Bridge {
         );
         return;
       case "back": {
-        const previous = await conversations.back(key);
+        const previous = await conversations.back({ conversationKey: key, connector: channel });
         await reply(
           previous === undefined
             ? "There is no previous session in this conversation."
-            : `Returned to the previous session, with ${agents.get(previous.agent).name}.`,
+            : `Returned to the previous session, with ${agents.find(previous.agent)?.name ?? previous.agent}.`,
         );
         return;
       }
@@ -208,13 +208,13 @@ export class Bridge {
   private async statusText(message: InboundMessage): Promise<string> {
     const { conversations, signIn } = this.#options;
     const key = message.address.key;
-    const choice = await conversations.modelChoice(key, conversations.agentOf(key));
-    const model = choice.model === undefined ? "" : ` · ${choice.model}`;
-    return [
-      `This chat: ${choice.agentName}${model}.`,
-      "",
-      ...(await signIn.statusLines(message)),
-    ].join("\n");
+    const agent = this.#options.agents.get(conversations.agentOf(key));
+    // The model is the agent's to tell; the rest of the status shows without it.
+    const choice = await conversations.modelChoice(key, agent.id).catch(() => undefined);
+    const model = choice?.model === undefined ? "" : ` · ${choice.model}`;
+    return [`This chat: ${agent.name}${model}.`, "", ...(await signIn.statusLines(message))].join(
+      "\n",
+    );
   }
 
   private async listSchedules(message: InboundMessage): Promise<void> {
@@ -313,16 +313,6 @@ export class Bridge {
       conversation: message.address.key,
     });
     await message.responder.sendText(`Error: ${errorMessage(error)}`).catch(() => undefined);
-  }
-
-  private async dispose(message: InboundMessage): Promise<void> {
-    await message.dispose?.().catch((error: unknown) => {
-      this.#options.logger.debug("Could not release inbound message resources", {
-        channel: message.address.channel,
-        conversation: message.address.key,
-        error: errorMessage(error),
-      });
-    });
   }
 }
 

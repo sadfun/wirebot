@@ -69,7 +69,7 @@ async function linkSkills(
     const link = await linkTarget(path);
     const ours = link !== undefined && sources.some((source) => isPathWithin(source, link));
     if (ours && wanted.get(entry) !== link) await rm(path, { force: true });
-    if (link === undefined && wanted.has(entry)) {
+    if (!ours && wanted.has(entry)) {
       logger.warn("An agent's own skill shadows a shared one", { skill: entry, target });
       wanted.delete(entry);
     }
@@ -82,19 +82,19 @@ async function linkSkills(
 
 /**
  * The agent reads the shared file through a link. An agent's own file from
- * before sharing becomes the shared one when there is none yet.
+ * before sharing becomes the shared one when there is none yet; a link of
+ * the user's to a file of theirs stays as it is.
  */
 async function linkInstructions(shared: string, target: string, logger: Logger): Promise<void> {
-  if ((await linkTarget(target)) === shared) return;
-  if (await isFile(target)) {
-    if (await isFile(shared)) {
-      logger.warn("An agent keeps its own instructions besides the shared ones", { target });
-      return;
-    }
-    await rename(target, shared);
+  const link = await linkTarget(target);
+  if (link === shared) return;
+  const own = await isFile(target);
+  if (link !== undefined || (own && (await isFile(shared)))) {
+    logger.warn("An agent keeps its own instructions besides the shared ones", { target });
+    return;
   }
-  if (!(await isFile(shared))) await writeFile(shared, "");
-  await rm(target, { force: true });
+  if (own) await rename(target, shared);
+  else if (!(await isFile(shared))) await writeFile(shared, "");
   await symlink(shared, target, "file");
 }
 

@@ -6,6 +6,9 @@
  */
 import { channelTraits } from "./channel.js";
 
+/** A command's name, as agents name theirs too: `compact`, `review-branch`, `prompts:draft`. */
+export const commandName = "[a-z][a-z0-9_]*(?:[:-][a-z0-9_]+)*";
+
 export interface BotCommand {
   readonly command: string;
   readonly menuDescription: string;
@@ -91,10 +94,12 @@ export function isWirebotCommand(name: string): boolean {
 }
 
 export function helpText(channel: string, agentCommands: readonly string[]): string {
+  const typed = channelTraits(channel).agentCommandText;
+  const own = agentCommands.filter((name) => !isWirebotCommand(name));
   const agentLine =
-    agentCommands.length === 0
-      ? "Any other command goes to the agent as written, such as /compact."
-      : `Any other command goes to the agent as written. This chat's agent has: ${agentCommands.map((name) => `/${name}`).join(", ")}.`;
+    own.length === 0
+      ? `Any other command goes to the agent as written, such as ${typed("compact")}.`
+      : `Any other command goes to the agent as written. This chat's agent has: ${own.map(typed).join(", ")}.`;
   return [
     "Send me a message and I'll hand it to this chat's agent.",
     "",

@@ -43,7 +43,10 @@ const envSchema = z.object({
  * schema so a new secret variable is scrubbed in the same edit that adds it;
  * `externalProcessEnvironment` in shared/environment.ts consumes this set.
  */
-export const bridgeOnlyEnvironmentKeys: ReadonlySet<keyof z.infer<typeof envSchema>> = new Set([
+export const bridgeOnlyEnvironmentKeys: ReadonlySet<string> = new Set([
+  // No longer read, but an older installation's .env may still hold them.
+  "CODEX_CHATGPT_ACCOUNT_ID",
+  "CODEX_CHATGPT_TOKEN",
   "DISCORD_ADMIN_USER_IDS",
   "DISCORD_ALLOWED_USER_IDS",
   "DISCORD_BOT_TOKEN",
@@ -56,7 +59,7 @@ export const bridgeOnlyEnvironmentKeys: ReadonlySet<keyof z.infer<typeof envSche
   "TELEGRAM_API_BASE",
   "TELEGRAM_BOT_TOKEN",
   "TELEGRAM_POLL_TIMEOUT",
-] as const);
+]);
 
 export interface SlackConfig {
   readonly botToken: string;

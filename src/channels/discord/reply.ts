@@ -52,7 +52,7 @@ export type DiscordChoiceRequester = (
   prompt: string,
   options: readonly ChoiceOption[],
   signal?: AbortSignal,
-) => Promise<string>;
+) => Promise<string | undefined>;
 
 /** Used by a deferred slash command to turn its acknowledgement into the first message. */
 export type DiscordInitialReply = (
@@ -143,7 +143,7 @@ export class DiscordResponder implements MessageResponder {
     prompt: string,
     options: readonly ChoiceOption[],
     signal?: AbortSignal,
-  ): Promise<string> {
+  ): Promise<string | undefined> {
     return await this.#requestChoice(this.#channelId, this.#userId, prompt, options, signal);
   }
 

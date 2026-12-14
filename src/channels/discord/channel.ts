@@ -18,6 +18,7 @@ import type {
   ChoiceOption,
   DeliveryReceipt,
   InboundMessage,
+  MessageContext,
   MessageHandler,
   MessagingChannel,
   OutboundMessage,
@@ -244,7 +245,7 @@ export class DiscordChannel implements MessagingChannel {
     );
     const baseText = withDiscordMediaNotices(message, rawText);
     if (baseText.length === 0) return;
-    const text = await this.withThreadContext(message, botUserId, command, baseText);
+    const context = await this.threadContext(message, botUserId, command);
     const inbound: InboundMessage = {
       id: message.id,
       address: {
@@ -265,8 +266,9 @@ export class DiscordChannel implements MessagingChannel {
             ),
           }),
       sender: { id: userId, displayName },
-      text,
+      text: baseText,
       ...(command === undefined ? {} : { command }),
+      ...(context === undefined ? {} : { context }),
       attachments: [],
       isAdmin: this.isAdmin(userId),
       responder,
@@ -364,19 +366,19 @@ export class DiscordChannel implements MessagingChannel {
     }
   }
 
-  private async withThreadContext(
+  /** A first message in a thread the bot did not start carries the thread's earlier messages. */
+  private async threadContext(
     message: Message,
     botUserId: string,
     command: Readonly<{ name: string; args: string }> | undefined,
-    text: string,
-  ): Promise<string> {
+  ): Promise<MessageContext | undefined> {
     if (
       !message.channel.isThread() ||
       message.channel.ownerId === botUserId ||
       this.#engagedThreads.has(message.channelId) ||
       command !== undefined
     ) {
-      return text;
+      return undefined;
     }
     try {
       const history = await message.channel.messages.fetch({ before: message.id, limit: 100 });
@@ -387,14 +389,14 @@ export class DiscordChannel implements MessagingChannel {
         botUserId,
       );
       return context === undefined
-        ? text
-        : `[Context — earlier messages in this Discord thread:]\n${context}\n[End of thread context]\n\n${text}`;
+        ? undefined
+        : { "discord.thread": `Earlier messages in this Discord thread:\n${context}` };
     } catch (error) {
       this.#logger.warn("Could not fetch Discord thread context", {
         channelId: message.channelId,
         error: errorMessage(error),
       });
-      return text;
+      return undefined;
     }
   }
 
@@ -680,7 +682,7 @@ export class DiscordChannel implements MessagingChannel {
     prompt: string,
     options: readonly ChoiceOption[],
     signal?: AbortSignal,
-  ): Promise<string> => {
+  ): Promise<string | undefined> => {
     // Discord caps a message at 5 button rows of 5.
     const visibleOptions = options.slice(0, 25);
     return await this.#pendingChoices.request(userId, visibleOptions, signal, async (token) => {

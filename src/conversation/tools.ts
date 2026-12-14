@@ -3,7 +3,7 @@ import { z } from "zod";
 import { type WirebotTool, wirebotTool } from "../mcp/server.js";
 import { truncate } from "../shared/text.js";
 import type { Conversations } from "./service.js";
-import type { TranscriptEntry, Transcripts } from "./transcript.js";
+import type { Transcripts } from "./transcript.js";
 
 const longestEntry = 4_000;
 
@@ -47,12 +47,10 @@ export function conversationTools(
           .describe("How many entries; 20 by default."),
       }),
       chatOnly: false,
-      execute: async (input, session) => {
-        const entries = await transcripts.read(session.origin.conversationKey);
-        const end = Math.min(input.before ?? entries.length, entries.length);
-        const start = Math.max(0, end - (input.limit ?? 20));
-        return entries.slice(start, end).map((entry, offset) => shown(entry, start + offset));
-      },
+      execute: async (input, session) =>
+        (
+          await transcripts.history(session.origin.conversationKey, input.before, input.limit ?? 20)
+        ).map((entry) => ({ ...entry, text: truncate(entry.text, longestEntry) })),
     }),
     wirebotTool({
       name: "conversation_search",
@@ -84,11 +82,4 @@ export function conversationTools(
         await conversations.consult(session, input.agent, input.model, input.question),
     }),
   ];
-}
-
-function shown(
-  entry: TranscriptEntry,
-  index: number,
-): TranscriptEntry & { readonly index: number } {
-  return { ...entry, index, text: truncate(entry.text, longestEntry) };
 }

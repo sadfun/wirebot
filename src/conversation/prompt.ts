@@ -77,9 +77,13 @@ export async function withTranscripts(
     const transcripts = await Promise.all(
       voice.map(async (file) => await transcriber.transcribe(file.path)),
     );
+    // A message that is nothing but the sender's voice is their words.
+    const [only] = transcripts;
+    if (synthetic && transcripts.length === 1 && only !== undefined) return only;
+    // Beside other words, each says whose it is: the sender's own, or a message it replies to.
     const blocks = transcripts.map(
       (transcript, index) =>
-        `${transcripts.length === 1 ? "Voice message transcript:" : `Voice message transcript ${index + 1}:`}\n${transcript}`,
+        `${voice[index]?.description ?? "Voice message"} transcript:\n${transcript}`,
     );
     return [synthetic ? "" : text.trim(), ...blocks].filter((part) => part.length > 0).join("\n\n");
   } catch (error) {

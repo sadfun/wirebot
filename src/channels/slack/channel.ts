@@ -7,12 +7,13 @@ import type {
   DeliveryReceipt,
   InboundAttachment,
   InboundMessage,
+  MessageContext,
   MessageHandler,
   MessagingChannel,
   OutboundMessage,
   ProviderReference,
 } from "../../core/channel.js";
-import { botCommands, instanceAdminOnlyText, isConversationCommand } from "../../core/commands.js";
+import { commandName, instanceAdminOnlyText, isConversationCommand } from "../../core/commands.js";
 import { trimInsertionOrdered, trimInsertionOrderedMap } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
@@ -20,7 +21,12 @@ import { PendingChoices } from "../choices.js";
 import { decodeCommandAction } from "../command-actions.js";
 import { reactToSlackMessage } from "../reactions.js";
 import { isWorkspaceMember } from "./authorization.js";
-import { type SettingsAccess, SlackConfigUi, slackConfigActionPrefix } from "./config-ui.js";
+import {
+  chunkButtons,
+  type SettingsAccess,
+  SlackConfigUi,
+  slackConfigActionPrefix,
+} from "./config-ui.js";
 import { downloadSlackFile, SlackFileDownloadError } from "./file.js";
 import { escapeSlackEntities } from "./format.js";
 import {
@@ -46,10 +52,6 @@ import {
   type SlackMessagingApi,
   SlackResponder,
 } from "./reply.js";
-
-export const slackSlashCommandHelp = botCommands
-  .map((entry) => `\`/wirebot ${entry.command}\` — ${entry.help}`)
-  .join("\n");
 
 interface SocketEnvelope {
   readonly ack: (response?: unknown) => Promise<void>;
@@ -225,11 +227,7 @@ export class SlackChannel implements MessagingChannel {
   ): Promise<void> {
     const handler = this.#handler;
     if (handler === undefined) return;
-    // Mentions such as "@Wirebot /new" arrive as plain text. Parse them here
-    // because the bridge deliberately trusts provider-owned command parsing.
-    const command =
-      inbound.command ??
-      (inbound.attachments.length === 0 ? parseSlackCommand(inbound.text) : undefined);
+    const command = inbound.command;
     this.#logger.info("Slack message received", {
       userId,
       userName: inbound.sender.displayName,
@@ -252,14 +250,7 @@ export class SlackChannel implements MessagingChannel {
       await this.#configUi.open(channelId);
       return;
     }
-    await handler(
-      command === undefined || inbound.command !== undefined
-        ? inbound
-        : {
-            ...inbound,
-            command,
-          },
-    );
+    await handler(inbound);
   }
 
   private async checkWorkspaceMembership(userId: string): Promise<boolean> {
@@ -393,18 +384,12 @@ export class SlackChannel implements MessagingChannel {
       }
       return;
     }
-    const threadKey = `${event.channel}:${route.conversationSuffix}`;
-    const threadWasEngaged = this.#engagedThreads.has(threadKey);
-    if (event.channel_type !== "im") {
-      this.rememberEngagedThread(threadKey);
-    }
-    const contextualText = await this.withThreadContext(
-      event,
-      botUserId,
-      `slack:${threadKey}`,
-      threadWasEngaged,
-      text,
-    );
+    // Mentions such as "@Wirebot /new" arrive as plain text; a message with files is never a command.
+    const command = attachments.length === 0 ? parseSlackCommand(text) : undefined;
+    const context =
+      command === undefined
+        ? await this.threadContext(event, botUserId, `${event.channel}:${route.conversationSuffix}`)
+        : undefined;
     const senderName = await this.displayName(sender);
     const responder = new SlackResponder(
       this.#api,
@@ -445,17 +430,12 @@ export class SlackChannel implements MessagingChannel {
         id: sender,
         displayName: senderName,
       },
-      text: contextualText,
+      text,
+      ...(command === undefined ? {} : { command }),
+      ...(context === undefined ? {} : { context }),
       attachments,
       isAdmin: this.isAdmin(sender),
       responder,
-      ...(normalized.files.length === 0
-        ? {}
-        : {
-            dispose: async (): Promise<void> => {
-              await rm(directory, { recursive: true, force: true });
-            },
-          }),
     };
     try {
       await this.dispatch(inbound, event.channel, sender);
@@ -468,29 +448,30 @@ export class SlackChannel implements MessagingChannel {
   /**
    * A first mention inside an existing thread calls the bot into a running
    * discussion; fetch the earlier messages so the agent sees what it is about.
-   * Commands stay bare — a context prefix would defeat command parsing.
+   * A command gets none, and leaves the thread as it was: an agent reads a
+   * command only from a message that is the command alone.
    */
-  private async withThreadContext(
+  private async threadContext(
     event: SlackMessageEvent,
     botUserId: string,
-    conversationKey: string,
-    threadWasEngaged: boolean,
-    text: string,
-  ): Promise<string> {
+    threadKey: string,
+  ): Promise<MessageContext | undefined> {
+    const engaged = this.#engagedThreads.has(threadKey);
+    if (event.channel_type !== "im") this.rememberEngagedThread(threadKey);
+    const conversationKey = `slack:${threadKey}`;
     const restartTs = this.#restartedConversations.get(conversationKey);
-    if (restartTs !== undefined && parseSlackCommand(text) === undefined) {
+    if (restartTs !== undefined) {
       this.#restartedConversations.delete(conversationKey);
-      return await this.withRestartContext(event, botUserId, restartTs, text);
+      return await this.restartContext(event, botUserId, restartTs);
     }
     if (
       event.channel_type === "im" ||
-      threadWasEngaged ||
+      engaged ||
       event.thread_ts === undefined ||
       event.thread_ts === event.ts ||
-      event.text?.includes(`<@${botUserId}>`) !== true ||
-      parseSlackCommand(text) !== undefined
+      event.text?.includes(`<@${botUserId}>`) !== true
     ) {
-      return text;
+      return undefined;
     }
     try {
       const replies = await this.#api.fetchThreadReplies(event.channel, event.thread_ts, 100);
@@ -499,14 +480,14 @@ export class SlackChannel implements MessagingChannel {
         event.ts,
         await this.nameResolver(replies, botUserId),
       );
-      if (context === undefined) return text;
-      return `[Context — earlier messages in this Slack thread:]\n${context}\n[End of thread context]\n\n${text}`;
+      if (context === undefined) return undefined;
+      return { "slack.thread": `Earlier messages in this Slack thread:\n${context}` };
     } catch (error) {
       this.#logger.warn("Could not fetch Slack thread context", {
         threadTs: event.thread_ts,
         error: errorMessage(error),
       });
-      return text;
+      return undefined;
     }
   }
 
@@ -515,12 +496,11 @@ export class SlackChannel implements MessagingChannel {
    * before the restart — the thread's replies, or the DM's recent messages —
    * so the fresh session starts informed but without the old session's memory.
    */
-  private async withRestartContext(
+  private async restartContext(
     event: SlackMessageEvent,
     botUserId: string,
     restartTs: string,
-    text: string,
-  ): Promise<string> {
+  ): Promise<MessageContext | undefined> {
     const isDirect = event.channel_type === "im";
     try {
       const messages = isDirect
@@ -533,16 +513,18 @@ export class SlackChannel implements MessagingChannel {
         undefined,
         restartTs,
       );
-      if (context === undefined) return text;
+      if (context === undefined) return undefined;
       const scope = isDirect ? "conversation" : "thread";
-      return `[Context — messages in this Slack ${scope} before the session restart, for reference only; the previous session's memory is gone:]\n${context}\n[End of ${scope} context]\n\n${text}`;
+      return {
+        "slack.before-restart": `Messages in this Slack ${scope} before the session restart, for reference only; the previous session's memory is gone:\n${context}`,
+      };
     } catch (error) {
       this.#logger.warn("Could not fetch Slack context after a restart", {
         channel: event.channel,
         threadTs: event.thread_ts,
         error: errorMessage(error),
       });
-      return text;
+      return undefined;
     }
   }
 
@@ -596,14 +578,11 @@ export class SlackChannel implements MessagingChannel {
       return;
     }
 
-    const [first, ...restParts] = (payload.text ?? "").trim().split(/\s+/u);
-    const name = (first ?? "").toLowerCase();
-    if (name.length === 0 || name === "help" || !/^[a-z][a-z0-9_]*$/u.test(name)) {
-      // The bridge's generic help lists bare /commands, which Slack reserves
-      // for its own slash-command system; answer with Slack-shaped help.
-      await respondEphemerally(`Wirebot commands:\n${slackSlashCommandHelp}`);
-      return;
-    }
+    // The command's name, and its arguments as written; anything else asks for help.
+    const [, word = "", args = ""] = /^(\S*)\s*([\s\S]*)$/u.exec((payload.text ?? "").trim()) ?? [];
+    const name = new RegExp(`^${commandName}$`, "u").test(word.toLowerCase())
+      ? word.toLowerCase()
+      : "help";
     // Conversation IDs starting with D are direct messages; channel_name is
     // spoofable (a channel can literally be named "directmessage").
     const isDirect = channelId.startsWith("D");
@@ -615,7 +594,7 @@ export class SlackChannel implements MessagingChannel {
       );
       return;
     }
-    const command = { name, args: restParts.join(" ") };
+    const command = { name, args: name === "help" ? "" : args };
     const commandSenderName = payload.user_name ?? (await this.displayName(userId));
     const responder = new SlackResponder(
       this.#api,
@@ -637,6 +616,7 @@ export class SlackChannel implements MessagingChannel {
         key: `slack:${channelId}:main`,
         isPrivate: isDirect,
         isGuest: false,
+        ...(isDirect ? { deliveryTarget: slackDeliveryTarget(channelId, "im") } : {}),
       },
       sender: {
         id: userId,
@@ -742,7 +722,6 @@ export class SlackChannel implements MessagingChannel {
     const threadRoot = payload.message?.thread_ts ?? messageTs;
     const conversationSuffix = isDirect ? "main" : threadRoot;
     const replyThreadTs = isDirect ? undefined : threadRoot;
-    if (!isDirect) this.rememberEngagedThread(`${channelId}:${conversationSuffix}`);
     const actorName = await this.displayName(userId);
     const responder = new SlackResponder(
       this.#api,
@@ -791,20 +770,19 @@ export class SlackChannel implements MessagingChannel {
     prompt,
     options,
     signal,
-  ): Promise<string> => {
+  ): Promise<string | undefined> => {
     return await this.#pendingChoices.request(userId, options, signal, async (token) => {
       const baseText = choicePromptText(prompt, options);
       const blocks: readonly SlackBlock[] = [
         { type: "section", text: { type: "mrkdwn", text: baseText } },
-        {
-          type: "actions",
-          elements: options.map((option, index) => ({
+        ...chunkButtons(
+          options.map((option, index) => ({
             type: "button" as const,
             text: { type: "plain_text" as const, text: option.label.slice(0, 75) },
             action_id: `wirebot_choice_${index}`,
             value: `${token}:${index}`,
           })),
-        },
+        ),
       ];
       const messageTs = await this.#api.postMessage({
         channel,

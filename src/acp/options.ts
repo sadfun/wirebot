@@ -40,6 +40,14 @@ export function offers(option: KnownOption, value: OptionValue): boolean {
   return typeof value === "string" && selectValues(option).some((entry) => entry.value === value);
 }
 
+/** The user's choice of a value, where the agent offers it; a new session starts with it. */
+export function chosenValue(
+  option: KnownOption,
+  chosen: OptionValue | undefined,
+): OptionValue | undefined {
+  return chosen !== undefined && offers(option, chosen) ? chosen : undefined;
+}
+
 /** A value as ACP sets it: a select option takes an id, a toggle a boolean. */
 export function configValue(
   value: OptionValue,

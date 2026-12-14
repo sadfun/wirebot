@@ -85,8 +85,9 @@ export class WirebotSettingsStore extends JsonStore<Stored> {
     return settings;
   }
 
-  public async update(input: unknown): Promise<WirebotSettings> {
-    const settings = settingsSchema.parse(input);
+  /** Apply `change` to the settings as they are now, so that no change undoes another. */
+  public async update(change: (current: WirebotSettings) => unknown): Promise<WirebotSettings> {
+    const settings = settingsSchema.parse(change(this.read()));
     await this.persist({ version: 2, ...settings });
     return settings;
   }

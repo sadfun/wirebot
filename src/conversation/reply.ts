@@ -59,17 +59,26 @@ export class ReplyView {
   readonly #answer = new Map<string, Message>();
   readonly #thoughts = new Map<string, string>();
   readonly #tools = new Map<string, string>();
-  readonly #images: ImageBlock[] = [];
+  /** Images by the message or tool call that holds them, replaced with it. */
+  readonly #images = new Map<string, readonly ImageBlock[]>();
   #commentary = "";
   #plan: readonly ProgressPlanStep[] = [];
   #status: string | undefined;
   #compacted = false;
   #ended = false;
+  /** Whether the caller that sent the message reads the reply, and so disposes of its files. */
+  readonly #claimed: boolean;
 
-  public constructor(stream: OutboundStream, invocation: Invocation, context: RenderContext) {
+  public constructor(
+    stream: OutboundStream,
+    invocation: Invocation,
+    context: RenderContext,
+    claimed: boolean,
+  ) {
     this.#stream = stream;
     this.invocation = invocation;
     this.#context = context;
+    this.#claimed = claimed;
     this.#directory = join(context.outboundDirectory, crypto.randomUUID());
     void this.result.promise.catch(() => undefined);
   }
@@ -142,6 +151,7 @@ export class ReplyView {
     } catch (error) {
       this.#context.logger.error("Could not deliver a reply", error);
       await this.#stream.fail(this.errorText(errorMessage(error))).catch(() => undefined);
+      await this.dispose();
       this.result.reject(error);
     }
   }
@@ -151,7 +161,7 @@ export class ReplyView {
     if (this.#ended) return;
     this.#ended = true;
     void this.#stream.fail(this.errorText(error.message)).catch(() => undefined);
-    void rm(this.#directory, { recursive: true, force: true }).catch(() => undefined);
+    void this.dispose();
     this.result.reject(error);
   }
 
@@ -167,23 +177,26 @@ export class ReplyView {
       text,
       images,
     );
-    const dispose = async (): Promise<void> => {
-      await rm(this.#directory, { recursive: true, force: true }).catch(() => undefined);
-    };
     if (!this.unattended) {
       await this.#stream.complete(
         this.deliveryText(stopReason, text, resolution.unavailable),
         resolution.attachments,
       );
-      await dispose();
     }
+    // Files stay only for a caller that sends the reply on itself, such as a scheduled run.
+    if (!(this.unattended && this.#claimed)) await this.dispose();
     return {
       stopReason,
       text,
       attachments: resolution.attachments,
       unavailableAttachments: resolution.unavailable,
-      dispose,
+      dispose: async () => await this.dispose(),
     };
+  }
+
+  /** Remove the reply's files: generated images and attachments staged for the chat. */
+  private async dispose(): Promise<void> {
+    await rm(this.#directory, { recursive: true, force: true }).catch(() => undefined);
   }
 
   private deliveryText(
@@ -205,7 +218,8 @@ export class ReplyView {
   private appendText(messageId: string, content: ContentBlock): void {
     const block = known(content, "type");
     if (block.type === "image") {
-      this.#images.push(block);
+      const key = `message:${messageId}`;
+      this.#images.set(key, [...(this.#images.get(key) ?? []), block]);
       return;
     }
     const delta = textOf([content]);
@@ -218,10 +232,13 @@ export class ReplyView {
   }
 
   private replaceText(messageId: string, content: readonly ContentBlock[]): void {
-    for (const received of content) {
-      const block = known(received, "type");
-      if (block.type === "image") this.#images.push(block);
-    }
+    this.#images.set(
+      `message:${messageId}`,
+      content.flatMap((received) => {
+        const block = known(received, "type");
+        return block.type === "image" ? [block] : [];
+      }),
+    );
     this.#answer.set(messageId, { text: textOf(content) });
     this.restreamAnswer();
   }
@@ -237,10 +254,15 @@ export class ReplyView {
     title: string | null | undefined,
     content: ToolCallContent[] | null | undefined,
   ): void {
-    for (const received of content ?? []) {
-      const block = known(received, "type");
-      const inner = block.type === "content" ? known(block.content, "type") : undefined;
-      if (inner?.type === "image") this.#images.push(inner);
+    if (content != null) {
+      this.#images.set(
+        `tool:${id}`,
+        content.flatMap((received) => {
+          const block = known(received, "type");
+          const inner = block.type === "content" ? known(block.content, "type") : undefined;
+          return inner?.type === "image" ? [inner] : [];
+        }),
+      );
     }
     if (!this.#tools.has(id) && this.#answer.size > 0) {
       this.#commentary = this.answerText();
@@ -284,10 +306,11 @@ export class ReplyView {
   }
 
   private async writeImages(directory: string): Promise<readonly string[]> {
-    if (this.#images.length === 0) return [];
+    const images = [...this.#images.values()].flat();
+    if (images.length === 0) return [];
     await mkdir(directory, { recursive: true, mode: 0o700 });
     return await Promise.all(
-      this.#images.map(async (image, index) => {
+      images.map(async (image, index) => {
         const path = join(directory, `image-${index + 1}.${imageExtension(image)}`);
         await writeFile(path, Buffer.from(image.data, "base64"), { mode: 0o600 });
         return path;

@@ -1,5 +1,5 @@
 /** The agents this Wirebot runs, ready to start on first use. */
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { AcpAgent } from "../acp/agent.js";
 import { BridgeError } from "../shared/errors.js";
 import { ensureDirectory } from "../shared/fs.js";
@@ -31,6 +31,8 @@ export class Agents {
   readonly #entries: ReadonlyMap<string, Entry>;
   readonly #shared: SharedResources;
   readonly #logger: Logger;
+  /** Sharing runs one agent at a time: the agents link one instructions file. */
+  #sharing: Promise<void> = Promise.resolve();
 
   private constructor(entries: readonly Entry[], shared: SharedResources, logger: Logger) {
     this.#entries = new Map(entries.map((entry) => [entry.agent.id, entry]));
@@ -44,11 +46,12 @@ export class Agents {
       config.agentsDirectory ?? (await installAgents(config.toolchainsDirectory, logger));
     const agents = await Promise.all(
       profiles.map(async (profile) => {
-        const home =
-          process.env[profile.home.variable] ?? join(config.dataDirectory, profile.home.directory);
+        // Absolute: the adapter runs in the workspace, and a relative home would move with it.
+        const home = resolve(
+          process.env[profile.home.variable] ?? join(config.dataDirectory, profile.home.directory),
+        );
         await ensureDirectory(home);
         await profile.prepare?.(home, config.container);
-        await shareWithAgent(config.shared, profile, home, logger);
         const command = await agentCommand(installed, profile, home, config.workspace);
         const agent = new AcpAgent(
           profile.id,
@@ -59,7 +62,9 @@ export class Agents {
         return { agent, profile, home };
       }),
     );
-    return new Agents(agents, config.shared, logger);
+    const created = new Agents(agents, config.shared, logger);
+    for (const { profile } of agents) await created.share(profile.id);
+    return created;
   }
 
   /** The skills and instructions every agent shares. */
@@ -70,7 +75,11 @@ export class Agents {
   /** Link the shared skills into an agent's home again, so a new session sees ones added since. */
   public async share(id: string): Promise<void> {
     const { profile, home } = this.entry(id);
-    await shareWithAgent(this.#shared, profile, home, this.#logger);
+    const sharing = this.#sharing.then(
+      async () => await shareWithAgent(this.#shared, profile, home, this.#logger),
+    );
+    this.#sharing = sharing.catch(() => undefined);
+    await sharing;
   }
 
   public list(): readonly AcpAgent[] {

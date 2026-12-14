@@ -8,5 +8,4 @@ export interface Invocation {
   readonly react?: ((reaction: string) => Promise<void>) | undefined;
   readonly owner?: ProviderReference | undefined;
   readonly deliveryTarget?: ProviderReference | undefined;
-  readonly automationId?: string | undefined;
 }

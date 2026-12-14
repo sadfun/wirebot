@@ -10,7 +10,6 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import type { AppConfig } from "../../src/config/env.js";
 import { startWirebot, type Wirebot } from "../../src/index.js";
 import type { LogLevel } from "../../src/shared/logger.js";
@@ -54,7 +53,8 @@ function config(directory: string): AppConfig {
     dataDirectory: directory,
     toolchainsDirectory: undefined,
     assetsDirectory: undefined,
-    agentsDirectory: fileURLToPath(new URL("../../agents", import.meta.url)),
+    // Installed as on a first start, from agents/bun.lock.
+    agentsDirectory: undefined,
     skillsDirectory: undefined,
     agents: undefined,
     workspace: join(directory, "workspace"),

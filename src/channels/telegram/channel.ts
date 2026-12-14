@@ -16,6 +16,7 @@ import type {
   InboundAttachment,
   InboundCommand,
   InboundMessage,
+  MessageContext,
   MessageHandler,
   MessagingChannel,
   OutboundMessage,
@@ -284,9 +285,11 @@ export class TelegramChannel implements MessagingChannel {
     const commandMatch = matchTelegramCommand(message, this.#botUsername);
     if (commandMatch.kind === "otherBot") return;
     const command = commandMatch.kind === "command" ? commandMatch.command : undefined;
+    // A command goes as typed: an agent reads one only from a message that is the command alone.
+    // A guest's message has no command and carries what it replies to.
     const normalized =
-      command !== undefined
-        ? { text: message.text?.trim() ?? "", syntheticText: false, files: [] }
+      command !== undefined && !guest
+        ? { text: message.text?.trim() ?? "", context: "", syntheticText: false, files: [] }
         : normalizeTelegramMessage(message, referenceMessages);
     const directory = join(this.#attachmentDirectory, crypto.randomUUID());
     const downloads = await Promise.all(
@@ -328,9 +331,14 @@ export class TelegramChannel implements MessagingChannel {
     );
     const text = [normalized.text, ...failures].filter((part) => part.length > 0).join("\n\n");
     const syntheticText = normalized.syntheticText && failures.length === 0;
+    const context =
+      normalized.context.length === 0 ? {} : { context: { "telegram.reply": normalized.context } };
     if (guest) {
-      const normalizedText = this.stripGuestMention(text);
-      if (normalizedText.length === 0 || guestQueryId === undefined) return;
+      // A bare mention calls the bot to what it replies to or comes with, and is kept for it.
+      const stripped = this.stripGuestMention(text);
+      const bare = stripped.length === 0 && normalized.context.length === 0;
+      if (guestQueryId === undefined || (bare && attachments.length === 0)) return;
+      const normalizedText = stripped.length > 0 ? stripped : text;
       const responder = new TelegramGuestResponder(api, guestQueryId);
       await this.invoke({
         id: `guest:${guestQueryId}`,
@@ -341,9 +349,10 @@ export class TelegramChannel implements MessagingChannel {
           isGuest: true,
         },
         sender: senderIdentity(sender),
+        // A guest's message goes to the agent as written: Wirebot's commands act on a chat, and a guest has none.
         text: normalizedText,
         syntheticText,
-        ...(command === undefined ? {} : { command }),
+        ...context,
         attachments,
         // Every allowlisted Telegram user is an instance admin.
         isAdmin: true,
@@ -355,6 +364,7 @@ export class TelegramChannel implements MessagingChannel {
     await this.dispatch(api, message, incomingRoute, sender, String(message.message_id), {
       text,
       syntheticText,
+      ...context,
       ...(command === undefined ? {} : { command }),
       attachments,
       replyToMessageId: message.reply_to_message?.message_id,
@@ -370,6 +380,7 @@ export class TelegramChannel implements MessagingChannel {
     content: {
       readonly text: string;
       readonly syntheticText?: boolean;
+      readonly context?: MessageContext;
       readonly command?: InboundCommand;
       readonly attachments: readonly InboundAttachment[];
       readonly replyToMessageId?: number | undefined;
@@ -401,6 +412,7 @@ export class TelegramChannel implements MessagingChannel {
       sender: senderIdentity(from),
       text: content.text,
       syntheticText: content.syntheticText === true,
+      ...(content.context === undefined ? {} : { context: content.context }),
       ...(content.command === undefined ? {} : { command: content.command }),
       attachments: content.attachments,
       // Every allowlisted Telegram user is an instance admin.
@@ -429,7 +441,7 @@ export class TelegramChannel implements MessagingChannel {
     prompt: string,
     options: readonly ChoiceOption[],
     signal?: AbortSignal,
-  ): Promise<string> => {
+  ): Promise<string | undefined> => {
     return await this.#pendingChoices.request(String(userId), options, signal, async (token) => {
       const details = options
         .filter((option) => option.description !== undefined)

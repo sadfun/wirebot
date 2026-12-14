@@ -25,6 +25,8 @@ const responseSchema = z
   })
   .loose();
 
+const refreshTimeoutMs = 60_000;
+
 export interface ChatGptCredentials {
   readonly accessToken: string;
   readonly accountId: string;
@@ -117,7 +119,13 @@ export class ChatGptVoiceTranscriber implements VoiceTranscriber {
     const context = await this.#codex.context();
     await this.#codex.withRequestElicitations(
       async () => ({ action: "decline" }),
-      async () => await context.request("auth/login", { methodId: "chat-gpt-device-code" }),
+      async () =>
+        await context.request(
+          "auth/login",
+          { methodId: "chat-gpt-device-code" },
+          // A refresh that hangs would hold up every voice message and the agent's sign-in.
+          { cancellationSignal: AbortSignal.timeout(refreshTimeoutMs), stopWaitingOnCancel: true },
+        ),
     );
   }
 }

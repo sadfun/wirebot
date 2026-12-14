@@ -1,5 +1,6 @@
 import type { Message } from "grammy/types";
 import type { InboundCommand } from "../../core/channel.js";
+import { commandName } from "../../core/commands.js";
 
 export type TelegramDestination =
   | { readonly kind: "chat" }
@@ -52,6 +53,9 @@ export function routeTelegramMessage(message: Message): TelegramIncomingRoute | 
   };
 }
 
+/** `/name` or `/name@bot` at the start of a message, each read as far as it goes. */
+const commandToken = new RegExp(`^/(${commandName})(?:@([a-z0-9_]+))?`, "i");
+
 export function matchTelegramCommand(
   message: Message,
   botUsername: string | undefined,
@@ -59,40 +63,23 @@ export function matchTelegramCommand(
   const text = message.text;
   if (text === undefined) return { kind: "none" };
 
-  const commandEntity = message.entities?.find(
+  // Telegram marks a command with an entity. Without one (synthetic updates, compatible Bot
+  // API implementations) only a one-line message is read as a command, so a caption never is.
+  const marked = message.entities?.some(
     (entity) => entity.type === "bot_command" && entity.offset === 0,
   );
-  if (commandEntity !== undefined) {
-    return matchCommandToken(
-      text.slice(0, commandEntity.length),
-      text.slice(commandEntity.length).trimStart(),
-      botUsername,
-    );
-  }
-  if (message.entities !== undefined) return { kind: "none" };
+  if (!marked && (message.entities !== undefined || /[\r\n]/u.test(text))) return { kind: "none" };
 
-  // Telegram normally supplies a bot_command entity. The fallback keeps synthetic updates and
-  // compatible Bot API implementations working without parsing captions as commands.
-  const fallback = /^(\/[a-z][a-z0-9_]*(?:@[a-z0-9_]+)?)(?:[ \t]+([^\r\n]*))?$/i.exec(text);
-  const token = fallback?.[1];
-  if (token === undefined) return { kind: "none" };
-  return matchCommandToken(token, fallback?.[2]?.trimStart() ?? "", botUsername);
-}
-
-function matchCommandToken(
-  token: string,
-  args: string,
-  botUsername: string | undefined,
-): TelegramCommandMatch {
-  const parsed = /^\/([a-z][a-z0-9_]*)(?:@([a-z0-9_]+))?$/i.exec(token);
-  const name = parsed?.[1];
-  if (name === undefined) return { kind: "none" };
-  const target = parsed?.[2];
+  const match = commandToken.exec(text);
+  if (match === null) return { kind: "none" };
+  const [token, name = "", target] = match;
   if (target !== undefined && target.toLowerCase() !== botUsername?.toLowerCase()) {
     return { kind: "otherBot" };
   }
-  return {
-    kind: "command",
-    command: { name: name.toLowerCase(), args },
-  };
+  // Telegram marks only letters, digits and `_`, so its mark may end inside an agent's
+  // command (`/review-branch`); a name that runs on into a path (`/Users/me`) is no command.
+  const rest = text.slice(token.length);
+  const fits = marked ? !/^[/@]/u.test(rest) : /^(?:[ \t]|$)/u.test(rest);
+  if (!fits) return { kind: "none" };
+  return { kind: "command", command: { name: name.toLowerCase(), args: rest.trimStart() } };
 }

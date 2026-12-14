@@ -7,7 +7,10 @@
  * prompt for a pasted code is answered with the user's reply.
  */
 import { spawn } from "node:child_process";
-import type { AuthMethod } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import type {
+  AuthMethod,
+  AuthStatusResponse,
+} from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { AcpAgent } from "./agent.js";
 import { known } from "./known.js";
@@ -21,19 +24,30 @@ export interface LoginPresenter {
 }
 
 const loginTimeoutMs = 15 * 60 * 1_000;
-const urlPattern = /https:\/\/[^\s"'<>]+/u;
+/** A whole URL: output comes in chunks, and one may end inside it. */
+const urlPattern = /https:\/\/[^\s"'<>]+(?=[\s"'<>])/u;
 
 export async function login(
   agent: AcpAgent,
   method: AuthMethod,
   presenter: LoginPresenter,
-): Promise<void> {
-  const signal = AbortSignal.timeout(loginTimeoutMs);
+): Promise<AuthStatusResponse> {
+  const signal = AbortSignal.any([AbortSignal.timeout(loginTimeoutMs), agent.stopped]);
   const kind = known(method, "type");
   if (kind.type === "terminal") {
     await terminalLogin(agent, kind.args ?? [], kind.env ?? [], presenter, signal);
-    return;
+  } else {
+    await agentLogin(agent, kind.methodId, presenter, signal);
   }
+  return await agent.signedIn();
+}
+
+async function agentLogin(
+  agent: AcpAgent,
+  methodId: string,
+  presenter: LoginPresenter,
+  signal: AbortSignal,
+): Promise<void> {
   const context = await agent.context();
   await agent.withRequestElicitations(
     async (received) => {
@@ -45,7 +59,7 @@ export async function login(
     async () => {
       await context.request(
         "auth/login",
-        { methodId: kind.methodId },
+        { methodId },
         { cancellationSignal: signal, stopWaitingOnCancel: true },
       );
     },
@@ -76,13 +90,18 @@ async function terminalLogin(
     const url = urlPattern.exec(output)?.[0];
     if (url === undefined || relayed !== undefined) return;
     relayed = (async () => {
+      // Waiting for the code starts before the page is shown, so a code pasted at once is taken.
+      const pasted = presenter.pastedCode(AbortSignal.any([signal, pasting.signal]));
       await presenter.openUrl(
         "Open this page and sign in. If it shows a code, paste it here.",
         url,
       );
-      const code = await presenter.pastedCode(AbortSignal.any([signal, pasting.signal]));
+      const code = await pasted;
       if (code !== undefined) child.stdin?.write(`${code.trim()}\n`);
-    })();
+    })().catch(() => {
+      // The user cannot be shown the page, so nobody will sign in.
+      child.kill();
+    });
   };
   child.stdout?.on("data", read);
   child.stderr?.on("data", read);
@@ -90,7 +109,7 @@ async function terminalLogin(
     child.once("error", reject);
     child.once("exit", resolve);
   }).finally(() => pasting.abort());
-  await relayed?.catch(() => undefined);
+  await relayed;
   if (exitCode !== 0) {
     throw new BridgeError(lastLine(output) ?? `${agent.name} sign-in failed.`, "LOGIN_FAILED");
   }
@@ -100,7 +119,7 @@ function lastLine(output: string): string | undefined {
   const lines = output
     .split(/\r?\n/u)
     .map((line) => line.replace(/^.*>\s*/u, "").trim())
-    .filter((line) => line.length > 0 && !urlPattern.test(line));
+    .filter((line) => line.length > 0 && !line.includes("https://"));
   return lines.at(-1);
 }
 

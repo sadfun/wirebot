@@ -170,7 +170,7 @@ Voice messages use Codex's ChatGPT sign-in. Wirebot briefly shows a **Transcribi
 
 ## Agents and models
 
-A chat talks to one agent at a time. `/model` lists every agent's models; choosing one of the chat's own agent changes the model in place, and choosing another agent's moves the chat to a new session there. `/model claude`, `/model claude opus` or `/model opus` choose by name. `/back` returns to the previous session. A session the chat leaves is closed once its work ends, and the agent opens it again where it was when the chat comes back; after a restart, each chat resumes its own session the same way.
+A chat talks to one agent at a time. `/model` lists every agent's models; choosing one of the chat's own agent changes the model in place, and choosing another agent's moves the chat to a new session there. `/model claude`, `/model claude opus` or `/model opus` choose by name. `/back` returns to the previous session. A session is closed after ten minutes with nothing sent and nothing running, so it holds no agent process, and the agent opens it again where it was on its next use; after a restart, each chat resumes its own session the same way.
 
 Wirebot keeps a transcript of each chat, so nothing is lost when a chat moves: every session gets tools to read and search what was said in the chat with any agent, and to ask another agent for a second opinion (`ask_model`), which answers without changing anything. The agents use Wirebot's tools without asking; on a first start Wirebot writes Claude's `settings.json` with them allowed (`mcp__wirebot`), and an existing one is left as it is. A new session after a switch is told which agent the chat was with.
 
@@ -197,7 +197,7 @@ A message you send while the agent works goes to it straight away. The agent fol
 | `/start`           | Show setup guidance and each agent's sign-in.                                          |
 | `/new`             | Start a fresh session with the chat's agent and model.                                 |
 | `/back`            | Return to the previous session.                                                        |
-| `/stop`            | Stop the agent's current work.                                                         |
+| `/stop`            | Stop the chat's running work, a scheduled run's included.                              |
 | `/model [choice]`  | Choose the chat's agent and model (see [Agents and models](#agents-and-models)).       |
 | `/schedules`       | List your scheduled runs and their next execution times.                               |
 | `/status`          | Show the chat's agent and model, and whether each agent is signed in.                  |

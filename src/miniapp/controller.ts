@@ -95,7 +95,7 @@ export class MiniAppController {
 
   public async updateWirebot(input: unknown): Promise<SettingsView> {
     const update = wirebotUpdateSchema.parse(input);
-    await this.#store.update({ ...this.#store.read(), ...update });
+    await this.#store.update((current) => ({ ...current, ...update }));
     return await this.view();
   }
 
