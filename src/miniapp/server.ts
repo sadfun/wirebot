@@ -35,7 +35,7 @@ const staticAssets = new Map<string, StaticAsset>([
 ]);
 /** Browser deep links: a tab, optionally with a Settings page, skill name, or schedule id. */
 const appRoutePattern =
-  /^\/app\/(?:settings(?:\/[a-z-]+)?|skills(?:\/[^/]+)?|schedules(?:\/[^/]+)?)\/?$/u;
+  /^\/app\/(?:settings(?:\/[a-z-]+)?|skills(?:\/[^/]+)?|schedules(?:\/[^/]+)?|usage)\/?$/u;
 
 function staticAssetFor(pathname: string): StaticAsset | undefined {
   return staticAssets.get(pathname) ?? (appRoutePattern.test(pathname) ? htmlAsset : undefined);
@@ -307,7 +307,7 @@ export class MiniAppServer {
       if (request.method === "POST") {
         // Agents restart once their running turns finish, which can outlast a request.
         void controller.restartAgents().catch((error: unknown) => {
-          this.options.logger.error("Restarting the agents failed", error);
+          this.options.logger.error("Restarting the providers failed", error);
         });
         this.sendJson(response, 202, { restarting: true });
         return;

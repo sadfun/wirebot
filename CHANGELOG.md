@@ -2,6 +2,19 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.6.0-beta5] - 2026-12-15
+
+### Changed
+
+- The web app and Telegram Mini App are redrawn: a palette of Wirebot's own in light and dark instead of Telegram's theme colors, icons beside each page, setting and schedule, cards to pick the provider new chats use, pickers that open as a sheet on a phone and as a menu on a desktop, chips for how often a schedule repeats, and a floating tab bar. Inside Telegram the app follows the client's light or dark mode and paints its header and background to match.
+- **Usage** is a tab of its own, at `/app/usage`: each provider's limits as bars, with when each resets, checked every minute while the tab is open. The Settings page and the desktop rail no longer show them.
+- Codex and Claude are **providers**: Wirebot is the agent, and works through them. The Mini App, the bot's messages and commands, and the README say so; **Settings → Agents** is **Settings → Providers**, at `/app/settings/providers`. `WIREBOT_AGENTS` keeps its name.
+- **Settings → Providers** shows each provider with its own mark, its account beside a signed-in badge, and the command that signs in one that is not, with a copy button. The other pages show the marks too.
+
+### Fixed
+
+- A schedule's summary no longer lowercases a day: "Runs on Mon at 09:00".
+
 ## [0.6.0-beta4] - 2026-12-14
 
 ### Added

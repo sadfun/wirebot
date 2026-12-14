@@ -4,7 +4,10 @@
  * here is read from the agents and Wirebot's own settings; the Mini App
  * decides nothing about an agent itself.
  */
-import type { QuotaPool } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import type {
+  AuthStatusResponse,
+  QuotaPool,
+} from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { z } from "zod";
 import type { Agents } from "../agents/registry.js";
 import type { AgentSettings, SettingField } from "../agents/settings.js";
@@ -12,16 +15,15 @@ import { type SharedSkill, sharedSkills } from "../agents/shared.js";
 import { readSkillResource, type SkillResource } from "../agents/skill-browser.js";
 import type { Conversations } from "../conversation/service.js";
 import type { McpServerSetting, WirebotSettingsStore } from "../core/settings-store.js";
-import { accountSummary } from "../core/sign-in.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import { wirebotVersion } from "../shared/version.js";
 
 export interface AgentView {
   readonly id: string;
   readonly name: string;
-  /** Its sign-in, as a person reads it. */
-  readonly signIn: string;
   readonly signedIn: boolean;
+  /** What the page says under its name: the account it is signed in with, or why it cannot say. */
+  readonly note?: string;
 }
 
 export interface SettingsView {
@@ -131,16 +133,36 @@ export class MiniAppController {
         try {
           const status = await agent.authStatus();
           const signedIn = status.state === "authenticated" || status.state === "not_required";
-          return { id: agent.id, name: agent.name, signIn: accountSummary(status), signedIn };
+          const note = accountNote(status);
+          return {
+            id: agent.id,
+            name: agent.name,
+            signedIn,
+            ...(note === undefined ? {} : { note }),
+          };
         } catch (error) {
           return {
             id: agent.id,
             name: agent.name,
-            signIn: `unavailable: ${errorMessage(error)}`,
             signedIn: false,
+            note: `Unavailable: ${errorMessage(error)}`,
           };
         }
       }),
     );
+  }
+}
+
+/** The note under an agent's name; its badge already says whether it is signed in. */
+function accountNote(status: AuthStatusResponse): string | undefined {
+  switch (status.state) {
+    case "authenticated":
+      return status.accounts?.find((account) => account.active !== false)?.label;
+    case "unauthenticated":
+      return undefined;
+    case "not_required":
+      return "No sign-in needed";
+    default:
+      return "Not sure whether it is signed in";
   }
 }

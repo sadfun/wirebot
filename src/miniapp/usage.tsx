@@ -1,158 +1,154 @@
 /**
- * Usage as each agent reports it: its quota pools and their meters (a
- * five-hour window, a weekly one, a balance…), as a card on the phone
- * Settings home and compactly in the desktop rail. What a meter measures is
- * the agent's to say, so nothing here assumes a particular window or unit.
- * Polling lives in the app data provider.
+ * The Usage tab: each agent's quota pools and their meters (a five-hour
+ * window, a weekly one, a balance…) as the agent reports them. What a meter
+ * measures is the agent's to say, so nothing here assumes a particular window
+ * or unit. Usage is asked for while the tab is open, and every minute.
  */
 import type { QuotaMeter, QuotaPool } from "@agentclientprotocol/sdk/experimental/v2/unstable";
-import { Fragment, type ReactElement } from "react";
+import { Gauge, RotateCw } from "lucide-react";
+import type { ReactElement } from "react";
 import { cn } from "./cn.js";
 import type { AgentUsage } from "./controller.js";
-import { useAppData } from "./data.js";
+import { usePolledUsage } from "./data.js";
+import { ContentHeader, PageTitle, Screen, ScreenBody, TabBar, useDesktop } from "./layout.js";
+import { useRoute } from "./route.js";
 import { isDefined } from "./shared.js";
-import { Group, Hint, Row, SectionLabel, Spinner } from "./ui.js";
+import { Avatar, Badge, Button, Hint, LoadingState, Placeholder } from "./ui.js";
 
 type Level = "healthy" | "medium" | "low";
 
-function RefreshLink(): ReactElement {
-  const { usage } = useAppData();
-  return (
-    <button
-      type="button"
-      className="linkButton"
-      disabled={usage.refreshing}
+export function UsageTab(): ReactElement {
+  const route = useRoute();
+  const desktop = useDesktop();
+  const usage = usePolledUsage();
+  const checked =
+    usage.checkedAt === undefined
+      ? undefined
+      : `Updated ${new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(usage.checkedAt)}`;
+  const refresh = (
+    <Button
+      variant="secondary"
+      size="s"
+      className="btn-icon"
       aria-label="Refresh usage"
+      title="Refresh"
+      disabled={usage.refreshing}
       onClick={() => void usage.refresh()}
     >
-      {usage.refreshing ? "Refreshing…" : "Refresh"}
-    </button>
+      <RotateCw className={cn(usage.refreshing && "spin")} aria-hidden="true" />
+    </Button>
+  );
+  const body =
+    usage.value === undefined ? (
+      <LoadingState
+        header={usage.error === undefined ? "Checking usage" : "Usage unavailable"}
+        description="Asking each provider for its limits…"
+        error={usage.error}
+        onRetry={() => void usage.refresh()}
+      />
+    ) : (
+      <>
+        {usage.value.length === 0 ? (
+          <Placeholder
+            icon={Gauge}
+            header="No providers"
+            description="Wirebot runs no providers."
+          />
+        ) : (
+          <div className="usageGrid">
+            {usage.value.map((agent) => (
+              <AgentCard key={agent.id} agent={agent} />
+            ))}
+          </div>
+        )}
+        {usage.error === undefined ? undefined : (
+          <Hint className="text-danger">{`Could not refresh: ${usage.error}`}</Hint>
+        )}
+        <Hint>As each provider reports it, checked every minute while this page is open.</Hint>
+      </>
+    );
+
+  if (desktop) {
+    return (
+      <>
+        <ContentHeader crumbs={["Usage"]}>
+          {checked === undefined ? undefined : (
+            <span className="contentHeader-status">{checked}</span>
+          )}
+          {refresh}
+        </ContentHeader>
+        <main className="paneBody">
+          <div className="pageColumn pageColumn-wide stack">{body}</div>
+        </main>
+      </>
+    );
+  }
+  return (
+    <Screen>
+      <PageTitle title="Usage" subtitle={checked ?? "Each provider’s limits"} action={refresh} />
+      <ScreenBody className="stack">{body}</ScreenBody>
+      <TabBar route={route} />
+    </Screen>
   );
 }
 
-/** The Usage card on the phone Settings home: a group per agent. */
-export function UsageCard(): ReactElement {
-  const { usage } = useAppData();
+function AgentCard({ agent }: { readonly agent: AgentUsage }): ReactElement {
+  const note =
+    agent.error ?? (agent.pools.length === 0 ? "This provider reports no usage." : undefined);
   return (
-    <section className="section">
-      <SectionLabel action={<RefreshLink />}>Usage</SectionLabel>
-      {usage.value === undefined ? (
-        <Group aria-live="polite">
-          {usage.error === undefined ? (
-            <div className="usage-status">
-              <Spinner />
-              <span>Checking usage…</span>
-            </div>
-          ) : (
-            <div className="usage-status" role="status">
-              <strong>Usage unavailable</strong>
-              <span>{usage.error}</span>
-            </div>
+    <section className="usageCard" aria-label={`${agent.name} usage`}>
+      <header className="usageCard-head">
+        <Avatar id={agent.id} name={agent.name} />
+        <div className="usageCard-title">
+          <strong>{agent.name}</strong>
+          {note === undefined ? undefined : (
+            <span className={cn(agent.error !== undefined && "text-danger")}>{note}</span>
           )}
-        </Group>
-      ) : (
-        usage.value.map((agent) => (
-          <Group key={agent.id} aria-label={`${agent.name} usage`}>
-            <Row label={agent.name} detail={agentNote(agent)} />
-            {agent.pools.map((pool) => (
-              <Fragment key={pool.poolId}>
-                {showsPoolHeader(agent, pool) ? (
-                  <Row
-                    tone="muted"
-                    label={pool.label ?? "Usage"}
-                    detail={pool.description ?? undefined}
-                    value={poolStateLabel(pool)}
-                  />
-                ) : undefined}
-                {pool.meters.map((meter) => (
-                  <UsageMeter key={meter.meterId} meter={meter} />
-                ))}
-              </Fragment>
-            ))}
-          </Group>
-        ))
-      )}
-      {usage.value !== undefined && usage.error !== undefined ? (
-        <Hint className="hint-error">{`Could not refresh: ${usage.error}`}</Hint>
-      ) : undefined}
+        </div>
+      </header>
+      {agent.pools.map((pool) => (
+        <div key={pool.poolId} className="usagePool">
+          {showsPoolHeader(agent, pool) ? (
+            <div className="usagePool-head">
+              <span>{pool.label ?? "Usage"}</span>
+              {poolStateLabel(pool) === undefined ? undefined : (
+                <Badge tone="danger">{poolStateLabel(pool)}</Badge>
+              )}
+            </div>
+          ) : undefined}
+          {pool.description ? <p className="usagePool-note">{pool.description}</p> : undefined}
+          {pool.meters.map((meter) => (
+            <Meter key={meter.meterId} meter={meter} />
+          ))}
+        </div>
+      ))}
     </section>
   );
 }
 
-/** The compact usage block in the desktop rail footer. */
-export function UsageRail(): ReactElement {
-  const { usage } = useAppData();
-  return (
-    <div className="railUsage">
-      <div className="railUsage-head">
-        <span className="railUsage-label">Usage</span>
-        <RefreshLink />
-      </div>
-      {usage.value === undefined ? (
-        <div className="railUsage-note">{usage.error ?? "Checking usage…"}</div>
-      ) : (
-        usage.value.map((agent) => <AgentUsageRail key={agent.id} agent={agent} />)
-      )}
-      {usage.value !== undefined && usage.error !== undefined ? (
-        <div className="railUsage-note railUsage-error">{`Could not refresh: ${usage.error}`}</div>
-      ) : undefined}
-    </div>
-  );
-}
-
-function AgentUsageRail({ agent }: { readonly agent: AgentUsage }): ReactElement {
-  const note = agentNote(agent);
-  return (
-    <>
-      <span className="railUsage-label">{agent.name}</span>
-      {note === undefined ? undefined : (
-        <div className={cn("railUsage-note", agent.error !== undefined && "railUsage-error")}>
-          {note}
-        </div>
-      )}
-      {agent.pools.map((pool) => (
-        <Fragment key={pool.poolId}>
-          {showsPoolHeader(agent, pool) ? (
-            <div className="railUsage-note">
-              {[pool.label ?? "Usage", poolStateLabel(pool), pool.description]
-                .filter((part) => isDefined(part ?? undefined))
-                .join(" · ")}
-            </div>
-          ) : undefined}
-          {pool.meters.map((meter) => (
-            <UsageMeter key={meter.meterId} meter={meter} compact />
-          ))}
-        </Fragment>
-      ))}
-    </>
-  );
-}
-
-function UsageMeter({
-  meter,
-  compact,
-}: {
-  readonly meter: QuotaMeter;
-  readonly compact?: boolean;
-}): ReactElement {
+function Meter({ meter }: { readonly meter: QuotaMeter }): ReactElement {
   const label = meter.label ?? meter.meterId;
   const percent = meter.usedPercent ?? undefined;
   const level = meterLevel(meter);
   const amount = amountText(meter);
-  const reset = formatResetTime(meter.resetsAt ?? undefined, compact === true);
-  const headline = percent === undefined ? (amount ?? statusLabel(meter)) : percentText(percent);
-  const details = [percent === undefined ? undefined : amount, reset].filter(isDefined);
+  const reset = resetText(meter.resetsAt ?? undefined);
+  const foot = [percent === undefined ? undefined : amount, reset].filter(isDefined);
   return (
-    <div className={cn("usage-window", compact && "usage-compact")}>
-      <div className="usage-head">
-        <span className="usage-name">{label}</span>
-        {headline === undefined ? undefined : (
-          <span className={`usage-remaining usage-${level}`}>{headline}</span>
+    <div className="meter">
+      <div className="meter-head">
+        <span className="meter-name">{label}</span>
+        {percent === undefined ? (
+          <span className={`meter-value meter-${level}`}>{amount ?? statusLabel(meter)}</span>
+        ) : (
+          <span className={`meter-value meter-${level}`}>
+            {percentText(percent)}
+            <small>% used</small>
+          </span>
         )}
       </div>
       {percent === undefined ? undefined : (
         <div
-          className="usage-track"
+          className="meter-track"
           role="progressbar"
           aria-label={`${label} used`}
           aria-valuemin={0}
@@ -160,21 +156,20 @@ function UsageMeter({
           aria-valuenow={Math.round(clampPercent(percent))}
         >
           <span
-            className={`usage-fill usage-${level}`}
-            style={{ width: `${clampPercent(percent)}%` }}
+            className={`meter-fill meter-${level}`}
+            style={{ width: `${Math.max(clampPercent(percent), 1.5)}%` }}
           />
         </div>
       )}
-      {details.length === 0 ? undefined : (
-        <div className="usage-reset">{details.join(compact ? " " : " · ")}</div>
+      {foot.length === 0 ? undefined : (
+        <div className="meter-foot">
+          {foot.map((part) => (
+            <span key={part}>{part}</span>
+          ))}
+        </div>
       )}
     </div>
   );
-}
-
-function agentNote(agent: AgentUsage): string | undefined {
-  if (agent.error !== undefined) return agent.error;
-  return agent.pools.length === 0 ? "No usage reported." : undefined;
 }
 
 /** A lone pool with nothing to add needs no header: its meters say it all. */
@@ -213,8 +208,8 @@ function clampPercent(percent: number): number {
 }
 
 function percentText(percent: number): string {
-  if (percent > 0 && percent < 1) return "<1% used";
-  return `${Math.round(percent)}% used`;
+  if (percent > 0 && percent < 1) return "<1";
+  return String(Math.round(percent));
 }
 
 function amountText(meter: QuotaMeter): string | undefined {
@@ -240,18 +235,25 @@ function formatAmount(value: number, unit: string | undefined): string {
   return unit === undefined ? number : `${number} ${unit}`;
 }
 
-function formatResetTime(resetsAt: string | undefined, compact: boolean): string | undefined {
+/** "Resets in 2 h 18 min" within a day, else the day and time. */
+function resetText(resetsAt: string | undefined): string | undefined {
   if (resetsAt === undefined) return undefined;
   const date = new Date(resetsAt);
   if (Number.isNaN(date.getTime())) return undefined;
-  const separator = compact ? " " : " · ";
-  const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(
-    date,
-  );
-  if (date.toDateString() === new Date().toDateString()) return `Resets today${separator}${time}`;
+  const minutes = Math.round((date.getTime() - Date.now()) / 60_000);
+  if (minutes <= 0) return "Resets now";
+  if (minutes < 60) return `Resets in ${minutes} min`;
+  if (minutes < 24 * 60) {
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    return rest === 0 ? `Resets in ${hours} h` : `Resets in ${hours} h ${rest} min`;
+  }
   const day = new Intl.DateTimeFormat(undefined, {
     weekday: "short",
-    ...(compact ? {} : { month: "short" as const, day: "numeric" as const }),
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
   }).format(date);
-  return `Resets ${day}${separator}${time}`;
+  return `Resets ${day}`;
 }

@@ -4,6 +4,7 @@
  * whole, so the server judges it as one (each name once, "wirebot" its own)
  * and the editor shows its refusal beside the field it names.
  */
+import { Globe, Plus, SquareTerminal } from "lucide-react";
 import { type ReactElement, useState } from "react";
 import type { McpServerSetting } from "../core/settings-store.js";
 import { requestSettingsUpdate } from "./api.js";
@@ -12,7 +13,7 @@ import { ConfirmDialog } from "./dialogs.js";
 import { McpServerEditor } from "./mcp-editor.js";
 import { messageOf } from "./shared.js";
 import { notifyHaptic } from "./telegram.js";
-import { Badge, Group, Hint, Notice, RowButton } from "./ui.js";
+import { Group, Hint, IconTile, Notice, RowButton } from "./ui.js";
 
 /** What is open over the list: the editor (with no index for a new server) or a removal. */
 type Open =
@@ -78,15 +79,23 @@ export function McpServers({
   );
 
   return (
-    <>
+    <section className="section">
       {notice === undefined ? undefined : <Notice tone="success">{notice}</Notice>}
       <Group>
         {servers.map((server, index) => (
           <RowButton
             key={server.name}
+            before={
+              <IconTile
+                icon={server.type === "http" ? Globe : SquareTerminal}
+                tone={server.type === "http" ? "blue" : "gray"}
+              />
+            }
             label={server.name}
-            detail={server.type === "http" ? server.url : server.command}
-            after={<Badge>{server.type === "http" ? "HTTP" : "Command"}</Badge>}
+            detail={
+              <span className="mono">{server.type === "http" ? server.url : server.command}</span>
+            }
+            className="row-oneLine"
             chevron
             disabled={busy}
             onClick={() => {
@@ -97,6 +106,7 @@ export function McpServers({
         ))}
         <RowButton
           tone="primary"
+          before={<IconTile icon={Plus} tone="blue" />}
           label="Add MCP server"
           disabled={busy}
           onClick={() => {
@@ -106,14 +116,14 @@ export function McpServers({
         />
       </Group>
       <Hint>
-        Every agent gets these servers in every chat session, beside Wirebot’s own tools. Open chats
-        load a change when their agent restarts (Settings › Agents) or after /new.
+        Wirebot gets these servers in every chat session, with every provider, beside its own tools.
+        Open chats load a change when their provider restarts (Settings › Providers) or after /new.
       </Hint>
       {open?.kind === "edit" ? editor(open.index) : undefined}
       {open?.kind === "remove" ? (
         <ConfirmDialog
           title={`Remove ${servers[open.index]?.name ?? "this server"}?`}
-          description="Agents stop getting its tools in sessions started after this."
+          description="Wirebot stops getting its tools in sessions started after this."
           error={error === undefined ? undefined : messageOf(error)}
           busy={busy}
           confirmLabel="Remove"
@@ -121,6 +131,6 @@ export function McpServers({
           onConfirm={() => remove(open.index)}
         />
       ) : undefined}
-    </>
+    </section>
   );
 }

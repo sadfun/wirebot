@@ -1,8 +1,15 @@
 /**
- * Screen chrome: the phone tab bar and sub-page headers, the desktop rail
- * and content header, and the breakpoint hook that chooses between them.
+ * Screen chrome: the phone tab bar and page headers, the desktop rail and
+ * content header, and the breakpoint hook that chooses between them.
  */
-import { CalendarClock, ChevronLeft, LogOut, SlidersHorizontal, Sparkles } from "lucide-react";
+import {
+  CalendarClock,
+  ChevronLeft,
+  Gauge,
+  LogOut,
+  SlidersHorizontal,
+  Sparkles,
+} from "lucide-react";
 import { type ReactElement, type ReactNode, useSyncExternalStore } from "react";
 import { cn } from "./cn.js";
 import { WirebotLogo } from "./logo.js";
@@ -26,6 +33,7 @@ export const tabItems = [
   { id: "settings", label: "Settings", icon: SlidersHorizontal },
   { id: "skills", label: "Skills", icon: Sparkles },
   { id: "schedules", label: "Schedules", icon: CalendarClock },
+  { id: "usage", label: "Usage", icon: Gauge },
 ] as const;
 
 export function Screen({
@@ -48,6 +56,7 @@ export function ScreenBody({
   return <main className={cn("screenBody", className)}>{children}</main>;
 }
 
+/** The floating bar of the four tabs, on the phone tab roots. */
 export function TabBar({ route }: { readonly route: Route }): ReactElement {
   return (
     <nav className="tabBar" aria-label="Main navigation">
@@ -75,7 +84,7 @@ interface PageTitleProps {
   readonly action?: ReactNode;
 }
 
-/** The large title at the top of a phone tab root. */
+/** The large title at the top of a phone page. */
 export function PageTitle({ title, subtitle, action }: PageTitleProps): ReactElement {
   return (
     <header className="pageTitle">
@@ -83,14 +92,13 @@ export function PageTitle({ title, subtitle, action }: PageTitleProps): ReactEle
         <h1>{title}</h1>
         {subtitle === undefined ? undefined : <div className="pageTitle-subtitle">{subtitle}</div>}
       </div>
-      {action}
+      {action === undefined ? undefined : <div className="pageTitle-action">{action}</div>}
     </header>
   );
 }
 
-interface SubpageHeaderProps {
+interface SubpageHeaderProps extends PageTitleProps {
   readonly back: { readonly label: string; readonly route: Route };
-  readonly title: string;
 }
 
 /** Registers the Telegram back button for a phone sub-page. */
@@ -98,21 +106,21 @@ export function useSubpageBack(route: Route): void {
   useTelegramBackButton(() => navigate(route));
 }
 
-/** A phone sub-page header: back link, centered title, no tab bar below. */
-export function SubpageHeader({ back, title }: SubpageHeaderProps): ReactElement {
+/**
+ * A phone sub-page header: the page's large title, under a back link where
+ * Telegram's own back button is missing.
+ */
+export function SubpageHeader({ back, ...title }: SubpageHeaderProps): ReactElement {
   return (
-    <header className="subpageHeader">
-      {nativeTelegramNavigation ? (
-        <span />
-      ) : (
-        <a className="subpageHeader-back" {...routeLink(back.route)}>
+    <>
+      {nativeTelegramNavigation ? undefined : (
+        <a className="backLink" {...routeLink(back.route)}>
           <ChevronLeft aria-hidden="true" />
           {back.label}
         </a>
       )}
-      <h1 className="subpageHeader-title">{title}</h1>
-      <span />
-    </header>
+      <PageTitle {...title} />
+    </>
   );
 }
 
@@ -144,9 +152,7 @@ export interface RailSettingsPage {
 interface RailProps {
   readonly route: Route;
   readonly settingsPages: readonly RailSettingsPage[];
-  readonly skillsCount: number | undefined;
-  readonly schedulesSummary: string | undefined;
-  readonly footer?: ReactNode;
+  readonly meta: Readonly<Partial<Record<(typeof tabItems)[number]["id"], string | undefined>>>;
   readonly version: string | undefined;
   readonly signOutBusy: boolean;
   readonly onSignOut: () => void;
@@ -156,11 +162,6 @@ interface RailProps {
 export function Rail(props: RailProps): ReactElement {
   const activePage =
     props.route.tab === "settings" ? (props.route.detail ?? settingsPages[0]) : undefined;
-  const meta = {
-    settings: undefined,
-    skills: props.skillsCount === undefined ? undefined : String(props.skillsCount),
-    schedules: props.schedulesSummary,
-  } as const;
   return (
     <aside className="rail">
       <div className="rail-brand">
@@ -169,6 +170,7 @@ export function Rail(props: RailProps): ReactElement {
       <nav className="rail-nav" aria-label="Main navigation">
         {tabItems.map(({ id, label, icon: Icon }) => {
           const selected = props.route.tab === id;
+          const meta = props.meta[id];
           return (
             <div key={id} className="rail-group">
               <a
@@ -178,7 +180,7 @@ export function Rail(props: RailProps): ReactElement {
               >
                 <Icon className="rail-icon" aria-hidden="true" />
                 <span className="rail-label">{label}</span>
-                {meta[id] === undefined ? undefined : <span className="rail-meta">{meta[id]}</span>}
+                {meta === undefined ? undefined : <span className="rail-meta">{meta}</span>}
               </a>
               {id === "settings" && selected ? (
                 <div className="rail-pages">
@@ -200,19 +202,18 @@ export function Rail(props: RailProps): ReactElement {
         })}
       </nav>
       <div className="rail-footer">
-        {props.footer}
-        <div className="rail-meta-line">
-          <span>{props.version === undefined ? "Wirebot" : `Wirebot ${props.version}`}</span>
-          <button
-            type="button"
-            className="rail-signOut"
-            disabled={props.signOutBusy}
-            onClick={props.onSignOut}
-          >
-            <LogOut aria-hidden="true" />
-            Sign out
-          </button>
-        </div>
+        <span className="rail-version">
+          {props.version === undefined ? "Wirebot" : `Wirebot ${props.version}`}
+        </span>
+        <button
+          type="button"
+          className="rail-signOut"
+          disabled={props.signOutBusy}
+          onClick={props.onSignOut}
+        >
+          <LogOut aria-hidden="true" />
+          Sign out
+        </button>
       </div>
     </aside>
   );

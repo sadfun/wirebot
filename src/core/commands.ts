@@ -20,7 +20,7 @@ export const botCommands: readonly BotCommand[] = [
   {
     command: "new",
     menuDescription: "Start a new session",
-    help: "start a fresh session with the same agent",
+    help: "start a fresh session with the same provider",
   },
   {
     command: "back",
@@ -30,21 +30,21 @@ export const botCommands: readonly BotCommand[] = [
   { command: "stop", menuDescription: "Stop the running turn", help: "stop the current turn" },
   {
     command: "model",
-    menuDescription: "Choose the agent and model",
-    help: "choose this chat's agent and model",
+    menuDescription: "Choose the provider and model",
+    help: "choose this chat's provider and model",
   },
   { command: "schedules", menuDescription: "List scheduled runs", help: "list scheduled runs" },
   {
     command: "status",
-    menuDescription: "Show agents and sign-in",
-    help: "check the agents and their sign-in",
+    menuDescription: "Show providers and sign-in",
+    help: "check the providers and their sign-in",
   },
   {
     command: "login",
-    menuDescription: "Sign in to an agent",
-    help: "sign an agent in (/login claude)",
+    menuDescription: "Sign in to a provider",
+    help: "sign a provider in (/login claude)",
   },
-  { command: "logout", menuDescription: "Sign out of an agent", help: "sign an agent out" },
+  { command: "logout", menuDescription: "Sign out of a provider", help: "sign a provider out" },
   {
     command: "web",
     menuDescription: "Open Wirebot in a browser",
@@ -53,8 +53,8 @@ export const botCommands: readonly BotCommand[] = [
   { command: "config", menuDescription: "Open Wirebot settings", help: "open Wirebot settings" },
   {
     command: "restart",
-    menuDescription: "Restart the agents",
-    help: "restart the agents once they finish",
+    menuDescription: "Restart the providers",
+    help: "restart the providers once they finish",
   },
   { command: "help", menuDescription: "Show commands", help: "show this help" },
 ];
@@ -98,10 +98,10 @@ export function helpText(channel: string, agentCommands: readonly string[]): str
   const own = agentCommands.filter((name) => !isWirebotCommand(name));
   const agentLine =
     own.length === 0
-      ? `Any other command goes to the agent as written, such as ${typed("compact")}.`
-      : `Any other command goes to the agent as written. This chat's agent has: ${own.map(typed).join(", ")}.`;
+      ? `Any other command goes to the provider as written, such as ${typed("compact")}.`
+      : `Any other command goes to the provider as written. This chat's provider has: ${own.map(typed).join(", ")}.`;
   return [
-    "Send me a message and I'll hand it to this chat's agent.",
+    "Send me a message and I'll work on it with this chat's provider.",
     "",
     ...botCommands.map((entry) => `${commandText(channel, entry.command)} — ${entry.help}`),
     "",

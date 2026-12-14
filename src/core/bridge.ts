@@ -30,7 +30,7 @@ import { modelCommand } from "./model-command.js";
 import { isPrivate, type SignIn } from "./sign-in.js";
 
 const introText =
-  "👋 Hi, I'm Wirebot. Send me a message and I'll hand it to a coding agent, then stream its progress and results back into this chat.";
+  "👋 Hi, I'm Wirebot, a coding agent on this server. Send me a message and I'll work on it, streaming progress and results back into this chat.";
 
 export interface BridgeOptions {
   readonly conversations: Conversations;
@@ -181,9 +181,9 @@ export class Bridge {
         return;
       case "restart":
         if (!(await this.requirePrivateChat(message))) return;
-        await reply("Restarting the agents once their running turns finish…");
+        await reply("Restarting the providers once their running turns finish…");
         await conversations.restartAgents();
-        await reply("✅ The agents restarted.");
+        await reply("✅ The providers restarted.");
         return;
     }
   }
@@ -198,7 +198,7 @@ export class Bridge {
         : this.#options.agents.lookup(name);
     if (agent === undefined) {
       await message.responder.sendText(
-        `There is no agent ${command.args.trim()}. Wirebot runs: ${agents.map((candidate) => candidate.id).join(", ")}.`,
+        `There is no provider ${command.args.trim()}. Wirebot runs: ${agents.map((candidate) => candidate.id).join(", ")}.`,
       );
       return;
     }
@@ -227,7 +227,7 @@ export class Bridge {
     );
     if (automations.length === 0) {
       await message.responder.sendText(
-        "No scheduled runs yet. Ask the agent something like “check the build every weekday at 9”.",
+        "No scheduled runs yet. Ask me something like “check the build every weekday at 9”.",
       );
       return;
     }

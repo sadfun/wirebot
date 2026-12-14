@@ -390,8 +390,8 @@ export function isPrivate(message: InboundMessage): boolean {
 }
 
 const introText =
-  "👋 Hi, I'm Wirebot. I hand your messages to a coding agent on this server and send back what it does.";
-const welcomeText = `${introText}\n\nWhich agent do you use? Sign in to it here, and I'll start on your message once you're in.`;
+  "👋 Hi, I'm Wirebot, a coding agent on this server. I work through a provider you sign in to, and send back what I do.";
+const welcomeText = `${introText}\n\nWhich provider do you use? Sign in to it here, and I'll start on your message once you're in.`;
 
 /** What a message held for a sign-in waits for, and where. */
 function waitingText(running: Running, message: InboundMessage): string {

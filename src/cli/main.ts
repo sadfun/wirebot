@@ -5,7 +5,7 @@ import { wirebotVersion } from "../shared/version.js";
 
 const usage = `Usage:
   wirebot start      Run Wirebot
-  wirebot check      Start the agents and say whether they are signed in
+  wirebot check      Start the providers and say whether they are signed in
   wirebot version`;
 
 async function main(args: readonly string[]): Promise<number> {

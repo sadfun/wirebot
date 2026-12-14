@@ -16,11 +16,12 @@ export const testPrincipal: AppPrincipal = {
 
 export const settingsView: SettingsView = {
   wirebotVersion: "0.0.0-test",
-  agents: [{ id: "codex", name: "Codex", signIn: "signed in with ChatGPT", signedIn: true }],
+  agents: [{ id: "codex", name: "Codex", signedIn: true, note: "ChatGPT" }],
   fields: [
     {
       key: "agent",
-      label: "Agent for new chats",
+      type: "select",
+      label: "Provider for new chats",
       value: "Codex",
       selected: "codex",
       choices: [{ value: "codex", label: "Codex" }],
@@ -28,6 +29,7 @@ export const settingsView: SettingsView = {
     {
       key: "codex.model",
       agent: { id: "codex", name: "Codex" },
+      type: "select",
       label: "Model",
       value: "Test model",
       selected: "test-model",

@@ -160,7 +160,7 @@ export class Conversations {
 
   public defaultAgent(): string {
     const agent = this.#agents.starting(this.#settings().defaultAgent);
-    if (agent === undefined) throw new BridgeError("Wirebot runs no agents.", "NO_AGENTS");
+    if (agent === undefined) throw new BridgeError("Wirebot runs no providers.", "NO_AGENTS");
     return agent.id;
   }
 
@@ -330,7 +330,7 @@ export class Conversations {
     const now = Date.now();
     if (this.#stopping || this.#restart !== undefined) {
       const retryAt = new Date(now + quietPeriodMs);
-      return { acquired: false, reason: "The agents are restarting.", retryAt };
+      return { acquired: false, reason: "The providers are restarting.", retryAt };
     }
     // A heartbeat continues one of the chat's sessions, so it takes the chat's lane once the
     // chat is quiet. A cron run's lane is its own, and the engine runs a schedule once at a time.
@@ -549,7 +549,7 @@ export class Conversations {
     if (reply.stopReason === "cancelled") throw stopped;
     // Cut short, it may not have said what it had to: it fails, which its chat is told.
     if (reply.stopReason !== "end_turn") {
-      throw new Error(`The agent stopped before the run finished (${reply.stopReason}).`);
+      throw new Error(`The provider stopped before the run finished (${reply.stopReason}).`);
     }
   }
 

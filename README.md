@@ -14,9 +14,9 @@ Out of the box:
 * **Slack over Socket Mode** — direct messages, channel threads, approvals, files, commands, and scheduled runs without a public webhook.
 * **Text-only Discord** — direct messages, isolated server threads, streaming, approvals, commands, settings, and scheduled runs with no public endpoint.
 * **A real agent experience** — streamed replies and thinking, interactive approvals, persistent sessions, private conversations, and guest mentions.
-* **Every agent, every model** — pick the agent and model for each chat with `/model`, and the defaults for new chats in Settings.
+* **Every provider, every model** — pick the provider and model for each chat with `/model`, and the defaults for new chats in Settings.
 * **Scheduled runs** — describe an automation in plain language and Wirebot keeps it running, following Codex Desktop's scheduled-task model.
-* **Settings Mini App** — an authenticated in-Telegram UI for the defaults of new chats, MCP servers, skills, usage, and schedules.
+* **Settings Mini App** — an authenticated web app, in Telegram and in a browser, for the defaults of new chats, MCP servers, skills, schedules, and each provider's usage limits.
 * **Pinned agents** — each release pins the agents' adapters and CLIs (`agents/bun.lock`), so nothing depends on a global installation.
 
 ## Deployment
@@ -37,7 +37,7 @@ The wizard takes about five minutes and is safe to re-run. It:
 4. Writes `docker-compose.yml` and `.env` to `/opt/wirebot`, starts Wirebot, and waits for it to report healthy.
 5. Registers `wirebot-updater.service`, which keeps Wirebot current without interrupting work (see [Updates](#updates)).
 
-Then open the bot and say hello: Wirebot asks which agent you use and signs it in to your ChatGPT or Claude plan.
+Then open the bot and say hello: Wirebot asks which provider you use and signs it in to your ChatGPT or Claude plan.
 
 For unattended installs, pass `--yes` and give everything as flags or as the environment variables from the [configuration reference](#configuration-reference) (the environment keeps secrets out of the process list):
 
@@ -86,7 +86,7 @@ docker compose up -d
 ```
 
 Open a private chat with the bot and start setup: send `/start` on Telegram or `/wirebot start` on
-Slack and Discord. No API key is required: your first message asks which agent you use and signs
+Slack and Discord. No API key is required: your first message asks which provider you use and signs
 it in to your ChatGPT or Claude plan.
 
 ### The machine model
@@ -147,7 +147,7 @@ and reverse-proxy that origin to the container's port 8787 (publish it in your c
 | `PUBLIC_URL`                | unset                      | Public HTTPS origin for the Mini App     |
 | `WIREBOT_TUNNEL`            | `auto`                     | `off` disables the quick-tunnel fallback |
 | `TELEGRAM_API_BASE`         | `https://api.telegram.org` | Alternate Bot API server for large files |
-| `WIREBOT_AGENTS`            | every agent                | The agents to run, such as `claude,codex` |
+| `WIREBOT_AGENTS`            | every provider             | The providers to run, such as `claude,codex` |
 | `WIREBOT_DATA_DIR`          | `/data` (container)        | Where Wirebot keeps its state            |
 | `WIREBOT_WORKSPACE`         | `/data/workspace`          | The agents' working directory            |
 | `CODEX_API_KEY`             | unset                      | OpenAI API key instead of a ChatGPT plan |
@@ -157,20 +157,20 @@ and reverse-proxy that origin to the container's port 8787 (publish it in your c
 
 Every variable Wirebot does not own reaches the agents' environment, so an agent's own settings, such as `OPENAI_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, work as they do on your computer. The messengers' tokens never reach the agents.
 
-## Sign in the agents
+## Sign in the providers
 
-Each agent signs in its own way, to your own plan, and keeps its credentials in its home in the volume, so restarts and image updates need no new sign-in. Your first message to the bot asks which agent you use and signs it in. Later, a message to an agent that is not signed in offers its sign-in or a switch to an agent that is, and a message sent while a sign-in waits is told where it waits. `/login codex` or `/login claude` signs one in any time, in a private chat with the bot, and only for an admin:
+Each provider signs in its own way, to your own plan, and keeps its credentials in its home in the volume, so restarts and image updates need no new sign-in. Your first message to the bot asks which provider you use and signs it in. Later, a message to a provider that is not signed in offers its sign-in or a switch to a provider that is, and a message sent while a sign-in waits is told where it waits. `/login codex` or `/login claude` signs one in any time, in a private chat with the bot, and only for an admin:
 
 - **Codex** signs in to your ChatGPT plan with a device code: open the link, enter the code shown.
 - **Claude** signs in to your Claude plan: open the link, sign in, and paste the code it shows back into the chat.
 
-`/status` shows each agent's account to an admin in a private chat, and `/logout <agent>` signs one out. To use API keys instead, set the agent's own variable in `.env` — `CODEX_API_KEY` (or `OPENAI_API_KEY`) for Codex, `ANTHROPIC_API_KEY` for Claude — and recreate the container.
+`/status` shows each provider's account to an admin in a private chat, and `/logout <provider>` signs one out. To use API keys instead, set the provider's own variable in `.env` — `CODEX_API_KEY` (or `OPENAI_API_KEY`) for Codex, `ANTHROPIC_API_KEY` for Claude — and recreate the container.
 
 Voice messages use Codex's ChatGPT sign-in. Wirebot briefly shows a **Transcribing…** thinking block, sends the OGG recording to ChatGPT's Codex dictation service, and then sends the agent both the transcript and the original attachment. The pinned, checksum-verified browser-compatible HTTP transport is bundled in the image. Without a ChatGPT sign-in, voice messages reach the agent untranscribed.
 
-## Agents and models
+## Providers and models
 
-A chat talks to one agent at a time. `/model` lists every agent's models; choosing one of the chat's own agent changes the model in place, and choosing another agent's moves the chat to a new session there. `/model claude`, `/model claude opus` or `/model opus` choose by name. `/back` returns to the previous session. A session is closed after ten minutes with nothing sent and nothing running, so it holds no agent process, and the agent opens it again where it was on its next use; after a restart, each chat resumes its own session the same way.
+A chat works with one provider at a time. `/model` lists every provider's models; choosing one of the chat's own provider changes the model in place, and choosing another provider's moves the chat to a new session there. `/model claude`, `/model claude opus` or `/model opus` choose by name. `/back` returns to the previous session. A session is closed after ten minutes with nothing sent and nothing running, so it holds no provider process, and the provider opens it again where it was on its next use; after a restart, each chat resumes its own session the same way.
 
 Wirebot keeps a transcript of each chat, so nothing is lost when a chat moves: every session gets tools to read and search what was said in the chat with any agent.
 
@@ -182,7 +182,7 @@ Where the messenger has room, the task runs in a chat of its own beside yours, n
 
 An agent can also write to other chats: `chats` lists the chats Wirebot is in — every direct chat, group, channel and thread where someone has written to it, with who did, and the Slack and Discord channels the bot is a member of — and `send_message` posts to one as the bot, attaching workspace files the text links, as a reply does. People answer it as they answer the bot. The message is kept in that chat's transcript, so the agent there can read what was sent and from where; the history tools take a chat's id too. Any session of yours may write to any chat, without asking; a Telegram guest mention may not. The agents use Wirebot's tools without asking: Claude's sessions open with them allowed (`mcp__wirebot`), whatever its `settings.json` says, so a scheduled run, which has nobody to ask, can use them too. A new session after a switch is told which agent the chat was with.
 
-**Settings → New chats** chooses the agent new chats start with, and each agent's starting values for the options it reports — model, reasoning effort, mode and so on. The choices come from the agents themselves, so a new model shows up without a Wirebot update. `/new` starts a fresh session with the chat's agent and model.
+**Settings → New chats** chooses the provider new chats start with, and each provider's starting values for the options it reports — model, reasoning effort, mode and so on. The choices come from the providers themselves, so a new model shows up without a Wirebot update. `/new` starts a fresh session with the chat's provider and model.
 
 ## Shared skills, instructions and MCP servers
 
@@ -202,21 +202,21 @@ A message you send while the agent works goes to it straight away. The agent fol
 
 | Command            | Effect                                                                                 |
 |--------------------|----------------------------------------------------------------------------------------|
-| `/start`           | Show setup guidance and each agent's sign-in.                                          |
-| `/new`             | Start a fresh session with the chat's agent and model.                                 |
+| `/start`           | Show setup guidance and each provider's sign-in.                                       |
+| `/new`             | Start a fresh session with the chat's provider and model.                              |
 | `/back`            | Return to the previous session.                                                        |
 | `/stop`            | Stop the chat's running work, a scheduled run's included.                              |
-| `/model [choice]`  | Choose the chat's agent and model (see [Agents and models](#agents-and-models)).       |
+| `/model [choice]`  | Choose the chat's provider and model (see [Providers and models](#providers-and-models)). |
 | `/schedules`       | List your scheduled runs and their next execution times.                               |
-| `/status`          | Show the chat's agent and model, and whether each agent is signed in.                  |
-| `/login [agent]`   | Sign an agent in, in a private chat (admins only).                                     |
-| `/logout [agent]`  | Sign an agent out, in a private chat (admins only).                                    |
+| `/status`          | Show the chat's provider and model, and whether each provider is signed in.            |
+| `/login [provider]` | Sign a provider in, in a private chat (admins only).                                  |
+| `/logout [provider]` | Sign a provider out, in a private chat (admins only).                               |
 | `/web`             | Get a one-use link to sign in to the browser app (private chats, admins only).         |
 | `/config`          | Open the authenticated settings Mini App in a private chat.                            |
-| `/restart`         | Restart the agents once their running work finishes.                                  |
-| `/help`            | Show the command list, with the chat's agent's own commands.                           |
+| `/restart`         | Restart the providers once their running work finishes.                               |
+| `/help`            | Show the command list, with the chat's provider's own commands.                        |
 
-Any other command goes to the chat's agent as written, so the agent's own commands — Codex's `/review`, Claude's `/compact`, a skill's `/name` — work as they do on your computer.
+Any other command goes to the chat's provider as written, so the provider's own commands — Codex's `/review`, Claude's `/compact`, a skill's `/name` — work as they do on your computer.
 
 Messages that are not commands go to the chat's agent. Telegram voice messages are transcribed first, while their original OGG files remain available to the agent. Photos and supported image files are sent as images to an agent that takes images, and as files to one that does not. Videos, other audio, documents, animated stickers, and other binary files are downloaded under `.wirebot/attachments` in the workspace and passed as local paths; captions, replies, forwards, polls, contacts, locations, checklists, and Telegram-only structures are preserved as concise text context. The agent's thinking drives Telegram's thinking indicator, its answer drives the draft, and its permission requests and questions become inline choices.
 
@@ -267,7 +267,7 @@ Wirebot's design rule is to use the agents' own behavior instead of building a c
 
 ## Web app and Telegram Mini App
 
-Open `https://your-wirebot-origin/app` in a normal browser. Settings, Skills, and Schedules have bookmarkable URLs at `/app/settings`, `/app/skills`, and `/app/schedules`, and so do their detail pages: `/app/settings/new-chats`, `/app/settings/agents`, `/app/settings/mcp`, `/app/settings/remote`, `/app/skills/<name>`, `/app/schedules/<id>`, and `/app/schedules/new`; `/` and the existing `/miniapp` URL work too. Wide browsers (900px and up) use a left rail that lists the Settings pages with their current values and shows usage limits, and open Skills and Schedules as a list beside the detail. Phones use bottom navigation on the three tab roots; sub-pages drop the tab bar in favor of a back link. Browser colors follow the system light/dark preference, independently of Telegram. Mobile layouts support safe areas, dynamic viewport height, readable form controls, and pinch zoom.
+Open `https://your-wirebot-origin/app` in a normal browser. Settings, Skills, Schedules, and Usage have bookmarkable URLs at `/app/settings`, `/app/skills`, `/app/schedules`, and `/app/usage`, and so do their detail pages: `/app/settings/new-chats`, `/app/settings/providers`, `/app/settings/mcp`, `/app/settings/remote`, `/app/skills/<name>`, `/app/schedules/<id>`, and `/app/schedules/new`; `/` and the existing `/miniapp` URL work too. Wide browsers (900px and up) use a left rail that lists the Settings pages with their current values, and open Skills and Schedules as a list beside the detail. Phones use bottom navigation on the four tab roots; sub-pages drop the tab bar in favor of a back link. The app has its own light and dark palette, not Telegram's theme: in a browser it follows the system preference, and inside Telegram the client's light or dark mode, painting Telegram's header and background to match. Mobile layouts support safe areas, dynamic viewport height, readable form controls, and pinch zoom.
 
 For browser sign-in, send `/wirebot web` (or `/wirebot config`) in a private Slack or Discord bot chat; Telegram users can send `/web`. The bot replies with a private, one-use link that expires in 5 minutes. Open it in your preferred browser. Requesting a new link invalidates your previous unused link. After signing in, ordinary URLs work for 12 hours, including across reloads and new tabs. **Sign out** revokes that browser session; restarting Wirebot invalidates all links and sessions.
 
@@ -275,21 +275,21 @@ Browser access follows the connector's bot-admin policy, not Slack workspace or 
 
 Schedules retain the signed-in messenger identity: you see schedules owned by that account, and new schedules use the private conversation from which you requested the link. Accounts on different messengers are separate identities.
 
-The Mini App is pinned to the bot's **Settings** menu button when its public URL is available; `/config` remains an equivalent entry point. At startup Wirebot reconciles both Telegram's default button and each allowlisted private chat, so a stale chat-specific command-menu override cannot hide the Mini App. It uses source-owned UI components styled with Tailwind and authenticates Telegram launches using signed `initData` from allowlisted users. Its tab bar keeps **Settings** first, **Skills** second, and adds a **Schedules** screen for owner-scoped schedule management. The Skills screen is a searchable list of the skills every agent shares: Wirebot's built-in ones and yours in `/data/shared/skills`. Opening a skill shows its `SKILL.md` instructions on one tab and, on the other, a read-only browser for bundled scripts, references, images, and other files (desktop shows the file tree beside the instructions). Schedules are rows with a pause switch; opening one edits it, and deleting lives inside the editor. Skill paths remain confined to that skill's directory, and oversized files are not loaded into the browser.
+The Mini App is pinned to the bot's **Settings** menu button when its public URL is available; `/config` remains an equivalent entry point. At startup Wirebot reconciles both Telegram's default button and each allowlisted private chat, so a stale chat-specific command-menu override cannot hide the Mini App. It uses source-owned UI components styled with Tailwind and authenticates Telegram launches using signed `initData` from allowlisted users. Its tab bar has **Settings**, **Skills**, **Schedules** for owner-scoped schedule management, and **Usage**: each agent's usage limits as the agent reports them, with when each resets, checked again every minute while the tab is open. The Skills screen is a searchable list of the skills every agent shares: Wirebot's built-in ones and yours in `/data/shared/skills`. Opening a skill shows its `SKILL.md` instructions on one tab and, on the other, a read-only browser for bundled scripts, references, images, and other files (desktop shows the file tree beside the instructions). Schedules are rows with a pause switch; opening one edits it, and deleting lives inside the editor. Skill paths remain confined to that skill's directory, and oversized files are not loaded into the browser.
 
 Inside Telegram, nested Mini App screens use the native header back button; ordinary browser
 rendering keeps the in-page back controls. Every multiline input can open a focused full-screen
 editor with a local draft and explicit Apply action. Unsaved Settings and Schedule drafts are
 protected on back navigation, tab changes, browser unload, and Telegram Mini App close.
 
-The Settings tab opens as a summary: each agent's usage limits as the agent reports them, and the pages below with their current values.
+The Settings tab opens as a list of the pages below with their current values.
 
-- **New chats** — the agent new chats start with, and each agent's starting values for the options it reports (model, reasoning effort, mode…). Each change saves at once; a chat's own `/model` overrides them for that chat.
-- **Agents** — each agent and its sign-in, and **Restart agents**: each agent restarts once its running work finishes, and open chats pick up changed MCP servers and instructions in their next session.
-- **MCP servers** — HTTP and stdio servers every agent's sessions get, beside Wirebot's own.
-- **Remote session** — the default-on context that tells the agents the user is remote. Turning it off stops Wirebot from adding its connector-aware instructions to new sessions.
+- **New chats** — the provider new chats start with, and each provider's starting values for the options it reports (model, reasoning effort, mode…). Each change saves at once; a chat's own `/model` overrides them for that chat.
+- **Providers** — each provider and its sign-in, and **Restart providers**: each provider restarts once its running work finishes, and open chats pick up changed MCP servers and instructions in their next session.
+- **MCP servers** — HTTP and stdio servers Wirebot's sessions get with every provider, beside Wirebot's own.
+- **Remote session** — the default-on context that tells each session the user is remote. Turning it off stops Wirebot from adding its connector-aware instructions to new sessions.
 
-Nothing here is a catalog of Wirebot's: the agents report their options over ACP, so a new model, effort level or mode appears without a Wirebot update. Everything else about an agent stays in its own configuration in its home.
+Nothing here is a catalog of Wirebot's: the providers report their options over ACP, so a new model, effort level or mode appears without a Wirebot update. Everything else about a provider stays in its own configuration in its home.
 
 If an agent's process exits on its own — for example the kernel OOM-killer takes it out — Wirebot starts it again on its next use and resumes the chats' sessions where they were.
 

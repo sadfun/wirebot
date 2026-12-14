@@ -7,9 +7,9 @@ import type { MouseEvent } from "react";
 import { useSyncExternalStore } from "react";
 import { navigateWithUnsavedGuard, telegramReady } from "./telegram.js";
 
-export type AppTab = "settings" | "skills" | "schedules";
+export type AppTab = "settings" | "skills" | "schedules" | "usage";
 /** Settings pages, in rail order; each is also a deep link (`/app/settings/<page>`). */
-export const settingsPages = ["new-chats", "agents", "mcp", "remote"] as const;
+export const settingsPages = ["new-chats", "providers", "mcp", "remote"] as const;
 export type SettingsPage = (typeof settingsPages)[number];
 
 export interface Route {
@@ -18,7 +18,7 @@ export interface Route {
   readonly detail?: string | undefined;
 }
 
-const tabs: readonly AppTab[] = ["settings", "skills", "schedules"];
+const tabs: readonly AppTab[] = ["settings", "skills", "schedules", "usage"];
 
 export function isSettingsPage(value: string | undefined): value is SettingsPage {
   return (settingsPages as readonly string[]).includes(value ?? "");

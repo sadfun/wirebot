@@ -101,7 +101,7 @@ async function catalog(
 
 async function ask(message: InboundMessage, models: readonly Model[]): Promise<Choice | undefined> {
   if (models.length === 0) {
-    await message.responder.sendText("No agent offers a model to choose right now.");
+    await message.responder.sendText("No provider offers a model to choose right now.");
     return undefined;
   }
   const picked = await message.responder.askChoice(

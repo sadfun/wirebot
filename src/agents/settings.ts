@@ -29,6 +29,8 @@ export interface SettingField {
   readonly agent?: { readonly id: string; readonly name: string };
   readonly label: string;
   readonly description?: string;
+  /** An on/off option offers the choices `true` and `false`. */
+  readonly type: "boolean" | "select";
   /** What applies now, as a person reads it. */
   readonly value: string;
   /** The choice that applies now: the one made here, or else the agent's own default. */
@@ -74,7 +76,7 @@ export class AgentSettings {
   public async set(key: string, value: string | undefined): Promise<void> {
     if (key === agentField) {
       if (value !== undefined && this.#agents.find(value) === undefined) {
-        throw new BridgeError(`There is no agent ${value}.`, "UNKNOWN_AGENT");
+        throw new BridgeError(`There is no provider ${value}.`, "UNKNOWN_AGENT");
       }
       await this.#store.update((settings) => ({ ...settings, defaultAgent: value ?? null }));
       return;
@@ -105,7 +107,8 @@ export class AgentSettings {
     const current = this.#agents.starting(this.#store.read().defaultAgent);
     return {
       key: agentField,
-      label: "Agent for new chats",
+      label: "Provider for new chats",
+      type: "select",
       value: current?.name ?? "none",
       ...(current === undefined ? {} : { selected: current.id }),
       choices: agents.map((agent) => ({ value: agent.id, label: agent.name })),
@@ -120,6 +123,7 @@ export class AgentSettings {
       agent: { id: agentId, name: agentName },
       label: option.name,
       ...(option.description == null ? {} : { description: option.description }),
+      type: option.type === "boolean" ? "boolean" : "select",
       value: valueName(option, applies),
       selected: String(applies),
       choices:

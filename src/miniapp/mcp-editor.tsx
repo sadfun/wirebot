@@ -5,6 +5,7 @@
  * The server judges what is written, and each of its issues shows beside the
  * field it names.
  */
+import { Trash2 } from "lucide-react";
 import { type ReactElement, useMemo, useState } from "react";
 import type { McpServerSetting } from "../core/settings-store.js";
 import { ApiError } from "./api.js";
@@ -120,6 +121,7 @@ export function McpServerEditor(props: McpServerEditorProps): ReactElement {
       onClose={close}
       footer={
         <Button
+          size="l"
           stretched
           loading={props.busy}
           disabled={!dirty}
@@ -139,7 +141,7 @@ export function McpServerEditor(props: McpServerEditorProps): ReactElement {
             onChange={(type) => update({ type })}
           />
         </Field>
-        {text("name", "Name", "Agents see its tools under this name.", "github")}
+        {text("name", "Name", "Wirebot sees its tools under this name.", "github")}
         {draft.type === "http" ? (
           <>
             {text(
@@ -174,13 +176,13 @@ export function McpServerEditor(props: McpServerEditorProps): ReactElement {
         ))}
         {props.onRemove === undefined ? undefined : (
           <Button
-            variant="secondary"
+            variant="danger"
             size="l"
             stretched
-            className="btn-dangerText deleteButton"
             disabled={props.busy}
             onClick={props.onRemove}
           >
+            <Trash2 aria-hidden="true" />
             Remove server
           </Button>
         )}

@@ -1,7 +1,8 @@
 /**
- * App-wide data: the settings view, the skill and schedule lists, and polled
- * usage. Loaded once when the app opens so that tabs, the desktop rail, and
- * the Settings pages share one copy.
+ * App-wide data: the settings view, the skill and schedule lists, and usage.
+ * Loaded once when the app opens so that tabs, the desktop rail, and the
+ * Settings pages share one copy; usage is asked for while the Usage tab is
+ * open, and kept between visits.
  */
 import {
   createContext,
@@ -23,6 +24,8 @@ export interface UsageState {
   readonly value: readonly AgentUsage[] | undefined;
   readonly error: string | undefined;
   readonly refreshing: boolean;
+  /** When the last answer came. */
+  readonly checkedAt: Date | undefined;
   readonly refresh: (showRefreshing?: boolean) => Promise<void>;
 }
 
@@ -158,27 +161,44 @@ function useSignOut(
   );
 }
 
+interface UsageLoad extends AsyncState<readonly AgentUsage[]> {
+  readonly checkedAt?: Date;
+}
+
 function useUsage(): UsageState {
-  const [state, setState] = useState<AsyncState<readonly AgentUsage[]>>({});
+  const [state, setState] = useState<UsageLoad>({});
   const [refreshing, setRefreshing] = useState(false);
   const refresh = useCallback(async (showRefreshing = true): Promise<void> => {
     if (showRefreshing) setRefreshing(true);
     try {
       const value = await requestUsage();
-      setState({ value });
+      setState({ value, checkedAt: new Date() });
     } catch (error) {
       setState((previous) => ({ ...previous, error: messageOf(error) }));
     } finally {
       if (showRefreshing) setRefreshing(false);
     }
   }, []);
+  return useMemo(
+    () => ({
+      value: state.value,
+      error: state.error,
+      checkedAt: state.checkedAt,
+      refreshing,
+      refresh,
+    }),
+    [state, refreshing, refresh],
+  );
+}
+
+/** Asks for usage at once and every minute while the caller is mounted. */
+export function usePolledUsage(): UsageState {
+  const { usage } = useAppData();
+  const { refresh } = usage;
   useEffect(() => {
-    void refresh();
+    void refresh(false);
     const timer = window.setInterval(() => void refresh(false), 60_000);
     return () => window.clearInterval(timer);
   }, [refresh]);
-  return useMemo(
-    () => ({ value: state.value, error: state.error, refreshing, refresh }),
-    [state, refreshing, refresh],
-  );
+  return usage;
 }

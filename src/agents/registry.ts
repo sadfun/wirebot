@@ -125,7 +125,7 @@ export class Agents {
   private entry(id: string): Entry {
     const entry = this.#entries.get(id);
     if (entry === undefined) {
-      throw new BridgeError(`Wirebot does not run an agent named ${id}.`, "UNKNOWN_AGENT");
+      throw new BridgeError(`Wirebot does not run a provider named ${id}.`, "UNKNOWN_AGENT");
     }
     return entry;
   }
@@ -138,7 +138,7 @@ function selectProfiles(enabled: readonly string[] | undefined): readonly AgentP
     if (profile === undefined) {
       const known = agentProfiles.map((candidate) => candidate.id).join(", ");
       throw new BridgeError(
-        `WIREBOT_AGENTS names an unknown agent: ${id} (known: ${known}).`,
+        `WIREBOT_AGENTS names an unknown provider: ${id} (known: ${known}).`,
         "UNKNOWN_AGENT",
       );
     }
