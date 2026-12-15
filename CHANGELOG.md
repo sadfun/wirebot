@@ -2,6 +2,13 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.6.0-beta8] - 2026-12-15
+
+### Fixed
+
+- A reply to someone who mentions the bot in another chat (guest mode) shows its progress line by line, in a quote: Telegram's Markdown joined the lines into one paragraph, with the cursor as a block, and linked a command's file names such as `CHANGELOG.md`.
+- Text Wirebot adds to such a reply after it is done, such as an error, now follows the reply instead of replacing it with the first progress.
+
 ## [0.6.0-beta7] - 2026-12-15
 
 ### Fixed
