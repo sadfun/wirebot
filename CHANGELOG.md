@@ -2,6 +2,12 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.6.0-beta6] - 2026-12-15
+
+### Fixed
+
+- **Usage** shows Claude's limits again. Claude's adapter reads them only through an open session, and Wirebot closes a chat's session once the chat is quiet, so the tab mostly had nothing to show. While the tab is open, Wirebot now holds one empty Claude session to read through, and ends it a few minutes after the tab closes.
+
 ## [0.6.0-beta5] - 2026-12-15
 
 ### Changed

@@ -58,6 +58,7 @@ export class Agents {
           profile.name,
           command,
           logger.child({ agent: profile.id }),
+          { quotaThroughSession: profile.quotaThroughSession === true },
         );
         return { agent, profile, home };
       }),

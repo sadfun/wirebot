@@ -30,6 +30,8 @@ export interface AgentProfile {
   readonly env?: Readonly<Record<string, string | undefined>>;
   /** What the adapter reads beside ACP's own parameters when it opens a session (`_meta`). */
   readonly sessionMeta?: Readonly<Record<string, unknown>>;
+  /** The adapter reads the account's quota only through an open session. */
+  readonly quotaThroughSession?: boolean;
   /** Seed the agent's own configuration in a fresh home. */
   prepare?(home: string, container: boolean): Promise<void>;
   /** Transcribe voice messages through the agent's sign-in, for an agent whose provider can. */
@@ -62,6 +64,8 @@ const claude: AgentProfile = {
   skills: "skills",
   instructions: "CLAUDE.md",
   readOnlyMode: "plan",
+  // "Before the first session, there is no query to read through" (its quota-status.ts).
+  quotaThroughSession: true,
   // Remote markers switch the adapter to an interactive `/login` that a pipe cannot drive.
   env: {
     DISABLE_AUTOUPDATER: "1",

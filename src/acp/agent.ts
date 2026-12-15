@@ -29,6 +29,7 @@ import { withTimeout } from "../shared/async.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { wirebotVersion } from "../shared/version.js";
+import { HeldSession } from "./held-session.js";
 import { known } from "./known.js";
 import { type AgentCommand, endProcess, startProcess } from "./process.js";
 
@@ -78,6 +79,13 @@ const declined: CreateElicitationResponse = { action: "decline" };
 const rejected: RequestPermissionResponse = { outcome: { outcome: "cancelled" } };
 const authStatusWaitMs = 15_000;
 const initializeTimeoutMs = 60_000;
+/** Longer than the web app's minute between quota reads, so a page left open keeps it. */
+const quotaSessionIdleMs = 3 * 60_000;
+
+export interface AcpAgentOptions {
+  /** The agent reads its account's quota only through an open session (see `HeldSession`). */
+  readonly quotaThroughSession?: boolean;
+}
 
 export class AcpAgent {
   public readonly id: string;
@@ -94,12 +102,40 @@ export class AcpAgent {
   #ended: Promise<void> = Promise.resolve();
   #requestElicitation: RequestElicitationHandler | undefined;
   readonly #stopping = new AbortController();
+  readonly #quotaSession: HeldSession | undefined;
 
-  public constructor(id: string, name: string, command: AgentCommand, logger: Logger) {
+  public constructor(
+    id: string,
+    name: string,
+    command: AgentCommand,
+    logger: Logger,
+    options: AcpAgentOptions = {},
+  ) {
     this.id = id;
     this.name = name;
     this.command = command;
     this.#logger = logger;
+    this.#quotaSession = options.quotaThroughSession
+      ? new HeldSession(
+          {
+            open: async () =>
+              (
+                await (
+                  await this.context()
+                ).request("session/new", {
+                  cwd: command.cwd,
+                  mcpServers: [],
+                })
+              ).sessionId,
+            // One that went with its connection needs no ending, nor a process started for it.
+            end: async (sessionId) => {
+              if (this.#live !== undefined) await this.discard(sessionId);
+            },
+          },
+          quotaSessionIdleMs,
+          logger,
+        )
+      : undefined;
   }
 
   /** Aborts when Wirebot stops the agent for good: work of its own, as a sign-in, ends with it. */
@@ -200,10 +236,20 @@ export class AcpAgent {
     };
   }
 
-  /** How much of its plan the account has used; nothing from an agent that cannot tell. */
+  /**
+   * How much of its plan the account has used; nothing from an agent that cannot
+   * tell. An agent that reads it only through an open session gets one held for it.
+   */
   public async quota(): Promise<readonly QuotaPool[]> {
     if ((await this.initialize()).capabilities?.quota == null) return [];
-    return (await (await this.context()).request("quota/status", {})).pools;
+    const holdFailure = await this.#quotaSession?.hold().then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    const { pools } = await (await this.context()).request("quota/status", {});
+    // What it read before still stands; with nothing read, why there is nothing.
+    if (pools.length === 0 && holdFailure !== undefined) throw holdFailure;
+    return pools;
   }
 
   /** Name a session, where the agent keeps names. */
@@ -415,6 +461,7 @@ export class AcpAgent {
   /** Leave the connection: its sessions must be resumed on the next one, so their owners hear why. */
   private dropConnection(error: Error): void {
     this.#live = undefined;
+    this.#quotaSession?.forget();
     // Nothing more is published on it.
     for (const settle of [...this.#authUpdates]) settle();
     for (const listener of [...this.#listeners.values()]) listener.disconnected(error);
