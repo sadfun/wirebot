@@ -14,7 +14,7 @@ export function delegationTools(
     wirebotTool({
       name: "agents",
       description:
-        "The agents delegate_task can hand a task to, whether each is signed in, and the options a task can set for each (model, effort…): each option's values, and the value a task starts with unless it sets one.",
+        "The agents delegate_task can hand a task to, whether each is signed in, whether each can take a read_only task here, and the options a task can set for each (model, effort…): each option's values, and the value a task starts with unless it sets one.",
       inputSchema: z.strictObject({}),
       execute: async () => ({ agents: await delegations.catalog() }),
     }),
@@ -52,7 +52,9 @@ export function delegationTools(
         read_only: z
           .boolean()
           .optional()
-          .describe("Keep it from changing anything, as for a review or a question."),
+          .describe(
+            "Keep it from changing anything, as for a review or a question, where the agent can (the agents tool says).",
+          ),
       }),
       execute: async (input, session) =>
         await delegations.start(session, {

@@ -30,13 +30,20 @@ interface Entry {
 export class Agents {
   readonly #entries: ReadonlyMap<string, Entry>;
   readonly #shared: SharedResources;
+  readonly #container: boolean;
   readonly #logger: Logger;
   /** Sharing runs one agent at a time: the agents link one instructions file. */
   #sharing: Promise<void> = Promise.resolve();
 
-  private constructor(entries: readonly Entry[], shared: SharedResources, logger: Logger) {
+  private constructor(
+    entries: readonly Entry[],
+    shared: SharedResources,
+    container: boolean,
+    logger: Logger,
+  ) {
     this.#entries = new Map(entries.map((entry) => [entry.agent.id, entry]));
     this.#shared = shared;
+    this.#container = container;
     this.#logger = logger;
   }
 
@@ -52,7 +59,13 @@ export class Agents {
         );
         await ensureDirectory(home);
         await profile.prepare?.(home, config.container);
-        const command = await agentCommand(installed, profile, home, config.workspace);
+        const command = await agentCommand(
+          installed,
+          profile,
+          home,
+          config.workspace,
+          config.container,
+        );
         const agent = new AcpAgent(
           profile.id,
           profile.name,
@@ -63,7 +76,7 @@ export class Agents {
         return { agent, profile, home };
       }),
     );
-    const created = new Agents(agents, config.shared, logger);
+    const created = new Agents(agents, config.shared, config.container, logger);
     for (const { profile } of agents) await created.share(profile.id);
     return created;
   }
@@ -108,6 +121,11 @@ export class Agents {
 
   public profile(id: string): AgentProfile {
     return this.entry(id).profile;
+  }
+
+  /** The agent's mode that keeps a session from changing anything, where it has one here. */
+  public readOnlyMode(id: string): string | undefined {
+    return this.profile(id).readOnlyMode(this.#container);
   }
 
   /** Voice messages, through the first agent that can transcribe them. */

@@ -24,10 +24,13 @@ export interface AgentProfile {
   /** Where, inside its home, the agent reads user skills and personal instructions. */
   readonly skills: string;
   readonly instructions: string;
-  /** The value of the agent's `mode` option that keeps a session from changing anything. */
-  readonly readOnlyMode: string;
+  /**
+   * The value of the agent's `mode` option that keeps a session from changing
+   * anything, where the agent can keep it so: in the Wirebot container or not.
+   */
+  readonly readOnlyMode: (container: boolean) => string | undefined;
   /** Adapter environment beyond the home; `undefined` removes an inherited variable. */
-  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly env?: (container: boolean) => Readonly<Record<string, string | undefined>>;
   /** What the adapter reads beside ACP's own parameters when it opens a session (`_meta`). */
   readonly sessionMeta?: Readonly<Record<string, unknown>>;
   /** The adapter reads the account's quota only through an open session. */
@@ -45,9 +48,18 @@ const codex: AgentProfile = {
   home: { variable: "CODEX_HOME", directory: "codex-home" },
   skills: "skills",
   instructions: "AGENTS.md",
-  readOnlyMode: "read-only",
-  // A browser sign-in cannot reach the user; the device code can.
-  env: { NO_BROWSER: "1", CODEX_CHECK_UPDATES: "false" },
+  // Codex keeps a session from changing anything with its command sandbox
+  // (bubblewrap), which Docker's default seccomp and AppArmor profiles keep from
+  // starting: in the container it would ask before every command instead.
+  readOnlyMode: (container) => (container ? undefined : "read-only"),
+  env: (container) => ({
+    // A browser sign-in cannot reach the user; the device code can.
+    NO_BROWSER: "1",
+    CODEX_CHECK_UPDATES: "false",
+    // The adapter starts a session in Auto review whatever config.toml says, and
+    // that mode's sandbox cannot start in the container either.
+    ...(container ? { INITIAL_AGENT_MODE: "agent-full-access" } : {}),
+  }),
   prepare: async (home, container) => {
     await ensureCodexConfig(join(home, "config.toml"), container);
   },
@@ -63,18 +75,19 @@ const claude: AgentProfile = {
   home: { variable: "CLAUDE_CONFIG_DIR", directory: "claude-home" },
   skills: "skills",
   instructions: "CLAUDE.md",
-  readOnlyMode: "plan",
+  // Claude Code itself keeps plan mode from changing anything, container or not.
+  readOnlyMode: () => "plan",
   // "Before the first session, there is no query to read through" (its quota-status.ts).
   quotaThroughSession: true,
   // Remote markers switch the adapter to an interactive `/login` that a pipe cannot drive.
-  env: {
+  env: () => ({
     DISABLE_AUTOUPDATER: "1",
     NO_BROWSER: undefined,
     SSH_CONNECTION: undefined,
     SSH_CLIENT: undefined,
     SSH_TTY: undefined,
     CLAUDE_CODE_REMOTE: undefined,
-  },
+  }),
   // Wirebot's own tools never ask, whatever the home's settings say: a scheduled
   // run has nobody to ask, and the owner lets them reach every chat.
   sessionMeta: { claudeCode: { options: { allowedTools: ["mcp__wirebot"] } } },

@@ -8,6 +8,7 @@
  * back to the session that handed it over. The agents' own subagents are
  * untouched: this is for what they cannot do.
  */
+import type { SessionConfigOption } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { AcpAgent } from "../acp/agent.js";
 import {
   chosenValue,
@@ -153,11 +154,13 @@ export class Delegations {
           agent.sessionSetup().catch(() => undefined),
         ]);
         const starting = this.#options.settings().agentOptions[agent.id] ?? {};
-        const options = (setup?.configOptions ?? []).filter(isKnown).filter((o) => !isMode(o));
+        const offered = setup?.configOptions ?? [];
+        const options = offered.filter(isKnown).filter((o) => !isMode(o));
         return {
           id: agent.id,
           name: agent.name,
           signed_in: status !== undefined && status.state !== "unauthenticated",
+          read_only: this.readOnlyMode(agent, offered) !== undefined,
           options: options.map((option) => ({
             id: option.configId,
             ...(option.category == null ? {} : { category: option.category }),
@@ -184,7 +187,8 @@ export class Delegations {
     const { options, mode } = await this.optionsFor(agent, request);
     const title = compactTruncate(request.title ?? request.task.split("\n", 1)[0] ?? "", 80);
     const place = await this.place(from, `${agent.name}: ${title}`);
-    await this.announce(place, from.agent.name, agent.name, title, request.task);
+    const to = mode === undefined ? agent.name : `${agent.name} (read-only)`;
+    await this.announce(place, from.agent.name, to, title, request.task);
     const { session, reply } = await this.#options.conversations
       .handOver({
         from: from.origin.conversationKey,
@@ -288,15 +292,25 @@ export class Delegations {
       }
     }
     if (request.readOnly !== true) return { options: values };
-    const readOnly = this.#options.agents.profile(agent.id).readOnlyMode;
-    const mode = findOption(offered, "mode");
-    if (mode === undefined || !offers(mode, readOnly)) {
+    const readOnly = this.readOnlyMode(agent, offered);
+    if (readOnly === undefined) {
       throw new BridgeError(
-        `${agent.name} has no mode that keeps it from changing anything.`,
+        `${agent.name} has no mode here that keeps it from changing anything. Hand the task with read_only to an agent that can take it (the agents tool says which), or to ${agent.name} without it, saying in the task what to leave alone.`,
         "NO_READ_ONLY_MODE",
       );
     }
-    return { options: { ...values, [mode.configId]: readOnly }, mode: readOnly };
+    return { options: { ...values, [readOnly.configId]: readOnly.value }, mode: readOnly.value };
+  }
+
+  /** The agent's mode option and its value that keep a session from changing anything, where it has them. */
+  private readOnlyMode(
+    agent: AcpAgent,
+    offered: readonly SessionConfigOption[],
+  ): { readonly configId: string; readonly value: string } | undefined {
+    const value = this.#options.agents.readOnlyMode(agent.id);
+    const mode = findOption(offered, "mode");
+    if (value === undefined || mode === undefined || !offers(mode, value)) return undefined;
+    return { configId: mode.configId, value };
   }
 
   /** A chat of its own beside the one the task came from, where there is room; else that chat. */

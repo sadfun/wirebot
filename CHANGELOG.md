@@ -2,6 +2,14 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.6.0-beta7] - 2026-12-15
+
+### Fixed
+
+- Codex in the container starts in its Full access mode again, as `config.toml` says. Its adapter started every session in Auto review whatever the file said, and that mode runs each command in Codex's sandbox, which cannot start in the container, so every command went to Codex's reviewer first.
+- A read-only task no longer goes to Codex in the container: Codex's read-only mode is its sandbox too, so it asked you before every command, even `sleep 5`. `delegate_task` now refuses `read_only` for Codex there, and the agent hands the task to Claude, whose read-only mode works anywhere, or to Codex without it. `agents` says which providers can take a read-only task.
+- Where a task runs, its first message says when it is read-only.
+
 ## [0.6.0-beta6] - 2026-12-15
 
 ### Fixed

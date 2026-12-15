@@ -49,6 +49,7 @@ export async function agentCommand(
   profile: AgentProfile,
   home: string,
   workspace: string,
+  container: boolean,
 ): Promise<AgentCommand> {
   const packageDirectory = join(agents, "node_modules", profile.adapter);
   const packageJson = JSON.parse(
@@ -60,7 +61,7 @@ export async function agentCommand(
     typeof packageJson.bin === "string" ? packageJson.bin : Object.values(packageJson.bin ?? {})[0];
   if (bin === undefined) throw new Error(`${profile.adapter} has no executable.`);
   const env = bunEnvironment({ [profile.home.variable]: home });
-  for (const [key, value] of Object.entries(profile.env ?? {})) {
+  for (const [key, value] of Object.entries(profile.env?.(container) ?? {})) {
     if (value === undefined) delete env[key];
     else env[key] = value;
   }
