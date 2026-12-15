@@ -1,3 +1,4 @@
+import { commandName } from "../../core/commands.js";
 import { formatBytes } from "../../shared/text.js";
 import { mrkdwnToPlainText } from "./format.js";
 
@@ -73,7 +74,9 @@ export function parseSlackCommand(
   text: string,
 ): Readonly<{ name: string; args: string }> | undefined {
   const trimmed = text.trim();
-  const match = /^\/([a-z][a-z0-9_]*)(?:@[a-z0-9_]+)?(?:[ \t]+([^\r\n]*))?$/i.exec(trimmed);
+  const match = new RegExp(`^/(${commandName})(?:@[a-z0-9_]+)?(?:[ \\t]+([^\\r\\n]*))?$`, "i").exec(
+    trimmed,
+  );
   const name = match?.[1];
   if (name !== undefined) return { name: name.toLowerCase(), args: match?.[2]?.trimStart() ?? "" };
   const bare = /^([a-z]+)[.!]?$/i.exec(trimmed)?.[1]?.toLowerCase();
@@ -109,7 +112,7 @@ export interface SlackThreadMessage {
 }
 
 /**
- * Render the earlier messages of a thread as context for Codex, oldest first.
+ * Render the earlier messages of a thread as context for the agent, oldest first.
  * The triggering message itself is excluded, as is everything from `beforeTs`
  * on when given; when the thread exceeds the character budget the oldest
  * messages are dropped.

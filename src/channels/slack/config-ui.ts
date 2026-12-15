@@ -1,33 +1,33 @@
-import type { EditableConfigSnapshot } from "../../codex/config-service.js";
+import type { SettingsSnapshot } from "../../agents/settings.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import {
   applyConfigValue,
-  type CodexConfigAccess,
-  type ConfigFieldKey,
-  fieldKey,
+  type ConfigPickerModel,
+  findField,
   overviewModel,
   pickerModel,
+  type SettingsAccess,
 } from "../config-fields.js";
 import { escapeSlackEntities } from "./format.js";
 import type { SlackBlock, SlackButtonElement, SlackMessagingApi } from "./reply.js";
 
-export type { CodexConfigAccess } from "../config-fields.js";
+export type { SettingsAccess } from "../config-fields.js";
 
 export const slackConfigActionPrefix = "wirebot_cfg";
 
 /**
- * Interactive Codex settings rendered as Slack blocks — the Slack counterpart
- * of the Telegram Mini App's settings screen. One message is edited in place:
- * an overview screen with a button per setting, and per-setting picker
- * screens whose buttons apply the change through CodexConfigService.
+ * Wirebot's settings rendered as Slack blocks — the Slack counterpart of the
+ * Mini App's settings screen. One message is edited in place: an overview
+ * with a button per setting, and a picker per setting whose buttons apply
+ * the change.
  */
 export class SlackConfigUi {
   readonly #api: SlackMessagingApi;
-  readonly #config: CodexConfigAccess;
+  readonly #config: SettingsAccess;
   readonly #logger: Logger;
 
-  public constructor(api: SlackMessagingApi, config: CodexConfigAccess, logger: Logger) {
+  public constructor(api: SlackMessagingApi, config: SettingsAccess, logger: Logger) {
     this.#api = api;
     this.#config = config;
     this.#logger = logger;
@@ -45,18 +45,16 @@ export class SlackConfigUi {
         await this.showOverview(channel, messageTs, undefined);
         return;
       }
-      const pick = /^pick:([a-z_]+)$/u.exec(value);
-      const pickField = fieldKey(pick?.[1]);
+      const pick = /^pick:([^:]+)$/u.exec(value);
+      const pickField = findField(await this.#config.read(), pick?.[1]);
       if (pickField !== undefined) {
-        const snapshot = await this.#config.read();
-        const { text, blocks } = pickerScreen(snapshot, pickField);
+        const { text, blocks } = pickerScreen(pickerModel(pickField));
         await this.#api.updateMessage({ channel, ts: messageTs, text, blocks });
         return;
       }
-      const set = /^set:([a-z_]+):(.*)$/u.exec(value);
-      const setField = fieldKey(set?.[1]);
-      if (setField !== undefined && set?.[2] !== undefined) {
-        const status = await applyConfigValue(this.#config, setField, set[2]);
+      const set = /^set:([^:]+):(.*)$/u.exec(value);
+      if (set?.[1] !== undefined && set[2] !== undefined) {
+        const status = await applyConfigValue(this.#config, set[1], set[2]);
         await this.showOverview(channel, messageTs, status);
       }
     } catch (error) {
@@ -79,7 +77,7 @@ export class SlackConfigUi {
 }
 
 function overviewScreen(
-  snapshot: EditableConfigSnapshot,
+  snapshot: SettingsSnapshot,
   status?: string,
 ): { text: string; blocks: readonly SlackBlock[] } {
   const model = overviewModel(snapshot, status);
@@ -99,7 +97,7 @@ function overviewScreen(
     }),
   );
   return {
-    text: "Codex settings",
+    text: "Wirebot settings",
     blocks: [
       { type: "section", text: { type: "mrkdwn", text: header.slice(0, 3_000) } },
       ...chunkButtons(buttons),
@@ -107,11 +105,7 @@ function overviewScreen(
   };
 }
 
-function pickerScreen(
-  snapshot: EditableConfigSnapshot,
-  field: ConfigFieldKey,
-): { text: string; blocks: readonly SlackBlock[] } {
-  const model = pickerModel(snapshot, field);
+function pickerScreen(model: ConfigPickerModel): { text: string; blocks: readonly SlackBlock[] } {
   const header = [
     `*${model.label}* — current: ${escapeSlackEntities(model.currentValue)}`,
     ...(model.note === undefined ? [] : [escapeSlackEntities(model.note)]),
@@ -131,7 +125,7 @@ function pickerScreen(
     value: "menu",
   };
   return {
-    text: `Codex settings — ${model.label}`,
+    text: `Wirebot settings — ${model.label}`,
     blocks: [
       { type: "section", text: { type: "mrkdwn", text: header.slice(0, 3_000) } },
       ...chunkButtons([...buttons, back]),
@@ -139,7 +133,8 @@ function pickerScreen(
   };
 }
 
-function chunkButtons(buttons: readonly SlackButtonElement[]): SlackBlock[] {
+/** Rows of buttons: Slack takes at most 25 in an `actions` block, and five show in a row. */
+export function chunkButtons(buttons: readonly SlackButtonElement[]): SlackBlock[] {
   const blocks: SlackBlock[] = [];
   for (let index = 0; index < buttons.length; index += 5) {
     blocks.push({ type: "actions", elements: buttons.slice(index, index + 5) });

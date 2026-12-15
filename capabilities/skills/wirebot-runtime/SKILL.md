@@ -10,6 +10,7 @@ Apply these boundaries when working inside a Wirebot image:
 - Store user work in `/data/workspace`.
 - Treat `/data`, `/data/home`, `/usr/local`, and `/home/linuxbrew` as persistent. The latter two paths are backed by the `/data` volume.
 - Treat the rest of the filesystem as image-owned. Package installs made with `apt` disappear when the container is recreated from a newer image.
-- Treat built-in skills in `/etc/codex/skills` as image-owned. Update them by building and deploying a new Wirebot image, not by modifying the running container.
-- Store Codex login, configuration, user skills, and sessions in `/data/codex-home`.
+- Treat Wirebot's built-in skills in `/opt/wirebot/skills` as image-owned. Update them by building and deploying a new Wirebot image, not by modifying the running container.
+- Put skills and instructions meant for every agent in `/data/shared/skills/<name>/SKILL.md` and `/data/shared/AGENTS.md`. Wirebot links them into each agent's home, so Codex and Claude both see them; a new session picks up a new skill.
+- Each agent keeps its sign-in, configuration and sessions in its own home: `/data/codex-home` for Codex, `/data/claude-home` for Claude.
 - Do not rely on systemd or long-running processes surviving a restart. Use Wirebot scheduled runs to check or re-establish recurring work.

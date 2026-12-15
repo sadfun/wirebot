@@ -4,6 +4,8 @@ const minuteMs = 60_000;
 const hourMs = 60 * minuteMs;
 const dayMs = 24 * hourMs;
 const maximumCandidateChecks = 10_000;
+/** The last minute a stored instant can name: four-digit years. */
+const lastMinute = Date.UTC(9999, 11, 31, 23, 59);
 
 const weekdays = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"] as const;
 type Weekday = (typeof weekdays)[number];
@@ -51,6 +53,12 @@ function parseRecurrence(rule: string): ParsedRecurrence {
   }
 
   const supported = new Set(["FREQ", "INTERVAL", "BYMINUTE", "BYHOUR", "BYDAY", "WKST", "UNTIL"]);
+  if (fields.has("COUNT")) {
+    // Agents reach for COUNT=1 to run once.
+    throw new RecurrenceError(
+      "Unsupported RRULE field: COUNT. End the rule with UNTIL instead; a single run is FREQ=DAILY;UNTIL=<its start_at>.",
+    );
+  }
   for (const key of fields.keys()) {
     if (!supported.has(key)) throw new RecurrenceError(`Unsupported RRULE field: ${key}`);
   }
@@ -114,6 +122,7 @@ export function nextOccurrence(schedule: AutomationSchedule, after: Date): Date 
       );
     }
     const candidate = new Date(cursor);
+    if (cursor > lastMinute) return null;
     if (recurrence.until !== undefined && candidate > recurrence.until) return null;
     const parts = zonedParts(candidate, schedule.timeZone);
     if (

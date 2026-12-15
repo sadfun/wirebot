@@ -1,7 +1,8 @@
 /**
- * App-wide data: the settings snapshot, the skill and schedule lists, and
- * polled usage limits. Loaded once when the app opens so that tabs, the
- * desktop rail, and the Settings pages share one copy.
+ * App-wide data: the settings view, the skill and schedule lists, and usage.
+ * Loaded once when the app opens so that tabs, the desktop rail, and the
+ * Settings pages share one copy; usage is asked for while the Usage tab is
+ * open, and kept between visits.
  */
 import {
   createContext,
@@ -13,34 +14,29 @@ import {
   useMemo,
   useState,
 } from "react";
+import type { SharedSkill } from "../agents/shared.js";
 import type { ManagedSchedule } from "../automations/engine.js";
-import type { AvailableSkill, CodexUsageLimits } from "../codex/runtime-service.js";
-import {
-  type LoadedSnapshot,
-  requestSchedules,
-  requestSkills,
-  requestSnapshot,
-  requestUsage,
-} from "./api.js";
+import { requestSchedules, requestSettings, requestSkills, requestUsage } from "./api.js";
+import type { AgentUsage, SettingsView } from "./controller.js";
 import { type AsyncState, messageOf, useAsync } from "./shared.js";
 
 export interface UsageState {
-  readonly value: CodexUsageLimits | undefined;
+  readonly value: readonly AgentUsage[] | undefined;
   readonly error: string | undefined;
   readonly refreshing: boolean;
+  /** When the last answer came. */
+  readonly checkedAt: Date | undefined;
   readonly refresh: (showRefreshing?: boolean) => Promise<void>;
-  readonly update: (
-    updater: (current: CodexUsageLimits | undefined) => CodexUsageLimits | undefined,
-  ) => void;
 }
 
 export interface AppData {
   readonly provider: string;
-  readonly snapshot: LoadedSnapshot | undefined;
-  readonly snapshotError: string | undefined;
-  readonly setSnapshot: (snapshot: LoadedSnapshot) => void;
-  readonly reloadSnapshot: () => void;
-  readonly skills: readonly AvailableSkill[] | undefined;
+  readonly settings: SettingsView | undefined;
+  readonly settingsError: string | undefined;
+  /** Every settings change answers with the whole view; this keeps it. */
+  readonly setSettings: (settings: SettingsView) => void;
+  readonly reloadSettings: () => void;
+  readonly skills: readonly SharedSkill[] | undefined;
   readonly skillsError: string | undefined;
   readonly reloadSkills: () => void;
   readonly schedules: readonly ManagedSchedule[] | undefined;
@@ -69,60 +65,45 @@ interface AppDataProviderProps {
 }
 
 export function AppDataProvider(props: AppDataProviderProps): ReactElement {
-  const [snapshotAttempt, setSnapshotAttempt] = useState(0);
+  const [settingsAttempt, setSettingsAttempt] = useState(0);
   const [skillsAttempt, setSkillsAttempt] = useState(0);
   const [schedulesAttempt, setSchedulesAttempt] = useState(0);
-  const snapshotLoad = useAsync(() => requestSnapshot("GET"), [snapshotAttempt]);
+  const settingsLoad = useAsync(requestSettings, [settingsAttempt]);
   const skillsLoad = useAsync(requestSkills, [skillsAttempt]);
   const schedulesLoad = useAsync(requestSchedules, [schedulesAttempt]);
   // Local edits win over the load they were based on; a reload replaces them.
-  const [snapshotOverride, setSnapshotOverride] = useState<Override<LoadedSnapshot>>();
+  const [settingsOverride, setSettingsOverride] = useState<Override<SettingsView>>();
   const [schedulesOverride, setSchedulesOverride] =
     useState<Override<readonly ManagedSchedule[]>>();
-  const [signOutBusy, setSignOutBusy] = useState(false);
-  const [signOutError, setSignOutError] = useState<string>();
   const usage = useUsage();
+  const signOutState = useSignOut(props.onSignOut);
 
-  const snapshot =
-    snapshotOverride !== undefined && snapshotOverride.base === snapshotLoad.value
-      ? snapshotOverride.value
-      : snapshotLoad.value;
-  const schedules =
-    schedulesOverride !== undefined && schedulesOverride.base === schedulesLoad.value
-      ? schedulesOverride.value
-      : schedulesLoad.value;
-  const setSnapshot = useCallback(
-    (value: LoadedSnapshot): void => setSnapshotOverride({ base: snapshotLoad.value, value }),
-    [snapshotLoad.value],
+  const settings = current(settingsOverride, settingsLoad.value);
+  const schedules = current(schedulesOverride, schedulesLoad.value);
+  const setSettings = useCallback(
+    (value: SettingsView): void => setSettingsOverride({ base: settingsLoad.value, value }),
+    [settingsLoad.value],
   );
   const updateSchedules = useCallback(
     (updater: (current: readonly ManagedSchedule[]) => readonly ManagedSchedule[]): void => {
       const base = schedulesLoad.value;
-      setSchedulesOverride((current) => ({
+      setSchedulesOverride((previous) => ({
         base,
         value: updater(
-          current !== undefined && current.base === base ? current.value : (base ?? []),
+          previous !== undefined && previous.base === base ? previous.value : (base ?? []),
         ),
       }));
     },
     [schedulesLoad.value],
   );
-  const signOut = useCallback((): void => {
-    setSignOutBusy(true);
-    setSignOutError(undefined);
-    void props
-      .onSignOut()
-      .catch((error: unknown) => setSignOutError(messageOf(error)))
-      .finally(() => setSignOutBusy(false));
-  }, [props.onSignOut]);
 
   const value = useMemo<AppData>(
     () => ({
       provider: props.provider,
-      snapshot,
-      snapshotError: snapshotLoad.error,
-      setSnapshot,
-      reloadSnapshot: () => setSnapshotAttempt((attempt) => attempt + 1),
+      settings,
+      settingsError: settingsLoad.error,
+      setSettings,
+      reloadSettings: () => setSettingsAttempt((attempt) => attempt + 1),
       skills: skillsLoad.value,
       skillsError: skillsLoad.error,
       reloadSkills: () => setSkillsAttempt((attempt) => attempt + 1),
@@ -131,23 +112,19 @@ export function AppDataProvider(props: AppDataProviderProps): ReactElement {
       updateSchedules,
       reloadSchedules: () => setSchedulesAttempt((attempt) => attempt + 1),
       usage,
-      signOut,
-      signOutBusy,
-      signOutError,
+      ...signOutState,
     }),
     [
       props.provider,
-      snapshot,
-      snapshotLoad.error,
-      setSnapshot,
+      settings,
+      settingsLoad.error,
+      setSettings,
       skillsLoad,
       schedules,
       schedulesLoad.error,
       updateSchedules,
       usage,
-      signOut,
-      signOutBusy,
-      signOutError,
+      signOutState,
     ],
   );
   return <AppDataContext.Provider value={value}>{props.children}</AppDataContext.Provider>;
@@ -159,33 +136,69 @@ export function useAppData(): AppData {
   return data;
 }
 
+function current<Value>(
+  override: Override<Value> | undefined,
+  loaded: Value | undefined,
+): Value | undefined {
+  return override !== undefined && override.base === loaded ? override.value : loaded;
+}
+
+function useSignOut(
+  onSignOut: () => Promise<void>,
+): Pick<AppData, "signOut" | "signOutBusy" | "signOutError"> {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const signOut = useCallback((): void => {
+    setBusy(true);
+    setError(undefined);
+    void onSignOut()
+      .catch((reason: unknown) => setError(messageOf(reason)))
+      .finally(() => setBusy(false));
+  }, [onSignOut]);
+  return useMemo(
+    () => ({ signOut, signOutBusy: busy, signOutError: error }),
+    [signOut, busy, error],
+  );
+}
+
+interface UsageLoad extends AsyncState<readonly AgentUsage[]> {
+  readonly checkedAt?: Date;
+}
+
 function useUsage(): UsageState {
-  const [state, setState] = useState<AsyncState<CodexUsageLimits>>({});
+  const [state, setState] = useState<UsageLoad>({});
   const [refreshing, setRefreshing] = useState(false);
   const refresh = useCallback(async (showRefreshing = true): Promise<void> => {
     if (showRefreshing) setRefreshing(true);
     try {
       const value = await requestUsage();
-      setState({ value });
+      setState({ value, checkedAt: new Date() });
     } catch (error) {
-      setState((current) => ({ ...current, error: messageOf(error) }));
+      setState((previous) => ({ ...previous, error: messageOf(error) }));
     } finally {
       if (showRefreshing) setRefreshing(false);
     }
   }, []);
+  return useMemo(
+    () => ({
+      value: state.value,
+      error: state.error,
+      checkedAt: state.checkedAt,
+      refreshing,
+      refresh,
+    }),
+    [state, refreshing, refresh],
+  );
+}
+
+/** Asks for usage at once and every minute while the caller is mounted. */
+export function usePolledUsage(): UsageState {
+  const { usage } = useAppData();
+  const { refresh } = usage;
   useEffect(() => {
-    void refresh();
+    void refresh(false);
     const timer = window.setInterval(() => void refresh(false), 60_000);
     return () => window.clearInterval(timer);
   }, [refresh]);
-  const update = useCallback(
-    (updater: (current: CodexUsageLimits | undefined) => CodexUsageLimits | undefined): void => {
-      setState((current) => ({ ...current, value: updater(current.value) }));
-    },
-    [],
-  );
-  return useMemo(
-    () => ({ value: state.value, error: state.error, refreshing, refresh, update }),
-    [state, refreshing, refresh, update],
-  );
+  return usage;
 }

@@ -52,7 +52,7 @@ export type DiscordChoiceRequester = (
   prompt: string,
   options: readonly ChoiceOption[],
   signal?: AbortSignal,
-) => Promise<string>;
+) => Promise<string | undefined>;
 
 /** Used by a deferred slash command to turn its acknowledgement into the first message. */
 export type DiscordInitialReply = (
@@ -65,17 +65,15 @@ export async function publishDiscordMessage(
   channelId: string,
   message: OutboundMessage,
   logger: Logger,
-): Promise<readonly string[]> {
-  const published: string[] = [];
+): Promise<void> {
   const content = withAttachmentNotices(message.text, message.attachments ?? []);
   for (const chunk of nonEmptyChunks(content)) {
-    published.push(await api.postMessage({ channelId, content: chunk }));
+    await api.postMessage({ channelId, content: chunk });
   }
   const components = commandRows(message, logger);
   if (components.length > 0) {
-    published.push(await api.postMessage({ channelId, content: "Choose an action", components }));
+    await api.postMessage({ channelId, content: "Choose an action", components });
   }
-  return published;
 }
 
 export class DiscordResponder implements MessageResponder {
@@ -143,7 +141,7 @@ export class DiscordResponder implements MessageResponder {
     prompt: string,
     options: readonly ChoiceOption[],
     signal?: AbortSignal,
-  ): Promise<string> {
+  ): Promise<string | undefined> {
     return await this.#requestChoice(this.#channelId, this.#userId, prompt, options, signal);
   }
 

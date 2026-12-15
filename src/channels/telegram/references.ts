@@ -51,11 +51,3 @@ export function parseTelegramDeliveryTarget(
   const parsed = targetSchema.parse(decodeBase64UrlJson(reference.id));
   return { chatId: parsed.chatId, destination: parsed.destination };
 }
-
-export function telegramMessageReference(chatId: number, messageId: number): ProviderReference {
-  return {
-    provider: "telegram",
-    resource: "message",
-    id: encodeBase64UrlJson({ version: 1, chatId, messageId }),
-  };
-}

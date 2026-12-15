@@ -14,28 +14,30 @@ import {
   type StringSelectMenuInteraction,
 } from "discord.js";
 import type { DiscordConfig } from "../../config/env.js";
-import {
-  botCommands,
-  conversationScopedCommands,
-  instanceAdminCommands,
-  instanceAdminOnlyText,
-} from "../../core/bridge.js";
 import type {
   ChoiceOption,
-  DeliveryReceipt,
   InboundMessage,
+  ListedChannel,
+  MessageContext,
   MessageHandler,
   MessagingChannel,
+  OpenedChat,
   OutboundMessage,
   ProviderReference,
 } from "../../core/channel.js";
+import {
+  botCommands,
+  instanceAdminCommands,
+  instanceAdminOnlyText,
+  isConversationCommand,
+} from "../../core/commands.js";
 import { trimInsertionOrdered } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { PendingChoices } from "../choices.js";
 import { decodeCommandAction } from "../command-actions.js";
 import { reactToDiscordMessage } from "../reactions.js";
-import { type CodexConfigAccess, DiscordConfigUi, discordConfigActionPrefix } from "./config-ui.js";
+import { DiscordConfigUi, discordConfigActionPrefix, type SettingsAccess } from "./config-ui.js";
 import {
   discordDisplayName,
   discordTextContent,
@@ -46,11 +48,7 @@ import {
   routeDiscordMessage,
   withDiscordMediaNotices,
 } from "./message.js";
-import {
-  discordDeliveryTarget,
-  discordMessageReference,
-  parseDiscordDeliveryTarget,
-} from "./references.js";
+import { discordDeliveryTarget, parseDiscordDeliveryTarget } from "./references.js";
 import {
   choicePromptText,
   choiceRows,
@@ -96,7 +94,7 @@ export class DiscordChannel implements MessagingChannel {
   #handler: MessageHandler | undefined;
   #botUserId: string | undefined;
 
-  public constructor(config: DiscordConfig, logger: Logger, configAccess?: CodexConfigAccess) {
+  public constructor(config: DiscordConfig, logger: Logger, configAccess?: SettingsAccess) {
     this.#botToken = config.botToken;
     this.#allowedUserIds = config.allowedUserIds;
     this.#adminUserIds = config.adminUserIds;
@@ -181,20 +179,79 @@ export class DiscordChannel implements MessagingChannel {
   public async publish(
     targetReference: ProviderReference,
     message: OutboundMessage,
-  ): Promise<DeliveryReceipt> {
+  ): Promise<void> {
     const channelId = parseDiscordDeliveryTarget(targetReference);
-    const messageIds = await publishDiscordMessage(this.#api, channelId, message, this.#logger);
+    await publishDiscordMessage(this.#api, channelId, message, this.#logger);
+  }
+
+  /**
+   * A new public thread in the server channel the chat is in, as a mention
+   * there starts one. A direct message has no threads, and a private
+   * thread's work stays where only its members see it.
+   */
+  public async openChat(
+    beside: ProviderReference,
+    owner: ProviderReference,
+    title: string,
+  ): Promise<OpenedChat | undefined> {
+    if (!this.isAuthorized(owner)) return undefined;
+    const chat = await this.#client.channels.fetch(parseDiscordDeliveryTarget(beside));
+    if (chat?.type === ChannelType.PrivateThread) return undefined;
+    const parent = chat?.isThread() === true ? chat.parent : chat;
+    const me = this.#client.user;
+    if (parent?.type !== ChannelType.GuildText || me === null) return undefined;
+    const allowed = parent
+      .permissionsFor(me)
+      ?.has([PermissionFlagsBits.CreatePublicThreads, PermissionFlagsBits.SendMessagesInThreads]);
+    if (allowed !== true) return undefined;
+    const thread = await parent.threads.create({
+      name: discordThreadName(title),
+      reason: "A task one agent handed another",
+    });
+    this.rememberEngagedThread(thread.id);
     return {
-      publishedMessages: messageIds.map((messageId) =>
-        discordMessageReference(channelId, messageId),
-      ),
+      key: `discord:${thread.id}`,
+      title: thread.name,
+      target: discordDeliveryTarget(thread.id),
+      responder: this.responder(thread.id, owner.id, undefined, owner.id),
     };
+  }
+
+  /** The server text channels the bot can post in. */
+  public async channels(): Promise<readonly ListedChannel[]> {
+    const me = this.#client.user;
+    if (me === null) return [];
+    return [...this.#client.channels.cache.values()].flatMap((channel): ListedChannel[] =>
+      (channel.type === ChannelType.GuildText || channel.type === ChannelType.GuildAnnouncement) &&
+      channel
+        .permissionsFor(me)
+        ?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages]) === true
+        ? [
+            {
+              key: `discord:${channel.id}`,
+              title: `${channel.guild.name} › #${channel.name}`,
+              target: discordDeliveryTarget(channel.id),
+            },
+          ]
+        : [],
+    );
   }
 
   public async stop(): Promise<void> {
     this.#handler = undefined;
     await this.#pendingChoices.declineAll("Request cancelled");
     await this.#client.destroy();
+  }
+
+  /** What people call a chat: the person for a direct chat, the thread or channel otherwise. */
+  private chatTitle(channelId: string, direct: boolean, personName: string): string | undefined {
+    if (direct) return personName;
+    const channel = this.#client.channels.cache.get(channelId);
+    if (channel === undefined || channel.isDMBased() || !("guild" in channel)) return undefined;
+    const parent =
+      channel.isThread() && channel.parent !== null ? ` › #${channel.parent.name}` : "";
+    const name = channel.isThread() ? ` › ${channel.name}` : ` › #${channel.name}`;
+    return `${channel.guild.name}${parent}${name}`;
   }
 
   private async registerCommands(client: Client<true>): Promise<void> {
@@ -244,7 +301,7 @@ export class DiscordChannel implements MessagingChannel {
     );
     const baseText = withDiscordMediaNotices(message, rawText);
     if (baseText.length === 0) return;
-    const text = await this.withThreadContext(message, botUserId, command, baseText);
+    const context = await this.threadContext(message, botUserId, command);
     const inbound: InboundMessage = {
       id: message.id,
       address: {
@@ -253,20 +310,13 @@ export class DiscordChannel implements MessagingChannel {
         isPrivate: route.isPrivate,
         isGuest: false,
         deliveryTarget: discordDeliveryTarget(replyRoute.channelId),
+        title: this.chatTitle(replyRoute.channelId, route.isPrivate, displayName),
       },
-      reference: discordMessageReference(message.channelId, message.id),
       react: (reaction) => reactToDiscordMessage(message, reaction),
-      ...(message.reference?.messageId === undefined
-        ? {}
-        : {
-            replyTo: discordMessageReference(
-              message.reference.channelId,
-              message.reference.messageId,
-            ),
-          }),
       sender: { id: userId, displayName },
-      text,
+      text: baseText,
       ...(command === undefined ? {} : { command }),
+      ...(context === undefined ? {} : { context }),
       attachments: [],
       isAdmin: this.isAdmin(userId),
       responder,
@@ -338,7 +388,7 @@ export class DiscordChannel implements MessagingChannel {
 
   private async notifyThreadRequired(message: Message): Promise<void> {
     const content =
-      "I need a usable Discord thread to keep Codex tasks isolated. Grant Create Public Threads and Send Messages in Threads, or mention me inside an unlocked thread where I can reply.";
+      "I need a usable Discord thread to keep conversations apart. Grant Create Public Threads and Send Messages in Threads, or mention me inside an unlocked thread where I can reply.";
     const privateThread =
       message.channel.isThread() && message.channel.type === ChannelType.PrivateThread;
     const parent = message.channel.isThread() && !privateThread ? message.channel.parent : null;
@@ -364,19 +414,19 @@ export class DiscordChannel implements MessagingChannel {
     }
   }
 
-  private async withThreadContext(
+  /** A first message in a thread the bot did not start carries the thread's earlier messages. */
+  private async threadContext(
     message: Message,
     botUserId: string,
     command: Readonly<{ name: string; args: string }> | undefined,
-    text: string,
-  ): Promise<string> {
+  ): Promise<MessageContext | undefined> {
     if (
       !message.channel.isThread() ||
       message.channel.ownerId === botUserId ||
       this.#engagedThreads.has(message.channelId) ||
       command !== undefined
     ) {
-      return text;
+      return undefined;
     }
     try {
       const history = await message.channel.messages.fetch({ before: message.id, limit: 100 });
@@ -387,14 +437,14 @@ export class DiscordChannel implements MessagingChannel {
         botUserId,
       );
       return context === undefined
-        ? text
-        : `[Context — earlier messages in this Discord thread:]\n${context}\n[End of thread context]\n\n${text}`;
+        ? undefined
+        : { "discord.thread": `Earlier messages in this Discord thread:\n${context}` };
     } catch (error) {
       this.#logger.warn("Could not fetch Discord thread context", {
         channelId: message.channelId,
         error: errorMessage(error),
       });
-      return text;
+      return undefined;
     }
   }
 
@@ -420,7 +470,7 @@ export class DiscordChannel implements MessagingChannel {
         return;
       }
       if (!inbound.address.isPrivate) {
-        await inbound.responder.sendText("Open Codex settings in a direct message with the bot.");
+        await inbound.responder.sendText("Open Wirebot settings in a direct message with the bot.");
         return;
       }
       await this.#configUi.open(channelId);
@@ -478,10 +528,10 @@ export class DiscordChannel implements MessagingChannel {
     const name = interaction.options.getSubcommand();
     const isPrivate = interaction.channel?.isDMBased() === true;
     const isThread = interaction.channel?.isThread() === true;
-    if (!isPrivate && !isThread && conversationScopedCommands.has(name)) {
+    if (!isPrivate && !isThread && isConversationCommand(name)) {
       await interaction.reply({
         content:
-          "In servers each Discord thread is its own Codex conversation. Run this command in a Wirebot thread or a direct message.",
+          "In servers each Discord thread is its own conversation. Run this command in a Wirebot thread or a direct message.",
         flags: MessageFlags.Ephemeral,
       });
       return;
@@ -494,14 +544,14 @@ export class DiscordChannel implements MessagingChannel {
       }
       if (!isPrivate) {
         await interaction.reply({
-          content: "Open Codex settings in a direct message with the bot.",
+          content: "Open Wirebot settings in a direct message with the bot.",
           flags: MessageFlags.Ephemeral,
         });
         return;
       }
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       await this.#configUi.open(channelId);
-      await interaction.editReply("Opened Codex settings below.");
+      await interaction.editReply("Opened Wirebot settings below.");
       return;
     }
 
@@ -536,6 +586,11 @@ export class DiscordChannel implements MessagingChannel {
         isPrivate,
         isGuest: false,
         deliveryTarget: discordDeliveryTarget(channelId),
+        title: this.chatTitle(
+          channelId,
+          isPrivate,
+          interaction.user.globalName ?? interaction.user.username,
+        ),
       },
       sender: {
         id: userId,
@@ -644,8 +699,8 @@ export class DiscordChannel implements MessagingChannel {
         isPrivate,
         isGuest: false,
         deliveryTarget: discordDeliveryTarget(channelId),
+        title: this.chatTitle(channelId, isPrivate, displayName),
       },
-      reference: discordMessageReference(channelId, interaction.message.id),
       sender: { id: userId, displayName },
       text: `/${command.name}${command.args.length === 0 ? "" : ` ${command.args}`}`,
       command,
@@ -666,7 +721,7 @@ export class DiscordChannel implements MessagingChannel {
     if (!allowed) {
       await interaction
         .followUp({
-          content: "Codex settings are available to Wirebot admins in direct messages.",
+          content: "Wirebot settings are available to its admins in direct messages.",
           flags: MessageFlags.Ephemeral,
         })
         .catch(() => undefined);
@@ -680,7 +735,7 @@ export class DiscordChannel implements MessagingChannel {
     prompt: string,
     options: readonly ChoiceOption[],
     signal?: AbortSignal,
-  ): Promise<string> => {
+  ): Promise<string | undefined> => {
     // Discord caps a message at 5 button rows of 5.
     const visibleOptions = options.slice(0, 25);
     return await this.#pendingChoices.request(userId, visibleOptions, signal, async (token) => {

@@ -10,18 +10,19 @@ import type {
   Update,
   User,
 } from "grammy/types";
-import { botCommands } from "../../core/bridge.js";
 import type {
   ChoiceOption,
-  DeliveryReceipt,
   InboundAttachment,
   InboundCommand,
   InboundMessage,
+  MessageContext,
   MessageHandler,
   MessagingChannel,
+  OpenedChat,
   OutboundMessage,
   ProviderReference,
 } from "../../core/channel.js";
+import { botCommands } from "../../core/commands.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { PendingChoices } from "../choices.js";
@@ -32,12 +33,12 @@ import {
   describeTelegramFile,
   isTelegramTopicLifecycleMessage,
   normalizeTelegramMessage,
+  telegramChatTitle,
 } from "./message.js";
 import {
   parseTelegramDeliveryTarget,
   telegramConversationKey,
   telegramDeliveryTarget,
-  telegramMessageReference,
 } from "./references.js";
 import {
   type ChoiceRequester,
@@ -229,19 +230,44 @@ export class TelegramChannel implements MessagingChannel {
   public async publish(
     targetReference: ProviderReference,
     message: OutboundMessage,
-  ): Promise<DeliveryReceipt> {
+  ): Promise<void> {
     const target = parseTelegramDeliveryTarget(targetReference);
     const route: TelegramReplyRoute = { destination: target.destination };
-    const messageIds = await publishTelegramMessage(
-      this.#bot.api,
-      target.chatId,
-      route,
-      message,
-      this.#logger,
-    );
+    await publishTelegramMessage(this.#bot.api, target.chatId, route, message, this.#logger);
+  }
+
+  /**
+   * A new topic in the chat: in a private chat once the bot's threaded mode is
+   * on in BotFather, and in a forum where the bot may manage topics.
+   */
+  public async openChat(
+    beside: ProviderReference,
+    owner: ProviderReference,
+    title: string,
+  ): Promise<OpenedChat | undefined> {
+    const { chatId, destination } = parseTelegramDeliveryTarget(beside);
+    if (destination.kind !== "chat" && destination.kind !== "topic") return undefined;
+    if (!this.isAuthorized(owner)) return undefined;
+    const isPrivate = chatId > 0;
+    if (isPrivate && this.#bot.botInfo.has_topics_enabled !== true) return undefined;
+    const name = title.slice(0, 128);
+    // Read first, so that a failure leaves no topic behind.
+    const chat = await this.#bot.api.getChat(chatId);
+    const topic = await this.#bot.api.createForumTopic(chatId, name);
+    const route: TelegramReplyRoute = {
+      destination: { kind: "topic", messageThreadId: topic.message_thread_id },
+    };
     return {
-      publishedMessages: messageIds.map((messageId) =>
-        telegramMessageReference(target.chatId, messageId),
+      key: telegramConversationKey(chatId, String(topic.message_thread_id)),
+      title: topic.name,
+      target: telegramDeliveryTarget(chatId, route),
+      responder: new TelegramResponder(
+        this.#bot.api,
+        chat,
+        route,
+        Number(owner.id),
+        this.requestChoice,
+        this.#logger,
       ),
     };
   }
@@ -284,9 +310,11 @@ export class TelegramChannel implements MessagingChannel {
     const commandMatch = matchTelegramCommand(message, this.#botUsername);
     if (commandMatch.kind === "otherBot") return;
     const command = commandMatch.kind === "command" ? commandMatch.command : undefined;
+    // A command goes as typed: an agent reads one only from a message that is the command alone.
+    // A guest's message has no command and carries what it replies to.
     const normalized =
-      command !== undefined
-        ? { text: message.text?.trim() ?? "", syntheticText: false, files: [] }
+      command !== undefined && !guest
+        ? { text: message.text?.trim() ?? "", context: "", syntheticText: false, files: [] }
         : normalizeTelegramMessage(message, referenceMessages);
     const directory = join(this.#attachmentDirectory, crypto.randomUUID());
     const downloads = await Promise.all(
@@ -328,9 +356,14 @@ export class TelegramChannel implements MessagingChannel {
     );
     const text = [normalized.text, ...failures].filter((part) => part.length > 0).join("\n\n");
     const syntheticText = normalized.syntheticText && failures.length === 0;
+    const context =
+      normalized.context.length === 0 ? {} : { context: { "telegram.reply": normalized.context } };
     if (guest) {
-      const normalizedText = this.stripGuestMention(text);
-      if (normalizedText.length === 0 || guestQueryId === undefined) return;
+      // A bare mention calls the bot to what it replies to or comes with, and is kept for it.
+      const stripped = this.stripGuestMention(text);
+      const bare = stripped.length === 0 && normalized.context.length === 0;
+      if (guestQueryId === undefined || (bare && attachments.length === 0)) return;
+      const normalizedText = stripped.length > 0 ? stripped : text;
       const responder = new TelegramGuestResponder(api, guestQueryId);
       await this.invoke({
         id: `guest:${guestQueryId}`,
@@ -341,9 +374,10 @@ export class TelegramChannel implements MessagingChannel {
           isGuest: true,
         },
         sender: senderIdentity(sender),
+        // A guest's message goes to the agent as written: Wirebot's commands act on a chat, and a guest has none.
         text: normalizedText,
         syntheticText,
-        ...(command === undefined ? {} : { command }),
+        ...context,
         attachments,
         // Every allowlisted Telegram user is an instance admin.
         isAdmin: true,
@@ -355,9 +389,9 @@ export class TelegramChannel implements MessagingChannel {
     await this.dispatch(api, message, incomingRoute, sender, String(message.message_id), {
       text,
       syntheticText,
+      ...context,
       ...(command === undefined ? {} : { command }),
       attachments,
-      replyToMessageId: message.reply_to_message?.message_id,
     });
   }
 
@@ -370,9 +404,9 @@ export class TelegramChannel implements MessagingChannel {
     content: {
       readonly text: string;
       readonly syntheticText?: boolean;
+      readonly context?: MessageContext;
       readonly command?: InboundCommand;
       readonly attachments: readonly InboundAttachment[];
-      readonly replyToMessageId?: number | undefined;
     },
   ): Promise<void> {
     const responder = new TelegramResponder(
@@ -391,16 +425,14 @@ export class TelegramChannel implements MessagingChannel {
         isPrivate: message.chat.type === "private",
         isGuest: false,
         deliveryTarget: telegramDeliveryTarget(message.chat.id, incomingRoute.reply),
+        title: telegramChatTitle(message, incomingRoute.reply.destination),
       },
-      reference: telegramMessageReference(message.chat.id, message.message_id),
       react: (reaction) =>
         reactToTelegramMessage(api, message.chat.id, message.message_id, reaction),
-      ...(content.replyToMessageId === undefined
-        ? {}
-        : { replyTo: telegramMessageReference(message.chat.id, content.replyToMessageId) }),
       sender: senderIdentity(from),
       text: content.text,
       syntheticText: content.syntheticText === true,
+      ...(content.context === undefined ? {} : { context: content.context }),
       ...(content.command === undefined ? {} : { command: content.command }),
       attachments: content.attachments,
       // Every allowlisted Telegram user is an instance admin.
@@ -429,7 +461,7 @@ export class TelegramChannel implements MessagingChannel {
     prompt: string,
     options: readonly ChoiceOption[],
     signal?: AbortSignal,
-  ): Promise<string> => {
+  ): Promise<string | undefined> => {
     return await this.#pendingChoices.request(String(userId), options, signal, async (token) => {
       const details = options
         .filter((option) => option.description !== undefined)

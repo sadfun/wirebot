@@ -18,25 +18,34 @@ if (loginToken === null && launch.has("tgWebAppData")) {
 }
 // These modules read Telegram's SDK at import time.
 const { SettingsApp, SignIn } = await import("./app.js");
-const { ConfigApiError, exchangeLogin, logoutBrowser, requestSession } = await import("./api.js");
-const { webApp } = await import("./telegram.js");
+const { ApiError, exchangeLogin, logoutBrowser, requestSession } = await import("./api.js");
+const { paintTelegramChrome, webApp } = await import("./telegram.js");
 const element = document.getElementById("root");
 if (element === null) throw new Error("Wirebot root element is missing");
 const root = createRoot(element);
 element.className = `appRoot ${webApp ? "telegramApp" : "browserApp"}`;
 
+// Light or dark follows Telegram's theme, or the system's; the colors are Wirebot's own.
+const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+const applyAppearance = (): void => {
+  const scheme = webApp?.colorScheme ?? (systemDark.matches ? "dark" : "light");
+  const html = document.documentElement;
+  html.dataset.appearance = scheme;
+  if (webApp !== undefined) {
+    paintTelegramChrome(getComputedStyle(html).getPropertyValue("--bg").trim());
+  }
+};
+applyAppearance();
+
 // Host listeners live for the document's lifetime, independently of React renders.
 if (webApp !== undefined) {
-  const app = webApp;
-  const applyTheme = (): void => {
-    element.dataset.appearance = app.colorScheme;
-    element.style.colorScheme = app.colorScheme;
-  };
-  applyTheme();
-  app.onEvent("themeChanged", applyTheme);
-  app.ready();
-  app.expand();
-} else if (window.visualViewport !== null) {
+  webApp.onEvent("themeChanged", applyAppearance);
+  webApp.ready();
+  webApp.expand();
+} else {
+  systemDark.addEventListener("change", applyAppearance);
+}
+if (webApp === undefined && window.visualViewport !== null) {
   const viewport = window.visualViewport;
   const resize = (): void => {
     element.style.setProperty("--browser-viewport-height", `${viewport.height}px`);
@@ -83,8 +92,7 @@ if (webApp !== undefined) {
     if (loginToken !== null) await exchangeLogin(loginToken);
     showApp((await requestSession()).provider);
   } catch (error) {
-    const signedOut =
-      loginToken === null && error instanceof ConfigApiError && error.status === 401;
+    const signedOut = loginToken === null && error instanceof ApiError && error.status === 401;
     showSignIn(signedOut ? undefined : error instanceof Error ? error.message : "Sign-in failed.");
   }
 }

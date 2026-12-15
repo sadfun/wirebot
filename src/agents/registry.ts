@@ -1,0 +1,166 @@
+/** The agents this Wirebot runs, ready to start on first use. */
+import { join, resolve } from "node:path";
+import { AcpAgent } from "../acp/agent.js";
+import { BridgeError } from "../shared/errors.js";
+import { ensureDirectory } from "../shared/fs.js";
+import type { Logger } from "../shared/logger.js";
+import type { VoiceTranscriber } from "../transcription/service.js";
+import { agentCommand, installAgents } from "./install.js";
+import { type AgentProfile, agentProfiles } from "./profiles.js";
+import { type SharedResources, shareWithAgent } from "./shared.js";
+
+export interface AgentsConfig {
+  readonly dataDirectory: string;
+  readonly workspace: string;
+  readonly toolchainsDirectory: string;
+  /** Adapters installed with the image; otherwise Wirebot installs them. */
+  readonly agentsDirectory: string | undefined;
+  /** Ids of the agents to run, in order; all of them when undefined. */
+  readonly enabled: readonly string[] | undefined;
+  readonly container: boolean;
+  readonly shared: SharedResources;
+}
+
+interface Entry {
+  readonly agent: AcpAgent;
+  readonly profile: AgentProfile;
+  readonly home: string;
+}
+
+export class Agents {
+  readonly #entries: ReadonlyMap<string, Entry>;
+  readonly #shared: SharedResources;
+  readonly #container: boolean;
+  readonly #logger: Logger;
+  /** Sharing runs one agent at a time: the agents link one instructions file. */
+  #sharing: Promise<void> = Promise.resolve();
+
+  private constructor(
+    entries: readonly Entry[],
+    shared: SharedResources,
+    container: boolean,
+    logger: Logger,
+  ) {
+    this.#entries = new Map(entries.map((entry) => [entry.agent.id, entry]));
+    this.#shared = shared;
+    this.#container = container;
+    this.#logger = logger;
+  }
+
+  public static async create(config: AgentsConfig, logger: Logger): Promise<Agents> {
+    const profiles = selectProfiles(config.enabled);
+    const installed =
+      config.agentsDirectory ?? (await installAgents(config.toolchainsDirectory, logger));
+    const agents = await Promise.all(
+      profiles.map(async (profile) => {
+        // Absolute: the adapter runs in the workspace, and a relative home would move with it.
+        const home = resolve(
+          process.env[profile.home.variable] ?? join(config.dataDirectory, profile.home.directory),
+        );
+        await ensureDirectory(home);
+        await profile.prepare?.(home, config.container);
+        const command = await agentCommand(
+          installed,
+          profile,
+          home,
+          config.workspace,
+          config.container,
+        );
+        const agent = new AcpAgent(
+          profile.id,
+          profile.name,
+          command,
+          logger.child({ agent: profile.id }),
+          { quotaThroughSession: profile.quotaThroughSession === true },
+        );
+        return { agent, profile, home };
+      }),
+    );
+    const created = new Agents(agents, config.shared, config.container, logger);
+    for (const { profile } of agents) await created.share(profile.id);
+    return created;
+  }
+
+  /** The skills and instructions every agent shares. */
+  public get shared(): SharedResources {
+    return this.#shared;
+  }
+
+  /** Link the shared skills into an agent's home again, so a new session sees ones added since. */
+  public async share(id: string): Promise<void> {
+    const { profile, home } = this.entry(id);
+    const sharing = this.#sharing.then(
+      async () => await shareWithAgent(this.#shared, profile, home, this.#logger),
+    );
+    this.#sharing = sharing.catch(() => undefined);
+    await sharing;
+  }
+
+  public list(): readonly AcpAgent[] {
+    return [...this.#entries.values()].map((entry) => entry.agent);
+  }
+
+  public find(id: string): AcpAgent | undefined {
+    return this.#entries.get(id)?.agent;
+  }
+
+  public get(id: string): AcpAgent {
+    return this.entry(id).agent;
+  }
+
+  /** An agent by its id or its name, as a person types it. */
+  public lookup(word: string): AcpAgent | undefined {
+    const wanted = word.trim().toLowerCase();
+    return this.list().find((agent) => agent.id === wanted || agent.name.toLowerCase() === wanted);
+  }
+
+  /** The agent new chats start on: the chosen one, or else the first. */
+  public starting(chosen: string | null | undefined): AcpAgent | undefined {
+    return (chosen == null ? undefined : this.find(chosen)) ?? this.list()[0];
+  }
+
+  public profile(id: string): AgentProfile {
+    return this.entry(id).profile;
+  }
+
+  /** The agent's mode that keeps a session from changing anything, where it has one here. */
+  public readOnlyMode(id: string): string | undefined {
+    return this.profile(id).readOnlyMode(this.#container);
+  }
+
+  /** Voice messages, through the first agent that can transcribe them. */
+  public transcriber(): VoiceTranscriber | undefined {
+    for (const { agent, profile, home } of this.#entries.values()) {
+      const transcriber = profile.transcriber?.(agent, home);
+      if (transcriber !== undefined) return transcriber;
+    }
+    return undefined;
+  }
+
+  public async stop(): Promise<void> {
+    await Promise.all(this.list().map(async (agent) => await agent.stop()));
+  }
+
+  private entry(id: string): Entry {
+    const entry = this.#entries.get(id);
+    if (entry === undefined) {
+      throw new BridgeError(`Wirebot does not run a provider named ${id}.`, "UNKNOWN_AGENT");
+    }
+    return entry;
+  }
+}
+
+function selectProfiles(enabled: readonly string[] | undefined): readonly AgentProfile[] {
+  if (enabled === undefined) return agentProfiles;
+  return enabled.map((id) => {
+    const profile = agentProfiles.find((candidate) => candidate.id === id);
+    if (profile === undefined) {
+      const known = agentProfiles.map((candidate) => candidate.id).join(", ");
+      throw new BridgeError(
+        `WIREBOT_AGENTS names an unknown provider: ${id} (known: ${known}).`,
+        "UNKNOWN_AGENT",
+      );
+    }
+    return profile;
+  });
+}

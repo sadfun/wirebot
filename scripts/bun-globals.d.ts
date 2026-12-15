@@ -8,6 +8,8 @@ declare const Bun: {
     hostname: string;
     port: number;
     maxRequestBodySize: number;
+    /** Seconds a connection may stay silent; 0 never times it out. */
+    idleTimeout?: number;
     fetch(request: Request): Response | Promise<Response>;
   }): {
     readonly port: number;

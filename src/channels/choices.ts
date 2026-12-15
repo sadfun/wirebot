@@ -11,7 +11,7 @@ export interface PendingChoiceEntry<TContext> {
 }
 
 interface PendingChoiceState<TContext> extends PendingChoiceEntry<TContext> {
-  readonly result: Deferred<string>;
+  readonly result: Deferred<string | undefined>;
   readonly timer: NodeJS.Timeout;
 }
 
@@ -37,7 +37,7 @@ export class PendingChoices<TContext> {
 
   /**
    * Post a choice prompt and wait for the selected option id. Resolves with
-   * "decline" when the prompt expires, the signal aborts, or the channel
+   * undefined when the prompt expires, the signal aborts, or the channel
    * shuts down.
    */
   public async request(
@@ -45,12 +45,12 @@ export class PendingChoices<TContext> {
     options: readonly ChoiceOption[],
     signal: AbortSignal | undefined,
     post: (token: string) => Promise<TContext>,
-  ): Promise<string> {
+  ): Promise<string | undefined> {
     const isAborted = (): boolean => signal?.aborted === true;
-    if (options.length === 0 || isAborted()) return "decline";
+    if (options.length === 0 || isAborted()) return undefined;
     const token = crypto.randomUUID().replaceAll("-", "").slice(0, 16);
     const context = await post(token);
-    const result = deferred<string>();
+    const result = deferred<string | undefined>();
     const timer = setTimeout(() => {
       void this.decline(token, "Request expired");
     }, choiceTimeoutMs);
@@ -81,7 +81,7 @@ export class PendingChoices<TContext> {
   public async decline(token: string, status: string): Promise<void> {
     const entry = this.take(token);
     if (entry === undefined) return;
-    entry.result.resolve("decline");
+    entry.result.resolve(undefined);
     try {
       await this.#onDecline(entry, status);
     } catch {

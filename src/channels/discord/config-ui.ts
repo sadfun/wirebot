@@ -5,20 +5,20 @@ import {
   type MessageActionRowComponentBuilder,
   StringSelectMenuBuilder,
 } from "discord.js";
-import type { EditableConfigSnapshot } from "../../codex/config-service.js";
+import type { SettingsSnapshot } from "../../agents/settings.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import {
   applyConfigValue,
-  type CodexConfigAccess,
-  type ConfigFieldKey,
-  fieldKey,
+  type ConfigPickerModel,
+  findField,
   overviewModel,
   pickerModel,
+  type SettingsAccess,
 } from "../config-fields.js";
 import type { DiscordActionRow, DiscordMessagingApi } from "./reply.js";
 
-export type { CodexConfigAccess } from "../config-fields.js";
+export type { SettingsAccess } from "../config-fields.js";
 
 export const discordConfigActionPrefix = "wirebot_cfg";
 
@@ -30,10 +30,10 @@ interface DiscordConfigScreen {
 /** Compact select-menu settings UI for Discord direct messages. */
 export class DiscordConfigUi {
   readonly #api: DiscordMessagingApi;
-  readonly #config: CodexConfigAccess;
+  readonly #config: SettingsAccess;
   readonly #logger: Logger;
 
-  public constructor(api: DiscordMessagingApi, config: CodexConfigAccess, logger: Logger) {
+  public constructor(api: DiscordMessagingApi, config: SettingsAccess, logger: Logger) {
     this.#api = api;
     this.#config = config;
     this.#logger = logger;
@@ -45,9 +45,9 @@ export class DiscordConfigUi {
   }
 
   public async handleField(channelId: string, messageId: string, rawField: string): Promise<void> {
-    const field = fieldKey(rawField);
+    const field = findField(await this.#config.read(), rawField);
     if (field === undefined) return;
-    await this.replace(channelId, messageId, pickerScreen(await this.#config.read(), field));
+    await this.replace(channelId, messageId, pickerScreen(pickerModel(field)));
   }
 
   public async handleValue(
@@ -56,9 +56,7 @@ export class DiscordConfigUi {
     rawField: string,
     encodedValue: string,
   ): Promise<void> {
-    const field = fieldKey(rawField);
-    if (field === undefined) return;
-    const status = await applyConfigValue(this.#config, field, encodedValue);
+    const status = await applyConfigValue(this.#config, rawField, encodedValue);
     await this.showOverview(channelId, messageId, status);
   }
 
@@ -87,7 +85,7 @@ export class DiscordConfigUi {
   }
 }
 
-function overviewScreen(snapshot: EditableConfigSnapshot, status?: string): DiscordConfigScreen {
+function overviewScreen(snapshot: SettingsSnapshot, status?: string): DiscordConfigScreen {
   const model = overviewModel(snapshot, status);
   const content = [
     `**${model.title}**`,
@@ -111,11 +109,7 @@ function overviewScreen(snapshot: EditableConfigSnapshot, status?: string): Disc
   return { content, components: [row(menu)] };
 }
 
-function pickerScreen(
-  snapshot: EditableConfigSnapshot,
-  field: ConfigFieldKey,
-): DiscordConfigScreen {
-  const model = pickerModel(snapshot, field);
+function pickerScreen(model: ConfigPickerModel): DiscordConfigScreen {
   const options = model.options
     .map((option) => ({
       label: option.label.slice(0, 100),

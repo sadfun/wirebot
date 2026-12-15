@@ -3,28 +3,18 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ZodError, z } from "zod";
+import { SkillBrowserError } from "../agents/skill-browser.js";
 import { AutomationManagementError, type ScheduledRunsEngine } from "../automations/engine.js";
 import { RecurrenceError } from "../automations/recurrence.js";
 import {
   telegramConversationKey,
   telegramDeliveryTarget,
 } from "../channels/telegram/references.js";
-import {
-  type CodexConfigService,
-  ConfigValidationError,
-  type ConfigValidationIssue,
-} from "../codex/config-service.js";
-import { CodexRpcError } from "../codex/rpc.js";
-import type { CodexRuntimeService } from "../codex/runtime-service.js";
-import type { CodexService } from "../codex/service.js";
-import { SkillBrowserError } from "../codex/skill-browser.js";
-import type { WirebotSettingsStore } from "../core/settings-store.js";
-import type { GetAccountResponse } from "../generated/codex/v2/GetAccountResponse.js";
-import { BridgeError, errorMessage } from "../shared/errors.js";
+import { BridgeError } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
-import { wirebotVersion } from "../shared/version.js";
 import { validateTelegramInitData } from "./auth.js";
 import { type AppPrincipal, type BrowserAuth, sessionLifetimeMs } from "./browser-auth.js";
+import type { MiniAppController } from "./controller.js";
 
 const MAX_REQUEST_BYTES = 32 * 1_024;
 const MAX_AUTH_AGE_SECONDS = 60 * 60;
@@ -45,26 +35,11 @@ const staticAssets = new Map<string, StaticAsset>([
 ]);
 /** Browser deep links: a tab, optionally with a Settings page, skill name, or schedule id. */
 const appRoutePattern =
-  /^\/app\/(?:settings(?:\/(?:model|providers|access|features|environment|remote))?|skills(?:\/[^/]+)?|schedules(?:\/[^/]+)?)\/?$/u;
+  /^\/app\/(?:settings(?:\/[a-z-]+)?|skills(?:\/[^/]+)?|schedules(?:\/[^/]+)?|usage)\/?$/u;
 
 function staticAssetFor(pathname: string): StaticAsset | undefined {
   return staticAssets.get(pathname) ?? (appRoutePattern.test(pathname) ? htmlAsset : undefined);
 }
-
-const settingsUpdateSchema = z.strictObject({
-  expectedVersion: z.string().nullable(),
-  values: z.record(z.string(), z.unknown()),
-  wirebot: z
-    .strictObject({
-      remoteClientContext: z.boolean(),
-    })
-    .optional(),
-});
-
-const applyBankedResetSchema = z.strictObject({
-  creditId: z.string().min(1).max(512),
-  idempotencyKey: z.string().min(1).max(128),
-});
 
 export interface MiniAppServerOptions {
   readonly host: string;
@@ -74,30 +49,11 @@ export interface MiniAppServerOptions {
     readonly allowedUserIds: ReadonlySet<number>;
   };
   readonly browserAuth?: BrowserAuth;
-  readonly codex: Pick<CodexService, "account" | "busy">;
-  readonly configService: Pick<
-    CodexConfigService,
-    "read" | "update" | "updateProvider" | "validate"
-  >;
-  readonly runtime: MiniAppRuntimeController;
-  readonly settings: Pick<WirebotSettingsStore, "read" | "update">;
+  readonly controller: MiniAppController;
   readonly logger: Logger;
   readonly assetDirectory?: string;
   readonly scheduledRuns?: MiniAppSchedulesController;
 }
-
-/** Narrow runtime surface exposed to the authenticated settings Mini App. */
-export type MiniAppRuntimeController = Pick<
-  CodexRuntimeService,
-  | "status"
-  | "usageLimits"
-  | "applyBankedReset"
-  | "skills"
-  | "browseSkill"
-  | "afterConfigWrite"
-  | "reload"
-  | "restart"
->;
 
 export type MiniAppSchedulesController = Pick<
   ScheduledRunsEngine,
@@ -110,9 +66,6 @@ export class MiniAppServer {
   readonly #assetDirectory: string;
   readonly #assetCache = new Map<string, Buffer>();
   #scheduledRuns: MiniAppSchedulesController | undefined;
-  #codexHealth: CodexHealth = "starting";
-  #healthRefresh: Promise<void> | undefined;
-  #healthTimer: NodeJS.Timeout | undefined;
   #started = false;
 
   public constructor(options: MiniAppServerOptions) {
@@ -163,9 +116,6 @@ export class MiniAppServer {
       this.#server.listen(this.options.port, this.options.host);
     });
     this.#started = true;
-    this.refreshCodexHealth();
-    this.#healthTimer = setInterval(() => this.refreshCodexHealth(), 30_000);
-    this.#healthTimer.unref();
     this.options.logger.info("Wirebot HTTP server listening", {
       host: this.options.host,
       port: this.serverUrl().port,
@@ -183,7 +133,6 @@ export class MiniAppServer {
 
   public async stop(): Promise<void> {
     if (!this.#started) return;
-    if (this.#healthTimer !== undefined) clearInterval(this.#healthTimer);
     await new Promise<void>((resolve, reject) => {
       this.#server.close((error) => {
         if (error === undefined) resolve();
@@ -198,12 +147,8 @@ export class MiniAppServer {
     const url = new URL(request.url ?? "/", "http://localhost");
 
     if (request.method === "GET" && url.pathname === "/healthz") {
-      this.sendJson(response, 200, {
-        ok: true,
-        codex: this.#codexHealth,
-        // The auto-updater waits for this to stay false before recreating the container.
-        busy: this.options.codex.busy,
-      });
+      // The auto-updater waits for `busy` to stay false before recreating the container.
+      this.sendJson(response, 200, { ok: true, busy: this.options.controller.busy });
       return;
     }
 
@@ -262,93 +207,36 @@ export class MiniAppServer {
       return;
     }
 
-    if (url.pathname === "/api/providers") {
-      if (request.method !== "PUT") {
-        this.methodNotAllowed(response, "PUT");
-        return;
-      }
-      await this.options.configService.updateProvider(await this.readJson(request));
-      await this.refreshAfterWrite();
-      this.sendJson(response, 200, { saved: true });
-      return;
-    }
+    const controller = this.options.controller;
 
-    if (url.pathname === "/api/config/validate") {
-      if (request.method === "POST") {
-        const input = await this.readJson(request);
-        this.sendJson(response, 200, await this.options.configService.validate(input));
-        return;
-      }
-      this.methodNotAllowed(response, "POST");
-      return;
-    }
-
-    if (url.pathname === "/api/config") {
+    if (url.pathname === "/api/settings") {
       if (request.method === "GET") {
-        const snapshot = await this.options.configService.read();
-        this.sendJson(response, 200, {
-          ...snapshot,
-          wirebot: this.options.settings.read(),
-          runtime: this.options.runtime.status(),
-          wirebotVersion,
-        });
+        this.sendJson(response, 200, await controller.view());
         return;
       }
       if (request.method === "PUT") {
-        const { expectedVersion, values, wirebot } = settingsUpdateSchema.parse(
-          await this.readJson(request),
-        );
-        const writeOutcome =
-          Object.keys(values).length === 0
-            ? undefined
-            : await this.options.configService.update({ expectedVersion, values });
-        if (wirebot !== undefined) await this.options.settings.update(wirebot);
-        if (writeOutcome !== undefined) {
-          await this.refreshAfterWrite();
-        }
-        const snapshot = await this.options.configService.read();
-        this.sendJson(response, 200, {
-          ...snapshot,
-          ...(writeOutcome === undefined ? {} : { writeOutcome }),
-          wirebot: this.options.settings.read(),
-          runtime: this.options.runtime.status(),
-          wirebotVersion,
-        });
+        this.sendJson(response, 200, await controller.updateWirebot(await this.readJson(request)));
         return;
       }
       this.methodNotAllowed(response, "GET, PUT");
       return;
     }
 
+    if (url.pathname === "/api/settings/field") {
+      if (request.method === "PUT") {
+        this.sendJson(response, 200, await controller.setField(await this.readJson(request)));
+        return;
+      }
+      this.methodNotAllowed(response, "PUT");
+      return;
+    }
+
     if (url.pathname === "/api/skills") {
       if (request.method === "GET") {
-        this.sendJson(response, 200, { skills: this.options.runtime.skills() });
+        this.sendJson(response, 200, { skills: await controller.skills() });
         return;
       }
       this.methodNotAllowed(response, "GET");
-      return;
-    }
-
-    if (url.pathname === "/api/usage") {
-      if (request.method === "GET") {
-        this.sendJson(response, 200, await this.options.runtime.usageLimits());
-        return;
-      }
-      this.methodNotAllowed(response, "GET");
-      return;
-    }
-
-    if (url.pathname === "/api/usage/reset") {
-      if (request.method === "POST") {
-        const input = applyBankedResetSchema.parse(await this.readJson(request));
-        const outcome = await this.options.runtime.applyBankedReset(
-          input.creditId,
-          input.idempotencyKey,
-        );
-        this.sendJson(response, 200, { outcome });
-        return;
-      }
-      this.methodNotAllowed(response, "POST");
       return;
     }
 
@@ -359,7 +247,16 @@ export class MiniAppServer {
           throw new HttpError(400, "A skill name is required.");
         }
         const path = url.searchParams.get("path") ?? "";
-        this.sendJson(response, 200, await this.options.runtime.browseSkill(skill, path));
+        this.sendJson(response, 200, await controller.skillResource(skill, path));
+        return;
+      }
+      this.methodNotAllowed(response, "GET");
+      return;
+    }
+
+    if (url.pathname === "/api/usage") {
+      if (request.method === "GET") {
+        this.sendJson(response, 200, { agents: await controller.usage() });
         return;
       }
       this.methodNotAllowed(response, "GET");
@@ -406,11 +303,13 @@ export class MiniAppServer {
       return;
     }
 
-    if (url.pathname === "/api/runtime/reload" || url.pathname === "/api/runtime/restart") {
+    if (url.pathname === "/api/agents/restart") {
       if (request.method === "POST") {
-        if (url.pathname.endsWith("/reload")) await this.options.runtime.reload();
-        else await this.options.runtime.restart();
-        this.sendJson(response, 200, { runtime: this.options.runtime.status() });
+        // Agents restart once their running turns finish, which can outlast a request.
+        void controller.restartAgents().catch((error: unknown) => {
+          this.options.logger.error("Restarting the providers failed", error);
+        });
+        this.sendJson(response, 202, { restarting: true });
         return;
       }
       this.methodNotAllowed(response, "POST");
@@ -472,23 +371,6 @@ export class MiniAppServer {
       "Set-Cookie",
       `__Host-wirebot_session=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${token === "" ? 0 : sessionLifetimeMs / 1_000}`,
     );
-  }
-
-  private refreshCodexHealth(): void {
-    if (this.#healthRefresh !== undefined) return;
-    const request = this.options.codex.account(true);
-    this.#healthRefresh = (async () => {
-      try {
-        this.#codexHealth = classifyCodexHealth(await Promise.race([request, healthTimeout()]));
-      } catch {
-        this.#codexHealth = "degraded";
-      }
-      // Keep the single-flight guard if the RPC itself outlives our health
-      // timeout; otherwise a wedged app-server would accumulate requests.
-      await request.catch(() => undefined);
-    })().finally(() => {
-      this.#healthRefresh = undefined;
-    });
   }
 
   private methodNotAllowed(response: ServerResponse, allow: string): void {
@@ -568,18 +450,6 @@ export class MiniAppServer {
     this.sendJson(response, status, { error: message });
   }
 
-  private async refreshAfterWrite(): Promise<void> {
-    try {
-      await this.options.runtime.afterConfigWrite();
-    } catch (error) {
-      // The version-checked config write has already committed. Preserve that
-      // success and surface the runtime's degraded state in the response.
-      this.options.logger.warn("Codex resources did not fully refresh after config save", {
-        error: errorMessage(error),
-      });
-    }
-  }
-
   private handleError(response: ServerResponse, error: unknown): void {
     if (error instanceof HttpError) {
       this.sendError(response, error.status, error.message);
@@ -606,35 +476,7 @@ export class MiniAppServer {
       this.sendError(response, status, error.message);
       return;
     }
-    if (error instanceof ConfigValidationError) {
-      this.sendJson(response, 422, {
-        error: error.message,
-        issues: error.issues,
-      });
-      return;
-    }
-    if (error instanceof CodexRpcError) {
-      const code = configWriteErrorCode(error.data);
-      if (code === "configLayerReadonly") {
-        this.sendError(response, 403, error.message);
-        return;
-      }
-      if (code === "configValidationError") {
-        this.sendError(response, 422, error.message);
-        return;
-      }
-      this.sendError(response, code === "configVersionConflict" ? 409 : 502, error.message);
-      return;
-    }
     if (error instanceof BridgeError) {
-      if (error.code === "CONFIG_VERSION_CONFLICT" || error.code === "INVALID_PROVIDER") {
-        this.sendError(
-          response,
-          error.code === "CONFIG_VERSION_CONFLICT" ? 409 : 422,
-          error.message,
-        );
-        return;
-      }
       if (error.code === "MINIAPP_UNAUTHORIZED") {
         response.setHeader("WWW-Authenticate", "tma");
         this.sendJson(response, 401, { error: error.message, code: error.code });
@@ -648,28 +490,12 @@ export class MiniAppServer {
         this.sendError(response, 404, error.message);
         return;
       }
+      // The agent refused a value or failed; its own words say why.
+      this.sendError(response, 422, error.message);
+      return;
     }
     this.sendError(response, 500, "Internal server error");
   }
-}
-
-export type CodexHealth =
-  | "starting"
-  | "authenticated"
-  | "not_required"
-  | "needs_login"
-  | "degraded";
-
-export function classifyCodexHealth(status: GetAccountResponse): CodexHealth {
-  if (status.account !== null) return "authenticated";
-  return status.requiresOpenaiAuth ? "needs_login" : "not_required";
-}
-
-function healthTimeout(): Promise<never> {
-  return new Promise((_, reject) => {
-    const timer = setTimeout(() => reject(new Error("Codex health timed out")), 5_000);
-    timer.unref();
-  });
 }
 
 function telegramScheduleScope(userId: number): AppPrincipal {
@@ -699,18 +525,17 @@ function scheduleIdFromPath(pathname: string): string {
   return z.string().trim().min(1).max(256).parse(decoded);
 }
 
-function normalizeZodIssues(error: ZodError): ConfigValidationIssue[] {
-  return error.issues.map((issue) => ({
-    path: issue.path.map((segment) => String(segment)).join("."),
-    severity: "error",
-    message: issue.message,
-  }));
+/** A rejected field, as the Mini App shows it beside the field. */
+export interface ValidationIssue {
+  readonly path: string;
+  readonly message: string;
 }
 
-function configWriteErrorCode(data: unknown): string | undefined {
-  if (typeof data !== "object" || data === null) return undefined;
-  const code = (data as Record<string, unknown>).config_write_error_code;
-  return typeof code === "string" ? code : undefined;
+function normalizeZodIssues(error: ZodError): ValidationIssue[] {
+  return error.issues.map((issue) => ({
+    path: issue.path.map((segment) => String(segment)).join("."),
+    message: issue.message,
+  }));
 }
 
 class HttpError extends Error {

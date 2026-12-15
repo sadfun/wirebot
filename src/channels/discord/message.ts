@@ -1,4 +1,5 @@
 import { type Message, MessageType } from "discord.js";
+import { commandName } from "../../core/commands.js";
 import { compactTruncate, formatBytes } from "../../shared/text.js";
 
 export interface DiscordIncomingRoute {
@@ -33,7 +34,9 @@ export function routeDiscordMessage(
 export function parseDiscordCommand(
   text: string,
 ): Readonly<{ name: string; args: string }> | undefined {
-  const match = /^[/!]([a-z][a-z0-9_]*)(?:[ \t]+([^\r\n]*))?$/iu.exec(text.trim());
+  const match = new RegExp(`^[/!](${commandName})(?:[ \\t]+([^\\r\\n]*))?$`, "iu").exec(
+    text.trim(),
+  );
   const name = match?.[1];
   if (name === undefined) return undefined;
   return { name: name.toLowerCase(), args: match?.[2]?.trimStart() ?? "" };

@@ -94,11 +94,11 @@ export type SlackChoiceRequester = (
   prompt: string,
   options: readonly ChoiceOption[],
   signal?: AbortSignal,
-) => Promise<string>;
+) => Promise<string | undefined>;
 
 /**
  * Render an approval prompt for a Slack section block. The prompt and option
- * details are Codex-controlled free text, so Slack entities are escaped —
+ * details are agent-controlled free text, so Slack entities are escaped —
  * otherwise `<command>` fragments vanish and `<!channel>` would ping everyone.
  */
 export function choicePromptText(prompt: string, options: readonly ChoiceOption[]): string {
@@ -176,32 +176,22 @@ export async function publishSlackMessage(
   target: SlackDeliveryTarget,
   message: OutboundMessage,
   logger: Logger,
-): Promise<readonly Readonly<{ channel: string; ts: string }>[]> {
-  const published: { channel: string; ts: string }[] = [];
+): Promise<void> {
   const thread = threadOption(target.threadTs);
   for (const chunk of splitMessageText(markdownToMrkdwn(message.text), slackTextLimit)) {
-    const ts = await api.postMessage({ channel: target.channel, text: chunk, ...thread });
-    published.push({ channel: target.channel, ts });
+    await api.postMessage({ channel: target.channel, text: chunk, ...thread });
   }
   const blocks = commandButtonBlocks(message, logger);
   if (blocks !== undefined) {
-    const ts = await api.postMessage({
-      channel: target.channel,
-      text: "Choose an action",
-      blocks,
-      ...thread,
-    });
-    published.push({ channel: target.channel, ts });
+    await api.postMessage({ channel: target.channel, text: "Choose an action", blocks, ...thread });
   }
-  const attachmentTimestamps = await sendSlackAttachments(
+  await sendSlackAttachments(
     api,
     target.channel,
     target.threadTs,
     message.attachments ?? [],
     logger,
   );
-  published.push(...attachmentTimestamps.map((ts) => ({ channel: target.channel, ts })));
-  return published;
 }
 
 export class SlackResponder implements MessageResponder {
@@ -272,7 +262,7 @@ export class SlackResponder implements MessageResponder {
     prompt: string,
     options: readonly ChoiceOption[],
     signal?: AbortSignal,
-  ): Promise<string> {
+  ): Promise<string | undefined> {
     return await this.#requestChoice(
       this.#channel,
       this.#threadTs,
@@ -360,8 +350,7 @@ async function sendSlackAttachments(
   threadTs: string | undefined,
   attachments: readonly OutboundAttachment[],
   logger: Logger,
-): Promise<readonly string[]> {
-  const timestamps: string[] = [];
+): Promise<void> {
   const failed: string[] = [];
   for (const attachment of attachments) {
     const filename = safeAttachmentName(attachment.filename);
@@ -380,20 +369,18 @@ async function sendSlackAttachments(
       });
     }
   }
-  if (failed.length === 0) return timestamps;
+  if (failed.length === 0) return;
 
   const notice = escapeSlackEntities(
     `Could not send ${failed.join(", ")} as ${failed.length === 1 ? "an attachment" : "attachments"}.`,
   );
   try {
-    const ts = await api.postMessage({ channel, text: notice, ...threadOption(threadTs) });
-    timestamps.push(ts);
+    await api.postMessage({ channel, text: notice, ...threadOption(threadTs) });
   } catch (error) {
     logger.warn("Slack attachment failure notice could not be sent", {
       error: error instanceof Error ? error.message : String(error),
     });
   }
-  return timestamps;
 }
 
 function safeAttachmentName(path: string): string {

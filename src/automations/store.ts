@@ -1,28 +1,52 @@
 import { z } from "zod";
-import { sameReference } from "../core/channel.js";
 import { JsonStore } from "../shared/json-store.js";
 import type { Logger } from "../shared/logger.js";
 import {
   type AutomationDefinition,
-  type AutomationNotification,
   type AutomationRun,
   type AutomationRunCompletion,
   automationDefinitionSchema,
-  automationNotificationSchema,
   automationRunSchema,
-  type ProviderReference,
 } from "./types.js";
 
-const storedStateSchema = z.strictObject({
-  version: z.literal(1),
+const currentSchema = z.strictObject({
+  version: z.literal(2),
   automations: z.record(z.string(), automationDefinitionSchema),
   runs: z.record(z.string(), automationRunSchema),
-  notifications: z.record(z.string(), automationNotificationSchema),
 });
 
-type StoredState = z.infer<typeof storedStateSchema>;
+type StoredState = z.infer<typeof currentSchema>;
+
+/**
+ * Before a run said what it had to with `send_message`, Wirebot posted its
+ * result, as each schedule's notification policy said, and kept what it posted.
+ */
+const resultEraSchema = z
+  .strictObject({
+    version: z.literal(1),
+    automations: z.record(
+      z.string(),
+      automationDefinitionSchema.extend({ notificationPolicy: z.string() }),
+    ),
+    runs: z.record(z.string(), automationRunSchema),
+    notifications: z.record(z.string(), z.unknown()),
+  })
+  .transform(
+    ({ automations, runs }): StoredState => ({
+      version: 2,
+      automations: Object.fromEntries(
+        Object.entries(automations).map(([id, { notificationPolicy: _, ...automation }]) => [
+          id,
+          automation,
+        ]),
+      ),
+      runs,
+    }),
+  );
+
+const storedStateSchema = z.union([currentSchema, resultEraSchema]);
+
 const maximumRunsPerAutomation = 100;
-const maximumNotificationsPerAutomation = 100;
 
 export interface AutomationRunClaim {
   readonly automationId: string;
@@ -40,7 +64,7 @@ export interface AutomationDeferral {
 }
 
 function emptyState(): StoredState {
-  return { version: 1, automations: {}, runs: {}, notifications: {} };
+  return { version: 2, automations: {}, runs: {} };
 }
 
 export class AutomationStore extends JsonStore<StoredState> {
@@ -100,16 +124,13 @@ export class AutomationStore extends JsonStore<StoredState> {
     });
   }
 
-  /** Removes the automation along with all of its runs and notifications. */
+  /** Removes the automation along with all of its runs. */
   public async deleteAutomation(id: string): Promise<boolean> {
     return await this.mutate((draft) => {
       if (draft.automations[id] === undefined) return false;
       delete draft.automations[id];
       for (const [runId, run] of Object.entries(draft.runs)) {
         if (run.automationId === id) delete draft.runs[runId];
-      }
-      for (const [notificationId, notification] of Object.entries(draft.notifications)) {
-        if (notification.automationId === id) delete draft.notifications[notificationId];
       }
       return true;
     });
@@ -174,6 +195,14 @@ export class AutomationStore extends JsonStore<StoredState> {
     return clone(this.state.runs[id]);
   }
 
+  /** Keep the session a run works in, once it has one. */
+  public async recordRunSession(id: string, threadId: string): Promise<void> {
+    await this.mutate((draft) => {
+      const run = draft.runs[id];
+      if (run?.status === "running") draft.runs[id] = { ...run, threadId };
+    });
+  }
+
   public async completeRun(id: string, completion: AutomationRunCompletion): Promise<boolean> {
     return await this.mutate((draft) => {
       const run = draft.runs[id];
@@ -182,7 +211,6 @@ export class AutomationStore extends JsonStore<StoredState> {
         ...run,
         status: completion.status,
         finishedAt: completion.finishedAt,
-        threadId: completion.threadId ?? run.threadId,
         error: completion.error ?? null,
       };
       pruneAutomationHistory(draft, run.automationId);
@@ -205,42 +233,6 @@ export class AutomationStore extends JsonStore<StoredState> {
         recovered.push(interrupted);
       }
       return recovered;
-    });
-  }
-
-  public listNotifications(runId?: string): AutomationNotification[] {
-    return Object.values(this.state.notifications)
-      .filter((notification) => runId === undefined || notification.runId === runId)
-      .map((notification) => clone(notification))
-      .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
-  }
-
-  public findNotificationByPublishedMessage(
-    reference: ProviderReference,
-  ): AutomationNotification | undefined {
-    const notification = Object.values(this.state.notifications).find((candidate) =>
-      candidate.publishedMessages.some((message) => sameReference(message, reference)),
-    );
-    return clone(notification);
-  }
-
-  public async putNotification(
-    notification: AutomationNotification,
-  ): Promise<AutomationNotification> {
-    return await this.mutate((draft) => {
-      for (const message of notification.publishedMessages) {
-        const owner = Object.values(draft.notifications).find(
-          (candidate) =>
-            candidate.id !== notification.id &&
-            candidate.publishedMessages.some((existing) => sameReference(existing, message)),
-        );
-        if (owner !== undefined) {
-          throw new Error(`Published message is already associated with notification ${owner.id}`);
-        }
-      }
-      draft.notifications[notification.id] = notification;
-      pruneAutomationHistory(draft, notification.automationId);
-      return notification;
     });
   }
 
@@ -274,20 +266,6 @@ function pruneAutomationHistory(draft: StoredState, automationId: string): void 
     }
   }
   for (const run of runs) {
-    if (keptRunIds.has(run.id)) continue;
-    delete draft.runs[run.id];
-    for (const [notificationId, notification] of Object.entries(draft.notifications)) {
-      if (notification.runId === run.id) delete draft.notifications[notificationId];
-    }
-  }
-
-  const notifications = Object.values(draft.notifications)
-    .filter((notification) => notification.automationId === automationId)
-    .sort(
-      (left, right) =>
-        right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id),
-    );
-  for (const notification of notifications.slice(maximumNotificationsPerAutomation)) {
-    delete draft.notifications[notification.id];
+    if (!keptRunIds.has(run.id)) delete draft.runs[run.id];
   }
 }

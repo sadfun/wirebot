@@ -1,6 +1,5 @@
 import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, isAbsolute, relative, sep } from "node:path";
 
 export async function ensureDirectory(path: string): Promise<void> {
   await mkdir(path, { recursive: true });
@@ -50,8 +49,4 @@ export async function atomicWriteFile(
 
 export async function atomicWriteJson(path: string, value: unknown): Promise<void> {
   await atomicWriteFile(path, `${JSON.stringify(value, null, 2)}\n`);
-}
-
-export function projectRootFrom(moduleUrl: string): string {
-  return resolve(dirname(fileURLToPath(moduleUrl)), "../..");
 }

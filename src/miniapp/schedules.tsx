@@ -3,7 +3,7 @@
  * and updating schedules (delete lives in the editor). Desktop shows the list
  * beside the open editor; phones stack them as list and sub-page.
  */
-import { CalendarClock, Plus } from "lucide-react";
+import { CalendarClock, Clock, HeartPulse, Hourglass, Plus, Trash2 } from "lucide-react";
 import { type ReactElement, useCallback, useState } from "react";
 import type { ManagedSchedule } from "../automations/engine.js";
 import { requestCreateSchedule, requestDeleteSchedule, requestUpdateSchedule } from "./api.js";
@@ -32,13 +32,16 @@ import {
 } from "./telegram.js";
 import {
   Button,
+  ButtonLink,
+  Chips,
   Field,
   Group,
   Hint,
+  IconTile,
   LoadingState,
   Notice,
   Placeholder,
-  Rule,
+  SectionLabel,
   Switch,
 } from "./ui.js";
 
@@ -53,13 +56,21 @@ interface ScheduleDraft {
   readonly days: readonly string[];
   readonly customRrule: string;
   readonly timeZone: string;
-  readonly notificationPolicy: ManagedSchedule["notification_policy"];
 }
 
 interface PageNotice {
   readonly tone: "success" | "warning" | "error";
   readonly text: string;
 }
+
+const cadenceOptions: readonly { readonly value: ScheduleCadence; readonly label: string }[] = [
+  { value: "minutely", label: "Minutes" },
+  { value: "hourly", label: "Hourly" },
+  { value: "daily", label: "Daily" },
+  { value: "weekdays", label: "Weekdays" },
+  { value: "weekly", label: "Weekly" },
+  { value: "custom", label: "Custom" },
+];
 
 const weekdayOptions = [
   ["MO", "Mon"],
@@ -147,7 +158,10 @@ export function SchedulesTab(): ReactElement {
 
   const ordered = [...schedules].sort(compareSchedules);
   const activeCount = ordered.filter((schedule) => schedule.status === "active").length;
-  const summary = `${activeCount} active · ${ordered.length - activeCount} paused`;
+  const summary =
+    ordered.length === 0
+      ? undefined
+      : `${activeCount} active · ${ordered.length - activeCount} paused`;
   const editing =
     detail === undefined || detail === "new"
       ? undefined
@@ -155,10 +169,16 @@ export function SchedulesTab(): ReactElement {
   const noticeLine =
     notice === undefined ? undefined : <Notice tone={notice.tone}>{notice.text}</Notice>;
   const newLink = (
-    <a className="pill" {...routeLink({ tab: "schedules", detail: "new" })}>
+    <ButtonLink size="s" {...routeLink({ tab: "schedules", detail: "new" })}>
       <Plus aria-hidden="true" />
       New
-    </a>
+    </ButtonLink>
+  );
+  const createLink = (
+    <ButtonLink {...routeLink({ tab: "schedules", detail: "new" })}>
+      <Plus aria-hidden="true" />
+      Create a schedule
+    </ButtonLink>
   );
 
   if (desktop) {
@@ -212,28 +232,24 @@ export function SchedulesTab(): ReactElement {
           />
         ) : detail !== undefined ? (
           <div className="paneBody">
-            <Placeholder header="Schedule not found" description="It may have been deleted." />
+            <Placeholder
+              icon={CalendarClock}
+              header="Schedule not found"
+              description="It may have been deleted."
+            />
           </div>
         ) : (
           <div className="paneBody">
             <Placeholder
+              icon={CalendarClock}
               header={ordered.length === 0 ? "Nothing scheduled yet" : "Select a schedule"}
               description={
                 ordered.length === 0
                   ? "Create a recurring task and Wirebot will run it even when the chat is quiet."
                   : "Open a schedule from the list to edit it, or create a new one."
               }
-              action={
-                <a
-                  className="btn btn-primary btn-m"
-                  {...routeLink({ tab: "schedules", detail: "new" })}
-                >
-                  Create a schedule
-                </a>
-              }
-            >
-              <CalendarClock className="placeholder-icon" aria-hidden="true" />
-            </Placeholder>
+              action={createLink}
+            />
           </div>
         )}
       </SplitView>
@@ -255,36 +271,31 @@ export function SchedulesTab(): ReactElement {
     return (
       <Screen className="screen-subpage">
         <SubpageHeader back={{ label: "Schedules", route: schedulesRoute }} title="Schedule" />
-        <div className="paneBody">
-          <Placeholder header="Schedule not found" description="It may have been deleted." />
-        </div>
+        <ScreenBody>
+          <Placeholder
+            icon={CalendarClock}
+            header="Schedule not found"
+            description="It may have been deleted."
+          />
+        </ScreenBody>
       </Screen>
     );
   }
   return (
     <Screen>
       <PageTitle title="Schedules" subtitle={summary} action={newLink} />
-      <ScreenBody className="stack-sm">
+      <ScreenBody className="stack">
         {noticeLine}
         {ordered.length === 0 ? (
-          <div className="emptyState">
-            <Placeholder
-              header="Nothing scheduled yet"
-              description="Create a recurring task and Wirebot will run it even when the chat is quiet."
-              action={
-                <a
-                  className="btn btn-primary btn-m"
-                  {...routeLink({ tab: "schedules", detail: "new" })}
-                >
-                  Create a schedule
-                </a>
-              }
-            >
-              <CalendarClock className="placeholder-icon" aria-hidden="true" />
-            </Placeholder>
-          </div>
+          <Placeholder
+            className="placeholder-page"
+            icon={CalendarClock}
+            header="Nothing scheduled yet"
+            description="Create a recurring task and Wirebot will run it even when the chat is quiet."
+            action={createLink}
+          />
         ) : (
-          <>
+          <section className="section">
             <Group>
               {ordered.map((schedule) => (
                 <ScheduleItem
@@ -299,7 +310,7 @@ export function SchedulesTab(): ReactElement {
             <Hint>
               Tap a schedule to edit it. Switch it off to pause without losing the schedule.
             </Hint>
-          </>
+          </section>
         )}
       </ScreenBody>
       <TabBar route={route} />
@@ -331,14 +342,32 @@ function ScheduleItem({
         : `Next ${formatScheduleDate(schedule.next_run_at, schedule.time_zone)}`;
   return (
     <div
-      className={cn("row row-schedule", compact && "schedItem", selected && "schedItem-selected")}
+      className={cn(
+        "row row-schedule row-withIcon",
+        !active && "row-paused",
+        compact && "schedItem",
+        selected && "schedItem-selected",
+      )}
       aria-current={selected ? "page" : undefined}
     >
+      <span className="row-before">
+        <IconTile
+          icon={schedule.kind === "heartbeat" ? HeartPulse : CalendarClock}
+          tone={active ? (schedule.kind === "heartbeat" ? "coral" : "green") : "gray"}
+        />
+      </span>
       <a className="row-copy" {...routeLink({ tab: "schedules", detail: schedule.id })}>
-        <span className={cn("row-label", !active && "text-muted")}>{schedule.name}</span>
-        <span className="row-detail">{`${humanizeRrule(schedule.rrule)} · ${next}`}</span>
+        <span className="row-label">{schedule.name}</span>
+        <span className="row-detail">{humanizeRrule(schedule.rrule)}</span>
+        <span className="row-meta">
+          <Clock aria-hidden="true" />
+          {next}
+        </span>
         {schedule.deferral_reason === null ? undefined : (
-          <span className="row-detail text-warning">Waiting: {schedule.deferral_reason}</span>
+          <span className="row-meta text-warning">
+            <Hourglass aria-hidden="true" />
+            Waiting: {schedule.deferral_reason}
+          </span>
         )}
       </a>
       <Switch
@@ -404,7 +433,6 @@ function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
         prompt: draft.prompt.trim(),
         rrule: rruleFromDraft(draft),
         time_zone: draft.timeZone.trim(),
-        notification_policy: draft.notificationPolicy,
       };
       const schedule =
         existing === undefined
@@ -502,6 +530,7 @@ function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
   const fields = (
     <>
       {error === undefined ? undefined : <Notice tone="error">{error}</Notice>}
+      <SectionLabel>Task</SectionLabel>
       <Field label="Name" htmlFor="schedule-name">
         <input
           id="schedule-name"
@@ -519,8 +548,8 @@ function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
         htmlFor="schedule-prompt"
         hint={
           existing?.kind === "heartbeat"
-            ? "The full prompt Codex receives on every run. This heartbeat continues its original Codex task."
-            : "The full prompt Codex receives on every run. Each run starts a fresh task."
+            ? "The full prompt Wirebot receives on every run. This heartbeat continues its original session. What the run has to tell, it sends to this chat, or wherever the prompt says."
+            : "The full prompt Wirebot receives on every run. Each run starts a fresh session. What the run has to tell, it sends to this chat, or wherever the prompt says."
         }
       >
         <ExpandableTextarea
@@ -535,22 +564,15 @@ function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
           onValueChange={(value) => setValue("prompt", value)}
         />
       </Field>
-      <Rule />
-      <Field label="Repeats" htmlFor="schedule-cadence">
-        <select
-          id="schedule-cadence"
-          className="control control-select"
+      <SectionLabel>When</SectionLabel>
+      <Field label="Repeats" as="span">
+        <Chips
+          aria-label="Repeats"
+          options={cadenceOptions}
           value={draft.cadence}
           disabled={saving}
-          onChange={(event) => setValue("cadence", event.currentTarget.value as ScheduleCadence)}
-        >
-          <option value="minutely">Every few minutes</option>
-          <option value="hourly">Hourly</option>
-          <option value="daily">Daily</option>
-          <option value="weekdays">Weekdays</option>
-          <option value="weekly">Weekly</option>
-          <option value="custom">Custom RRULE</option>
-        </select>
+          onChange={(cadence) => setValue("cadence", cadence)}
+        />
       </Field>
       {showInterval ? (
         <Field label="Every" htmlFor="schedule-interval">
@@ -573,28 +595,16 @@ function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
         </Field>
       ) : undefined}
       {showTime ? (
-        props.desktop ? (
-          <Field label={timeLabel} htmlFor="schedule-time" hint={summary}>
-            <div className="timeRow">
-              {timeInput}
-              {timeZoneInput}
-            </div>
+        <div className="fieldRow">
+          <Field label={timeLabel} htmlFor="schedule-time">
+            {timeInput}
           </Field>
-        ) : (
-          <>
-            <div className="fieldRow">
-              <Field label={timeLabel} htmlFor="schedule-time">
-                {timeInput}
-              </Field>
-              <Field label="Time zone" htmlFor="schedule-time-zone">
-                {timeZoneInput}
-              </Field>
-            </div>
-            <Hint className="form-inlineHint">{summary}</Hint>
-          </>
-        )
+          <Field label="Time zone" htmlFor="schedule-time-zone">
+            {timeZoneInput}
+          </Field>
+        </div>
       ) : (
-        <Field label="Time zone" htmlFor="schedule-time-zone" hint={summary}>
+        <Field label="Time zone" htmlFor="schedule-time-zone">
           {timeZoneInput}
         </Field>
       )}
@@ -645,29 +655,10 @@ function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
           />
         </Field>
       ) : undefined}
-      <Rule />
-      <Field
-        label="Notify me"
-        htmlFor="schedule-notifications"
-        hint="Runs still happen when notifications are off."
-      >
-        <select
-          id="schedule-notifications"
-          className="control control-select"
-          value={draft.notificationPolicy}
-          disabled={saving}
-          onChange={(event) =>
-            setValue(
-              "notificationPolicy",
-              event.currentTarget.value as ManagedSchedule["notification_policy"],
-            )
-          }
-        >
-          <option value="always">After every run</option>
-          <option value="on-result">Only when there is something to report</option>
-          <option value="never">Never</option>
-        </select>
-      </Field>
+      <div className="callout callout-accent">
+        <CalendarClock aria-hidden="true" />
+        <span>{summary}</span>
+      </div>
     </>
   );
 
@@ -681,9 +672,8 @@ function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
         >
           {existing === undefined ? undefined : (
             <Button
-              variant="secondary"
+              variant="danger"
               size="s"
-              className="btn-dangerText"
               disabled={saving}
               onClick={() => {
                 setDeleteError(undefined);
@@ -703,7 +693,7 @@ function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
           </Button>
         </ContentHeader>
         <main className="paneBody">
-          <div className="form form-narrow">{fields}</div>
+          <div className="pageColumn form">{fields}</div>
         </main>
         {deleteDialog}
       </>
@@ -711,21 +701,26 @@ function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
   }
   return (
     <Screen className="screen-subpage">
-      <SubpageHeader back={{ label: "Schedules", route: schedulesRoute }} title={title} />
+      <SubpageHeader
+        back={{ label: "Schedules", route: schedulesRoute }}
+        title={title}
+        subtitle={existing?.kind === "heartbeat" ? "Heartbeat" : undefined}
+      />
       <ScreenBody className="form screenBody-withBar">
         {fields}
         {existing === undefined ? undefined : (
           <Button
-            variant="secondary"
+            variant="danger"
             size="l"
             stretched
-            className="btn-dangerText deleteButton"
+            className="deleteButton"
             disabled={saving}
             onClick={() => {
               setDeleteError(undefined);
               setDeleting(true);
             }}
           >
+            <Trash2 aria-hidden="true" />
             Delete schedule
           </Button>
         )}
@@ -768,7 +763,6 @@ function scheduleDraft(schedule: ManagedSchedule | undefined): ScheduleDraft {
       days: ["MO"],
       customRrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0",
       timeZone: defaultTimeZone,
-      notificationPolicy: "always",
     };
   }
 
@@ -823,7 +817,6 @@ function scheduleDraft(schedule: ManagedSchedule | undefined): ScheduleDraft {
     days,
     customRrule: schedule.rrule,
     timeZone: schedule.time_zone,
-    notificationPolicy: schedule.notification_policy,
   };
 }
 
@@ -833,7 +826,7 @@ function scheduleDraftsEqual(left: ScheduleDraft, right: ScheduleDraft): boolean
 
 function validateScheduleDraft(draft: ScheduleDraft): string | undefined {
   if (draft.name.trim().length === 0) return "Add a schedule name.";
-  if (draft.prompt.trim().length === 0) return "Add instructions for Codex.";
+  if (draft.prompt.trim().length === 0) return "Add instructions for Wirebot.";
   if (draft.timeZone.trim().length === 0) return "Add an IANA time zone, such as Europe/Warsaw.";
   if (["daily", "hourly", "minutely", "weekly"].includes(draft.cadence)) {
     const interval = Number(draft.interval);
@@ -893,15 +886,17 @@ function scheduleSummary(draft: ScheduleDraft): string {
     const described = rule.length === 0 ? undefined : humanizeRrule(rule);
     return described === undefined || described === rule
       ? `Runs on the custom rule, following daylight-saving changes in ${zone}.`
-      : `Runs ${lowerFirst(described)}, following daylight-saving changes in ${zone}.`;
+      : `Runs ${ruleClause(described)}, following daylight-saving changes in ${zone}.`;
   }
   if (validateScheduleDraft({ ...draft, name: "x", prompt: "x", timeZone: "UTC" }) !== undefined) {
     return `Times use ${zone}, including daylight-saving changes.`;
   }
-  return `Runs ${lowerFirst(humanizeRrule(rruleFromDraft(draft)))}, following daylight-saving changes in ${zone}.`;
+  return `Runs ${ruleClause(humanizeRrule(rruleFromDraft(draft)))}, following daylight-saving changes in ${zone}.`;
 }
 
-function lowerFirst(value: string): string {
+/** A humanized rule inside "Runs …": "daily at 09:00", "on Mon, Thu at 09:00". */
+function ruleClause(value: string): string {
+  if (weekdayOptions.some(([, label]) => value.startsWith(label))) return `on ${value}`;
   return value.length === 0 ? value : `${value[0]?.toLowerCase()}${value.slice(1)}`;
 }
 

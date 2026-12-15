@@ -8,7 +8,7 @@ import { SchedulesTab } from "./schedules.js";
 import { SettingsTab, settingsRailPages } from "./settings.js";
 import { SkillsTab } from "./skills.js";
 import { Notice } from "./ui.js";
-import { UsageRail } from "./usage.js";
+import { UsageTab } from "./usage.js";
 
 export function SettingsApp({
   provider,
@@ -33,8 +33,10 @@ function Shell(): ReactElement {
       <SettingsTab />
     ) : route.tab === "skills" ? (
       <SkillsTab />
-    ) : (
+    ) : route.tab === "schedules" ? (
       <SchedulesTab />
+    ) : (
+      <UsageTab />
     );
   if (!desktop) return content;
   const activeSchedules = data.schedules?.filter((schedule) => schedule.status === "active").length;
@@ -42,17 +44,12 @@ function Shell(): ReactElement {
     <div className="desk">
       <Rail
         route={route}
-        settingsPages={data.snapshot === undefined ? [] : settingsRailPages(data.snapshot)}
-        skillsCount={data.skills?.length}
-        schedulesSummary={activeSchedules === undefined ? undefined : `${activeSchedules} active`}
-        footer={
-          route.tab === "settings" ? (
-            <UsageRail />
-          ) : route.tab === "skills" ? (
-            <div className="rail-note">Reload Codex after installing or enabling a skill.</div>
-          ) : undefined
-        }
-        version={data.snapshot?.wirebotVersion}
+        settingsPages={data.settings === undefined ? [] : settingsRailPages(data.settings)}
+        meta={{
+          skills: data.skills === undefined ? undefined : String(data.skills.length),
+          schedules: activeSchedules === undefined ? undefined : `${activeSchedules} active`,
+        }}
+        version={data.settings?.wirebotVersion}
         signOutBusy={data.signOutBusy}
         onSignOut={data.signOut}
       />
@@ -74,14 +71,15 @@ export function SignIn({ error }: { readonly error: string | undefined }): React
       <div className="signIn-card">
         <WirebotLogo className="signIn-logo" />
         <h1>Sign in to Wirebot</h1>
-        <p>Manage Codex settings, skills, and schedules through your bot.</p>
-        <p>
-          Send <code>/wirebot web</code> in a direct message to your Slack or Discord bot, or{" "}
-          <code>/web</code> in Telegram. Open the private link it replies with.
-        </p>
-        <p className="signIn-note">
-          Admin access only. Links work once and expire after 5 minutes.
-        </p>
+        <p className="signIn-lead">Manage your providers, skills, schedules and usage.</p>
+        <ol className="signIn-steps">
+          <li className="signIn-step">
+            Send <code>/web</code> to your bot in Telegram, or <code>/wirebot web</code> in a direct
+            message to it in Slack or Discord.
+          </li>
+          <li className="signIn-step">Open the private link it replies with.</li>
+        </ol>
+        <p className="signIn-note">Admins only. A link works once and expires in 5 minutes.</p>
         {error && (
           <p className="signIn-error" role="alert">
             {error}

@@ -1,7 +1,6 @@
 import { resolve } from "node:path";
 import { z } from "zod";
 import type { LogLevel } from "../shared/logger.js";
-import { jwtPayload } from "../shared/text.js";
 
 const envSchema = z.object({
   TELEGRAM_BOT_TOKEN: z.string().min(20).optional(),
@@ -24,10 +23,15 @@ const envSchema = z.object({
   WIREBOT_DATA_DIR: z.string().min(1).default(".wirebot"),
   WIREBOT_TOOLCHAINS_DIR: z.string().min(1).optional(),
   WIREBOT_ASSETS_DIR: z.string().min(1).optional(),
-  CODEX_WORKSPACE: z.string().min(1).default(".wirebot/workspace"),
-  CODEX_API_KEY: z.string().min(1).optional(),
-  CODEX_CHATGPT_TOKEN: z.string().min(1).optional(),
-  CODEX_CHATGPT_ACCOUNT_ID: z.string().min(1).optional(),
+  /** Adapters installed with the image; without it Wirebot installs its pinned ones. */
+  WIREBOT_AGENTS_DIR: z.string().min(1).optional(),
+  /** Skills that come with Wirebot, shown to every agent. */
+  WIREBOT_SKILLS_DIR: z.string().min(1).optional(),
+  /** The agents to run, in order, such as `claude,codex`; all of them by default. */
+  WIREBOT_AGENTS: z.string().min(1).optional(),
+  WIREBOT_WORKSPACE: z.string().min(1).optional(),
+  /** The workspace's name before Wirebot ran several agents. */
+  CODEX_WORKSPACE: z.string().min(1).optional(),
   HOST: z.string().min(1).default("127.0.0.1"),
   PORT: z.coerce.number().int().min(1).max(65_535).default(8787),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
@@ -35,12 +39,12 @@ const envSchema = z.object({
 
 /**
  * Bridge-owned variables (credentials and channel wiring) that must never
- * reach Codex/npm/cloudflared subprocess environments. Kept next to the
+ * reach agent, npm or cloudflared subprocess environments. Kept next to the
  * schema so a new secret variable is scrubbed in the same edit that adds it;
  * `externalProcessEnvironment` in shared/environment.ts consumes this set.
  */
-export const bridgeOnlyEnvironmentKeys: ReadonlySet<keyof z.infer<typeof envSchema>> = new Set([
-  "CODEX_API_KEY",
+export const bridgeOnlyEnvironmentKeys: ReadonlySet<string> = new Set([
+  // No longer read, but an older installation's .env may still hold them.
   "CODEX_CHATGPT_ACCOUNT_ID",
   "CODEX_CHATGPT_TOKEN",
   "DISCORD_ADMIN_USER_IDS",
@@ -55,12 +59,7 @@ export const bridgeOnlyEnvironmentKeys: ReadonlySet<keyof z.infer<typeof envSche
   "TELEGRAM_API_BASE",
   "TELEGRAM_BOT_TOKEN",
   "TELEGRAM_POLL_TIMEOUT",
-] as const);
-
-export interface ChatgptAuthConfig {
-  readonly accessToken: string;
-  readonly accountId: string;
-}
+]);
 
 export interface SlackConfig {
   readonly botToken: string;
@@ -97,9 +96,10 @@ export interface AppConfig {
   readonly dataDirectory: string;
   readonly toolchainsDirectory: string | undefined;
   readonly assetsDirectory: string | undefined;
+  readonly agentsDirectory: string | undefined;
+  readonly skillsDirectory: string | undefined;
+  readonly agents: readonly string[] | undefined;
   readonly workspace: string;
-  readonly codexApiKey: string | undefined;
-  readonly codexChatgptAuth: ChatgptAuthConfig | undefined;
   readonly host: string;
   readonly port: number;
   readonly logLevel: LogLevel;
@@ -110,15 +110,6 @@ export function loadAppConfig(environment: NodeJS.ProcessEnv = process.env): App
   const telegram = telegramConfigFromParsed(parsed);
   const slack = slackConfigFromParsed(parsed);
   const discord = discordConfigFromParsed(parsed);
-  if (telegram === undefined && slack === undefined && discord === undefined) {
-    throw new Error(
-      "Configure at least one connector: Telegram (TELEGRAM_BOT_TOKEN + TELEGRAM_ALLOWED_USER_IDS), Slack (SLACK_BOT_TOKEN + SLACK_APP_TOKEN + SLACK_ALLOWED_USER_IDS), or Discord (DISCORD_BOT_TOKEN + DISCORD_ALLOWED_USER_IDS)",
-    );
-  }
-  const codexChatgptAuth = resolveChatgptAuth(parsed);
-  if (parsed.CODEX_API_KEY !== undefined && codexChatgptAuth !== undefined) {
-    throw new Error("CODEX_API_KEY and CODEX_CHATGPT_TOKEN are mutually exclusive; set only one");
-  }
 
   return {
     telegram,
@@ -130,46 +121,22 @@ export function loadAppConfig(environment: NodeJS.ProcessEnv = process.env): App
     tunnelMode: parsed.WIREBOT_TUNNEL,
     container: parsed.WIREBOT_CONTAINER === "1",
     dataDirectory: resolve(parsed.WIREBOT_DATA_DIR),
-    toolchainsDirectory:
-      parsed.WIREBOT_TOOLCHAINS_DIR === undefined
-        ? undefined
-        : resolve(parsed.WIREBOT_TOOLCHAINS_DIR),
-    assetsDirectory:
-      parsed.WIREBOT_ASSETS_DIR === undefined ? undefined : resolve(parsed.WIREBOT_ASSETS_DIR),
-    workspace: resolve(parsed.CODEX_WORKSPACE),
-    codexApiKey: parsed.CODEX_API_KEY,
-    codexChatgptAuth,
+    toolchainsDirectory: optionalPath(parsed.WIREBOT_TOOLCHAINS_DIR),
+    assetsDirectory: optionalPath(parsed.WIREBOT_ASSETS_DIR),
+    agentsDirectory: optionalPath(parsed.WIREBOT_AGENTS_DIR),
+    skillsDirectory: optionalPath(parsed.WIREBOT_SKILLS_DIR),
+    agents: parsed.WIREBOT_AGENTS?.split(",")
+      .map((id) => id.trim().toLowerCase())
+      .filter((id) => id.length > 0),
+    workspace: resolve(parsed.WIREBOT_WORKSPACE ?? parsed.CODEX_WORKSPACE ?? ".wirebot/workspace"),
     host: parsed.HOST,
     port: parsed.PORT,
     logLevel: parsed.LOG_LEVEL,
   };
 }
 
-function resolveChatgptAuth(parsed: z.infer<typeof envSchema>): ChatgptAuthConfig | undefined {
-  if (parsed.CODEX_CHATGPT_TOKEN === undefined) {
-    if (parsed.CODEX_CHATGPT_ACCOUNT_ID !== undefined) {
-      throw new Error("CODEX_CHATGPT_ACCOUNT_ID is set but CODEX_CHATGPT_TOKEN is not");
-    }
-    return undefined;
-  }
-  const accountId =
-    parsed.CODEX_CHATGPT_ACCOUNT_ID ?? chatgptAccountIdFromToken(parsed.CODEX_CHATGPT_TOKEN);
-  if (accountId === undefined) {
-    throw new Error(
-      "CODEX_CHATGPT_TOKEN carries no chatgpt_account_id claim; set CODEX_CHATGPT_ACCOUNT_ID as well",
-    );
-  }
-  return { accessToken: parsed.CODEX_CHATGPT_TOKEN, accountId };
-}
-
-function chatgptAccountIdFromToken(accessToken: string): string | undefined {
-  const claims = z
-    .object({
-      "https://api.openai.com/auth": z.object({ chatgpt_account_id: z.string().min(1) }).loose(),
-    })
-    .loose()
-    .safeParse(jwtPayload(accessToken));
-  return claims.success ? claims.data["https://api.openai.com/auth"].chatgpt_account_id : undefined;
+function optionalPath(path: string | undefined): string | undefined {
+  return path === undefined ? undefined : resolve(path);
 }
 
 function telegramConfigFromParsed(parsed: z.infer<typeof envSchema>): TelegramConfig | undefined {
