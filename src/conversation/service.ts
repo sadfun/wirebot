@@ -26,7 +26,7 @@ import { BridgeError } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import type { VoiceTranscriber } from "../transcription/service.js";
 import type { Invocation } from "./invocation.js";
-import { isInlineImage, messageText, promptBlocks, withTranscripts } from "./prompt.js";
+import { isInlineImage, messageText, promptBlocks, type Said, withTranscripts } from "./prompt.js";
 import type { FinishedReply } from "./reply.js";
 import { type LiveSession, type Sent, type SessionRef, sessionKey } from "./session.js";
 import type { OpenRequest, Sessions } from "./sessions.js";
@@ -633,7 +633,7 @@ export class Conversations {
   private async sendWhenReady(
     request: ChatRequest,
     message: ChatMessage,
-    said: string,
+    said: Said,
     waiting: WaitingNote,
   ): Promise<Sent> {
     for (;;) {
@@ -656,23 +656,21 @@ export class Conversations {
   private async promptFor(
     session: LiveSession,
     message: ChatMessage,
-    said: string,
+    said: Said,
   ): Promise<{ readonly blocks: readonly ContentBlock[]; readonly text: string }> {
     const seesImages = (await session.agent.capabilities()).prompt?.image != null;
-    const images = message.attachments.filter(
-      (attachment) => seesImages && isInlineImage(attachment),
-    );
+    const images = said.attachments.filter((attachment) => seesImages && isInlineImage(attachment));
     const text = messageText(
-      said,
+      said.text,
       message.connector,
-      message.attachments.filter((attachment) => !images.includes(attachment)),
+      said.attachments.filter((attachment) => !images.includes(attachment)),
     );
     const blocks = await promptBlocks(text, images, message.context);
     await this.#sessions.title(session, text);
     return { blocks, text };
   }
 
-  private async transcribed(message: ChatMessage, waiting?: WaitingNote): Promise<string> {
+  private async transcribed(message: ChatMessage, waiting?: WaitingNote): Promise<Said> {
     const voice = message.attachments.some((attachment) => attachment.kind === "voice");
     if (voice && this.#transcriber !== undefined) waiting?.show(transcribingNote);
     return await withTranscripts(

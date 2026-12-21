@@ -60,6 +60,12 @@ export async function promptBlocks(
   return [...contextBlocks, { type: "text", text }, ...imageBlocks];
 }
 
+/** A message as the agent gets it: its words, its voice messages' transcripts among them, and its files. */
+export interface Said {
+  readonly text: string;
+  readonly attachments: readonly InboundAttachment[];
+}
+
 /**
  * Voice messages as text. Transcription is best-effort: a failure forwards the
  * recording as a file instead of failing the message.
@@ -70,28 +76,38 @@ export async function withTranscripts(
   attachments: readonly InboundAttachment[],
   transcriber: VoiceTranscriber | undefined,
   logger: Logger,
-): Promise<string> {
+): Promise<Said> {
   const voice = attachments.filter((attachment) => attachment.kind === "voice");
-  if (voice.length === 0 || transcriber === undefined) return text;
+  if (voice.length === 0 || transcriber === undefined) return { text, attachments };
   try {
     const transcripts = await Promise.all(
       voice.map(async (file) => await transcriber.transcribe(file.path)),
     );
+    // The recording stays the agent's to use, marked so that it is not transcribed again.
+    const listed = attachments.map((attachment) =>
+      attachment.kind === "voice"
+        ? { ...attachment, description: `${attachment.description}, already transcribed above` }
+        : attachment,
+    );
     // A message that is nothing but the sender's voice is their words.
     const [only] = transcripts;
-    if (synthetic && transcripts.length === 1 && only !== undefined) return only;
+    if (synthetic && transcripts.length === 1 && only !== undefined) {
+      return { text: only, attachments: listed };
+    }
     // Beside other words, each says whose it is: the sender's own, or a message it replies to.
     const blocks = transcripts.map(
       (transcript, index) =>
         `${voice[index]?.description ?? "Voice message"} transcript:\n${transcript}`,
     );
-    return [synthetic ? "" : text.trim(), ...blocks].filter((part) => part.length > 0).join("\n\n");
+    const words = [synthetic ? "" : text.trim(), ...blocks].filter((part) => part.length > 0);
+    return { text: words.join("\n\n"), attachments: listed };
   } catch (error) {
     logger.warn("Voice transcription failed; forwarding the voice message untranscribed", {
       error: errorMessage(error),
     });
     const notice =
       "Note: voice transcription is unavailable, so the voice message is forwarded untranscribed as an audio file.";
-    return [text.trim(), notice].filter((part) => part.length > 0).join("\n\n");
+    const words = [text.trim(), notice].filter((part) => part.length > 0);
+    return { text: words.join("\n\n"), attachments };
   }
 }

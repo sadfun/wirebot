@@ -2,6 +2,12 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.6.0-beta11] - 2026-12-21
+
+### Fixed
+
+- A voice message is no longer transcribed twice. When a message was nothing but a voice message, the agent got its transcript as the message's words, with the recording listed beside them and nothing to tie the two together. Claude took them for two messages and ran the recording through a speech-to-text tool of its own. The recording is now listed as already transcribed.
+
 ## [0.6.0-beta10] - 2026-12-21
 
 ### Fixed
