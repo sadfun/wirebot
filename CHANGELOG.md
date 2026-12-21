@@ -2,6 +2,16 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.6.0-beta10] - 2026-12-21
+
+### Fixed
+
+- A reply's "Thinking…" shows as soon as your message arrives. In a new chat, or one quiet for 10 minutes, it waited until Claude's session had opened: two to three seconds with nothing on screen.
+
+### Changed
+
+- Claude's reasoning shows as it did before beta9: only its short notes between commands.
+
 ## [0.6.0-beta9] - 2026-12-21
 
 ### Fixed

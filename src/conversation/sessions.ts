@@ -116,6 +116,11 @@ export class Sessions {
     return this.#live.get(sessionKey(ref)) === entry ? entry.session : undefined;
   }
 
+  /** Whether the session is open or opening, so that a message to it need not wait for that. */
+  public has(ref: SessionRef): boolean {
+    return this.#live.has(sessionKey(ref));
+  }
+
   public all(): readonly LiveSession[] {
     return [...this.#live.values()].map((entry) => entry.session);
   }

@@ -1,7 +1,8 @@
 /**
  * What a person sees while their message waits to reach the agent: behind
- * other work in the chat, or for its voice to be transcribed. The note goes
- * once the message is on its way, and the agent's reply takes over.
+ * other work in the chat, for its voice to be transcribed, or for the chat's
+ * session to open. The note goes once the message is on its way, and the
+ * agent's reply takes over.
  */
 import type { OutboundStream } from "../core/channel.js";
 import type { Invocation } from "./invocation.js";
@@ -17,8 +18,9 @@ export class WaitingNote {
     this.#invocation = invocation;
   }
 
-  public show(summary: string): void {
-    const progress = { summary, actions: [], plan: [] };
+  /** Without a summary the note is the "Thinking…" a reply starts with. */
+  public show(summary?: string): void {
+    const progress = { ...(summary === undefined ? {} : { summary }), actions: [], plan: [] };
     if (this.#stream !== undefined) {
       this.#stream.setProgress(progress);
       return;

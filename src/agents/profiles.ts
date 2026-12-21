@@ -79,13 +79,9 @@ const claude: AgentProfile = {
   readOnlyMode: () => "plan",
   // "Before the first session, there is no query to read through" (its quota-status.ts).
   quotaThroughSession: true,
+  // Remote markers switch the adapter to an interactive `/login` that a pipe cannot drive.
   env: () => ({
     DISABLE_AUTOUPDATER: "1",
-    // Otherwise Claude Code asks the API only for its notes between tool calls, and a
-    // reply shows nothing while Claude thinks, up to a minute at high effort. Summaries
-    // of its reasoning stream from its first seconds and carry the notes too.
-    CLAUDE_CODE_THINKING_DISPLAY: "summarized",
-    // Remote markers switch the adapter to an interactive `/login` that a pipe cannot drive.
     NO_BROWSER: undefined,
     SSH_CONNECTION: undefined,
     SSH_CLIENT: undefined,

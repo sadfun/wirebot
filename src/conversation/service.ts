@@ -185,7 +185,10 @@ export class Conversations {
       return;
     }
     const waiting = new WaitingNote(message.invocation);
+    const ref = this.current(key);
     if (this.#lanes.isBusy(key)) waiting.show(queuedNote);
+    // A session that has to open first takes seconds: the reply shows meanwhile.
+    else if (ref === undefined || !this.#sessions.has(ref)) waiting.show();
     const sent = await this.#lanes.run(key, async () => {
       try {
         // The chat's session opens while a voice message is transcribed.
