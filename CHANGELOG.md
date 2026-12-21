@@ -2,6 +2,12 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.6.0-beta9] - 2026-12-21
+
+### Fixed
+
+- Claude's replies show its reasoning while it thinks, from its first seconds, as Codex's do. Claude Code asked only for Claude's short notes between tool calls, so a reply stood at "Thinking…" with nothing under it until the first command, up to a minute at high effort, and looked as if Claude had not started.
+
 ## [0.6.0-beta8] - 2026-12-15
 
 ### Fixed
