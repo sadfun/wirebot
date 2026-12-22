@@ -282,9 +282,9 @@ describe("Wirebot with the real agents", () => {
     async () => {
       await wirebot.conversations.restartAgents();
       const codex = await first.say(
-        "What number did Claude give you a moment ago? Answer with the number only.",
+        "Which word did Claude write into the file in the task you handed it? Answer with the word only.",
       );
-      expect(codex.replies.join("\n")).toContain("391");
+      expect(codex.replies.join("\n")).toContain("BANANA");
       const claude = await talk("permission").say(
         "Which file did you write to before? Answer with its full path only.",
       );

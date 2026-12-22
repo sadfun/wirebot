@@ -1,9 +1,12 @@
 {
   "name": "wirebot-agents",
   "private": true,
-  "description": "The ACP agents Wirebot runs. bun.lock pins their whole dependency tree, including the Codex CLI and Claude Agent SDK binaries.",
+  "description": "The ACP agents Wirebot runs. bun.lock pins their whole dependency tree, including the Codex CLI and Claude Agent SDK binaries. The override runs a newer Claude Code than the adapter pins, for the models it adds: drop it once the adapter pins that one or a later.",
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.117.1",
+    "@agentclientprotocol/claude-agent-acp": "0.119.0",
     "@agentclientprotocol/codex-acp": "2.14.1"
+  },
+  "overrides": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.355"
   }
 }

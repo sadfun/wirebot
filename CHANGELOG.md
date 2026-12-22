@@ -2,6 +2,20 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.6.0-beta12] - 2026-12-22
+
+### Added
+
+- Claude Opus 5.6 and Sonnet 5.6. Claude's "Opus" and "Sonnet" now mean these, in new chats too where one of them is chosen in Settings; Opus 5.5 and Sonnet 5.5 are choices of their own. A chat already begun on Opus 5.5 stays on it until you pick another with `/model`.
+
+### Changed
+
+- Claude runs on claude-agent-acp 0.119.0 (was 0.117.1) and Claude Code 2.1.355 (was 2.1.341).
+
+### Fixed
+
+- A reply's progress shows every note Claude writes between commands. Some stayed hidden behind an earlier one.
+
 ## [0.6.0-beta11] - 2026-12-21
 
 ### Fixed
