@@ -1,8 +1,12 @@
+/** Between Markdown, Slack's own mrkdwn, and plain text. */
+import { splitToBytes } from "./limits.js";
+import { splitMarkdown } from "./markdown.js";
+
 const boldOpen = "\u0000B\u0000";
 const boldClose = "\u0000/B\u0000";
 
 /**
- * Convert standard Markdown produced by Codex into Slack's mrkdwn dialect.
+ * Convert standard Markdown produced by the agent into Slack's mrkdwn dialect.
  *
  * The conversion is heuristic: Slack has no headings or tables, single
  * asterisks mean bold instead of italic, and links use `<url|label>`. Code
@@ -16,6 +20,22 @@ export function markdownToMrkdwn(markdown: string): string {
       segment.kind === "fence" ? escapeSlackEntities(segment.text) : convertProse(segment.text),
     )
     .join("");
+}
+
+/** Below this, a part of Markdown is too little to be worth cutting by its own marks. */
+const smallestPart = 200;
+
+/**
+ * Markdown as mrkdwn in parts of at most `limit` bytes. Mrkdwn cannot be cut
+ * without breaking its code blocks, so the Markdown is, and into smaller parts
+ * until each fits: the conversion makes some texts longer than others.
+ */
+export function mrkdwnParts(markdown: string, limit: number): readonly string[] {
+  for (let size = limit; size >= smallestPart; size = Math.floor(size * 0.8)) {
+    const parts = splitMarkdown(markdown, size).map(markdownToMrkdwn);
+    if (parts.every((part) => Buffer.byteLength(part) <= limit)) return parts;
+  }
+  return splitToBytes(markdownToMrkdwn(markdown), limit);
 }
 
 interface Segment {
@@ -83,6 +103,9 @@ function isTableLine(line: string | undefined): boolean {
   return line !== undefined && /^\s*\|.*\|\s*$/u.test(line);
 }
 
+/** A cell longer than this stands out of its column: the rest is not padded to it. */
+const widestColumn = 40;
+
 function renderTable(tableLines: readonly string[]): string {
   const rows = tableLines
     .map((line) =>
@@ -97,7 +120,7 @@ function renderTable(tableLines: readonly string[]): string {
   const widths: number[] = [];
   for (const row of rows) {
     row.forEach((cell, column) => {
-      widths[column] = Math.max(widths[column] ?? 0, cell.length);
+      widths[column] = Math.min(Math.max(widths[column] ?? 0, cell.length), widestColumn);
     });
   }
   const body = rows
@@ -175,7 +198,7 @@ export function escapeSlackEntities(text: string): string {
 
 /**
  * Decode the mrkdwn markup of an incoming Slack message into plain text for
- * Codex: entity escapes are reversed and `<...>` references become readable.
+ * the agent: entity escapes are reversed and `<...>` references become readable.
  */
 export function mrkdwnToPlainText(text: string): string {
   let result = text;

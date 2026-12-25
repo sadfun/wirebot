@@ -136,6 +136,7 @@ export function Sheet(props: SheetProps): ReactElement {
         aria-modal="true"
         aria-labelledby={`${sheetId}-title`}
       >
+        <span className="sheet-grabber" aria-hidden="true" />
         <header className="sheet-header">
           <div className="sheet-heading">
             <strong id={`${sheetId}-title`}>{props.title}</strong>

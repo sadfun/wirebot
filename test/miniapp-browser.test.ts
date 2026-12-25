@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
-import { startTestApp, testPrincipal } from "./fixtures/web-app.js";
+import { refusedMcpUrl, settingsView, startTestApp, testPrincipal } from "./fixtures/web-app.js";
 
 let app: Awaited<ReturnType<typeof startTestApp>>;
 afterEach(async () => {
@@ -29,7 +29,8 @@ describe("Browser HTTP app", () => {
       "/app",
       "/app/",
       "/app/settings",
-      "/app/settings/providers",
+      "/app/settings/new-chats",
+      "/app/settings/mcp",
       "/app/skills",
       "/app/schedules",
       "/miniapp",
@@ -46,17 +47,14 @@ describe("Browser HTTP app", () => {
     expect((await request("/app", { method: "POST" })).status).toBe(405);
     for (const path of [
       "/api/auth/session",
-      "/api/config",
-      "/api/config/validate",
-      "/api/providers",
+      "/api/settings",
+      "/api/settings/field",
       "/api/skills",
       "/api/skills/resource?skill=test",
       "/api/usage",
-      "/api/usage/reset",
       "/api/schedules",
       "/api/schedules/test",
-      "/api/runtime/reload",
-      "/api/runtime/restart",
+      "/api/agents/restart",
       "/api/unknown",
     ]) {
       expect((await request(path, { method: "POST", headers: browserHeaders })).status).toBe(401);
@@ -74,7 +72,7 @@ describe("Browser HTTP app", () => {
     expect(await (await request("/api/auth/session", { headers })).json()).toEqual({
       provider: "slack",
     });
-    expect((await request("/api/config", { headers })).status).toBe(200);
+    expect(await (await request("/api/settings", { headers })).json()).toEqual(settingsView);
     expect(
       (
         await request("/api/auth/exchange", {
@@ -86,19 +84,20 @@ describe("Browser HTTP app", () => {
     ).toBe(401);
     const logout = await request("/api/auth/logout", { method: "POST", headers });
     expect(logout.headers.get("set-cookie")).toContain("Max-Age=0");
-    expect((await request("/api/config", { headers })).status).toBe(401);
+    expect((await request("/api/settings", { headers })).status).toBe(401);
   });
 
   test("rejects CSRF, simple cross-origin requests, and unauthorized users", async () => {
     app = await startTestApp();
     const { cookie } = await signIn();
     expect(
-      (await request("/api/runtime/restart", { method: "POST", headers: { Cookie: cookie } }))
+      (await request("/api/agents/restart", { method: "POST", headers: { Cookie: cookie } }))
         .status,
     ).toBe(401);
+    expect(app.restarts()).toBe(0);
     expect(
       (
-        await request("/api/config", {
+        await request("/api/settings", {
           headers: { ...browserHeaders, Cookie: cookie, "Sec-Fetch-Site": "cross-site" },
         })
       ).status,
@@ -113,11 +112,11 @@ describe("Browser HTTP app", () => {
     expect(preflight.headers.get("access-control-allow-origin")).toBeNull();
     app.setAdmin(false);
     expect(
-      (await request("/api/config", { headers: { ...browserHeaders, Cookie: cookie } })).status,
+      (await request("/api/settings", { headers: { ...browserHeaders, Cookie: cookie } })).status,
     ).toBe(403);
   });
 
-  test("carries browser ownership and the original delivery destination into all schedule operations", async () => {
+  test("asks for schedules as the person signed in, and makes them for the chat they came from", async () => {
     app = await startTestApp();
     const { cookie } = await signIn();
     const headers = { ...browserHeaders, Cookie: cookie };
@@ -125,16 +124,21 @@ describe("Browser HTTP app", () => {
     await request("/api/schedules", {
       method: "POST",
       headers,
-      body: JSON.stringify({ name: "Test" }),
+      body: JSON.stringify({
+        name: "Test",
+        prompt: "Test",
+        rrule: "FREQ=DAILY",
+        idempotency_key: "test",
+      }),
     });
-    await request("/api/schedules/someone-elses-id", { method: "PATCH", headers, body: "{}" });
-    await request("/api/schedules/someone-elses-id", { method: "DELETE", headers });
-    expect(app.scheduleScopes.map((args) => args[0])).toEqual(Array(4).fill(testPrincipal.owner));
-    expect(app.scheduleScopes[1]?.slice(0, 3)).toEqual([
-      testPrincipal.owner,
-      testPrincipal.conversation,
-      testPrincipal.deliveryTarget,
-    ]);
+    await request("/api/schedules/an-id", {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ expected_revision: 0, status: "paused" }),
+    });
+    await request("/api/schedules/an-id", { method: "DELETE", headers });
+    expect(app.schedulePeople).toEqual(Array(4).fill(testPrincipal.owner));
+    expect(app.scheduleBindings).toEqual([testPrincipal]);
     const discord = {
       owner: { ...testPrincipal.owner, provider: "discord" },
       conversation: { ...testPrincipal.conversation, provider: "discord" },
@@ -144,10 +148,10 @@ describe("Browser HTTP app", () => {
     await request("/api/schedules", {
       headers: { ...browserHeaders, Cookie: `__Host-wirebot_session=${session}` },
     });
-    expect(app.scheduleScopes.at(-1)?.[0]).toEqual(discord.owner);
+    expect(app.schedulePeople.at(-1)).toEqual(discord.owner);
   });
 
-  test("keeps Telegram signatures, expiry, allowlists, and private schedule ownership", async () => {
+  test("keeps Telegram signatures, expiry, allowlists, and who asks for schedules", async () => {
     app = await startTestApp(undefined, true);
     function signed(userId: number, age = 0) {
       const data = new URLSearchParams({
@@ -166,31 +170,52 @@ describe("Browser HTTP app", () => {
       data.set("hash", signature);
       return { Authorization: `tma ${data}` };
     }
-    expect((await request("/api/config", { headers: signed(42) })).status).toBe(200);
-    expect((await request("/api/config", { headers: signed(43) })).status).toBe(403);
-    expect((await request("/api/config", { headers: signed(42, 3601) })).status).toBe(401);
+    expect((await request("/api/settings", { headers: signed(42) })).status).toBe(200);
+    expect((await request("/api/settings", { headers: signed(43) })).status).toBe(403);
+    expect((await request("/api/settings", { headers: signed(42, 3601) })).status).toBe(401);
     expect(
-      (await request("/api/config", { headers: { Authorization: "tma forged" } })).status,
+      (await request("/api/settings", { headers: { Authorization: "tma forged" } })).status,
     ).toBe(401);
     await request("/api/schedules", { headers: signed(42) });
-    expect(app.scheduleScopes[0]?.[0]).toEqual({
-      provider: "telegram",
-      resource: "user",
-      id: "42",
-    });
+    expect(app.schedulePeople).toEqual([{ provider: "telegram", resource: "user", id: "42" }]);
   });
 });
 
-test("provider changes require an authenticated admin and CSRF header", async () => {
+test("settings changes require an authenticated admin and CSRF header", async () => {
   app = await startTestApp();
   const { cookie } = await signIn();
-  const update = { action: "default", providerId: "openai", expectedVersion: "test-version" };
-  const put = (headers: Record<string, string>) =>
-    request("/api/providers", { method: "PUT", headers, body: JSON.stringify(update) });
   const Cookie = cookie.split(";")[0] as string;
+  const field = { key: "codex.model", value: "test-model" };
+  const put = (headers: Record<string, string>) =>
+    request("/api/settings/field", { method: "PUT", headers, body: JSON.stringify(field) });
   expect((await put(browserHeaders)).status).toBe(401);
   expect((await put({ Cookie, "Content-Type": "application/json" })).status).toBe(401);
-  expect(app.providerUpdates).toEqual([]);
-  expect((await put({ ...browserHeaders, Cookie })).status).toBe(200);
-  expect(app.providerUpdates).toEqual([update]);
+  expect(app.fieldUpdates).toEqual([]);
+  expect(await (await put({ ...browserHeaders, Cookie })).json()).toEqual(settingsView);
+  expect(app.fieldUpdates).toEqual([field]);
+  const restart = await request("/api/agents/restart", {
+    method: "POST",
+    headers: { ...browserHeaders, Cookie },
+  });
+  expect(restart.status).toBe(202);
+  expect(await restart.json()).toEqual({ restarting: true });
+  expect(app.restarts()).toBe(1);
+});
+
+test("a refused settings body names the field the Mini App shows its issue beside", async () => {
+  app = await startTestApp();
+  const { cookie } = await signIn();
+  const headers = { ...browserHeaders, Cookie: cookie.split(";")[0] as string };
+  const server = { type: "http", name: "docs", url: refusedMcpUrl, headers: [] };
+  const response = await request("/api/settings", {
+    method: "PUT",
+    headers,
+    body: JSON.stringify({ mcpServers: [server] }),
+  });
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({
+    error: "Invalid request",
+    issues: [{ path: "mcpServers.0.url", message: "Invalid URL" }],
+  });
+  expect(app.wirebotUpdates).toEqual([]);
 });

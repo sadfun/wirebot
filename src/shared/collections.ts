@@ -8,7 +8,7 @@ export function trimInsertionOrdered(set: Set<string>, limit: number): void {
 }
 
 /** Evict the oldest entries (insertion order) until the map fits the limit. */
-export function trimInsertionOrderedMap(map: Map<string, string>, limit: number): void {
+export function trimInsertionOrderedMap(map: Map<string, unknown>, limit: number): void {
   while (map.size > limit) {
     const oldest = map.keys().next().value;
     if (oldest === undefined) return;

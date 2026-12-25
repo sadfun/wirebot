@@ -16,6 +16,11 @@ export interface TelegramWebApp {
   };
   ready(): void;
   expand(): void;
+  /** Bot API 6.1+; older clients warn and ignore it. */
+  setHeaderColor?(color: string): void;
+  setBackgroundColor?(color: string): void;
+  /** Bot API 7.10+. */
+  setBottomBarColor?(color: string): void;
   enableClosingConfirmation?(): void;
   disableClosingConfirmation?(): void;
   showConfirm?(message: string, callback: (confirmed: boolean) => void): void;
@@ -36,6 +41,33 @@ const telegramApp = window.Telegram?.WebApp;
 export const webApp = telegramApp?.initData ? telegramApp : undefined;
 export const telegramReady = webApp !== undefined && webApp.initData.length > 0;
 export const nativeTelegramNavigation = telegramReady && webApp?.BackButton !== undefined;
+
+/** Paints Telegram's own header and bars in the app's background, which the stylesheet owns. */
+export function paintTelegramChrome(cssColor: string): void {
+  const color = hexColor(cssColor);
+  if (color === undefined) return;
+  for (const paint of [
+    webApp?.setHeaderColor,
+    webApp?.setBackgroundColor,
+    webApp?.setBottomBarColor,
+  ]) {
+    try {
+      paint?.call(webApp, color);
+    } catch {
+      // An older client refuses a color it cannot set; its own stays.
+    }
+  }
+}
+
+/** Telegram takes `#rrggbb`; the minified stylesheet may write `#rgb`. */
+function hexColor(value: string): string | undefined {
+  const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/iu.exec(value);
+  if (short !== null) {
+    const [, red = "", green = "", blue = ""] = short;
+    return `#${red}${red}${green}${green}${blue}${blue}`;
+  }
+  return /^#[0-9a-f]{6}$/iu.test(value) ? value : undefined;
+}
 
 export function notifyHaptic(type: "error" | "success" | "warning"): void {
   webApp?.HapticFeedback?.notificationOccurred(type);

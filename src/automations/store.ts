@@ -1,54 +1,92 @@
+/**
+ * The schedules and their runs on disk. A change is made whole or not at all,
+ * and what is written was checked to be readable: a file that is not keeps
+ * Wirebot from starting.
+ */
 import { z } from "zod";
-import { sameReference } from "../core/channel.js";
 import { JsonStore } from "../shared/json-store.js";
 import type { Logger } from "../shared/logger.js";
+import { truncate } from "../shared/text.js";
 import {
   type AutomationDefinition,
-  type AutomationNotification,
   type AutomationRun,
-  type AutomationRunCompletion,
   automationDefinitionSchema,
-  automationNotificationSchema,
   automationRunSchema,
-  type ProviderReference,
+  maximumError,
+  maximumReason,
 } from "./types.js";
 
-const storedStateSchema = z.strictObject({
-  version: z.literal(1),
-  automations: z.record(z.string(), automationDefinitionSchema),
-  runs: z.record(z.string(), automationRunSchema),
-  notifications: z.record(z.string(), automationNotificationSchema),
+const automationsSchema = z.record(z.string(), automationDefinitionSchema);
+const runsSchema = z.record(z.string(), automationRunSchema);
+
+const currentSchema = z.strictObject({
+  version: z.literal(2),
+  automations: automationsSchema,
+  runs: runsSchema,
+  /** One-offs that ran and left the list: a message of such a run still leads back to its session. */
+  finished: automationsSchema,
 });
 
-type StoredState = z.infer<typeof storedStateSchema>;
+type StoredState = z.infer<typeof currentSchema>;
+
+/**
+ * Before a run said what it had to with `send_message`, Wirebot posted its
+ * result, as each schedule's notification policy said, and kept what it posted.
+ */
+const resultEraSchema = z
+  .strictObject({
+    version: z.literal(1),
+    automations: z.record(
+      z.string(),
+      automationDefinitionSchema.extend({ notificationPolicy: z.string() }),
+    ),
+    runs: runsSchema,
+    notifications: z.record(z.string(), z.unknown()),
+  })
+  .transform(
+    ({ automations, runs }): StoredState => ({
+      version: 2,
+      automations: Object.fromEntries(
+        Object.entries(automations).map(([id, { notificationPolicy: _, ...automation }]) => [
+          id,
+          automation,
+        ]),
+      ),
+      runs,
+      finished: {},
+    }),
+  );
+
 const maximumRunsPerAutomation = 100;
-const maximumNotificationsPerAutomation = 100;
+const maximumFinished = 100;
 
+/** The start of a run: the schedule moves on to its next, or to none. */
 export interface AutomationRunClaim {
-  readonly automationId: string;
-  readonly expectedNextRunAt: string;
-  readonly nextRunAt: string | null;
   readonly run: AutomationRun;
+  readonly nextRunAt: string | null;
+  /** Why there is no next one, where it is not that the rule has ended. */
+  readonly reason?: string | undefined;
 }
 
-export interface AutomationDeferral {
-  readonly automationId: string;
-  readonly expectedNextRunAt: string;
-  readonly retryAt: string;
-  readonly reason: string;
-  readonly updatedAt: string;
+/** A run and the schedule it is of, which may be a one-off that is over. */
+export interface RunOfSchedule {
+  readonly run: AutomationRun;
+  readonly automation: AutomationDefinition;
 }
 
-function emptyState(): StoredState {
-  return { version: 1, automations: {}, runs: {}, notifications: {} };
-}
+/** Why a run did not get to its end when Wirebot stopped under it. */
+export const interruptedReason = "Wirebot restarted before it was done.";
+
+export type AutomationRunOutcome =
+  | { readonly status: "succeeded" }
+  | { readonly status: "failed" | "interrupted"; readonly error: string };
 
 export class AutomationStore extends JsonStore<StoredState> {
   public constructor(path: string, logger: Logger) {
     super(
       path,
-      storedStateSchema,
-      emptyState(),
+      z.union([currentSchema, resultEraSchema]),
+      { version: 2, automations: {}, runs: {}, finished: {} },
       logger,
       "Could not load automation state",
       "throw",
@@ -65,24 +103,31 @@ export class AutomationStore extends JsonStore<StoredState> {
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
   }
 
-  public listDueAutomations(at: string): AutomationDefinition[] {
-    const timestamp = Date.parse(at);
+  public listDueAutomations(at: Date): AutomationDefinition[] {
+    const due = (instant: string): boolean => Date.parse(instant) <= at.getTime();
     return Object.values(this.state.automations)
-      .filter((automation) => {
-        if (automation.status !== "active" || automation.nextRunAt === null) return false;
-        if (Date.parse(automation.nextRunAt) > timestamp) return false;
-        return (
-          automation.deferredUntil === null || Date.parse(automation.deferredUntil) <= timestamp
-        );
-      })
+      .filter(
+        ({ status, nextRunAt, deferredUntil }) =>
+          status === "active" &&
+          nextRunAt !== null &&
+          due(nextRunAt) &&
+          (deferredUntil === null || due(deferredUntil)),
+      )
       .map((automation) => clone(automation))
       .sort((left, right) => (left.nextRunAt ?? "").localeCompare(right.nextRunAt ?? ""));
   }
 
-  public async putAutomation(automation: AutomationDefinition): Promise<AutomationDefinition> {
-    return await this.mutate((draft) => {
-      draft.automations[automation.id] = automation;
-      return automation;
+  /** Whether a run of the schedule is under way. */
+  public isRunning(id: string): boolean {
+    return Object.values(this.state.runs).some(
+      (run) => run.automationId === id && run.status === "running",
+    );
+  }
+
+  public async putAutomation(automation: AutomationDefinition): Promise<void> {
+    const kept = automationDefinitionSchema.parse(automation);
+    await this.mutate((draft) => {
+      draft.automations[kept.id] = kept;
     });
   }
 
@@ -93,154 +138,111 @@ export class AutomationStore extends JsonStore<StoredState> {
     return await this.mutate((draft) => {
       const current = draft.automations[id];
       if (current === undefined) return undefined;
-      const updated = update(current);
-      if (updated.id !== id) throw new Error("An automation update cannot change its id");
+      const updated = automationDefinitionSchema.parse(update(current));
       draft.automations[id] = updated;
       return updated;
     });
   }
 
-  /** Removes the automation along with all of its runs and notifications. */
+  /** Removes the automation along with all of its runs. */
   public async deleteAutomation(id: string): Promise<boolean> {
     return await this.mutate((draft) => {
       if (draft.automations[id] === undefined) return false;
       delete draft.automations[id];
-      for (const [runId, run] of Object.entries(draft.runs)) {
-        if (run.automationId === id) delete draft.runs[runId];
-      }
-      for (const [notificationId, notification] of Object.entries(draft.notifications)) {
-        if (notification.automationId === id) delete draft.notifications[notificationId];
-      }
+      deleteRuns(draft, id);
       return true;
     });
   }
 
-  /** Atomically advances a schedule and creates its running record. */
-  public async claimRun(claim: AutomationRunClaim): Promise<boolean> {
-    const run = claim.run;
-    if (run.status !== "running" || run.automationId !== claim.automationId) {
-      throw new Error("A claimed run must be running and belong to the claimed automation");
-    }
-
+  /**
+   * Take a due run: its record is made and its schedule moves on, in one step.
+   * Answers with the schedule as it is now, or with nothing when it was
+   * changed, paused or deleted since it was found due.
+   */
+  public async claimRun(claim: AutomationRunClaim): Promise<AutomationDefinition | undefined> {
+    const { run } = claim;
     return await this.mutate((draft) => {
-      const automation = draft.automations[claim.automationId];
-      if (
-        automation === undefined ||
-        automation.status !== "active" ||
-        automation.nextRunAt !== claim.expectedNextRunAt ||
-        draft.runs[run.id] !== undefined
-      ) {
-        return false;
+      const automation = draft.automations[run.automationId];
+      if (automation?.status !== "active" || automation.nextRunAt !== run.scheduledFor) {
+        return undefined;
       }
-
-      draft.automations[automation.id] = {
+      const claimed: AutomationDefinition = {
         ...automation,
-        status: claim.nextRunAt === null ? "paused" : automation.status,
         nextRunAt: claim.nextRunAt,
         lastRunAt: run.startedAt,
         deferredUntil: null,
-        deferralReason: null,
-        updatedAt: run.startedAt,
-        revision: automation.revision + 1,
+        deferralReason: storedReason(claim.reason),
       };
+      draft.automations[automation.id] = claimed;
       draft.runs[run.id] = run;
-      pruneAutomationHistory(draft, automation.id);
-      return true;
+      pruneRuns(draft, automation.id);
+      return claimed;
     });
   }
 
-  public async deferAutomation(deferral: AutomationDeferral): Promise<boolean> {
-    return await this.mutate((draft) => {
-      const automation = draft.automations[deferral.automationId];
-      if (
-        automation === undefined ||
-        automation.status !== "active" ||
-        automation.nextRunAt !== deferral.expectedNextRunAt
-      ) {
-        return false;
-      }
-      draft.automations[automation.id] = {
+  /** Let a due run wait. */
+  public async deferDue(
+    id: string,
+    expectedNextRunAt: string,
+    until: Date,
+    reason: string,
+  ): Promise<void> {
+    await this.mutate((draft) => {
+      const automation = draft.automations[id];
+      if (automation?.nextRunAt !== expectedNextRunAt) return;
+      draft.automations[id] = {
         ...automation,
-        deferredUntil: deferral.retryAt,
-        deferralReason: deferral.reason,
-        updatedAt: deferral.updatedAt,
-        revision: automation.revision + 1,
+        deferredUntil: until.toISOString(),
+        deferralReason: storedReason(reason),
       };
-      return true;
     });
   }
 
-  public getRun(id: string): AutomationRun | undefined {
-    return clone(this.state.runs[id]);
+  /** Stop a schedule whose run is due and may not start. */
+  public async pauseDue(id: string, expectedNextRunAt: string, reason: string): Promise<void> {
+    await this.mutate((draft) => {
+      const automation = draft.automations[id];
+      if (automation?.nextRunAt !== expectedNextRunAt) return;
+      draft.automations[id] = paused(automation, reason);
+    });
   }
 
-  public async completeRun(id: string, completion: AutomationRunCompletion): Promise<boolean> {
-    return await this.mutate((draft) => {
+  public findRun(id: string): RunOfSchedule | undefined {
+    const run = this.state.runs[id];
+    if (run === undefined) return undefined;
+    const automation =
+      this.state.automations[run.automationId] ?? this.state.finished[run.automationId];
+    return automation === undefined ? undefined : clone({ run, automation });
+  }
+
+  /** Keep the session a run works in, once it has one. */
+  public async recordRunSession(id: string, threadId: string): Promise<void> {
+    await this.mutate((draft) => {
       const run = draft.runs[id];
-      if (run === undefined || run.status !== "running") return false;
-      draft.runs[id] = {
-        ...run,
-        status: completion.status,
-        finishedAt: completion.finishedAt,
-        threadId: completion.threadId ?? run.threadId,
-        error: completion.error ?? null,
-      };
-      pruneAutomationHistory(draft, run.automationId);
-      return true;
+      if (run?.status === "running") draft.runs[id] = { ...run, threadId };
     });
   }
 
-  public async recoverInterruptedRuns(at: string): Promise<AutomationRun[]> {
-    return await this.mutate((draft) => {
-      const recovered: AutomationRun[] = [];
-      for (const [id, run] of Object.entries(draft.runs)) {
-        if (run.status !== "running") continue;
-        const interrupted: AutomationRun = {
-          ...run,
-          status: "interrupted",
-          finishedAt: at,
-          error: "Wirebot restarted before the scheduled run completed.",
-        };
-        draft.runs[id] = interrupted;
-        recovered.push(interrupted);
-      }
-      return recovered;
+  public async completeRun(id: string, outcome: AutomationRunOutcome): Promise<void> {
+    await this.mutate((draft) => {
+      if (draft.runs[id]?.status === "running") finish(draft, id, outcome);
     });
   }
 
-  public listNotifications(runId?: string): AutomationNotification[] {
-    return Object.values(this.state.notifications)
-      .filter((notification) => runId === undefined || notification.runId === runId)
-      .map((notification) => clone(notification))
-      .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
-  }
-
-  public findNotificationByPublishedMessage(
-    reference: ProviderReference,
-  ): AutomationNotification | undefined {
-    const notification = Object.values(this.state.notifications).find((candidate) =>
-      candidate.publishedMessages.some((message) => sameReference(message, reference)),
-    );
-    return clone(notification);
-  }
-
-  public async putNotification(
-    notification: AutomationNotification,
-  ): Promise<AutomationNotification> {
+  /** End the runs that Wirebot left under way as it stopped; answers with them, and their schedules as they were. */
+  public async recoverInterruptedRuns(): Promise<readonly RunOfSchedule[]> {
     return await this.mutate((draft) => {
-      for (const message of notification.publishedMessages) {
-        const owner = Object.values(draft.notifications).find(
-          (candidate) =>
-            candidate.id !== notification.id &&
-            candidate.publishedMessages.some((existing) => sameReference(existing, message)),
-        );
-        if (owner !== undefined) {
-          throw new Error(`Published message is already associated with notification ${owner.id}`);
-        }
+      const interrupted = Object.values(draft.runs).filter((run) => run.status === "running");
+      const left = clone(
+        interrupted.flatMap((run) => {
+          const automation = draft.automations[run.automationId];
+          return automation === undefined ? [] : [{ run, automation }];
+        }),
+      );
+      for (const run of interrupted) {
+        finish(draft, run.id, { status: "interrupted", error: interruptedReason });
       }
-      draft.notifications[notification.id] = notification;
-      pruneAutomationHistory(draft, notification.automationId);
-      return notification;
+      return left;
     });
   }
 
@@ -256,38 +258,77 @@ export class AutomationStore extends JsonStore<StoredState> {
   }
 }
 
+/** Record how a run ended, and with it what becomes of a schedule that has no other to come. */
+function finish(draft: StoredState, runId: string, outcome: AutomationRunOutcome): void {
+  const run = draft.runs[runId];
+  if (run === undefined) return;
+  draft.runs[runId] = {
+    ...run,
+    status: outcome.status,
+    finishedAt: new Date().toISOString(),
+    error: outcome.status === "succeeded" ? null : truncate(outcome.error, maximumError),
+  };
+  const automation = draft.automations[run.automationId];
+  if (automation?.schedule.type === "recurring") {
+    if (automation.status === "active" && automation.nextRunAt === null) {
+      const over =
+        outcome.status === "succeeded"
+          ? "Its last run is over."
+          : `Its last run failed: ${outcome.error}`;
+      const reason = automation.deferralReason ?? over;
+      draft.automations[automation.id] = paused(automation, reason);
+    }
+    return;
+  }
+  // Given another time while it ran, a one-off is still to come.
+  if (automation?.schedule.runAt !== run.scheduledFor) return;
+  if (outcome.status === "succeeded") retire(draft, automation);
+  else draft.automations[automation.id] = paused(automation, `Its run failed: ${outcome.error}`);
+}
+
+/** Take a one-off that ran off the list, and forget the oldest of those. */
+function retire(draft: StoredState, automation: AutomationDefinition): void {
+  delete draft.automations[automation.id];
+  draft.finished[automation.id] = automation;
+  const newestFirst = Object.values(draft.finished).sort((left, right) =>
+    (right.lastRunAt ?? "").localeCompare(left.lastRunAt ?? ""),
+  );
+  for (const { id } of newestFirst.slice(maximumFinished)) {
+    delete draft.finished[id];
+    deleteRuns(draft, id);
+  }
+}
+
+function paused(automation: AutomationDefinition, reason: string): AutomationDefinition {
+  return {
+    ...automation,
+    status: "paused",
+    nextRunAt: null,
+    deferredUntil: null,
+    deferralReason: storedReason(reason),
+  };
+}
+
+function storedReason(reason: string | undefined): string | null {
+  return reason === undefined ? null : truncate(reason, maximumReason);
+}
+
 function clone<T>(value: T): T {
   return structuredClone(value);
 }
 
-function pruneAutomationHistory(draft: StoredState, automationId: string): void {
-  const runs = Object.values(draft.runs)
-    .filter((run) => run.automationId === automationId)
-    .sort(
-      (left, right) =>
-        right.startedAt.localeCompare(left.startedAt) || right.id.localeCompare(left.id),
-    );
-  const keptRunIds = new Set<string>();
-  for (const run of runs) {
-    if (run.status === "running" || keptRunIds.size < maximumRunsPerAutomation) {
-      keptRunIds.add(run.id);
-    }
-  }
-  for (const run of runs) {
-    if (keptRunIds.has(run.id)) continue;
-    delete draft.runs[run.id];
-    for (const [notificationId, notification] of Object.entries(draft.notifications)) {
-      if (notification.runId === run.id) delete draft.notifications[notificationId];
-    }
-  }
+function deleteRuns(draft: StoredState, automationId: string): void {
+  for (const run of runsOf(draft, automationId)) delete draft.runs[run.id];
+}
 
-  const notifications = Object.values(draft.notifications)
-    .filter((notification) => notification.automationId === automationId)
-    .sort(
-      (left, right) =>
-        right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id),
-    );
-  for (const notification of notifications.slice(maximumNotificationsPerAutomation)) {
-    delete draft.notifications[notification.id];
-  }
+/** Forget a schedule's oldest runs. */
+function pruneRuns(draft: StoredState, automationId: string): void {
+  const newestFirst = runsOf(draft, automationId)
+    .filter((run) => run.status !== "running")
+    .sort((left, right) => right.startedAt.localeCompare(left.startedAt));
+  for (const run of newestFirst.slice(maximumRunsPerAutomation)) delete draft.runs[run.id];
+}
+
+function runsOf(draft: StoredState, automationId: string): AutomationRun[] {
+  return Object.values(draft.runs).filter((run) => run.automationId === automationId);
 }

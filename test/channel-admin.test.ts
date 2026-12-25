@@ -16,7 +16,7 @@ describe("Connector browser admin policy", () => {
         };
         const channel =
           provider === "discord"
-            ? new DiscordChannel(config, logger)
+            ? new DiscordChannel(config, "/tmp/unused", logger)
             : new SlackChannel(
                 {
                   ...config,

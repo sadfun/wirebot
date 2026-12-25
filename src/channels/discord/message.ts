@@ -1,156 +1,202 @@
-import { type Message, MessageType } from "discord.js";
-import { compactTruncate, formatBytes } from "../../shared/text.js";
+/**
+ * Reading a Discord message: whether it is to the bot, the command it is, and
+ * its words, among them those of what it carries that is not plain text.
+ */
+import {
+  type Attachment,
+  type Component,
+  type ContainerComponent,
+  cleanContent,
+  type Embed,
+  type Message,
+  MessageFlags,
+  type MessageSnapshot,
+  MessageType,
+  type SectionComponent,
+  type TextDisplayComponent,
+} from "discord.js";
+import type { InboundCommand } from "../../core/channel.js";
+import { agentCommandName, commandName } from "../../core/commands.js";
+import { formatBytes } from "../../shared/text.js";
 
-export interface DiscordIncomingRoute {
-  readonly isPrivate: boolean;
+/** Whose the bot's own messages are, where the agent reads them among others. */
+export const thisBotName = "Wirebot (this bot)";
+
+/** A message, or the copy of one inside a forward. */
+export type Carrier = Message | MessageSnapshot;
+
+/** What people write to each other: no system notice, no bot's or webhook's post. */
+export function isFromPerson(message: Message): boolean {
+  return (
+    !message.channel.isVoiceBased() &&
+    !message.author.bot &&
+    message.webhookId === null &&
+    (message.type === MessageType.Default || message.type === MessageType.Reply)
+  );
 }
 
 /**
- * Accept DMs, direct mentions, replies to Wirebot, and ordinary follow-ups in
- * threads created by Wirebot. Other guild traffic stays untouched.
+ * Whether a person's message is to the bot: a direct message, a mention, a
+ * reply to one of the bot's, or anything in a thread the bot opened.
  */
-export function routeDiscordMessage(
-  message: Message,
-  botUserId: string,
-): DiscordIncomingRoute | undefined {
-  if (
-    message.channel.isVoiceBased() ||
-    message.author.bot ||
-    message.webhookId !== null ||
-    message.system ||
-    (message.type !== MessageType.Default && message.type !== MessageType.Reply)
-  ) {
-    return undefined;
-  }
-  const isPrivate = message.channel.isDMBased();
-  const explicitMention = message.mentions.users.has(botUserId);
-  const replyToBot = message.mentions.repliedUser?.id === botUserId;
-  const botOwnedThread = message.channel.isThread() && message.channel.ownerId === botUserId;
-  if (!isPrivate && !explicitMention && !replyToBot && !botOwnedThread) return undefined;
-  return { isPrivate };
-}
-
-export function parseDiscordCommand(
-  text: string,
-): Readonly<{ name: string; args: string }> | undefined {
-  const match = /^[/!]([a-z][a-z0-9_]*)(?:[ \t]+([^\r\n]*))?$/iu.exec(text.trim());
-  const name = match?.[1];
-  if (name === undefined) return undefined;
-  return { name: name.toLowerCase(), args: match?.[2]?.trimStart() ?? "" };
-}
-
-export function normalizeDiscordMessage(message: Message, botUserId: string): string {
-  return withDiscordMediaNotices(message, discordTextContent(message, botUserId));
-}
-
-/** Append omission notices for media the text-only connector cannot forward. */
-export function withDiscordMediaNotices(message: Message, content: string): string {
-  const media = discordMediaDescriptions(message);
-  if (media.length === 0) return content;
-  const notice = media.map((item) => `[Discord text-only media omitted: ${item}]`).join("\n");
-  return content.length === 0 ? notice : `${content}\n\n${notice}`;
-}
-
-export function discordTextContent(message: Message, botUserId: string): string {
-  const direct = cleanDiscordText(message.content, botUserId);
-  const forwarded = [...message.messageSnapshots.values()]
-    .map((snapshot) => cleanDiscordText(snapshot.content, botUserId))
-    .filter((content) => content.length > 0)
-    .map((content) => `[Forwarded Discord message]\n${content}`);
-  return [direct, ...forwarded].filter((content) => content.length > 0).join("\n\n");
-}
-
-export function hasDiscordMedia(message: Message): boolean {
+export function isToBot(message: Message, botUserId: string): boolean {
+  if (!isFromPerson(message)) return false;
   return (
-    hasMedia(message) ||
-    [...message.messageSnapshots.values()].some((snapshot) => hasMedia(snapshot))
+    message.channel.isDMBased() ||
+    message.mentions.users.has(botUserId) ||
+    botRoles(message, botUserId).length > 0 ||
+    message.mentions.repliedUser?.id === botUserId ||
+    (message.channel.isThread() && message.channel.ownerId === botUserId)
+  );
+}
+
+/** A command typed as text: `/name args`, or with `!`, which no composer takes for its own. */
+export function parseDiscordCommand(text: string): InboundCommand | undefined {
+  const match = new RegExp(`^[/!](${commandName})(?:\\s+([\\s\\S]*))?$`, "iu").exec(text.trim());
+  const name = match?.[1]?.toLowerCase();
+  if (name === undefined) return undefined;
+  const args = match?.[2]?.trim() ?? "";
+  // The menu's `/agent compact`, typed out.
+  return (name === agentCommandName ? agentCommand(args) : undefined) ?? { name, args };
+}
+
+/** The provider's own command that `/agent` runs, written with its slash or without. */
+export function agentCommand(typed: string): InboundCommand | undefined {
+  const written = typed.trim().replace(/^[/!]/u, "");
+  const match = new RegExp(`^(${commandName})(?:\\s+(.*))?$`, "isu").exec(written);
+  const name = match?.[1]?.toLowerCase();
+  return name === undefined ? undefined : { name, args: match?.[2]?.trim() ?? "" };
+}
+
+/** What the message's author wrote, the bot's mention left out and names in place of ids. */
+export function writtenText(message: Message, botUserId: string): string {
+  return shownText(message, message, botUserId);
+}
+
+/** What a message carries beside its text and files, in words: a forwarded message, stickers, a poll. */
+export function carriedText(message: Message, botUserId: string): string {
+  const forwarded = [...message.messageSnapshots.values()].map((snapshot) =>
+    [
+      "[Forwarded Discord message]",
+      // Discord does not say who wrote it, or where the bot is not.
+      shownText(snapshot, message, botUserId),
+      ...stickerNames(snapshot),
+    ]
+      .filter((line) => line.length > 0)
+      .join("\n"),
+  );
+  return [...forwarded, ...stickerNames(message), ...pollText(message)].join("\n");
+}
+
+/** Everything a message says, its files by name: how it reads to somebody going through the chat. */
+export function wholeText(message: Message, botUserId: string): string {
+  const files = [message, ...message.messageSnapshots.values()].flatMap((carrier) =>
+    [...carrier.attachments.values()].map((attachment) =>
+      isVoiceMessage(carrier)
+        ? voiceMessageText(attachment)
+        : `[${fileName(attachment)}, ${formatBytes(attachment.size)}]`,
+    ),
+  );
+  return [writtenText(message, botUserId), carriedText(message, botUserId), ...files]
+    .filter((part) => part.length > 0)
+    .join("\n");
+}
+
+/** Whether the message carries anything but text, so that its text is no command. */
+export function carriesMedia(message: Message): boolean {
+  return (
+    message.attachments.size > 0 ||
+    message.messageSnapshots.size > 0 ||
+    message.stickers.size > 0 ||
+    message.poll !== null
   );
 }
 
 export function discordDisplayName(message: Message): string {
-  return message.member?.displayName ?? message.author.globalName ?? message.author.username;
+  return message.member?.displayName ?? message.author.displayName;
 }
 
-/** Render older messages in a Discord thread, dropping the oldest to stay bounded. */
-export function formatDiscordThreadContext(
-  messages: readonly Message[],
-  triggerId: string,
-  botUserId: string,
-  characterBudget = 8_000,
-): string | undefined {
-  const lines = messages
-    .filter((message) => message.id !== triggerId && !message.system && message.webhookId === null)
-    .map((message) => {
-      const body = normalizeDiscordMessage(message, botUserId);
-      return body.length === 0 ? "" : `${discordDisplayName(message)}: ${body}`;
-    })
-    .filter((line) => line.length > 0);
-  if (lines.length === 0) return undefined;
-  let dropped = 0;
-  let joinedLength = lines.reduce((total, line) => total + line.length + 1, -1);
-  while (lines.length > 1 && joinedLength > characterBudget) {
-    joinedLength -= (lines[0]?.length ?? 0) + 1;
-    lines.shift();
-    dropped += 1;
-  }
-  return (dropped === 0 ? lines : [`[${dropped} earlier messages omitted]`, ...lines]).join("\n");
+export function isVoiceMessage(message: Carrier): boolean {
+  return message.flags.has(MessageFlags.IsVoiceMessage);
 }
 
-export function discordThreadName(text: string): string {
-  const firstLine =
-    text
-      .split("\n", 1)[0]
-      ?.replaceAll(/[*_`~]/gu, "")
-      .trim() ?? "";
-  const subject = firstLine.length === 0 ? "New task" : compactTruncate(firstLine, 80);
-  return compactTruncate(`Wirebot — ${subject}`, 100);
+export function voiceMessageText(attachment: Attachment): string {
+  return `[Voice message${duration(attachment.duration, ", ", "")}]`;
 }
 
-function discordMediaDescriptions(message: Message): readonly string[] {
-  const direct = mediaDescriptions(message);
-  const forwarded = [...message.messageSnapshots.values()].flatMap((snapshot) =>
-    mediaDescriptions(snapshot).map((description) => `forwarded ${description}`),
-  );
-  return [...direct, ...forwarded];
+/** A voice message's length, `0:42`, between the texts given; nothing when Discord does not say it. */
+export function duration(seconds: number | null, before: string, after: string): string {
+  if (seconds === null) return "";
+  const whole = Math.round(seconds);
+  return `${before}${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}${after}`;
 }
 
-function mediaDescriptions(
-  message: Pick<Message, "attachments" | "poll" | "stickers">,
-): readonly string[] {
-  const attachments = [...message.attachments.values()].map((attachment) => {
-    const metadata = [attachment.contentType ?? undefined, formatBytes(attachment.size)].filter(
-      (value): value is string => value !== undefined,
-    );
-    return `${attachment.name}${metadata.length === 0 ? "" : ` (${metadata.join(", ")})`}`;
-  });
-  const stickers = [...message.stickers.values()].map((sticker) => `sticker ${sticker.name}`);
-  const poll = message.poll?.question.text;
-  return [...attachments, ...stickers, ...(poll === undefined ? [] : [`poll: ${poll}`])];
+/** The name a file had: Discord keeps it as the title when it had to change the name. */
+export function fileName(attachment: Attachment): string {
+  const { name, title } = attachment;
+  if (title === null || title.length === 0) return name;
+  const extension = /\.[A-Za-z0-9]+$/u.exec(name)?.[0] ?? "";
+  return title.toLowerCase().endsWith(extension.toLowerCase()) ? title : `${title}${extension}`;
 }
 
-function hasMedia(message: Pick<Message, "attachments" | "poll" | "stickers">): boolean {
-  return message.attachments.size > 0 || message.stickers.size > 0 || message.poll !== null;
+/** A message's text, or for a bot's post without one, what its embeds and layout show. */
+function shownText(carrier: Carrier, message: Message, botUserId: string): string {
+  const written = withoutMentions(carrier.content, message, botUserId);
+  const shown =
+    written.length > 0
+      ? written
+      : [...carrier.embeds.flatMap(embedText), ...carrier.components.flatMap(layoutText)].join(
+          "\n",
+        );
+  return cleanContent(shown, message.channel).trim();
 }
 
-let cachedMention: { readonly botUserId: string; readonly pattern: RegExp } | undefined;
-
-function botMentionPattern(botUserId: string): RegExp {
-  if (cachedMention?.botUserId !== botUserId) {
-    cachedMention = {
-      botUserId,
-      pattern: new RegExp(`<@!?${escapeRegExp(botUserId)}>`, "gu"),
-    };
-  }
-  return cachedMention.pattern;
+/** The roles in the message that are the bot's own: the `@` menu offers it beside the bot, by the same name. */
+function botRoles(message: Message, botUserId: string): readonly string[] {
+  return [...message.mentions.roles.values()]
+    .filter((role) => role.tags?.botId === botUserId)
+    .map((role) => role.id);
 }
 
-function cleanDiscordText(content: string, botUserId: string): string {
-  return content
-    .replaceAll(botMentionPattern(botUserId), " ")
+function withoutMentions(content: string, message: Message, botUserId: string): string {
+  const mentions = [
+    `<@${botUserId}>`,
+    `<@!${botUserId}>`,
+    ...botRoles(message, botUserId).map((role) => `<@&${role}>`),
+  ];
+  return mentions
+    .reduce((text, mention) => text.replaceAll(mention, " "), content)
     .replaceAll(/[ \t]{2,}/gu, " ")
     .trim();
 }
 
-function escapeRegExp(value: string): string {
-  return value.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+function stickerNames(message: Carrier): readonly string[] {
+  return [...message.stickers.values()].map((sticker) => `[sticker: ${sticker.name}]`);
+}
+
+function pollText(message: Message): readonly string[] {
+  if (message.poll === null) return [];
+  const answers = [...message.poll.answers.values()].flatMap((answer) =>
+    answer.partial || answer.text === null ? [] : [answer.text],
+  );
+  return [`[poll: ${message.poll.question.text ?? ""} — ${answers.join(" / ")}]`];
+}
+
+function embedText(embed: Embed): readonly string[] {
+  return [
+    embed.author?.name,
+    embed.title,
+    embed.description,
+    ...embed.fields.map((field) => `${field.name}: ${field.value}`),
+    embed.url,
+  ].filter((line): line is string => line !== undefined && line !== null && line.length > 0);
+}
+
+/** The texts of a message laid out with components, which has no content of its own. */
+function layoutText(
+  component: Component | ContainerComponent | SectionComponent | TextDisplayComponent,
+): readonly string[] {
+  if ("content" in component) return [component.content];
+  if ("components" in component) return component.components.flatMap(layoutText);
+  return [];
 }

@@ -1,10 +1,11 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AutomationManagementError } from "../../src/automations/engine.js";
-import type { EditableConfigSnapshot } from "../../src/codex/config-service.js";
-import type { CodexRuntimeStatus } from "../../src/codex/runtime-service.js";
+import { ZodError } from "zod";
+import { ScheduleError } from "../../src/automations/schedules.js";
+import type { ProviderReference } from "../../src/core/channel.js";
 import { type AppPrincipal, BrowserAuth } from "../../src/miniapp/browser-auth.js";
+import type { MiniAppController, SettingsView } from "../../src/miniapp/controller.js";
 import { MiniAppServer, type MiniAppServerOptions } from "../../src/miniapp/server.js";
 import { Logger } from "../../src/shared/logger.js";
 
@@ -13,58 +14,50 @@ export const testPrincipal: AppPrincipal = {
   conversation: { provider: "slack", resource: "conversation", id: "slack:D_ADMIN" },
   deliveryTarget: { provider: "slack", resource: "destination", id: "private-dm-target" },
 };
-export const snapshot: EditableConfigSnapshot = {
-  version: "test-version",
-  values: {
-    model: "test-model",
-    model_provider: null,
-    approval_policy: "on-request",
-    approvals_reviewer: "user",
-    sandbox_mode: "workspace-write",
-    default_permissions: null,
-    web_search: "live",
-    model_reasoning_effort: null,
-    model_reasoning_summary: null,
-    model_verbosity: null,
-    service_tier: null,
-    windows_sandbox: null,
-    shell_environment_include_only: null,
-    features: {},
-  },
-  capabilities: {
-    platform: "linux",
-    models: [
-      {
-        model: "test-model",
-        displayName: "Test model",
-        description: "A local fixture model",
-        supportedReasoningEfforts: [{ reasoningEffort: "medium", description: "Balanced" }],
-        defaultReasoningEffort: "medium",
-        serviceTiers: [],
-        defaultServiceTier: null,
-        isDefault: true,
-      },
-    ],
-    canChangeDefaultProvider: true,
-    modelProviders: [
-      {
-        id: "openai",
-        isDefault: true,
-        displayName: "OpenAI",
-        baseUrl: null,
-        canEdit: false,
-        settings: { type: "openai" },
-        allowed: true,
-      },
-    ],
-    permissionProfiles: [],
-    features: [],
-    requirements: null,
-  },
-  validation: { valid: true, issues: [] },
+
+export const settingsView: SettingsView = {
+  wirebotVersion: "0.0.0-test",
+  agents: [{ id: "codex", name: "Codex", signedIn: true, note: "ChatGPT" }],
+  fields: [
+    {
+      key: "agent",
+      type: "select",
+      label: "Provider for new chats",
+      value: "Codex",
+      selected: "codex",
+      choices: [{ value: "codex", label: "Codex" }],
+    },
+    {
+      key: "codex.model",
+      agent: { id: "codex", name: "Codex" },
+      type: "select",
+      label: "Model",
+      value: "Test model",
+      selected: "test-model",
+      choices: [{ value: "test-model", label: "Test model" }],
+    },
+  ],
+  problems: [],
+  remoteClientContext: true,
+  mcpServers: [],
 };
 
-/** Exercises the real HTTP server; only the Codex/messenger services are local fakes. */
+/** A URL the fake refuses, as the settings store would, to show the issue's wire shape. */
+export const refusedMcpUrl = "not a url";
+
+type ControllerSurface = Pick<
+  MiniAppController,
+  | "busy"
+  | "view"
+  | "setField"
+  | "updateWirebot"
+  | "usage"
+  | "skills"
+  | "skillResource"
+  | "restartAgents"
+>;
+
+/** Exercises the real HTTP server; only the agents and messengers are local fakes. */
 export async function startTestApp(assetDirectory?: string, includeTelegram = false) {
   let admin = true;
   const auth = new BrowserAuth(
@@ -82,36 +75,57 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
       ),
     );
   }
-  const providerUpdates: unknown[] = [];
-  const scheduleScopes: unknown[][] = [];
-  const status: CodexRuntimeStatus = {
-    state: "ready",
-    restartRequired: false,
-    lastError: null,
-    lastAppliedAt: null,
-    configPath: "/test/config.toml",
-  };
-  const runtime = {
-    status: () => status,
-    usageLimits: async () => ({
-      weekly: { remainingPercent: 78, resetsAt: null },
-      fiveHour: { remainingPercent: 94, resetsAt: null },
-      bankedResets: null,
-      ordinaryUsageAllowed: true,
-    }),
-    skills: () => [
+  const fieldUpdates: unknown[] = [];
+  const wirebotUpdates: unknown[] = [];
+  /** Who asked for schedules, and where a schedule of theirs would speak. */
+  const schedulePeople: ProviderReference[] = [];
+  const scheduleBindings: unknown[] = [];
+  let restarts = 0;
+  const controller: ControllerSurface = {
+    busy: false,
+    view: async () => settingsView,
+    setField: async (input) => {
+      fieldUpdates.push(input);
+      return settingsView;
+    },
+    updateWirebot: async (input) => {
+      const servers = (input as { readonly mcpServers?: readonly { readonly url?: string }[] })
+        .mcpServers;
+      if (servers?.[0]?.url === refusedMcpUrl) {
+        throw new ZodError([
+          { code: "custom", path: ["mcpServers", 0, "url"], message: "Invalid URL", input: "" },
+        ]);
+      }
+      wirebotUpdates.push(input);
+      return settingsView;
+    },
+    usage: async () => [
+      {
+        id: "codex",
+        name: "Codex",
+        pools: [
+          {
+            poolId: "plan",
+            label: "Plan usage",
+            meters: [{ meterId: "5h", label: "5-hour limit", usedPercent: 22 }],
+          },
+        ],
+      },
+    ],
+    skills: async () => [
       {
         name: "workspace-guide",
         description: "Work with your project files and development tools.",
+        builtIn: true,
+        path: "/test/skills/workspace-guide/SKILL.md",
       },
     ],
-    browseSkill: async () => {
+    skillResource: async () => {
       throw new Error("Not used");
     },
-    afterConfigWrite: async () => status,
-    reload: async () => status,
-    restart: async () => status,
-    applyBankedReset: async () => "nothingToReset" as const,
+    restartAgents: async () => {
+      restarts += 1;
+    },
   };
   const server = new MiniAppServer({
     host: "127.0.0.1",
@@ -121,41 +135,26 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
     ...(includeTelegram
       ? { telegramAuth: { botToken: "123456:TEST_BOT_TOKEN", allowedUserIds: new Set([42]) } }
       : {}),
-    codex: { account: async () => ({ account: null, requiresOpenaiAuth: false }), busy: false },
-    runtime,
-    configService: {
-      read: async () => snapshot,
-      updateProvider: async (input) => {
-        providerUpdates.push(input);
-      },
-      validate: async () => ({ valid: true, issues: [] }),
-      update: async () => ({
-        status: "ok",
-        version: "saved",
-        filePath: "/test/config.toml",
-        overriddenMetadata: null,
-      }),
-    },
-    settings: {
-      read: () => ({ remoteClientContext: true }),
-      update: async () => ({ remoteClientContext: true }),
-    },
+    // The server reaches the controller only through this surface; the class's
+    // private state (agents, stores) is what the fake stands in for.
+    controller: controller as unknown as MiniAppController,
     scheduledRuns: {
-      listForOwner: (owner) => {
-        scheduleScopes.push([owner]);
+      list: async (person) => {
+        schedulePeople.push(person);
         return [];
       },
-      createForOwner: async (...args) => {
-        scheduleScopes.push(args);
-        throw new AutomationManagementError("invalid", "Captured scope");
+      create: async (_input, binding) => {
+        schedulePeople.push(binding.owner);
+        scheduleBindings.push(binding);
+        throw new ScheduleError("invalid", "Captured binding");
       },
-      updateForOwner: async (...args) => {
-        scheduleScopes.push(args);
-        throw new AutomationManagementError("not_found", "Schedule not found");
+      update: async (person) => {
+        schedulePeople.push(person);
+        throw new ScheduleError("not_found", "Schedule not found");
       },
-      deleteForOwner: async (...args) => {
-        scheduleScopes.push(args);
-        throw new AutomationManagementError("not_found", "Schedule not found");
+      delete: async (person) => {
+        schedulePeople.push(person);
+        throw new ScheduleError("not_found", "Schedule not found");
       },
     },
     logger: new Logger("error"),
@@ -165,8 +164,11 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
     server,
     url,
     auth,
-    scheduleScopes,
-    providerUpdates,
+    schedulePeople,
+    scheduleBindings,
+    fieldUpdates,
+    wirebotUpdates,
+    restarts: () => restarts,
     setAdmin: (value: boolean) => {
       admin = value;
     },

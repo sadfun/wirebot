@@ -47,11 +47,3 @@ export function parseSlackDeliveryTarget(reference: ProviderReference): SlackDel
     threadTs: parsed.threadTs,
   };
 }
-
-export function slackMessageReference(channel: string, ts: string): ProviderReference {
-  return {
-    provider: "slack",
-    resource: "message",
-    id: encodeBase64UrlJson({ version: 1, channel, ts }),
-  };
-}
