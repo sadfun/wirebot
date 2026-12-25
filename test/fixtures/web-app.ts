@@ -2,7 +2,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ZodError } from "zod";
-import { AutomationManagementError } from "../../src/automations/engine.js";
+import { ScheduleError } from "../../src/automations/schedules.js";
+import type { ProviderReference } from "../../src/core/channel.js";
 import { type AppPrincipal, BrowserAuth } from "../../src/miniapp/browser-auth.js";
 import type { MiniAppController, SettingsView } from "../../src/miniapp/controller.js";
 import { MiniAppServer, type MiniAppServerOptions } from "../../src/miniapp/server.js";
@@ -76,7 +77,9 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
   }
   const fieldUpdates: unknown[] = [];
   const wirebotUpdates: unknown[] = [];
-  const scheduleScopes: unknown[][] = [];
+  /** Who asked for schedules, and where a schedule of theirs would speak. */
+  const schedulePeople: ProviderReference[] = [];
+  const scheduleBindings: unknown[] = [];
   let restarts = 0;
   const controller: ControllerSurface = {
     busy: false,
@@ -136,21 +139,22 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
     // private state (agents, stores) is what the fake stands in for.
     controller: controller as unknown as MiniAppController,
     scheduledRuns: {
-      listForOwner: (owner) => {
-        scheduleScopes.push([owner]);
+      list: async (person) => {
+        schedulePeople.push(person);
         return [];
       },
-      createForOwner: async (...args) => {
-        scheduleScopes.push(args);
-        throw new AutomationManagementError("invalid", "Captured scope");
+      create: async (_input, binding) => {
+        schedulePeople.push(binding.owner);
+        scheduleBindings.push(binding);
+        throw new ScheduleError("invalid", "Captured binding");
       },
-      updateForOwner: async (...args) => {
-        scheduleScopes.push(args);
-        throw new AutomationManagementError("not_found", "Schedule not found");
+      update: async (person) => {
+        schedulePeople.push(person);
+        throw new ScheduleError("not_found", "Schedule not found");
       },
-      deleteForOwner: async (...args) => {
-        scheduleScopes.push(args);
-        throw new AutomationManagementError("not_found", "Schedule not found");
+      delete: async (person) => {
+        schedulePeople.push(person);
+        throw new ScheduleError("not_found", "Schedule not found");
       },
     },
     logger: new Logger("error"),
@@ -160,7 +164,8 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
     server,
     url,
     auth,
-    scheduleScopes,
+    schedulePeople,
+    scheduleBindings,
     fieldUpdates,
     wirebotUpdates,
     restarts: () => restarts,

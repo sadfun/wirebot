@@ -1,6 +1,6 @@
 {
   "name": "wirebot",
-  "version": "0.6.0-beta13",
+  "version": "0.6.0-beta14",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.4",
@@ -21,7 +21,7 @@
     "build": "bun scripts/build-assets.ts && tailwindcss -i ./src/miniapp/styles.css -o ./dist/miniapp/public/app.css --minify",
     "compile": "bun run build && bun build --compile --minify --bytecode --sourcemap --define WIREBOT_COMPILED=true src/cli/main.ts --outfile dist/wirebot",
     "check": "tsc -p tsconfig.json && biome check .",
-    "e2e": "bun test --timeout 600000 ./test/e2e/agents.e2e.ts",
+    "e2e": "bun run build && bun test --timeout 600000 ./test/e2e/agents.e2e.ts",
     "dev": "bun run build && bun --watch src/cli/main.ts start",
     "start": "bun src/cli/main.ts start",
     "agents:update": "cd agents && bun update --latest && bun install"
@@ -36,12 +36,13 @@
     "@slack/web-api": "^8.0.0",
     "clsx": "^2.1.1",
     "discord.js": "^14.27.0",
-    "grammy": "^1.45.1",
+    "grammy": "^1.48.0",
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
+    "rrule-temporal": "2.3.2",
     "tailwind-merge": "^3.3.0",
     "zod": "^4.1.12"
   },

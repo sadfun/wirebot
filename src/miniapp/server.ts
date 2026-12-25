@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ZodError, z } from "zod";
 import { SkillBrowserError } from "../agents/skill-browser.js";
-import { AutomationManagementError, type ScheduledRunsEngine } from "../automations/engine.js";
-import { RecurrenceError } from "../automations/recurrence.js";
+import { webCreateSchema, webUpdateSchema } from "../automations/operations.js";
+import { RecurrenceError } from "../automations/rule.js";
+import { ScheduleError, type Schedules } from "../automations/schedules.js";
+import type { TelegramPlace } from "../channels/telegram/place.js";
 import {
   telegramConversationKey,
   telegramDeliveryTarget,
@@ -16,7 +18,7 @@ import { validateTelegramInitData } from "./auth.js";
 import { type AppPrincipal, type BrowserAuth, sessionLifetimeMs } from "./browser-auth.js";
 import type { MiniAppController } from "./controller.js";
 
-const MAX_REQUEST_BYTES = 32 * 1_024;
+const MAX_REQUEST_BYTES = 128 * 1_024;
 const MAX_AUTH_AGE_SECONDS = 60 * 60;
 const JSON_CONTENT_TYPE = "application/json; charset=utf-8";
 
@@ -33,6 +35,12 @@ const staticAssets = new Map<string, StaticAsset>([
   ["/miniapp/app.js", ["app.js", "text/javascript; charset=utf-8"]],
   ["/miniapp/app.css", ["app.css", "text/css; charset=utf-8"]],
 ]);
+const scheduleErrorStatus: Readonly<Record<ScheduleError["code"], number>> = {
+  invalid: 400,
+  forbidden: 403,
+  not_found: 404,
+  conflict: 409,
+};
 /** Browser deep links: a tab, optionally with a Settings page, skill name, or schedule id. */
 const appRoutePattern =
   /^\/app\/(?:settings(?:\/[a-z-]+)?|skills(?:\/[^/]+)?|schedules(?:\/[^/]+)?|usage)\/?$/u;
@@ -55,10 +63,7 @@ export interface MiniAppServerOptions {
   readonly scheduledRuns?: MiniAppSchedulesController;
 }
 
-export type MiniAppSchedulesController = Pick<
-  ScheduledRunsEngine,
-  "listForOwner" | "createForOwner" | "updateForOwner" | "deleteForOwner"
->;
+export type MiniAppSchedulesController = Pick<Schedules, "list" | "create" | "update" | "delete">;
 
 export class MiniAppServer {
   private readonly options: MiniAppServerOptions;
@@ -86,10 +91,10 @@ export class MiniAppServer {
     });
   }
 
-  /** Connects the scheduler after tunnel discovery and Telegram channel construction. */
+  /** Connects the schedules after tunnel discovery and Telegram channel construction. */
   public setScheduledRuns(controller: MiniAppSchedulesController): void {
     if (this.#scheduledRuns !== undefined && this.#scheduledRuns !== controller) {
-      throw new Error("The Mini App scheduler controller is already connected");
+      throw new Error("The Mini App's schedules are already connected");
     }
     this.#scheduledRuns = controller;
   }
@@ -264,42 +269,7 @@ export class MiniAppServer {
     }
 
     if (url.pathname === "/api/schedules" || url.pathname.startsWith("/api/schedules/")) {
-      const scheduledRuns = this.requireScheduledRuns();
-      if (url.pathname === "/api/schedules") {
-        if (request.method === "GET") {
-          this.sendJson(response, 200, { schedules: scheduledRuns.listForOwner(scope.owner) });
-          return;
-        }
-        if (request.method === "POST") {
-          const result = await scheduledRuns.createForOwner(
-            scope.owner,
-            scope.conversation,
-            scope.deliveryTarget,
-            await this.readJson(request),
-          );
-          this.sendJson(response, result.created ? 201 : 200, result);
-          return;
-        }
-        this.methodNotAllowed(response, "GET, POST");
-        return;
-      }
-
-      const id = scheduleIdFromPath(url.pathname);
-      if (request.method === "PATCH") {
-        const schedule = await scheduledRuns.updateForOwner(
-          scope.owner,
-          id,
-          await this.readJson(request),
-        );
-        this.sendJson(response, 200, { schedule });
-        return;
-      }
-      if (request.method === "DELETE") {
-        await scheduledRuns.deleteForOwner(scope.owner, id);
-        this.sendJson(response, 200, { deleted: true, id });
-        return;
-      }
-      this.methodNotAllowed(response, "PATCH, DELETE");
+      await this.handleSchedules(request, response, scope, url.pathname);
       return;
     }
 
@@ -317,6 +287,47 @@ export class MiniAppServer {
     }
 
     this.sendError(response, 404, "Not found");
+  }
+
+  /** The schedules of every chat; one made here speaks in the person's own chat with the bot. */
+  private async handleSchedules(
+    request: IncomingMessage,
+    response: ServerResponse,
+    scope: AppPrincipal,
+    pathname: string,
+  ): Promise<void> {
+    const schedules = this.requireScheduledRuns();
+    if (pathname === "/api/schedules") {
+      if (request.method === "GET") {
+        this.sendJson(response, 200, { schedules: await schedules.list(scope.owner) });
+        return;
+      }
+      if (request.method === "POST") {
+        const { idempotency_key: attempt, ...input } = webCreateSchema.parse(
+          await this.readJson(request),
+        );
+        this.sendJson(response, 201, { schedule: await schedules.create(input, scope, attempt) });
+        return;
+      }
+      this.methodNotAllowed(response, "GET, POST");
+      return;
+    }
+
+    const id = scheduleIdFromPath(pathname);
+    if (request.method === "PATCH") {
+      const { expected_revision: revision, ...changes } = webUpdateSchema.parse(
+        await this.readJson(request),
+      );
+      const schedule = await schedules.update(scope.owner, id, changes, revision);
+      this.sendJson(response, 200, { schedule });
+      return;
+    }
+    if (request.method === "DELETE") {
+      await schedules.delete(scope.owner, id);
+      this.sendJson(response, 200, { deleted: true, id });
+      return;
+    }
+    this.methodNotAllowed(response, "PATCH, DELETE");
   }
 
   private async authenticate(request: IncomingMessage): Promise<AppPrincipal> {
@@ -471,9 +482,8 @@ export class MiniAppServer {
       this.sendError(response, 400, error.message);
       return;
     }
-    if (error instanceof AutomationManagementError) {
-      const status = error.code === "not_found" ? 404 : error.code === "conflict" ? 409 : 400;
-      this.sendError(response, status, error.message);
+    if (error instanceof ScheduleError) {
+      this.sendError(response, scheduleErrorStatus[error.code], error.message);
       return;
     }
     if (error instanceof BridgeError) {
@@ -499,15 +509,16 @@ export class MiniAppServer {
 }
 
 function telegramScheduleScope(userId: number): AppPrincipal {
+  // A person's own chat with the bot has the person's id.
+  const place: TelegramPlace = { chatId: userId, destination: { kind: "chat" } };
   return {
     owner: { provider: "telegram", resource: "user", id: String(userId) },
     conversation: {
       provider: "telegram",
       resource: "conversation",
-      // The private bot chat: chat id = user id, "0" = plain-chat suffix.
-      id: telegramConversationKey(userId, "0"),
+      id: telegramConversationKey(place),
     },
-    deliveryTarget: telegramDeliveryTarget(userId, { destination: { kind: "chat" } }),
+    deliveryTarget: telegramDeliveryTarget(place),
   };
 }
 

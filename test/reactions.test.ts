@@ -164,7 +164,7 @@ describe("Message reactions", () => {
       const oversized = await fetch(server.url, {
         method: "POST",
         headers: { Authorization: "Bearer chat-a" },
-        body: " ".repeat(80_000),
+        body: " ".repeat(1_100_000),
       });
       expect(oversized.status).toBe(413);
       const foreign = { Authorization: "Bearer chat-a", Origin: "https://evil.example" };

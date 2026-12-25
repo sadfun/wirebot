@@ -1,10 +1,11 @@
 /**
- * Skills and instructions configured once and seen by every agent: Wirebot
- * keeps one copy and links it into the place each agent reads its own, so
- * each agent loads them its native way. Links never replace an agent's own
- * file or skill.
+ * Skills configured once and seen by every agent: Wirebot keeps one copy and
+ * links it into the place each agent reads its own, so each agent loads them
+ * its native way. Links never replace an agent's own skill. The shared
+ * instructions go to the agents with each session instead, over ACP: an
+ * agent's own instructions file is left to it.
  */
-import { lstat, readdir, readlink, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { lstat, readdir, readlink, rm, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { ensureDirectory, isPathWithin, readFileIfExists } from "../shared/fs.js";
 import type { Logger } from "../shared/logger.js";
@@ -15,7 +16,7 @@ export interface SharedResources {
   readonly builtInSkills: string | undefined;
   /** The user's skills. */
   readonly skills: string;
-  /** The one instructions file (an agent's AGENTS.md or CLAUDE.md). */
+  /** The user's instructions for every agent, in one file. */
   readonly instructions: string;
 }
 
@@ -49,7 +50,7 @@ export async function shareWithAgent(
 ): Promise<void> {
   await ensureDirectory(shared.skills);
   await linkSkills(skillSources(shared), join(home, profile.skills), logger);
-  await linkInstructions(shared.instructions, join(home, profile.instructions), logger);
+  await unlinkInstructions(shared.instructions, join(home, profile.instructions));
 }
 
 async function linkSkills(
@@ -80,22 +81,9 @@ async function linkSkills(
   }
 }
 
-/**
- * The agent reads the shared file through a link. An agent's own file from
- * before sharing becomes the shared one when there is none yet; a link of
- * the user's to a file of theirs stays as it is.
- */
-async function linkInstructions(shared: string, target: string, logger: Logger): Promise<void> {
-  const link = await linkTarget(target);
-  if (link === shared) return;
-  const own = await isFile(target);
-  if (link !== undefined || (own && (await isFile(shared)))) {
-    logger.warn("An agent keeps its own instructions besides the shared ones", { target });
-    return;
-  }
-  if (own) await rename(target, shared);
-  else if (!(await isFile(shared))) await writeFile(shared, "");
-  await symlink(shared, target, "file");
+/** Earlier versions linked the shared instructions here: the agent would read them twice. */
+async function unlinkInstructions(shared: string, target: string): Promise<void> {
+  if ((await linkTarget(target)) === shared) await rm(target, { force: true });
 }
 
 async function skillNames(source: string): Promise<readonly string[]> {

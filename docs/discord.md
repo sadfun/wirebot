@@ -1,8 +1,8 @@
 # Discord connector
 
 Wirebot's Discord connector uses the Discord Gateway through
-[`discord.js`](https://github.com/discordjs/discord.js). It is text-only, needs no public HTTP
-endpoint, and can run alone or beside Telegram and Slack.
+[`discord.js`](https://github.com/discordjs/discord.js). It needs no public HTTP endpoint, and can
+run alone or beside Telegram and Slack.
 
 ## 1. Create the application and bot
 
@@ -24,18 +24,24 @@ In **OAuth2 → URL Generator** (or the current **Installation** page), select t
 - Send Messages
 - Send Messages in Threads
 - Create Public Threads
-- Read Message History
+- Read Message History: the agent then sees what was said around the message you send it, and
+  replies point at your message
+- Attach Files
 - Add Reactions
 
-Open the generated URL and install the app in the server. Wirebot starts a public thread for a new
-mention in a normal text channel. If it cannot create or send in that thread, it explains the
-missing permission and does not run the task in the shared parent channel. Existing public,
-private, announcement, forum, and media-post threads are already conversation boundaries. The bot
-must be added to a private thread before it can read or answer there.
+Open the generated URL and install the app in the server. If Wirebot is already there, open the URL
+again: Discord adds the permissions it lacks.
 
-A task one agent hands to another (`delegate_task`) works out of sight, and only its permission
-requests reach the conversation. When you ask to watch it, it gets a new public thread of its own in
-a text channel, with the same two thread permissions; a DM has no threads, so name a channel there.
+Wirebot starts a public thread for a new mention in a normal text channel. If it cannot create or
+send in that thread, it explains the missing permission and does not run the task in the shared
+parent channel. Existing public, private, announcement, forum, and media-post threads are already
+conversation boundaries. The bot must be added to a private thread before it can read or answer
+there.
+
+A task one agent hands to another (`delegate_task`) works out of sight, and only its questions and
+permission requests reach the conversation. When you ask to watch it, it gets a new public thread of
+its own in a text channel, with the same two thread permissions; a DM has no threads, so name a
+channel there.
 
 ## 3. Copy allowed user IDs
 
@@ -50,8 +56,8 @@ DISCORD_BOT_TOKEN=replace-me
 DISCORD_ALLOWED_USER_IDS=123456789012345678,234567890123456789
 ```
 
-Every listed user may talk to the agents and answer prompts. Messages and interactions from anyone
-else are ignored. To restrict instance-wide commands such as login, logout, restart, and
+Every listed user may talk to the agents and answer their questions. Nobody else can give the bot
+work or press its buttons. To restrict instance-wide commands such as login, logout, restart, and
 settings while still letting a broader set use the agents, add:
 
 ```dotenv
@@ -75,73 +81,111 @@ Start Wirebot normally:
 docker compose up -d
 ```
 
-In a direct message, send text to the agent immediately. In a server text channel, mention the bot in
-the first message; Wirebot creates a thread named from the request and streams the work there.
-Messages in a thread created by Wirebot continue naturally without another mention. In an
-existing human-owned thread, mention or reply to the bot when you want it to act. On its first
-invocation there, Wirebot includes a bounded amount of earlier text as context.
+In a direct message, just write. In a server text channel, mention the bot: Wirebot opens a thread
+named after your request and works there. In a thread Wirebot opened, write on without a mention. In a
+thread somebody else opened, mention the bot or reply to it when you want it to act.
 
-Wirebot owns one global application command with subcommands:
+### What the agent sees in a server
 
-```text
-/wirebot start
-/wirebot new
-/wirebot back
-/wirebot stop
-/wirebot model
-/wirebot schedules
-/wirebot status
-/wirebot login
-/wirebot logout
-/wirebot web
-/wirebot config
-/wirebot restart
-/wirebot help
-```
+With each message to the bot, the agent gets what people said around it, with their names:
 
-Subcommands take no arguments: `/wirebot model` and `/wirebot login` ask in the chat. To give
-one, or to use the agent's own commands such as `/compact`, write the command as a message —
-`/model claude opus`, `/login claude` — in a direct message or a mention.
+- in a thread, its last 100 messages and the message it was opened from;
+- for a mention in a channel, the channel's last 30 messages of the past day.
 
-Conversation commands in a server must run inside a Discord thread because a root channel is not
-a stable task boundary. You can also write `!new` or `/new` as a normal direct message, or mention
-the bot with that text in a server. In a direct message, `/wirebot config` or `/wirebot web`
-gives bot admins a private browser sign-in link. It expires after 5 minutes and works once;
-the browser session lasts 12 hours. Set `PUBLIC_URL` to an HTTPS origin or use the automatic
-quick tunnel. Without either, `/wirebot config` keeps the compact in-chat settings picker.
-Browser access follows `DISCORD_ADMIN_USER_IDS`, independently of Discord server roles.
-Schedules remain owned by the signed-in Discord user and new ones deliver to that private chat.
+So you can discuss something first and then write `@Wirebot what do you think?`, or mention the bot
+without a word. The messages of other bots and webhooks count too, such as an alert you ask about.
+When you reply to a message, the agent gets that message with its files.
 
-Approvals and user-input prompts arrive as buttons. Only the user who received a prompt can answer
-it, and controls expire after five minutes or disappear when the requesting turn ends. Scheduled
-runs write to the DM or thread they were created in, or to the chats their prompt names; **Continue
-this run** switches to the run's session without changing where it writes.
+People who are not on the allowlist cannot give the bot work, but the agent sees what they write in
+the channels and threads you call it to.
 
-## Text-only and safety behavior
+### Commands
 
-- Incoming attachments, stickers, and polls are never downloaded. With accompanying text, Wirebot
-  tells the agent what Discord omitted; media-only messages get a short prompt to paste or describe the
-  relevant content. Forwarded text is preserved with a visible context marker; forwarded media
-  follows the same omission policy.
-- Generated images and linked workspace files are never uploaded to Discord. Wirebot names each
-  omitted output file in text, and connector context tells the agent not to promise downloads.
-- Replies are split at Discord's 2,000-character content limit. Markdown remains native Discord
-  Markdown.
-- Every message create and edit uses an empty allowed-mentions policy, disables reply pings, and
-  suppresses link embeds. Model or user text therefore cannot ping users, roles, `@everyone`, or
-  `@here` through the bot.
-- User IDs remain strings end to end; converting Discord snowflakes to JavaScript numbers loses
-  precision.
+Wirebot's commands are in Discord's own menu: type `/` and pick one.
+
+| Command      | What it does                                                    |
+| ------------ | --------------------------------------------------------------- |
+| `/new`       | Close the session with all it runs and start a fresh one        |
+| `/stop`      | Stop the work                                                   |
+| `/model`     | Choose the chat's provider and model; Discord lists them        |
+| `/agent`     | Run one of the provider's own commands, such as `compact`       |
+| `/schedules` | List the scheduled runs of every chat                           |
+| `/status`    | Check the providers and their sign-in                           |
+| `/help`      | Show the commands                                               |
+| `/start`     | Show setup and sign-in help                                     |
+| `/login`     | Sign a provider in (direct messages only, as are the ones below) |
+| `/logout`    | Sign a provider out                                             |
+| `/config`    | Open Wirebot settings                                           |
+| `/web`       | Get a private link to Wirebot in a browser                      |
+| `/restart`   | Restart the providers                                           |
+
+`/agent` completes the commands of the chat's provider as you type, and its `text` field is what
+goes with the command: `/agent command:review text:the last commit`.
+
+You can also type a command as a message, on its own: `/compact` or `!compact` in a direct message or
+one of Wirebot's threads, `@Wirebot /compact` elsewhere. Discord's composer takes a message that
+begins with `/` for a menu command, so `!` is the easier one to type. A word without `/` or `!` is
+never a command.
+
+In a server each thread is its own conversation, so commands about a conversation (`/new`, `/stop`,
+`/model`, `/agent`, `/schedules`) work inside a thread and not in the channel above it. Everyone in
+the thread sees the answers of `/new`, `/stop`, `/model` and `/agent`; the answers of the others are
+for you alone.
+
+`/config` and `/web` give bot admins a private browser sign-in link. It expires after 5 minutes and
+works once; the browser session lasts 12 hours. Set `PUBLIC_URL` to an HTTPS origin or use the
+automatic quick tunnel. Without either, `/config` opens a settings menu in the chat. Browser access
+follows `DISCORD_ADMIN_USER_IDS`, not Discord's server roles.
+
+### Questions and approvals
+
+When the agent asks something or needs a permission, the question comes with buttons, or with a menu
+when there are many options. Where it says so, you can write your answer instead: your next message
+there is the answer, with no mention needed. Written under a permission request, it refuses that
+request, with any other open in the conversation, and tells the agent what to do instead. A request
+of a task that works out of sight takes its buttons only. Only the person the agent works for can
+answer.
+
+A question waits as long as it takes. When it is answered or no longer needed, its buttons go and the
+message says what became of it. If Wirebot restarts meanwhile, write your answer as a message,
+mentioning the bot in a thread somebody else opened.
+
+### Files
+
+Send files with your message, or alone: images, documents, voice messages, and messages you forward
+or reply to with their files. Your voice messages are transcribed when Codex is signed in to ChatGPT.
+A file may have up to 100 MB. If one cannot be read, the agent is told which and why.
+
+The agent's files come attached to its answer. Discord takes files of up to 20 MB from a bot, 50 MB
+in a server with boost level 2 and 100 MB with level 3, and 10 files in a message; more go in the next
+messages. A file that is too large, or that the bot may not attach, is named under the answer.
+
+### Scheduled runs
+
+The schedules are the same list for everyone allowed; new ones made in the web app speak in the
+private chat you asked for the link in. A run writes to the direct message or thread it was made in,
+or to the chats its prompt names. **Continue this run** switches the chat to the run's session
+without changing where the runs write.
+
+## How it writes
+
+- Replies are split at Discord's limit of 2,000 characters and stay in Discord's own Markdown.
+- The first message of an answer replies to yours. Nothing the bot writes pings anyone: not you, not
+  a role, not `@everyone`. Link previews are off.
+- While the agent works, one message shows its progress. The answer is a new message below, and the
+  progress message goes.
 
 ## Troubleshooting
 
 - A Gateway close with code `4014` almost always means **Message Content Intent** is disabled or,
   for a verified large app, not approved.
-- If Wirebot can read a channel but cannot answer, re-check **Send Messages**, **Send Messages in
-  Threads**, and **Read Message History** on the channel and its category.
-- If the first mention gets a thread-permission warning, grant **Create Public Threads** and **Send
-  Messages in Threads**. Wirebot will not fall back to a shared root-channel conversation.
-- Global application-command updates can take time to appear in every client. Direct messages and
-  mention-based `!command` messages continue to work while Discord propagates them.
-- Forum and media parents cannot receive messages directly; mention Wirebot inside a post, which
-  Discord represents as a thread channel.
+- If Wirebot can read a channel but cannot answer, check **Send Messages** and **Send Messages in
+  Threads** on the channel and its category.
+- If the agent says it could not read earlier messages, grant **Read Message History** there.
+- If an answer says a file could not be attached for lack of a permission, grant **Attach Files**
+  there.
+- If a mention gets a warning about threads, grant **Create Public Threads** and **Send Messages in
+  Threads**. Wirebot does not run a task in the shared channel itself.
+- If the menu still shows the old `/wirebot`, or none of the new commands, reload Discord (Ctrl+R, or
+  ⌘R on a Mac). Commands typed as messages work meanwhile.
+- Forum and media channels take no messages themselves: mention Wirebot inside a post.

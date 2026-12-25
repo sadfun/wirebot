@@ -100,7 +100,7 @@ RUN chmod 0755 /opt/wirebot/bin/wirebot /opt/wirebot/bin/entrypoint.sh \
 # keeps its directory and WIREBOT_WORKSPACE still wins over both.
 ENV WIREBOT_CONTAINER=1 \
     WIREBOT_DATA_DIR=/data \
-    CODEX_WORKSPACE=/data/workspace \
+    CODEX_WORKSPACE=/data/workspace/default \
     WIREBOT_AGENTS_DIR=/opt/wirebot/agents \
     WIREBOT_SKILLS_DIR=/opt/wirebot/skills \
     WIREBOT_ASSETS_DIR=/opt/wirebot/miniapp \

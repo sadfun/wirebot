@@ -2,6 +2,70 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.6.0-beta14] - 2026-12-25
+
+What to do yourself after this update:
+
+- **Slack**: put the manifest from [docs/slack.md](docs/slack.md) into your app and reinstall the app. Its new permission (`app_mentions:read`) and event (`app_mention`) let the bot answer the message that invites it to a channel. An app made through the quick install also gets the permissions it lacked: `reactions:write` for the bot's emoji reactions, `channels:read` and `groups:read` for the names of channels. Everything else works without them.
+- **Discord**: give the bot the **Attach Files** permission, or its files cannot reach you: open its invite link again with that permission added.
+- **Docker**: nothing, as a rule. All chats now work in `/data/workspace/default`: the first start moves what is in `/data/workspace` there and leaves links at the old places. A folder of the host's mounted inside `/data/workspace` stays where it is, with a link to it in `default`. If you set `WIREBOT_WORKSPACE` yourself, nothing moves. MCP servers added with `claude mcp add` were kept for the old folder alone: add them again, best in the web app, where every provider gets them.
+
+### Added
+
+- A chat belongs to no provider. When you move it with `/model`, the next provider gets what was said in the chat and it has not seen, with your next message: nobody has to look anything up or be told again. Coming back to a provider goes on with the session the chat had there, and with what was said meanwhile.
+- Files are part of a reply in Telegram, Slack and Discord alike: the agent attaches them, and they arrive with the text in one message wherever the messenger can show them so. A path or a link in a reply no longer sends anything by accident.
+- When a file could not be attached, or the messenger refused it, you are told why, and so is the agent.
+- Discord takes files both ways: photos, documents and voice messages reach the agent, and its files reach you.
+- In groups, channels and threads the agent knows who wrote each message, and gets what was said there since it last answered. Slack gives it a thread's first message and latest 50, or a channel's latest 20 of the past day; Discord a thread's last 100, or a channel's last 30 of the past day. In a Telegram group the bot sees what people say to each other only with privacy mode off, or as an admin there.
+- `/new` takes words and files: `/new fix the login bug` starts afresh with them as the first message.
+- An agent can write to a task it handed over, while it works or after: the task goes on with all it knows. It can also choose how much the task may do on its own, never more than itself.
+- A reply being written has a **Stop** button in Slack and in a private Telegram chat. It does what `/stop` does.
+- In Telegram a picture stands where the reply's text shows it.
+- Slack: forwarded messages, HTML files and files from channels shared with other workspaces reach the agent, and so do links to files kept in Google Drive and alike.
+- Discord: you can mention the bot without a word, after a discussion or in reply to a message.
+- A schedule can run just once: ask for “in two hours”, or pick **Once** in the web app. It leaves the list after it has run. If it failed, it stays, paused, with the reason, and runs again when you give it a new time.
+- Schedules can be monthly and yearly, stop after a number of runs, and name a day such as “the last Friday of the month”. The web app says what is wrong in a custom rule while you type it.
+
+### Changed
+
+- An agent's question waits for as long as you need; it used to give up after 5 minutes. Answer with a button or simply write. Written under a permission request, your message refuses every request open in the chat and tells the agent what to do instead.
+- `/stop`, `/new` and moving the chat to another provider withdraw a question the agent asked.
+- `/stop` and `/new` also take back a message still on its way to the agent, such as one whose file is being downloaded. When only work in the background is left, it says so: `/new` ends that.
+- `/new` closes the old session, with what it left running in the background.
+- `/restart` ends the turns that only wait for a person's answer, and waits for the rest. An automatic update does not wait for them either.
+- When someone else's question holds your message up in a group, the bot says so.
+- Handed-over tasks are ordinary sessions, kept in the volume: a restart of Wirebot does not lose one, a long result is not cut at 20,000 characters, and `/stop` stops whatever a task handed on too. If you moved the chat to another provider meanwhile, that one gets the result.
+- The shared instructions (`/data/shared/AGENTS.md`) go into every session's system prompt. Wirebot no longer links them into the agents' homes, so an agent's own `CLAUDE.md` or `AGENTS.md` does not switch them off, and a change reaches open chats with your next message.
+- A new or changed MCP server reaches open chats at once, and a working one as soon as it is done. It used to need `/new`.
+- Several photos or files sent together are one message to the agent.
+- Schedules are one list for all chats and for everyone who may use this Wirebot: `/schedules`, the agents and the web app show every schedule with its chat, and anyone allowed may change, pause or delete it. Each person used to see only their own.
+- Schedules are told in words everywhere: “Every weekday at 09:00 (Europe/Berlin)”.
+- A schedule set to every two or more hours counts real hours, so the time of day it runs at moves by an hour when the clocks change.
+- A reply in a Telegram group without topics is part of the group's one chat. Each thread of replies used to be a chat of its own.
+- Telegram's questions show what each option means, let you pick several where that makes sense, and keep your answer under them. In a group the command menu lists only the commands that work there.
+- Slack's commands are `/wirebot new` in a direct message and `@Wirebot /new` inside a thread. The bare word `new` is an ordinary message.
+- Slack's answers keep their headings, lists and tables. Questions with several answers have checkboxes, and long lists have a menu.
+- Discord lists each command in its own menu: `/new`, `/stop`, `/model` and the rest, instead of `/wirebot new`. `/agent` runs the provider's own commands, such as `compact`. Values are suggested as you type.
+
+### Fixed
+
+- Agents' questions (Claude's, and Codex's in its question form) reach you: they were lost, and the agent went on without an answer.
+- After a restart of Wirebot, a chat's session keeps the model, effort and mode it had.
+- The web app's quick tunnel is opened again when it falls, or when Cloudflare drops it after some time offline, and the bot's links follow its new address. When Cloudflare gave no tunnel, Wirebot could take `api.trycloudflare.com` for the web app's address.
+- Renaming a schedule or changing its prompt no longer loses a run that is waiting.
+- When a restart cuts short a schedule's only or last run, its chat is told. The run used to be dropped without a word.
+- **Continue this run** works while the run is still going, and `/model` no longer waits for a scheduled run.
+- A schedule whose rule has ended is shown as paused, with the reason.
+- A scheduled run that could not start because the disk was full is told to its chat as failed.
+- Telegram: a picture link in a reply no longer turns the whole message into plain text, a long reply keeps its live preview, a message Telegram makes wait is sent once the wait is over, and files keep a `;` or `%` in their names.
+- Slack: `/wirebot new` starts afresh. It used to hand the old conversation to the new session.
+- Slack: a large file is no longer cut off after 30 seconds, messages of one chat reach the agent in the order you wrote them, and pasted code keeps its indentation.
+- A Discord reply quotes the message it answers again, once the work is done.
+
+### Removed
+
+- `/back`: choose the provider again with `/model`.
+
 ## [0.6.0-beta13] - 2026-12-25
 
 ### Changed

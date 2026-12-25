@@ -4,60 +4,139 @@
  * goes to the agent as written, so the agent's own (`/compact`, `/review`…)
  * work in every chat.
  */
-import { channelTraits } from "./channel.js";
+import {
+  agentCommandText,
+  type CommandPlace,
+  commandText,
+  type InboundCommand,
+} from "./channel.js";
 
 /** A command's name, as agents name theirs too: `compact`, `review-branch`, `prompts:draft`. */
 export const commandName = "[a-z][a-z0-9_]*(?:[:-][a-z0-9_]+)*";
+
+/** What `Inbox.suggest` takes for the provider's own commands, and the command a messenger that lists every command runs them with. */
+export const agentCommandName = "agent";
 
 export interface BotCommand {
   readonly command: string;
   readonly menuDescription: string;
   readonly help: string;
+  /** `private`: it answers in a direct chat with the bot alone, so only the menus of those list it. */
+  readonly where: "anywhere" | "private";
+  /** What may follow it. Every command works without; `Inbox.suggest` completes it, unless it is `free` text. */
+  readonly argument?: {
+    readonly name: string;
+    readonly description: string;
+    readonly free?: true;
+  };
 }
 
 export const botCommands: readonly BotCommand[] = [
-  { command: "start", menuDescription: "Set up Wirebot", help: "show setup and sign-in help" },
   {
     command: "new",
     menuDescription: "Start a new session",
     help: "start a fresh session with the same provider",
+    where: "anywhere",
+    argument: { name: "message", description: "What to work on in it", free: true },
   },
   {
-    command: "back",
-    menuDescription: "Return to the previous session",
-    help: "return to the previous session",
+    command: "stop",
+    menuDescription: "Stop the running turn",
+    help: "stop the current turn",
+    where: "anywhere",
   },
-  { command: "stop", menuDescription: "Stop the running turn", help: "stop the current turn" },
   {
     command: "model",
     menuDescription: "Choose the provider and model",
     help: "choose this chat's provider and model",
+    where: "anywhere",
+    argument: { name: "model", description: "A provider, a model, or both" },
   },
-  { command: "schedules", menuDescription: "List scheduled runs", help: "list scheduled runs" },
+  {
+    command: "schedules",
+    menuDescription: "List scheduled runs",
+    help: "list the scheduled runs of every chat",
+    where: "anywhere",
+  },
   {
     command: "status",
     menuDescription: "Show providers and sign-in",
     help: "check the providers and their sign-in",
+    where: "anywhere",
   },
   {
     command: "login",
     menuDescription: "Sign in to a provider",
-    help: "sign a provider in (/login claude)",
+    help: "sign a provider in",
+    where: "private",
+    argument: { name: "provider", description: "Which provider" },
   },
-  { command: "logout", menuDescription: "Sign out of a provider", help: "sign a provider out" },
+  {
+    command: "logout",
+    menuDescription: "Sign out of a provider",
+    help: "sign a provider out",
+    where: "private",
+    argument: { name: "provider", description: "Which provider" },
+  },
+  {
+    command: "config",
+    menuDescription: "Open Wirebot settings",
+    help: "open Wirebot settings",
+    where: "private",
+  },
   {
     command: "web",
     menuDescription: "Open Wirebot in a browser",
     help: "get a temporary browser sign-in link",
+    where: "private",
   },
-  { command: "config", menuDescription: "Open Wirebot settings", help: "open Wirebot settings" },
   {
     command: "restart",
     menuDescription: "Restart the providers",
     help: "restart the providers once they finish",
+    where: "private",
   },
-  { command: "help", menuDescription: "Show commands", help: "show this help" },
+  { command: "help", menuDescription: "Show commands", help: "show this help", where: "anywhere" },
+  {
+    command: "start",
+    menuDescription: "Set up Wirebot",
+    help: "show setup and sign-in help",
+    where: "anywhere",
+  },
 ];
+
+/** What a message that begins with a command is. */
+export interface CommandReading {
+  /** The command it is; none when it is a message like any other. */
+  readonly command?: InboundCommand;
+  /** The message is read whole, its files and what it replies to with it. */
+  readonly whole: boolean;
+  /** It takes back the messages before it, so it waits for none of them to be read. */
+  readonly urgent: boolean;
+}
+
+/**
+ * Agents read a command only from a message that is the command alone, so one
+ * with files is a message. What comes with `/new` is the message that begins
+ * the new session.
+ */
+export function readCommand(
+  command: InboundCommand | undefined,
+  hasFiles: boolean,
+): CommandReading {
+  if (command === undefined) return { whole: true, urgent: false };
+  const urgent = takesBack(command);
+  if (command.name === "new" && (hasFiles || command.args.length > 0)) {
+    return { command, whole: true, urgent };
+  }
+  if (hasFiles) return { whole: true, urgent: false };
+  return { command, whole: false, urgent };
+}
+
+/** Whether a command takes back the messages that came before it. */
+export function takesBack(command: InboundCommand): boolean {
+  return command.name === "new" || command.name === "stop";
+}
 
 /** Commands about Wirebot as a whole; every other one acts on the chat it is sent in. */
 const instanceCommands: ReadonlySet<string> = new Set([
@@ -84,17 +163,24 @@ export const instanceAdminCommands: ReadonlySet<string> = new Set([
 export const instanceAdminOnlyText =
   "This command changes Wirebot for everyone using it and is limited to its admins.";
 
+/** Refusal of a command that answers in a direct chat alone; connectors reuse it where they intercept one. */
+export const privateChatOnlyText = "This command is available in a private bot chat only.";
+
 /** Whether a command needs to know which chat it is for (agent commands do too). */
 export function isConversationCommand(name: string): boolean {
   return !instanceCommands.has(name);
+}
+
+export function isPrivateCommand(name: string): boolean {
+  return botCommands.some((entry) => entry.command === name && entry.where === "private");
 }
 
 export function isWirebotCommand(name: string): boolean {
   return name === "continue" || botCommands.some((entry) => entry.command === name);
 }
 
-export function helpText(channel: string, agentCommands: readonly string[]): string {
-  const typed = channelTraits(channel).agentCommandText;
+export function helpText(place: CommandPlace, agentCommands: readonly string[]): string {
+  const typed = (command: string): string => agentCommandText(place, command);
   const own = agentCommands.filter((name) => !isWirebotCommand(name));
   const agentLine =
     own.length === 0
@@ -103,12 +189,14 @@ export function helpText(channel: string, agentCommands: readonly string[]): str
   return [
     "Send me a message and I'll work on it with this chat's provider.",
     "",
-    ...botCommands.map((entry) => `${commandText(channel, entry.command)} — ${entry.help}`),
+    ...botCommands.map((entry) => `${typedWhereItWorks(place, entry)} — ${entry.help}`),
     "",
     agentLine,
   ].join("\n");
 }
 
-export function commandText(channel: string, command: string): string {
-  return channelTraits(channel).commandText(command);
+/** A command as people type it: one for a direct chat alone, as they type it there. */
+function typedWhereItWorks(place: CommandPlace, entry: BotCommand): string {
+  if (entry.where === "anywhere" || place.isPrivate) return commandText(place, entry.command);
+  return `${commandText({ ...place, isPrivate: true }, entry.command)} (in a direct chat with me)`;
 }

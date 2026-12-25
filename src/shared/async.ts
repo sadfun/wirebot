@@ -38,6 +38,10 @@ export async function withTimeout<T>(
   }
 }
 
+export async function sleep(ms: number): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
 export class KeyedSerialQueue {
   readonly #tails = new Map<string, Promise<void>>();
 

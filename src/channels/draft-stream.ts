@@ -1,54 +1,76 @@
-import type { OutboundAttachment, OutboundStream, ProgressSnapshot } from "../core/channel.js";
+import type {
+  LostFile,
+  OutboundAttachment,
+  OutboundStream,
+  ProgressSnapshot,
+} from "../core/channel.js";
 import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { truncate } from "../shared/text.js";
 import { CompletionGuard } from "./completion-guard.js";
 import { DraftThrottle } from "./draft-throttle.js";
+import { postReply } from "./post-reply.js";
 import { formatThinkingBlock, splitMessageText } from "./progress.js";
 
 /**
  * Channel-agnostic streaming reply: one editable progress message, deleted once
  * the final answer has been posted as a new message, because edits don't notify
  * anyone and the answer belongs below any follow-ups sent during the turn. Edits
- * are throttled to one per interval. Connectors supply the transport
+ * are throttled to one per `editIntervalMs`. Connectors supply the transport
  * (post/update/delete) and the channel-specific text rendering; all
  * draft/lifecycle state lives here.
  */
 export abstract class DraftReplyStream implements OutboundStream {
-  static readonly #draftIntervalMs = 1_500;
   #progress: ProgressSnapshot = { actions: [], plan: [] };
   #messageId: string | undefined;
   #starting: Promise<void> | undefined;
   #lastPublishedText = "";
   readonly #lifecycle = new CompletionGuard();
-  readonly #throttle = new DraftThrottle(
-    DraftReplyStream.#draftIntervalMs,
-    async () => await this.flushDraft(),
-    {
-      onError: (error: unknown) => {
-        this.logger.debug(`${this.#channelLabel} draft update failed`, {
-          error: errorMessage(error),
-        });
-      },
-    },
-  );
+  readonly #throttle: DraftThrottle;
   #loggedActions = 0;
   #lastReasoning = "";
   readonly #channelLabel: string;
   readonly #textLimit: number;
+  readonly #filesPerMessage: number;
+  readonly #bytesPerMessage: number | undefined;
   protected readonly logger: Logger;
 
-  protected constructor(logger: Logger, channelLabel: string, textLimit: number) {
+  protected constructor(
+    logger: Logger,
+    channelLabel: string,
+    limits: Readonly<{
+      text: number;
+      filesPerMessage: number;
+      bytesPerMessage?: number;
+      editIntervalMs: number;
+    }>,
+  ) {
     this.logger = logger;
+    this.#throttle = new DraftThrottle(limits.editIntervalMs, async () => await this.flushDraft(), {
+      onError: (error: unknown) => {
+        this.logger.debug(`${channelLabel} draft update failed`, {
+          error: errorMessage(error),
+        });
+      },
+    });
     this.#channelLabel = channelLabel;
-    this.#textLimit = textLimit;
+    this.#textLimit = limits.text;
+    this.#filesPerMessage = limits.filesPerMessage;
+    this.#bytesPerMessage = limits.bytesPerMessage;
   }
 
   /** Post the progress message and return its channel-native message id. */
   protected abstract postInitial(content: string): Promise<string>;
 
-  /** Post part of the final answer as a new message in the same conversation. */
-  protected abstract post(content: string): Promise<void>;
+  /**
+   * Post part of the final answer as a new message in the same conversation,
+   * its files in it. `content` is empty for files alone. Resolves with the
+   * files it lost and named in the chat.
+   */
+  protected abstract post(
+    content: string,
+    files: readonly OutboundAttachment[],
+  ): Promise<readonly LostFile[]>;
 
   /** Edit the progress message in place. */
   protected abstract update(messageId: string, content: string): Promise<void>;
@@ -62,18 +84,13 @@ export abstract class DraftReplyStream implements OutboundStream {
   /** Convert final markdown into the channel's message format. */
   protected abstract renderFinal(text: string): string;
 
-  /** Fold attachment information into the final text (default: unchanged). */
-  protected prepareFinalText(text: string, _attachments: readonly OutboundAttachment[]): string {
-    return text;
+  /** Cut the rendered final text to what one message takes. */
+  protected splitFinal(text: string, limit: number): readonly string[] {
+    return splitMessageText(text, limit);
   }
 
   /** Runs once the initial post is in flight, before it is awaited. */
   protected afterStartInitiated(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  /** Deliver attachments after the final text (default: nothing to send). */
-  protected finishExtras(_attachments: readonly OutboundAttachment[]): Promise<void> {
     return Promise.resolve();
   }
 
@@ -130,51 +147,44 @@ export abstract class DraftReplyStream implements OutboundStream {
   public async complete(
     text: string,
     attachments: readonly OutboundAttachment[] = [],
-  ): Promise<void> {
-    await this.#lifecycle.run(
-      async () => await this.finish(this.prepareFinalText(text, attachments), attachments),
-    );
+  ): Promise<readonly LostFile[]> {
+    return await this.#lifecycle.run(async () => await this.finish(text, attachments));
   }
 
   public async fail(message: string): Promise<void> {
     await this.complete(message);
   }
 
-  private async finish(text: string, attachments: readonly OutboundAttachment[]): Promise<void> {
+  private async finish(
+    text: string,
+    files: readonly OutboundAttachment[],
+  ): Promise<readonly LostFile[]> {
     this.#throttle.clear();
     await this.#starting?.catch(() => undefined);
     await this.#throttle.settle();
-    if (text.length > 0) {
-      this.logger.info("Answer delivered", { chars: text.length });
+    if (text.length > 0) this.logger.info("Answer delivered", { chars: text.length });
+    const texts = text.length === 0 ? [] : this.splitFinal(this.renderFinal(text), this.#textLimit);
+    const lost = await postReply(
+      { texts, files },
+      {
+        filesPerMessage: this.#filesPerMessage,
+        bytesPerMessage: this.#bytesPerMessage,
+        post: async (content, attached) => await this.post(content, attached),
+        logger: this.logger,
+      },
+    );
+    if (this.#messageId !== undefined) await this.removeProgress(this.#messageId);
+    return lost;
+  }
+
+  private async removeProgress(messageId: string): Promise<void> {
+    try {
+      await this.remove(messageId);
+    } catch (error) {
+      this.logger.warn(`${this.#channelLabel} progress message could not be deleted`, {
+        error: errorMessage(error),
+      });
     }
-    const chunks =
-      text.length === 0 ? [] : splitMessageText(this.renderFinal(text), this.#textLimit);
-    let undelivered = 0;
-    for (const chunk of chunks) {
-      try {
-        await this.post(chunk);
-      } catch (error) {
-        undelivered += 1;
-        this.logger.warn(`${this.#channelLabel} final text delivery failed`, {
-          error: errorMessage(error),
-        });
-      }
-    }
-    if (undelivered > 0) {
-      await this.post(
-        `⚠️ ${undelivered} part${undelivered === 1 ? "" : "s"} of the reply could not be delivered.`,
-      ).catch(() => undefined);
-    }
-    if (this.#messageId !== undefined) {
-      try {
-        await this.remove(this.#messageId);
-      } catch (error) {
-        this.logger.warn(`${this.#channelLabel} progress message could not be deleted`, {
-          error: errorMessage(error),
-        });
-      }
-    }
-    await this.finishExtras(attachments);
   }
 
   private scheduleDraft(immediate = false): void {

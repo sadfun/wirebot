@@ -1,24 +1,28 @@
 import type { MessageResponder, ProviderReference } from "../core/channel.js";
+import type { Asking } from "../core/questions.js";
 
 /** Who a piece of agent work is for, and how to reach them. */
 export interface Invocation {
   /** The chat to answer in; undefined when nobody is watching (a scheduled run, a hidden task). */
   readonly responder?: MessageResponder | undefined;
-  /** Where the agent's questions go when there is no chat to answer in; undefined when nobody can be asked. */
+  /** Whom the agent asks; undefined when nobody can be. */
   readonly asks?: Asking | undefined;
   /** React to the message the work answers. */
   readonly react?: ((reaction: string) => Promise<void>) | undefined;
   readonly owner?: ProviderReference | undefined;
+  /** The owner's name, as people in the chat know them. */
+  readonly ownerName?: string | undefined;
   readonly deliveryTarget?: ProviderReference | undefined;
+  /** The person's chat the work is for, when its session is in another: a hidden task's. */
+  readonly personChat?: string | undefined;
   /** The scheduled run the work is, whose messages say so. */
   readonly run?: ScheduledRunName | undefined;
 }
-
-/** What asking a person takes. */
-export type Asking = Pick<MessageResponder, "askChoice" | "sendText">;
 
 export interface ScheduledRunName {
   readonly id: string;
   /** The schedule's name. */
   readonly name: string;
+  /** It has a session of its own; otherwise it goes on in one of the chat's. */
+  readonly apart: boolean;
 }

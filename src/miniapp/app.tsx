@@ -74,8 +74,8 @@ export function SignIn({ error }: { readonly error: string | undefined }): React
         <p className="signIn-lead">Manage your providers, skills, schedules and usage.</p>
         <ol className="signIn-steps">
           <li className="signIn-step">
-            Send <code>/web</code> to your bot in Telegram, or <code>/wirebot web</code> in a direct
-            message to it in Slack or Discord.
+            Send <code>/web</code> to your bot in Telegram or in a direct message in Discord, or{" "}
+            <code>/wirebot web</code> in a direct message in Slack.
           </li>
           <li className="signIn-step">Open the private link it replies with.</li>
         </ol>

@@ -1,8 +1,9 @@
 /** The agents this Wirebot runs, ready to start on first use. */
 import { join, resolve } from "node:path";
 import { AcpAgent } from "../acp/agent.js";
+import { KeyedSerialQueue } from "../shared/async.js";
 import { BridgeError } from "../shared/errors.js";
-import { ensureDirectory } from "../shared/fs.js";
+import { ensureDirectory, readFileIfExists } from "../shared/fs.js";
 import type { Logger } from "../shared/logger.js";
 import type { VoiceTranscriber } from "../transcription/service.js";
 import { agentCommand, installAgents } from "./install.js";
@@ -32,8 +33,7 @@ export class Agents {
   readonly #shared: SharedResources;
   readonly #container: boolean;
   readonly #logger: Logger;
-  /** Sharing runs one agent at a time: the agents link one instructions file. */
-  #sharing: Promise<void> = Promise.resolve();
+  readonly #sharing = new KeyedSerialQueue();
 
   private constructor(
     entries: readonly Entry[],
@@ -77,7 +77,7 @@ export class Agents {
       }),
     );
     const created = new Agents(agents, config.shared, config.container, logger);
-    for (const { profile } of agents) await created.share(profile.id);
+    await Promise.all(agents.map(async ({ profile }) => await created.share(profile.id)));
     return created;
   }
 
@@ -89,11 +89,21 @@ export class Agents {
   /** Link the shared skills into an agent's home again, so a new session sees ones added since. */
   public async share(id: string): Promise<void> {
     const { profile, home } = this.entry(id);
-    const sharing = this.#sharing.then(
+    // One at a time for an agent: sessions that open together would link the same skills.
+    await this.#sharing.run(
+      id,
       async () => await shareWithAgent(this.#shared, profile, home, this.#logger),
     );
-    this.#sharing = sharing.catch(() => undefined);
-    await sharing;
+  }
+
+  /** The user's instructions for every agent, as they are now; empty when there are none. */
+  public async sharedInstructions(): Promise<string> {
+    try {
+      return ((await readFileIfExists(this.#shared.instructions)) ?? "").trim();
+    } catch (error) {
+      this.#logger.warn("Could not read the shared instructions", { error });
+      return "";
+    }
   }
 
   public list(): readonly AcpAgent[] {
@@ -123,9 +133,9 @@ export class Agents {
     return this.entry(id).profile;
   }
 
-  /** The agent's mode that keeps a session from changing anything, where it has one here. */
-  public readOnlyMode(id: string): string | undefined {
-    return this.profile(id).readOnlyMode(this.#container);
+  /** The agent's modes that work here, by how much they let a session do (see `AgentProfile.modes`). */
+  public modes(id: string): Readonly<Record<string, number>> {
+    return this.profile(id).modes(this.#container);
   }
 
   /** Voice messages, through the first agent that can transcribe them. */

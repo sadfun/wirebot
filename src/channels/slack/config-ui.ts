@@ -1,3 +1,8 @@
+/**
+ * Wirebot's settings as a Slack message, the counterpart of the Mini App's
+ * settings screen. It is edited in place: an overview with a button per
+ * setting, and a picker per setting whose buttons apply the change.
+ */
 import type { SettingsSnapshot } from "../../agents/settings.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
@@ -9,25 +14,21 @@ import {
   pickerModel,
   type SettingsAccess,
 } from "../config-fields.js";
+import type { SlackApi, SlackBody } from "./api.js";
+import { buttonRows, label, type SlackButton, section } from "./blocks.js";
 import { escapeSlackEntities } from "./format.js";
-import type { SlackBlock, SlackButtonElement, SlackMessagingApi } from "./reply.js";
+import { cutToBytes, sectionByteLimit } from "./limits.js";
 
 export type { SettingsAccess } from "../config-fields.js";
 
 export const slackConfigActionPrefix = "wirebot_cfg";
 
-/**
- * Wirebot's settings rendered as Slack blocks — the Slack counterpart of the
- * Mini App's settings screen. One message is edited in place: an overview
- * with a button per setting, and a picker per setting whose buttons apply
- * the change.
- */
 export class SlackConfigUi {
-  readonly #api: SlackMessagingApi;
+  readonly #api: SlackApi;
   readonly #config: SettingsAccess;
   readonly #logger: Logger;
 
-  public constructor(api: SlackMessagingApi, config: SettingsAccess, logger: Logger) {
+  public constructor(api: SlackApi, config: SettingsAccess, logger: Logger) {
     this.#api = api;
     this.#config = config;
     this.#logger = logger;
@@ -35,8 +36,7 @@ export class SlackConfigUi {
 
   public async open(channel: string): Promise<void> {
     const snapshot = await this.#config.read();
-    const { text, blocks } = overviewScreen(snapshot);
-    await this.#api.postMessage({ channel, text, blocks });
+    await this.#api.postMessage({ channel, threadTs: undefined }, overviewScreen(snapshot));
   }
 
   public async handleAction(value: string, channel: string, messageTs: string): Promise<void> {
@@ -48,8 +48,7 @@ export class SlackConfigUi {
       const pick = /^pick:([^:]+)$/u.exec(value);
       const pickField = findField(await this.#config.read(), pick?.[1]);
       if (pickField !== undefined) {
-        const { text, blocks } = pickerScreen(pickerModel(pickField));
-        await this.#api.updateMessage({ channel, ts: messageTs, text, blocks });
+        await this.#api.updateMessage(channel, messageTs, pickerScreen(pickerModel(pickField)));
         return;
       }
       const set = /^set:([^:]+):(.*)$/u.exec(value);
@@ -71,15 +70,11 @@ export class SlackConfigUi {
     status: string | undefined,
   ): Promise<void> {
     const snapshot = await this.#config.read();
-    const { text, blocks } = overviewScreen(snapshot, status);
-    await this.#api.updateMessage({ channel, ts: messageTs, text, blocks });
+    await this.#api.updateMessage(channel, messageTs, overviewScreen(snapshot, status));
   }
 }
 
-function overviewScreen(
-  snapshot: SettingsSnapshot,
-  status?: string,
-): { text: string; blocks: readonly SlackBlock[] } {
+function overviewScreen(snapshot: SettingsSnapshot, status?: string): SlackBody {
   const model = overviewModel(snapshot, status);
   const header = [
     `*${model.title}*`,
@@ -89,55 +84,40 @@ function overviewScreen(
     `_${model.footer}_`,
   ].join("\n");
   const buttons = model.fields.map(
-    (field, index): SlackButtonElement => ({
+    (field, index): SlackButton => ({
       type: "button",
-      text: { type: "plain_text", text: field.label },
+      text: label(field.label),
       action_id: `${slackConfigActionPrefix}_pick_${index}`,
       value: `pick:${field.key}`,
     }),
   );
   return {
     text: "Wirebot settings",
-    blocks: [
-      { type: "section", text: { type: "mrkdwn", text: header.slice(0, 3_000) } },
-      ...chunkButtons(buttons),
-    ],
+    blocks: [section(cutToBytes(header, sectionByteLimit)), ...buttonRows(buttons)],
   };
 }
 
-function pickerScreen(model: ConfigPickerModel): { text: string; blocks: readonly SlackBlock[] } {
+function pickerScreen(model: ConfigPickerModel): SlackBody {
   const header = [
     `*${model.label}* — current: ${escapeSlackEntities(model.currentValue)}`,
     ...(model.note === undefined ? [] : [escapeSlackEntities(model.note)]),
   ].join("\n");
   const buttons = model.options.map(
-    (option, index): SlackButtonElement => ({
+    (option, index): SlackButton => ({
       type: "button",
-      text: { type: "plain_text", text: option.label.slice(0, 75) },
+      text: label(option.label),
       action_id: `${slackConfigActionPrefix}_set_${index}`,
       value: `set:${model.field}:${option.encodedValue}`,
     }),
   );
-  const back: SlackButtonElement = {
+  const back: SlackButton = {
     type: "button",
-    text: { type: "plain_text", text: "← Back" },
+    text: label("← Back"),
     action_id: `${slackConfigActionPrefix}_back`,
     value: "menu",
   };
   return {
     text: `Wirebot settings — ${model.label}`,
-    blocks: [
-      { type: "section", text: { type: "mrkdwn", text: header.slice(0, 3_000) } },
-      ...chunkButtons([...buttons, back]),
-    ],
+    blocks: [section(cutToBytes(header, sectionByteLimit)), ...buttonRows([...buttons, back])],
   };
-}
-
-/** Rows of buttons: Slack takes at most 25 in an `actions` block, and five show in a row. */
-export function chunkButtons(buttons: readonly SlackButtonElement[]): SlackBlock[] {
-  const blocks: SlackBlock[] = [];
-  for (let index = 0; index < buttons.length; index += 5) {
-    blocks.push({ type: "actions", elements: buttons.slice(index, index + 5) });
-  }
-  return blocks;
 }

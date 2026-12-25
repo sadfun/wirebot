@@ -1047,6 +1047,28 @@ fieldset {
   align-items: center;
 }
 
+.row-schedule .row-meta {
+  align-items: flex-start;
+  line-height: 1.4;
+}
+
+.row-schedule .row-meta svg {
+  margin-top: 0.15em;
+}
+
+.row-schedule .row-reason {
+  color: var(--warning);
+}
+
+/* A reason can be a whole error; the editor shows all of it. */
+.row-reason > span {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 .row-paused .row-label {
   color: var(--text-2);
 }
@@ -1225,6 +1247,11 @@ fieldset {
   gap: 12px;
 }
 
+/* A day takes more room than a time. */
+.fieldRow-day {
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+}
+
 .control {
   display: block;
   width: 100%;
@@ -1280,18 +1307,20 @@ fieldset {
   font-size: 14px;
 }
 
+input[type="date"].control,
 input[type="time"].control,
 input[type="number"].control {
   font-variant-numeric: tabular-nums;
 }
 
+input[type="date"].control,
 input[type="time"].control {
   -webkit-appearance: none;
   appearance: none;
   text-align: left;
 }
 
-input[type="time"].control::-webkit-date-and-time-value {
+input:is([type="date"], [type="time"]).control::-webkit-date-and-time-value {
   text-align: left;
 }
 
@@ -2977,6 +3006,7 @@ input[type="time"].control::-webkit-date-and-time-value {
 
 .schedItem {
   min-height: 0;
+  flex-shrink: 0;
 }
 
 .schedItem .row-label {

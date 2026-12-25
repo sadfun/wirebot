@@ -15,7 +15,7 @@ import {
   useState,
 } from "react";
 import type { SharedSkill } from "../agents/shared.js";
-import type { ManagedSchedule } from "../automations/engine.js";
+import type { ManagedSchedule } from "../automations/schedules.js";
 import { requestSchedules, requestSettings, requestSkills, requestUsage } from "./api.js";
 import type { AgentUsage, SettingsView } from "./controller.js";
 import { type AsyncState, messageOf, useAsync } from "./shared.js";

@@ -16,7 +16,7 @@ import {
   pickerModel,
   type SettingsAccess,
 } from "../config-fields.js";
-import type { DiscordActionRow, DiscordMessagingApi } from "./reply.js";
+import type { DiscordActionRow, DiscordMessagingApi } from "./api.js";
 
 export type { SettingsAccess } from "../config-fields.js";
 

@@ -1,30 +1,74 @@
-/** `automation_update`: the tool every chat session gets to manage the chat's scheduled runs. */
+/** `automation_update`: the tool every chat session gets to manage Wirebot's scheduled runs. */
 import { z } from "zod";
-import { sessionKey } from "../conversation/session.js";
+import { personChat } from "../conversation/messaging.js";
+import { type LiveSession, sessionKey } from "../conversation/session.js";
 import { type WirebotTool, wirebotTool } from "../mcp/server.js";
-import type { ScheduledRunsEngine } from "./engine.js";
-import { automationOperationSchema } from "./operations.js";
+import { truncate } from "../shared/text.js";
+import { type AutomationOperation, automationOperationSchema } from "./operations.js";
+import type { ManagedSchedule, ScheduleBinding, Schedules } from "./schedules.js";
 
-const description = `Manage Wirebot scheduled runs. Use this whenever the user asks to schedule, repeat, monitor, remind, follow up later, list schedules, pause, resume, change, or delete a scheduled task. Use kind "heartbeat" to revisit this same session; use "cron" for a fresh session on every run. Nobody reads a run's reply: it tells people what it has to with send_message, in this chat or in the chats its prompt names (put their ids from chats in the prompt). Wirebot accepts a bounded RFC 5545 RRULE subset: MINUTELY with INTERVAL; HOURLY with optional BYMINUTE; DAILY or WEEKLY with optional BYMINUTE, BYHOUR, and BYDAY; plus UNTIL, and WKST for WEEKLY. Use one line, no DTSTART, and keep BY lists small. The rule counts from start_at, the next minute when omitted: "in two hours" is a start_at two hours from now. For a single run, give start_at on a whole minute and end the rule there: FREQ=DAILY;UNTIL=<the same instant>. A schedule that has run its last time is paused: to run it again, update it with status "active", a new start_at, and an rrule whose UNTIL is not past. New schedules and unfiltered lists bind to the current conversation; an existing schedule explicitly identified by id can be viewed, updated, or deleted from any conversation owned by the same user. Do not invent owners or session ids.`;
+/** How much of a prompt the list shows: viewing one schedule shows it whole. */
+const listedPrompt = 300;
 
-export function automationTool(engine: ScheduledRunsEngine): WirebotTool {
+const description = `Manage Wirebot scheduled runs. Use this whenever the user asks to schedule, repeat, monitor, remind, follow up later, list schedules, pause, resume, change, or delete a scheduled task. Use kind "heartbeat" to revisit this same session; use "cron" for a fresh session on every run. Nobody reads a run's reply: it tells people what it has to with send_message, in this chat or in the chats its prompt names (put their ids from chats in the prompt).
+For a single run, such as "in two hours", give run_at. It leaves the list once it has run; one that failed stays, paused, with the reason, and runs again when you give it a new run_at.
+For repeated runs, give rrule: one RFC 5545 line, no DTSTART, with FREQ from MINUTELY to YEARLY and any of INTERVAL, COUNT, UNTIL, BYMINUTE, BYHOUR, BYDAY, BYMONTHDAY, BYMONTH, BYSETPOS, WKST. The rule counts from start_at. A schedule whose rule has ended is paused: to run it again, update it with status "active" and a start_at or rrule with runs to come.
+The schedules are common to everyone who uses this Wirebot: view without an id lists those of every chat, with long prompts cut short (view one by its id for all of it), and any of them can be changed, paused or deleted by its id. A new schedule speaks in the current chat. Change or delete one of another chat only when the user means that one.`;
+
+export function automationTool(schedules: Schedules): WirebotTool {
   return wirebotTool({
     name: "automation_update",
     description,
     inputSchema: z.strictObject({ operation: automationOperationSchema }),
-    execute: async (input, session) => {
-      const { owner, deliveryTarget } = session.invocation;
-      if (owner === undefined) throw new Error("Scheduled runs need a user to belong to.");
-      return await engine.manage(input.operation, {
-        owner,
-        conversation: {
-          provider: session.origin.connector,
-          resource: "conversation",
-          id: session.origin.conversationKey,
-        },
-        deliveryTarget,
-        session: sessionKey(session.ref),
-      });
-    },
+    execute: async (input, session) => await manage(schedules, input.operation, session),
   });
+}
+
+async function manage(
+  schedules: Schedules,
+  operation: AutomationOperation,
+  session: LiveSession,
+): Promise<unknown> {
+  const { owner: person } = session.invocation;
+  if (person === undefined) throw new Error("Scheduled runs need a user to belong to.");
+  switch (operation.mode) {
+    case "view": {
+      if (operation.id !== undefined) return await schedules.find(person, operation.id);
+      return { schedules: (await schedules.list(person)).map((each) => listed(each, session)) };
+    }
+    case "create": {
+      const { mode: _, kind, ...input } = operation;
+      const continued = kind === "heartbeat" ? { session: sessionKey(session.ref) } : {};
+      return { created: await schedules.create(input, { ...here(session), ...continued }) };
+    }
+    case "update": {
+      const { mode: _, id, ...changes } = operation;
+      return { updated: await schedules.update(person, id, changes) };
+    }
+    case "delete":
+      await schedules.delete(person, operation.id);
+      return { deleted: operation.id };
+  }
+}
+
+/** A new schedule is the asking person's, and speaks in the chat they asked in. */
+function here(session: LiveSession): ScheduleBinding {
+  const { owner, deliveryTarget } = session.invocation;
+  if (owner === undefined || deliveryTarget === undefined) {
+    throw new Error("Wirebot cannot write to this chat, so it can have no schedules.");
+  }
+  const conversation = {
+    provider: session.origin.connector,
+    resource: "conversation",
+    id: personChat(session),
+  } as const;
+  return { owner, conversation, deliveryTarget };
+}
+
+function listed(schedule: ManagedSchedule, session: LiveSession): unknown {
+  return {
+    ...schedule,
+    prompt: truncate(schedule.prompt, listedPrompt),
+    ...(schedule.chat.id === personChat(session) ? { current_chat: true } : {}),
+  };
 }

@@ -4,69 +4,167 @@
  * agent as written. Connectors parse commands and decide who is an admin;
  * the bridge enforces it.
  */
+import type { AvailableCommand } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { Agents } from "../agents/registry.js";
-import type { ScheduledRunsEngine } from "../automations/engine.js";
-import type { Conversations } from "../conversation/service.js";
+import { listingText } from "../automations/listing.js";
+import type { Schedules } from "../automations/schedules.js";
+import type { Delegations } from "../conversation/delegation.js";
+import type { ChatMessage, Conversations } from "../conversation/service.js";
 import type { BrowserAuth } from "../miniapp/browser-auth.js";
+import { withTimeout } from "../shared/async.js";
 import { localTimeZone } from "../shared/environment.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
-import {
-  channelTraits,
-  type InboundCommand,
-  type InboundMessage,
-  type MessageHandler,
-  type ProviderReference,
+import type {
+  Arrival,
+  ConversationAddress,
+  InboundCommand,
+  InboundMessage,
+  Inbox,
+  ProviderReference,
+  SaidInChat,
+  Suggestion,
 } from "./channel.js";
 import type { Chats } from "./chats.js";
 import {
-  commandText,
+  agentCommandName,
   helpText,
   instanceAdminCommands,
   instanceAdminOnlyText,
+  isPrivateCommand,
   isWirebotCommand,
+  privateChatOnlyText,
+  takesBack,
 } from "./commands.js";
-import { modelCommand } from "./model-command.js";
+import { modelCommand, modelSuggestions } from "./model-command.js";
+import type { Questions } from "./questions.js";
 import { isPrivate, type SignIn } from "./sign-in.js";
 
 const introText =
   "👋 Hi, I'm Wirebot, a coding agent on this server. Send me a message and I'll work on it, streaming progress and results back into this chat.";
 
+const noWebAppText =
+  "The web app has no public address right now. A quick tunnel that went down is opened again within minutes: try again then. Otherwise set PUBLIC_URL to its HTTPS origin, or WIREBOT_TUNNEL=auto on a host that reaches Cloudflare, and restart Wirebot.";
+
+const onlyBackgroundText =
+  "No turn is running, but something the provider started in the background still is. Starting a new session ends it.";
+
 export interface BridgeOptions {
   readonly conversations: Conversations;
   readonly agents: Agents;
   readonly signIn: SignIn;
-  readonly scheduledRuns: ScheduledRunsEngine;
+  readonly schedules: Schedules;
+  readonly delegations: Delegations;
+  readonly questions: Questions;
   readonly chats: Chats;
-  readonly publicUrl: string | undefined;
+  /** The web app's address now: a quick tunnel opened again has another. */
+  readonly publicUrl: () => string | undefined;
   readonly browserAuth?: BrowserAuth | undefined;
   readonly logger: Logger;
 }
 
-export class Bridge {
+/** How long a messenger's completion may wait for an agent that has to start first. */
+const suggestMs = 1_000;
+
+export class Bridge implements Inbox {
   readonly #options: BridgeOptions;
 
-  public readonly handleMessage: MessageHandler = async (message) => {
-    const received = new Date();
+  public constructor(options: BridgeOptions) {
+    this.#options = options;
+  }
+
+  public arriving(chat: string): Arrival {
+    return this.#options.conversations.arriving(chat);
+  }
+
+  public async received(message: InboundMessage): Promise<void> {
+    const arrival = message.arrival ?? this.arriving(message.address.key);
+    try {
+      await this.receive({ ...message, arrival }, new Date());
+    } catch (error) {
+      await this.report(message, error);
+    } finally {
+      arrival.done();
+    }
+  }
+
+  private async receive(message: InboundMessage, received: Date): Promise<void> {
+    const { address, command } = message;
+    const { conversations } = this.#options;
+    conversations.addressed(address.key, message.id);
     // Noted first: whatever the message is, the chat is one an agent can write to.
     await this.#options.chats.seen(message).catch((error: unknown) => {
       this.#options.logger.warn("Could not note a chat", { error });
     });
-    try {
-      if (this.#options.signIn.takeCode(message)) return;
-      const command = message.command;
-      if (command !== undefined && isWirebotCommand(command.name)) {
-        await this.handleCommand(message, command);
-        return;
-      }
-      await this.sendToAgent(message, received);
-    } catch (error) {
-      await this.report(message, error);
+    if (message.earlier !== undefined && !address.isGuest) {
+      await conversations.overheard(address.key, message.earlier);
     }
-  };
+    // Taken back while it was read: a stop or a new session has said so in the chat.
+    if (message.arrival?.signal.aborted === true) return;
+    if (this.#options.signIn.takeCode(message)) return;
+    if (command !== undefined && isWirebotCommand(command.name)) {
+      await this.handleCommand(message, command, received);
+      return;
+    }
+    if (command === undefined && this.answersQuestion(message, received)) return;
+    await this.sendToAgent(message, received);
+  }
 
-  public constructor(options: BridgeOptions) {
-    this.#options = options;
+  public async overheard(address: ConversationAddress, said: SaidInChat): Promise<void> {
+    // A chat nobody has talked to Wirebot in is none of its business.
+    if (address.isGuest || !this.#options.chats.knows(address.key)) return;
+    await this.#options.conversations.overheard(address.key, [said]);
+  }
+
+  public async suggest(
+    address: ConversationAddress,
+    command: string,
+    typed: string,
+  ): Promise<readonly Suggestion[]> {
+    const { conversations, agents, logger } = this.#options;
+    const wanted = typed.trim().toLowerCase();
+    const suggesting = async (): Promise<readonly Suggestion[]> => {
+      switch (command) {
+        case "model":
+          return await modelSuggestions(conversations, agents, address.key, wanted);
+        case "login":
+        case "logout":
+          return agents
+            .list()
+            .filter((agent) => `${agent.id} ${agent.name}`.toLowerCase().includes(wanted))
+            .map((agent) => ({ label: agent.name, value: agent.id }));
+        case agentCommandName:
+          return agentCommands(await conversations.commands(address.key), wanted);
+        default:
+          return [];
+      }
+    };
+    return await withTimeout(suggesting(), suggestMs, "Too slow.").catch((error: unknown) => {
+      logger.debug("Could not complete a command", { command, error });
+      return [];
+    });
+  }
+
+  /**
+   * Take a message as the answer to what the chat's agent asked its sender.
+   * Written instead of deciding on permissions, it refuses all that are asked,
+   * and goes on to the agent as the message it is.
+   */
+  private answersQuestion(message: InboundMessage, received: Date): boolean {
+    if (message.address.isGuest) return false;
+    const waiting = () =>
+      this.#options.questions.waiting(message.address.key, messageOwner(message));
+    let open = waiting();
+    if (open === undefined) return false;
+    if (open.takes === "instead") {
+      for (; open?.takes === "instead"; open = waiting()) open.answer(message);
+      return false;
+    }
+    const { conversations } = this.#options;
+    return open.answer(
+      message,
+      async () => await conversations.words(this.chatMessage(message, received)),
+    );
   }
 
   /** Send a message once its agent is signed in. */
@@ -79,84 +177,120 @@ export class Bridge {
     if (gate.state === "ready") await this.send(message, received);
     if (gate.state !== "signing-in") return;
     // Sent as it came: the chat may have moved to another agent meanwhile.
+    const { arrival: _arrival, ...sent } = message;
     void gate.signedIn
       .then(async (signedIn) => {
-        if (signedIn) await this.sendToAgent(message, received);
+        if (signedIn) await this.sendToAgent(sent, received);
       })
       .catch(async (error: unknown) => await this.report(message, error));
   }
 
   private async send(message: InboundMessage, received: Date): Promise<void> {
-    const guest = message.address.isGuest;
-    // A guest's message acts for nobody: Wirebot's tools give it no schedules and no chat.
-    const owner = guest ? undefined : messageOwner(message);
-    await this.#options.conversations.send({
-      conversationKey: message.address.key,
-      connector: message.address.channel,
-      text: messageText(message),
-      syntheticText: message.syntheticText === true,
-      attachments: message.attachments,
-      guest,
-      // A command goes alone: the agents read it only as the prompt's one block.
-      context:
-        message.command === undefined
-          ? { ...message.context, "wirebot.received": receivedAt(received) }
-          : message.context,
-      invocation: {
-        responder: message.responder,
-        react: message.react,
-        owner,
-        deliveryTarget: guest ? undefined : message.address.deliveryTarget,
-      },
-    });
+    await this.#options.conversations.send(this.chatMessage(message, received));
   }
 
-  private async handleCommand(message: InboundMessage, command: InboundCommand): Promise<void> {
+  private chatMessage(message: InboundMessage, received: Date): ChatMessage {
+    const { address, sender, responder } = message;
+    const guest = address.isGuest;
+    // A guest's message acts for nobody: Wirebot's tools give it no schedules and no chat.
+    const owner = guest ? undefined : messageOwner(message);
+    return {
+      conversationKey: address.key,
+      connector: address.channel,
+      id: message.id,
+      sender: sender.displayName,
+      text: messageText(message),
+      isCommand: message.command !== undefined,
+      syntheticText: message.syntheticText === true,
+      attachments: message.attachments,
+      arrival: message.arrival,
+      guest,
+      context: { ...message.context, "wirebot.received": receivedAt(message, received) },
+      invocation: {
+        responder,
+        asks: this.#options.questions.asking(responder, address.key, owner),
+        react: message.react,
+        owner,
+        ownerName: sender.displayName,
+        deliveryTarget: guest ? undefined : address.deliveryTarget,
+      },
+    };
+  }
+
+  private async handleCommand(
+    message: InboundMessage,
+    command: InboundCommand,
+    received: Date,
+  ): Promise<void> {
+    // Nothing of any other command is on its way to an agent, for a stop to end.
+    if (!takesBack(command)) message.arrival?.done();
     if (instanceAdminCommands.has(command.name) && !message.isAdmin) {
       await message.responder.sendText(instanceAdminOnlyText);
       return;
     }
-    const { conversations, agents, signIn } = this.#options;
-    const key = message.address.key;
-    const channel = message.address.channel;
+    if (isPrivateCommand(command.name) && !isPrivate(message)) {
+      await message.responder.sendText(privateChatOnlyText);
+      return;
+    }
+    const { conversations, delegations, agents, signIn } = this.#options;
+    const { address } = message;
+    const { key } = address;
     const reply = async (text: string): Promise<void> => await message.responder.sendText(text);
     switch (command.name) {
       case "start":
         await reply(
-          `${introText}\n\n${(await signIn.statusLines(message)).join("\n")}\n\n${helpText(channel, [])}`,
+          `${introText}\n\n${(await signIn.statusLines(message)).join("\n")}\n\n${helpText(address, [])}`,
         );
         return;
       case "help":
         await reply(
           helpText(
-            channel,
+            address,
             // The agent's own commands, as far as it can tell them now.
             (await conversations.commands(key).catch(() => [])).map((entry) => entry.name),
           ),
         );
         return;
-      case "new":
-        await conversations.reset({ conversationKey: key, connector: channel });
-        await reply(
-          channelTraits(channel).restartCarriesHistory
-            ? "Started a fresh session. Your next message carries this conversation's earlier messages as context. What should we work on?"
-            : "Started a fresh session. What should we work on?",
-        );
-        return;
-      case "back": {
-        const previous = await conversations.back({ conversationKey: key, connector: channel });
-        await reply(
-          previous === undefined
-            ? "There is no previous session in this conversation."
-            : `Returned to the previous session, with ${agents.find(previous.agent)?.name ?? previous.agent}.`,
-        );
+      case "new": {
+        const first = firstMessage(message);
+        const startingOver = Promise.all([
+          delegations.stopAll(key, true),
+          conversations.reset(
+            { conversationKey: key, connector: address.channel },
+            message.arrival,
+          ),
+        ]);
+        if (first === undefined) {
+          message.arrival?.done();
+          await startingOver;
+          await reply("Started a fresh session. What should we work on?");
+          return;
+        }
+        // Sent right behind the reset, so that whatever is written meanwhile comes after it.
+        const said = reply("Starting a fresh session.");
+        const sent = this.sendToAgent(first, received);
+        sent.catch(() => undefined);
+        await Promise.all([
+          said,
+          startingOver.catch(async (error: unknown) => {
+            // The words are not for the session the chat was to leave.
+            await conversations.stop(key);
+            throw error;
+          }),
+        ]);
+        await sent;
         return;
       }
-      case "stop":
-        await reply(
-          (await conversations.stop(key)) ? "Stopping the current turn." : "Nothing is running.",
-        );
+      case "stop": {
+        const stopping = Promise.all([
+          conversations.stop(key, message.arrival),
+          delegations.stopAll(key),
+        ]);
+        message.arrival?.done();
+        if ((await stopping).includes(true)) await reply("Stopping the current turn.");
+        else await reply(conversations.runsOnIn(key) ? onlyBackgroundText : "Nothing is running.");
         return;
+      }
       case "model":
         await modelCommand(conversations, agents, message, command.args);
         return;
@@ -180,7 +314,6 @@ export class Bridge {
         await this.openSettings(message);
         return;
       case "restart":
-        if (!(await this.requirePrivateChat(message))) return;
         await reply("Restarting the providers once their running turns finish…");
         await conversations.restartAgents();
         await reply("✅ The providers restarted.");
@@ -189,7 +322,6 @@ export class Bridge {
   }
 
   private async signInCommand(message: InboundMessage, command: InboundCommand): Promise<void> {
-    if (!(await this.requirePrivateChat(message))) return;
     const name = command.args.trim().toLowerCase();
     const agents = this.#options.agents.list();
     const agent =
@@ -221,39 +353,26 @@ export class Bridge {
   }
 
   private async listSchedules(message: InboundMessage): Promise<void> {
-    const automations = this.#options.scheduledRuns.listForConversation(
-      messageOwner(message),
-      messageConversation(message),
-    );
-    if (automations.length === 0) {
-      await message.responder.sendText(
-        "No scheduled runs yet. Ask me something like “check the build every weekday at 9”.",
-      );
-      return;
-    }
-    await message.responder.sendText(
-      automations
-        .map(
-          (automation) =>
-            `${automation.status === "active" ? "▶️" : "⏸"} ${automation.name}\n${automation.kind} · ${automation.schedule.rrule}\nNext: ${automation.nextRunAt ?? "not scheduled"}${automation.deferralReason === null ? "" : `\nReason: ${automation.deferralReason}`}\nID: ${automation.id}`,
-        )
-        .join("\n\n"),
-    );
+    const { address, responder } = message;
+    const schedules = await this.#options.schedules.list(messageOwner(message));
+    await responder.sendText(listingText(schedules, address.key));
   }
 
   private async continueRun(message: InboundMessage, runId: string): Promise<void> {
     if (runId.length === 0) {
-      await message.responder.sendText("This scheduled-run link is incomplete.");
+      await message.responder.sendText(
+        "To go on with a scheduled run, press “Continue this run” under its message.",
+      );
       return;
     }
-    const result = await this.#options.scheduledRuns.continueRun(
+    const result = await this.#options.schedules.continueRun(
       messageOwner(message),
       messageConversation(message),
       runId,
     );
     await message.responder.sendText(
       result.changed
-        ? `Continuing “${result.automationName}”. Your next messages go to its session. Send ${commandText(message.address.channel, "back")} to return.`
+        ? `Continuing “${result.automationName}”: your next messages go to its session, which knows what was said here too.`
         : `“${result.automationName}” is already this chat's session.`,
     );
   }
@@ -263,12 +382,9 @@ export class Bridge {
       await this.openBrowserApp(message);
       return;
     }
-    if (!(await this.requirePrivateChat(message))) return;
-    const publicUrl = this.#options.publicUrl;
+    const publicUrl = this.#options.publicUrl();
     if (publicUrl === undefined) {
-      await message.responder.sendText(
-        "The settings Mini App is disabled. Set PUBLIC_URL to its public HTTPS origin, or leave WIREBOT_TUNNEL=auto and restart with network access for an automatic quick tunnel.",
-      );
+      await message.responder.sendText(noWebAppText);
       return;
     }
     await message.responder.sendText("Open the Mini App to change Wirebot's settings.", {
@@ -277,12 +393,10 @@ export class Bridge {
   }
 
   private async openBrowserApp(message: InboundMessage): Promise<void> {
-    if (!(await this.requirePrivateChat(message))) return;
-    const { publicUrl, browserAuth } = this.#options;
+    const { browserAuth } = this.#options;
+    const publicUrl = this.#options.publicUrl();
     if (publicUrl === undefined || browserAuth === undefined) {
-      await message.responder.sendText(
-        "Browser sign-in needs a public URL. Set PUBLIC_URL to your HTTPS origin, or enable WIREBOT_TUNNEL=auto and restart.",
-      );
+      await message.responder.sendText(noWebAppText);
       return;
     }
     const deliveryTarget = message.address.deliveryTarget;
@@ -302,12 +416,6 @@ export class Bridge {
     );
   }
 
-  private async requirePrivateChat(message: InboundMessage): Promise<boolean> {
-    if (isPrivate(message)) return true;
-    await message.responder.sendText("This command is available in a private bot chat only.");
-    return false;
-  }
-
   /** Say what went wrong, unless the reply already did. */
   private async report(message: InboundMessage, error: unknown): Promise<void> {
     if (error instanceof BridgeError && error.code === "REPORTED") return;
@@ -319,6 +427,17 @@ export class Bridge {
   }
 }
 
+/** What came with a command, as the message it is; undefined when nothing did. */
+function firstMessage(message: InboundMessage): InboundMessage | undefined {
+  const { command: _command, ...rest } = message;
+  // At the start of a line, not always of the text: a forwarded one says first whose it was.
+  const text = message.text.replace(/^[/!]new\S*\s*/imu, "").trim();
+  if (text.length > 0) return { ...rest, text };
+  if (message.attachments.length === 0) return undefined;
+  const files = message.attachments.map(({ description }) => `[Attached: ${description}]`);
+  return { ...rest, text: files.join("\n"), syntheticText: true };
+}
+
 /** What the agent is sent: the message, or an agent command as the user wrote it. */
 function messageText(message: InboundMessage): string {
   const command = message.command;
@@ -326,9 +445,31 @@ function messageText(message: InboundMessage): string {
   return `/${command.name}${command.args.length === 0 ? "" : ` ${command.args}`}`;
 }
 
-/** When a message came, for work it asks for later; a schedule's clock is this computer's. */
-function receivedAt(now: Date): string {
-  return `Received at ${now.toISOString()}. This computer's time zone, which schedules use unless given another, is ${localTimeZone()}.`;
+/** When a message came, for work it asks for later, and from whom where there are others. */
+function receivedAt(message: InboundMessage, now: Date): string {
+  const from = message.address.isPrivate ? "" : `From ${message.sender.displayName}. `;
+  // A schedule's clock is this computer's.
+  return `${from}Received at ${now.toISOString()}. This computer's time zone, which schedules use unless given another, is ${localTimeZone()}.`;
+}
+
+/** The provider's own commands that a typed one may mean; Wirebot's are completed by themselves. */
+function agentCommands(
+  commands: readonly AvailableCommand[],
+  typed: string,
+): readonly Suggestion[] {
+  const wanted = typed.replace(/^\//u, "");
+  return commands
+    .filter(({ name }) => !isWirebotCommand(name) && name.toLowerCase().includes(wanted))
+    .toSorted((left, right) => rank(left, wanted) - rank(right, wanted))
+    .map(({ name, description }) => ({
+      label: description.length === 0 ? `/${name}` : `/${name} — ${description}`,
+      value: name,
+    }));
+}
+
+/** Those that begin as typed go first. */
+function rank(command: AvailableCommand, typed: string): number {
+  return command.name.toLowerCase().startsWith(typed) ? 0 : 1;
 }
 
 function messageOwner(message: InboundMessage): ProviderReference {

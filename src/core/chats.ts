@@ -8,6 +8,8 @@ import { JsonStore } from "../shared/json-store.js";
 import type { Logger } from "../shared/logger.js";
 import {
   type InboundMessage,
+  type LostFile,
+  type MessageResponder,
   type MessagingChannel,
   type OpenedChat,
   type OutboundMessage,
@@ -82,6 +84,16 @@ export class Chats extends JsonStore<Stored> {
     await this.persist({ version: 1, chats: latest({ ...this.state.chats, [address.key]: chat }) });
   }
 
+  /** Whether someone has talked to Wirebot in the chat. */
+  public knows(key: string): boolean {
+    return this.state.chats[key] !== undefined;
+  }
+
+  /** What a chat is called, as it was when someone last wrote there. */
+  public titleOf(key: string): string | undefined {
+    return this.state.chats[key]?.title;
+  }
+
   /** Every chat, latest first, then the channels only a messenger lists. */
   public async list(): Promise<readonly KnownChat[]> {
     const listed = await Promise.all(
@@ -133,11 +145,23 @@ export class Chats extends JsonStore<Stored> {
     return opened;
   }
 
-  /** Post a message as the bot. */
-  public async publish(target: ProviderReference, message: OutboundMessage): Promise<void> {
+  /** Post a message as the bot; resolves with the files that did not go. */
+  public async publish(
+    target: ProviderReference,
+    message: OutboundMessage,
+  ): Promise<readonly LostFile[]> {
+    return await this.channel(target).publish(target, message);
+  }
+
+  /** Answer a person in a chat without a message of theirs to answer. */
+  public responder(target: ProviderReference, person: ProviderReference): MessageResponder {
+    return this.channel(target).responder(target, person);
+  }
+
+  private channel(target: ProviderReference): MessagingChannel {
     const channel = this.#channels.get(target.provider);
     if (channel === undefined) throw new Error(`Wirebot is not connected to ${target.provider}.`);
-    await channel.publish(target, message);
+    return channel;
   }
 
   /** The channels a messenger lists for the bot; none when it lists none, or cannot now. */

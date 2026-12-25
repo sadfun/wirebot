@@ -1,9 +1,8 @@
 /**
  * The Providers page: each provider Wirebot works through (Codex, Claude…) with
- * its sign-in, and the restart that makes open chats load what changed (MCP
- * servers, skills, instructions). Signing in happens in a private chat with the
- * bot (`/login <provider>`), where the provider's sign-in link or device code
- * can be followed.
+ * its sign-in, and the restart that makes open chats load skills that changed.
+ * Signing in happens in a private chat with the bot (`/login <provider>`),
+ * where the provider's sign-in link or device code can be followed.
  */
 import { RotateCw } from "lucide-react";
 import { type ReactElement, useState } from "react";
@@ -100,9 +99,7 @@ function RestartAgents(): ReactElement {
           onClick={() => setRestart({ state: "confirming" })}
         />
       </Group>
-      <Hint>
-        Open chats load changed MCP servers, skills and instructions when their provider restarts.
-      </Hint>
+      <Hint>Open chats load new and changed skills when their provider restarts.</Hint>
       {restart.state === "confirming" ? (
         <ConfirmDialog
           title="Restart the providers?"

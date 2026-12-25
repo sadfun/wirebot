@@ -1,6 +1,10 @@
+/**
+ * Slack's messages as they come, in events and in the history alike: which of
+ * them are to the bot and where they are answered, and which are commands.
+ */
+import type { InboundCommand } from "../../core/channel.js";
 import { commandName } from "../../core/commands.js";
-import { formatBytes } from "../../shared/text.js";
-import { mrkdwnToPlainText } from "./format.js";
+import type { SlackPlace } from "./api.js";
 
 /** Subset of a Slack file object relevant to attachment handling. */
 export interface SlackFile {
@@ -8,157 +12,133 @@ export interface SlackFile {
   readonly name?: string;
   readonly title?: string;
   readonly mimetype?: string;
+  readonly filetype?: string;
   readonly size?: number;
-  readonly mode?: string;
   readonly subtype?: string;
   readonly url_private?: string;
   readonly url_private_download?: string;
+  /** `check_file_info`: only `files.info` describes it, as for a file from another workspace. */
+  readonly file_access?: string;
+  /** Kept by another service, such as Google Drive: Slack has only its address. */
+  readonly is_external?: boolean;
+  readonly external_type?: string;
 }
 
-/** Subset of a Slack Events API `message` event relevant to the bridge. */
-export interface SlackMessageEvent {
-  readonly type: "message";
+/** What Slack shows under a message: a forwarded message, a link's preview, or an app's own card. */
+export interface SlackAttachment {
+  readonly is_share?: boolean;
+  readonly is_msg_unfurl?: boolean;
+  readonly from_url?: string;
+  readonly original_url?: string;
+  readonly author_name?: string;
+  readonly author_subname?: string;
+  readonly pretext?: string;
+  readonly title?: string;
+  readonly text?: string;
+  readonly fallback?: string;
+  readonly fields?: readonly Readonly<{ title?: string; value?: string }>[];
+  readonly files?: readonly SlackFile[];
+  readonly blocks?: readonly unknown[];
+  readonly message_blocks?: readonly unknown[];
+}
+
+/** Subset of a message as the history lists it. */
+export interface SlackMessage {
   readonly subtype?: string;
-  readonly channel: string;
-  readonly channel_type: "im" | "channel" | "group" | "mpim";
   readonly user?: string;
   readonly bot_id?: string;
+  readonly bot_profile?: { readonly name?: string };
+  /** The name an app gave itself for this message. */
+  readonly username?: string;
   readonly text?: string;
   readonly ts: string;
   readonly thread_ts?: string;
   readonly files?: readonly SlackFile[];
+  readonly attachments?: readonly SlackAttachment[];
+  readonly blocks?: readonly unknown[];
+  readonly edited?: unknown;
 }
 
-export interface SlackIncomingRoute {
-  /** Stable per-conversation suffix: `main` for DMs, the thread root ts elsewhere. */
-  readonly conversationSuffix: string;
-  /** Thread to reply into; undefined keeps DM replies unthreaded. */
-  readonly replyThreadTs: string | undefined;
+type SlackChannelKind = "im" | "channel" | "group" | "mpim";
+
+/** Subset of a Slack Events API `message` event relevant to the bridge. */
+export interface SlackMessageEvent extends SlackMessage {
+  readonly channel: string;
+  readonly channel_type: SlackChannelKind;
 }
 
-const handledSubtypes = new Set([undefined, "file_share", "thread_broadcast"]);
+const personSubtypes: ReadonlySet<string | undefined> = new Set([
+  undefined,
+  "file_share",
+  "thread_broadcast",
+]);
+
+/** A mention, with the name some clients write beside the id. */
+const mention = /<@([A-Z0-9]+)(?:\|[^>]*)?>/gu;
+
+/** Where a message is, a new one of a channel being the start of its thread. */
+export function conversationOf(event: SlackMessageEvent): SlackPlace {
+  const threadTs = event.channel_type === "im" ? undefined : (event.thread_ts ?? event.ts);
+  return { channel: event.channel, threadTs };
+}
+
+/** Slack's ids of direct chats start with D. A channel's name cannot tell: one may be called "directmessage". */
+export function isDirectChat(channel: string): boolean {
+  return channel.startsWith("D");
+}
 
 /**
- * Decide whether and where to handle a message event.
- *
- * DMs are always handled. In channels and group DMs every message for the
- * bot needs an explicit mention — including follow-ups in a thread it
- * already answered in — so human discussion in the thread stays untouched.
+ * Whether a message is to the bot. In a direct chat every one is. In channels
+ * and group DMs it needs a mention, also in a thread the bot already answered
+ * in, so that people can talk there. The one exception is `awaited`: it
+ * answers a question the bot has asked its sender.
  */
-export function routeSlackMessage(
-  event: SlackMessageEvent,
-  botUserId: string,
-): SlackIncomingRoute | undefined {
-  if (!handledSubtypes.has(event.subtype)) return undefined;
-  if (event.bot_id !== undefined || event.user === undefined || event.user === botUserId) {
-    return undefined;
-  }
-  if (event.channel_type === "im") {
-    return { conversationSuffix: "main", replyThreadTs: undefined };
-  }
-  if (event.text?.includes(`<@${botUserId}>`) !== true) return undefined;
-  const threadRoot = event.thread_ts ?? event.ts;
-  return { conversationSuffix: threadRoot, replyThreadTs: threadRoot };
+export function isForBot(event: SlackMessageEvent, botUserId: string, awaited: boolean): boolean {
+  if (!isFromPerson(event, botUserId)) return false;
+  return event.channel_type === "im" || awaited || mentions(event, botUserId);
 }
 
-/** Words that act as commands without a leading slash, in mentions and DMs alike. */
-const bareCommandWords: ReadonlySet<string> = new Set(["new"]);
+/** Whether a person called the bot with this message of a channel or a thread. */
+export function isCallToBot(message: SlackMessage, botUserId: string): boolean {
+  return isFromPerson(message, botUserId) && mentions(message, botUserId);
+}
 
-/**
- * Parse a command out of mention-stripped Slack text: `/name args` (Slack
- * only swallows a leading slash in the composer, so mentions carry it through)
- * or a bare command word such as `new`. Provider-owned parsing — the bridge
- * trusts `InboundMessage.command`.
- */
-export function parseSlackCommand(
-  text: string,
-): Readonly<{ name: string; args: string }> | undefined {
-  const trimmed = text.trim();
-  const match = new RegExp(`^/(${commandName})(?:@[a-z0-9_]+)?(?:[ \\t]+([^\\r\\n]*))?$`, "i").exec(
-    trimmed,
+function isFromPerson(message: SlackMessage, botUserId: string): boolean {
+  return (
+    personSubtypes.has(message.subtype) &&
+    message.bot_id === undefined &&
+    message.user !== undefined &&
+    message.user !== botUserId
   );
-  const name = match?.[1];
-  if (name !== undefined) return { name: name.toLowerCase(), args: match?.[2]?.trimStart() ?? "" };
-  const bare = /^([a-z]+)[.!]?$/i.exec(trimmed)?.[1]?.toLowerCase();
-  if (bare !== undefined && bareCommandWords.has(bare)) return { name: bare, args: "" };
-  return undefined;
 }
 
-export interface NormalizedSlackMessage {
-  readonly text: string;
-  readonly files: readonly SlackFile[];
+function mentions(message: SlackMessage, userId: string): boolean {
+  return mentionedIn(message.text ?? "").includes(userId);
 }
 
-export function normalizeSlackMessage(
-  event: SlackMessageEvent,
-  botUserId: string,
-): NormalizedSlackMessage {
-  const withoutBotMention = (event.text ?? "")
-    .replaceAll(`<@${botUserId}>`, " ")
-    .replaceAll(/[ \t]{2,}/gu, " ");
-  return {
-    text: mrkdwnToPlainText(withoutBotMention).trim(),
-    files: event.files ?? [],
-  };
+/** A text without the mentions that call the bot. */
+export function withoutMentionOf(userId: string, text: string): string {
+  return text.replaceAll(new RegExp(`[ \\t]*<@${userId}(?:\\|[^>]*)?>[ \\t]*`, "gu"), " ").trim();
 }
 
-/** Subset of a `conversations.replies` entry relevant to thread context. */
-export interface SlackThreadMessage {
-  readonly user?: string;
-  readonly bot_id?: string;
-  readonly text?: string;
-  readonly ts: string;
-  readonly files?: readonly SlackFile[];
+/** The people a text mentions, by id. */
+export function mentionedIn(text: string): readonly string[] {
+  return [...text.matchAll(mention)].flatMap(([, id]) => (id === undefined ? [] : [id]));
+}
+
+export function replaceMentions(text: string, name: (userId: string) => string): string {
+  return text.replaceAll(mention, (_match, id: string) => name(id));
 }
 
 /**
- * Render the earlier messages of a thread as context for the agent, oldest first.
- * The triggering message itself is excluded, as is everything from `beforeTs`
- * on when given; when the thread exceeds the character budget the oldest
- * messages are dropped.
+ * Parse a command out of a message's words: `/name args`. Slack swallows a
+ * leading slash in its composer, so this one came after a mention. A word
+ * without its slash is no command.
  */
-export function formatThreadContext(
-  messages: readonly SlackThreadMessage[],
-  triggerTs: string,
-  nameOf: (message: SlackThreadMessage) => string,
-  characterBudget = 8_000,
-  beforeTs?: string,
-): string | undefined {
-  const lines: string[] = [];
-  for (const message of messages) {
-    if (message.ts === triggerTs) continue;
-    if (beforeTs !== undefined && Number(message.ts) >= Number(beforeTs)) continue;
-    const text = mrkdwnToPlainText(message.text ?? "").trim();
-    const attachments = (message.files ?? [])
-      .map((file) => `[attached: ${file.name ?? file.title ?? "file"}]`)
-      .join(" ");
-    const body = [text, attachments].filter((part) => part.length > 0).join(" ");
-    if (body.length === 0) continue;
-    lines.push(`${nameOf(message)}: ${body}`);
-  }
-  if (lines.length === 0) return undefined;
-  let dropped = 0;
-  while (lines.length > 1 && lines.join("\n").length > characterBudget) {
-    lines.shift();
-    dropped += 1;
-  }
-  const parts = dropped === 0 ? lines : [`[${dropped} earlier messages omitted]`, ...lines];
-  return parts.join("\n");
-}
-
-export function describeSlackFile(file: SlackFile): string {
-  const name = file.name ?? file.title ?? "attachment";
-  const metadata = [
-    file.mimetype,
-    file.size === undefined ? undefined : formatBytes(file.size),
-  ].filter((value): value is string => value !== undefined);
-  return metadata.length === 0 ? name : `${name} (${metadata.join(", ")})`;
-}
-
-export function slackAttachmentKind(file: SlackFile): "image" | "file" | "voice" {
-  if (file.subtype === "slack_audio") return "voice";
-  const mimetype = file.mimetype ?? "";
-  if (mimetype.startsWith("image/")) return "image";
-  if (mimetype.startsWith("audio/")) return "voice";
-  return "file";
+export function parseSlackCommand(text: string): InboundCommand | undefined {
+  const match = new RegExp(`^/(${commandName})(?:\\s+([\\s\\S]*))?$`, "i").exec(text.trim());
+  const name = match?.[1];
+  return name === undefined
+    ? undefined
+    : { name: name.toLowerCase(), args: match?.[2]?.trimStart() ?? "" };
 }

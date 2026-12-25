@@ -116,7 +116,7 @@ describe("Browser HTTP app", () => {
     ).toBe(403);
   });
 
-  test("carries browser ownership and the original delivery destination into all schedule operations", async () => {
+  test("asks for schedules as the person signed in, and makes them for the chat they came from", async () => {
     app = await startTestApp();
     const { cookie } = await signIn();
     const headers = { ...browserHeaders, Cookie: cookie };
@@ -124,16 +124,21 @@ describe("Browser HTTP app", () => {
     await request("/api/schedules", {
       method: "POST",
       headers,
-      body: JSON.stringify({ name: "Test" }),
+      body: JSON.stringify({
+        name: "Test",
+        prompt: "Test",
+        rrule: "FREQ=DAILY",
+        idempotency_key: "test",
+      }),
     });
-    await request("/api/schedules/someone-elses-id", { method: "PATCH", headers, body: "{}" });
-    await request("/api/schedules/someone-elses-id", { method: "DELETE", headers });
-    expect(app.scheduleScopes.map((args) => args[0])).toEqual(Array(4).fill(testPrincipal.owner));
-    expect(app.scheduleScopes[1]?.slice(0, 3)).toEqual([
-      testPrincipal.owner,
-      testPrincipal.conversation,
-      testPrincipal.deliveryTarget,
-    ]);
+    await request("/api/schedules/an-id", {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ expected_revision: 0, status: "paused" }),
+    });
+    await request("/api/schedules/an-id", { method: "DELETE", headers });
+    expect(app.schedulePeople).toEqual(Array(4).fill(testPrincipal.owner));
+    expect(app.scheduleBindings).toEqual([testPrincipal]);
     const discord = {
       owner: { ...testPrincipal.owner, provider: "discord" },
       conversation: { ...testPrincipal.conversation, provider: "discord" },
@@ -143,10 +148,10 @@ describe("Browser HTTP app", () => {
     await request("/api/schedules", {
       headers: { ...browserHeaders, Cookie: `__Host-wirebot_session=${session}` },
     });
-    expect(app.scheduleScopes.at(-1)?.[0]).toEqual(discord.owner);
+    expect(app.schedulePeople.at(-1)).toEqual(discord.owner);
   });
 
-  test("keeps Telegram signatures, expiry, allowlists, and private schedule ownership", async () => {
+  test("keeps Telegram signatures, expiry, allowlists, and who asks for schedules", async () => {
     app = await startTestApp(undefined, true);
     function signed(userId: number, age = 0) {
       const data = new URLSearchParams({
@@ -172,11 +177,7 @@ describe("Browser HTTP app", () => {
       (await request("/api/settings", { headers: { Authorization: "tma forged" } })).status,
     ).toBe(401);
     await request("/api/schedules", { headers: signed(42) });
-    expect(app.scheduleScopes[0]?.[0]).toEqual({
-      provider: "telegram",
-      resource: "user",
-      id: "42",
-    });
+    expect(app.schedulePeople).toEqual([{ provider: "telegram", resource: "user", id: "42" }]);
   });
 });
 

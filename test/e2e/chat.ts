@@ -3,19 +3,22 @@
  * memory, so a test talks to Wirebot as a person does and reads what came back.
  */
 import { setTimeout as sleep } from "node:timers/promises";
-import type {
-  ChoiceOption,
-  InboundAttachment,
-  InboundMessage,
-  MessageHandler,
-  MessageResponder,
-  MessagingChannel,
-  OpenedChat,
-  OutboundMessage,
-  OutboundStream,
-  ProgressSnapshot,
-  ProviderReference,
-  SendOptions,
+import {
+  type InboundAttachment,
+  type InboundMessage,
+  type Inbox,
+  type MessageResponder,
+  type MessagingChannel,
+  type OpenedChat,
+  type OutboundAttachment,
+  type OutboundMessage,
+  type OutboundStream,
+  type ProgressSnapshot,
+  type ProviderReference,
+  type Question,
+  type SaidInChat,
+  type SendOptions,
+  WrittenAnswer,
 } from "../../src/core/channel.js";
 
 export const channelName = "e2e";
@@ -29,16 +32,30 @@ export interface Exchange {
   readonly failures: string[];
   readonly progress: ProgressSnapshot[];
   readonly reactions: string[];
-  readonly choices: { readonly prompt: string; readonly options: readonly ChoiceOption[] }[];
+  readonly questions: AskedQuestion[];
+  /** The names of the files its replies carried. */
+  readonly files: string[];
 }
 
-/** Picks an answer to a choice the bot asks; "decline" declines. */
-export type Chooser = (prompt: string, options: readonly ChoiceOption[]) => string;
+/** Something the person was asked, and what they answered once they did. */
+export interface AskedQuestion extends Question {
+  answer?: readonly string[] | { readonly written: string } | "withdrawn";
+}
 
-/** Says yes once to whatever the agent asks permission for. */
-export const allowOnce: Chooser = (_prompt, options) =>
-  options.find((option) => /allow|approve|yes/iu.test(`${option.id} ${option.label}`))?.id ??
-  "decline";
+/** Picks the answer to a question the bot asks: ids of its options, or "write" to leave it to a message. */
+export type Chooser = (question: Question) => readonly string[] | "write";
+
+/** Says yes once to whatever the agent asks permission for, and takes the first option of anything else. */
+export const allowOnce: Chooser = ({ options }) => {
+  const allow = options.find(({ id, label }) => /allow|approve|yes/iu.test(`${id} ${label}`));
+  const picked = allow ?? options[0];
+  return picked === undefined ? "write" : [picked.id];
+};
+
+/** Picks the option whose label matches. */
+export function pick(label: RegExp): Chooser {
+  return ({ options }) => options.filter((option) => label.test(option.label)).map(({ id }) => id);
+}
 
 /** A message Wirebot posted as the bot, and where. */
 export interface Published {
@@ -58,7 +75,9 @@ export class TestChannel implements MessagingChannel {
   public readonly name = channelName;
   public readonly published: Published[] = [];
   public readonly opened: OpenedTestChat[] = [];
-  #handler: MessageHandler | undefined;
+  /** What Wirebot wrote in chats without a message to answer, by the chat's key. */
+  public readonly unasked = new Map<string, Exchange>();
+  #inbox: Inbox | undefined;
 
   public isAuthorized(): boolean {
     return true;
@@ -68,12 +87,24 @@ export class TestChannel implements MessagingChannel {
     return true;
   }
 
-  public async start(handler: MessageHandler): Promise<void> {
-    this.#handler = handler;
+  public async start(inbox: Inbox): Promise<void> {
+    this.#inbox = inbox;
   }
 
-  public async publish(target: ProviderReference, message: OutboundMessage): Promise<void> {
+  public responder(target: ProviderReference): MessageResponder {
+    return recordingResponder(this.exchangeIn(target.id), [], allowOnce);
+  }
+
+  /** What Wirebot wrote by itself in a chat, or answered in one it opened. */
+  public exchangeIn(key: string): Exchange {
+    const exchange = this.unasked.get(key) ?? emptyExchange();
+    this.unasked.set(key, exchange);
+    return exchange;
+  }
+
+  public async publish(target: ProviderReference, message: OutboundMessage): Promise<[]> {
     this.published.push({ target, message, at: Date.now() });
+    return [];
   }
 
   public async openChat(
@@ -82,26 +113,24 @@ export class TestChannel implements MessagingChannel {
     title: string,
   ): Promise<OpenedChat | undefined> {
     const key = `${beside.id}/${this.opened.length + 1}`;
-    const exchange = emptyExchange();
-    this.opened.push({ key, title, exchange });
-    return {
-      key,
-      title,
-      target: { provider: channelName, resource: "destination", id: key },
-      responder: recordingResponder(exchange, [], allowOnce),
-    };
+    this.opened.push({ key, title, exchange: this.exchangeIn(key) });
+    return { key, title, target: { provider: channelName, resource: "destination", id: key } };
   }
 
   public async stop(): Promise<void> {}
 
   /**
    * A direct chat with Wirebot, named for the person in it; `busy` says
-   * whether any agent still works on something shown.
+   * whether any agent still works on something shown. A `group` holds others too.
    */
-  public chat(key: string, busy: () => boolean, person = "Owner"): Chat {
-    const handler = this.#handler;
-    if (handler === undefined) throw new Error("Wirebot has not started the e2e channel.");
-    return new Chat(handler, key, busy, person);
+  public chat(key: string, busy: () => boolean, person = "Owner", group = false): Chat {
+    return new Chat(() => this.inbox(), key, busy, person, group);
+  }
+
+  /** The Wirebot that runs now: a restarted one has an inbox of its own. */
+  private inbox(): Inbox {
+    if (this.#inbox === undefined) throw new Error("Wirebot has not started the e2e channel.");
+    return this.#inbox;
   }
 }
 
@@ -110,16 +139,35 @@ let nextMessage = 0;
 export class Chat {
   /** How the person answers the bot's choices: permission requests, pickers. */
   public chooser: Chooser = allowOnce;
-  readonly #handler: MessageHandler;
+  readonly #inbox: () => Inbox;
   readonly #key: string;
   readonly #busy: () => boolean;
   readonly #person: string;
+  readonly #group: boolean;
 
-  public constructor(handler: MessageHandler, key: string, busy: () => boolean, person: string) {
-    this.#handler = handler;
+  public constructor(
+    inbox: () => Inbox,
+    key: string,
+    busy: () => boolean,
+    person: string,
+    group: boolean,
+  ) {
+    this.#inbox = inbox;
     this.#key = key;
     this.#busy = busy;
     this.#person = person;
+    this.#group = group;
+  }
+
+  /** Something said in the chat, though not to Wirebot. */
+  public async overhear(sender: string, text: string): Promise<void> {
+    const said: SaidInChat = {
+      id: `m${++nextMessage}`,
+      at: new Date().toISOString(),
+      sender,
+      text,
+    };
+    await this.#inbox().overheard(this.address(), said);
   }
 
   /** Send a message and wait until Wirebot has answered it. */
@@ -143,7 +191,7 @@ export class Chat {
   ): { readonly exchange: Exchange; readonly done: Promise<void> } {
     const exchange = emptyExchange();
     const streams: Promise<void>[] = [];
-    const handled = this.#handler(this.message(text, attachments, exchange, streams));
+    const handled = this.#inbox().received(this.message(text, attachments, exchange, streams));
     const done = handled.then(async () => {
       while (streams.length > 0 || this.#busy()) {
         await Promise.all(streams.splice(0));
@@ -160,17 +208,9 @@ export class Chat {
     streams: Promise<void>[],
   ): InboundMessage {
     const command = /^\/(\w+)\s*(.*)$/su.exec(text);
-    const id = `m${++nextMessage}`;
     return {
-      id,
-      address: {
-        channel: channelName,
-        key: this.#key,
-        title: this.#person,
-        isPrivate: true,
-        isGuest: false,
-        deliveryTarget: { provider: channelName, resource: "destination", id: this.#key },
-      },
+      id: `m${++nextMessage}`,
+      address: this.address(),
       sender: { id: this.#person.toLowerCase(), displayName: this.#person },
       text,
       ...(command === null
@@ -181,18 +221,35 @@ export class Chat {
       react: async (reaction) => {
         exchange.reactions.push(reaction);
       },
-      responder: recordingResponder(exchange, streams, (prompt, options) =>
-        this.chooser(prompt, options),
-      ),
+      responder: recordingResponder(exchange, streams, (question) => this.chooser(question)),
+    };
+  }
+
+  private address(): InboundMessage["address"] {
+    return {
+      channel: channelName,
+      key: this.#key,
+      title: this.#group ? this.#key : this.#person,
+      isPrivate: !this.#group,
+      isGuest: false,
+      deliveryTarget: { provider: channelName, resource: "destination", id: this.#key },
     };
   }
 }
 
 function emptyExchange(): Exchange {
-  return { texts: [], replies: [], failures: [], progress: [], reactions: [], choices: [] };
+  return {
+    texts: [],
+    replies: [],
+    failures: [],
+    progress: [],
+    reactions: [],
+    questions: [],
+    files: [],
+  };
 }
 
-/** Records what Wirebot shows in a chat into its exchange, and answers its choices with `chooser`. */
+/** Records what Wirebot shows in a chat into its exchange, and answers its questions with `chooser`. */
 function recordingResponder(
   exchange: Exchange,
   streams: Promise<void>[],
@@ -202,9 +259,19 @@ function recordingResponder(
     sendText: async (sent, options) => {
       exchange.texts.push({ text: sent, options });
     },
-    askChoice: async (prompt, options) => {
-      exchange.choices.push({ prompt, options });
-      return chooser(prompt, options);
+    ask: async (question, signal) => {
+      const asked: AskedQuestion = { ...question };
+      exchange.questions.push(asked);
+      question.shown?.();
+      const answer = chooser(question);
+      if (answer !== "write") {
+        asked.answer = answer;
+        return answer;
+      }
+      await aborted(signal);
+      const reason: unknown = signal?.reason;
+      asked.answer = reason instanceof WrittenAnswer ? { written: reason.text } : "withdrawn";
+      return undefined;
     },
     createStream: () => {
       const stream = recordingStream(exchange);
@@ -212,6 +279,11 @@ function recordingResponder(
       return stream;
     },
   };
+}
+
+async function aborted(signal: AbortSignal | undefined): Promise<void> {
+  if (signal?.aborted === true) return;
+  await new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true }));
 }
 
 function recordingStream(exchange: Exchange): OutboundStream & { readonly ended: Promise<void> } {
@@ -228,9 +300,11 @@ function recordingStream(exchange: Exchange): OutboundStream & { readonly ended:
       exchange.progress.push(progress);
     },
     appendFinal: () => {},
-    complete: async (text) => {
-      exchange.replies.push(text);
+    complete: async (text, attachments: readonly OutboundAttachment[] = []) => {
+      if (text.length > 0 || attachments.length > 0) exchange.replies.push(text);
+      exchange.files.push(...attachments.map((file) => file.filename));
       end();
+      return [];
     },
     fail: async (message) => {
       exchange.failures.push(message);

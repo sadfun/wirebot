@@ -25,14 +25,19 @@ export interface AgentProfile {
   readonly skills: string;
   readonly instructions: string;
   /**
-   * The value of the agent's `mode` option that keeps a session from changing
-   * anything, where the agent can keep it so: in the Wirebot container or not.
+   * The values of the agent's `mode` option that work here, in the Wirebot
+   * container or not, by how much they let a session do on its own: 0 changes
+   * nothing, 4 does anything. A task may not be let do more than the session
+   * that hands it over.
    */
-  readonly readOnlyMode: (container: boolean) => string | undefined;
+  readonly modes: (container: boolean) => Readonly<Record<string, number>>;
   /** Adapter environment beyond the home; `undefined` removes an inherited variable. */
   readonly env?: (container: boolean) => Readonly<Record<string, string | undefined>>;
-  /** What the adapter reads beside ACP's own parameters when it opens a session (`_meta`). */
-  readonly sessionMeta?: Readonly<Record<string, unknown>>;
+  /**
+   * What the adapter reads beside ACP's own parameters when it opens a session
+   * (`_meta`), also for one where nobody can be asked.
+   */
+  readonly sessionMeta?: (unattended: boolean) => Readonly<Record<string, unknown>>;
   /** The adapter reads the account's quota only through an open session. */
   readonly quotaThroughSession?: boolean;
   /** Seed the agent's own configuration in a fresh home. */
@@ -48,10 +53,13 @@ const codex: AgentProfile = {
   home: { variable: "CODEX_HOME", directory: "codex-home" },
   skills: "skills",
   instructions: "AGENTS.md",
-  // Codex keeps a session from changing anything with its command sandbox
-  // (bubblewrap), which Docker's default seccomp and AppArmor profiles keep from
-  // starting: in the container it would ask before every command instead.
-  readOnlyMode: (container) => (container ? undefined : "read-only"),
+  // All but full access need its command sandbox (bubblewrap), which Docker's
+  // default seccomp and AppArmor profiles keep from starting: in the container
+  // Codex would ask before every command instead.
+  modes: (container) => ({
+    ...(container ? {} : { "read-only": 0, "workspace-write": 2, agent: 3 }),
+    "agent-full-access": 4,
+  }),
   env: (container) => ({
     // A browser sign-in cannot reach the user; the device code can.
     NO_BROWSER: "1",
@@ -75,8 +83,8 @@ const claude: AgentProfile = {
   home: { variable: "CLAUDE_CONFIG_DIR", directory: "claude-home" },
   skills: "skills",
   instructions: "CLAUDE.md",
-  // Claude Code itself keeps plan mode from changing anything, container or not.
-  readOnlyMode: () => "plan",
+  // Claude Code itself holds a session to its mode, container or not.
+  modes: () => ({ plan: 0, default: 1, acceptEdits: 2, auto: 3, bypassPermissions: 4 }),
   // "Before the first session, there is no query to read through" (its quota-status.ts).
   quotaThroughSession: true,
   // Remote markers switch the adapter to an interactive `/login` that a pipe cannot drive.
@@ -89,8 +97,16 @@ const claude: AgentProfile = {
     CLAUDE_CODE_REMOTE: undefined,
   }),
   // Wirebot's own tools never ask, whatever the home's settings say: a scheduled
-  // run has nobody to ask, and the owner lets them reach every chat.
-  sessionMeta: { claudeCode: { options: { allowedTools: ["mcp__wirebot"] } } },
+  // run has nobody to ask, and the owner lets them reach every chat. With nobody
+  // to ask it does not get the tool for asking either, and decides itself.
+  sessionMeta: (unattended) => ({
+    claudeCode: {
+      options: {
+        allowedTools: ["mcp__wirebot"],
+        ...(unattended ? { disallowedTools: ["AskUserQuestion"] } : {}),
+      },
+    },
+  }),
   prepare: async (home, container) => {
     await seedFile(join(home, "settings.json"), claudeSettings(container));
   },

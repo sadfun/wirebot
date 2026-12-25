@@ -33,15 +33,15 @@ export async function atomicWriteFile(
   const temporaryPath = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
   const handle = await open(temporaryPath, "wx", mode);
   try {
-    await handle.writeFile(contents, "utf8");
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-
-  try {
+    try {
+      await handle.writeFile(contents, "utf8");
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     await rename(temporaryPath, path);
   } catch (error) {
+    // As on a full disk, which what is left behind would keep full.
     await rm(temporaryPath, { force: true });
     throw error;
   }

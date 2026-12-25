@@ -1,13 +1,12 @@
 /**
  * `/model`: the chat's agent and model. A model of the chat's agent changes
- * its session's model; another agent's moves the chat to a new session
- * there, which can read what was said here before.
+ * its session's model; another agent's takes the chat there, where it goes on
+ * knowing all that was said.
  */
 import { selectValues } from "../acp/options.js";
 import type { Agents } from "../agents/registry.js";
 import type { Conversations } from "../conversation/service.js";
-import type { InboundMessage } from "./channel.js";
-import { commandText } from "./commands.js";
+import { askChoice, commandText, type InboundMessage, type Suggestion } from "./channel.js";
 
 interface Model {
   readonly agent: string;
@@ -36,7 +35,7 @@ export async function modelCommand(
   if (choice === undefined) {
     if (args.trim().length > 0) {
       await message.responder.sendText(
-        `I don't know the model “${args.trim()}”. Send ${commandText(message.address.channel, "model")} to choose from a list.`,
+        `I don't know the model “${args.trim()}”. Send ${commandText(message.address, "model")} to choose from a list.`,
       );
     }
     return;
@@ -68,8 +67,36 @@ async function apply(
     return;
   }
   await message.responder.sendText(
-    `Switched this chat to ${outcome.agentName}${model === undefined ? "" : ` (${model.name})`}. It starts a fresh session but can read what was said here before. Send ${commandText(message.address.channel, "back")} to return.`,
+    `Switched this chat to ${outcome.agentName}${model === undefined ? "" : ` (${model.name})`}.`,
   );
+}
+
+/** The models a typed `/model` may mean, the chat's own provider's first. */
+export async function modelSuggestions(
+  conversations: Conversations,
+  agents: Agents,
+  conversationKey: string,
+  typed: string,
+): Promise<readonly Suggestion[]> {
+  const chatAgent = conversations.agentOf(conversationKey);
+  const models = await catalog(conversations, agents, conversationKey, chatAgent);
+  const words = typed.toLowerCase().split(/\s+/u).filter(Boolean);
+  return models
+    .map((model) => ({
+      own: model.agent === chatAgent,
+      label: labelOf(model),
+      value: `${model.agent} ${model.value}`,
+    }))
+    .filter(({ label, value }) => {
+      const text = `${label} ${value}`.toLowerCase();
+      return words.every((word) => text.includes(word));
+    })
+    .toSorted((left, right) => Number(right.own) - Number(left.own))
+    .map(({ label, value }) => ({ label, value }));
+}
+
+function labelOf(model: Model): string {
+  return `${model.current ? "✓ " : ""}${model.agentName} · ${model.name}`;
 }
 
 async function catalog(
@@ -104,12 +131,10 @@ async function ask(message: InboundMessage, models: readonly Model[]): Promise<C
     await message.responder.sendText("No provider offers a model to choose right now.");
     return undefined;
   }
-  const picked = await message.responder.askChoice(
+  const picked = await askChoice(
+    message.responder,
     "Which model should this chat use?",
-    models.map((model, index) => ({
-      id: String(index),
-      label: `${model.current ? "✓ " : ""}${model.agentName} · ${model.name}`,
-    })),
+    models.map((model, index) => ({ id: String(index), label: labelOf(model) })),
   );
   const model = models[Number(picked)];
   return model === undefined ? undefined : { agent: model.agent, model };

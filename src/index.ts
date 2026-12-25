@@ -4,6 +4,7 @@ import { Agents } from "./agents/registry.js";
 import { AgentSettings } from "./agents/settings.js";
 import type { SharedResources } from "./agents/shared.js";
 import { ScheduledRunsEngine } from "./automations/engine.js";
+import { Schedules } from "./automations/schedules.js";
 import { AutomationStore } from "./automations/store.js";
 import { automationTool } from "./automations/tool.js";
 import { DiscordChannel } from "./channels/discord/channel.js";
@@ -14,13 +15,16 @@ import { Delegations } from "./conversation/delegation.js";
 import { delegationTools } from "./conversation/delegation-tools.js";
 import { messagingTools } from "./conversation/messaging.js";
 import { Conversations } from "./conversation/service.js";
+import { SessionRecords } from "./conversation/session-records.js";
 import { Sessions } from "./conversation/sessions.js";
+import { Tasks } from "./conversation/tasks.js";
 import { conversationTools } from "./conversation/tools.js";
 import { Transcripts } from "./conversation/transcript.js";
 import { Bridge } from "./core/bridge.js";
 import type { MessagingChannel } from "./core/channel.js";
 import { Chats } from "./core/chats.js";
 import { ConversationStore } from "./core/conversation-store.js";
+import { Questions } from "./core/questions.js";
 import { WirebotSettingsStore } from "./core/settings-store.js";
 import { SignIn } from "./core/sign-in.js";
 import { WirebotMcpServer } from "./mcp/server.js";
@@ -45,10 +49,9 @@ export interface Wirebot {
   stop(): Promise<void>;
 }
 
-/** The chats' connectors, made once the web app's public URL is known. */
+/** The chats' connectors; where there is no web app, they show the settings in the chat. */
 export type ChannelFactory = (
   config: AppConfig,
-  publicUrl: string | undefined,
   chatSettings: AgentSettings | undefined,
   logger: Logger,
 ) => MessagingChannel[];
@@ -101,7 +104,14 @@ export async function startWirebot(
       join(data, "automations.json"),
       logger.child({ component: "automation-store" }),
     );
-    await Promise.all([store.load(), settings.load(), automations.load()]);
+    const records = new SessionRecords(
+      join(data, "sessions.json"),
+      logger.child({ component: "session-records" }),
+    );
+    const tasks = new Tasks(join(data, "tasks.json"), logger.child({ component: "task-store" }));
+    await Promise.all(
+      [store, settings, automations, records, tasks].map(async (stored) => await stored.load()),
+    );
 
     const mcp = new WirebotMcpServer(logger.child({ component: "mcp" }));
     resources.push(mcp);
@@ -110,6 +120,7 @@ export async function startWirebot(
       agents,
       tools: mcp,
       transcripts,
+      records,
       settings: () => settings.read(),
       workspace: config.workspace,
       outboundDirectory,
@@ -120,6 +131,7 @@ export async function startWirebot(
       agents,
       sessions,
       store,
+      transcripts,
       settings: () => settings.read(),
       transcriber: agents.transcriber(),
       logger: logger.child({ component: "conversations" }),
@@ -135,6 +147,7 @@ export async function startWirebot(
       settings: agentSettings,
       store: settings,
       conversations,
+      sessions,
     });
     // The same HTTP application serves browsers and the Telegram Mini App.
     const miniApp = new MiniAppServer({
@@ -149,12 +162,12 @@ export async function startWirebot(
     resources.push(miniApp);
     await miniApp.start();
 
-    const publicUrl = config.publicUrl ?? (await startTunnel(config, logger, resources));
+    const tunnel = await startTunnel(config, logger, resources);
+    const publicUrl = (): string | undefined => config.publicUrl ?? tunnel?.url;
     // Without the web app, Slack and Discord show the settings in the chat.
     const channels = channelsFor(
       config,
-      publicUrl,
-      publicUrl === undefined ? agentSettings : undefined,
+      config.publicUrl === undefined && tunnel === undefined ? agentSettings : undefined,
       logger,
     );
     for (const channel of channels) authChannels.set(channel.name, channel);
@@ -172,12 +185,18 @@ export async function startWirebot(
       workspace: config.workspace,
       logger: logger.child({ component: "scheduled-runs" }),
     });
-    miniApp.setScheduledRuns(scheduledRuns);
+    const schedules = new Schedules({ store: automations, conversations, channels, chats });
+    miniApp.setScheduledRuns(schedules);
+    const questions = new Questions();
     const delegations = new Delegations({
       agents,
+      sessions,
       conversations,
+      transcripts,
+      tasks,
       chats,
-      settings: () => settings.read(),
+      questions,
+      startingOptions: (agent) => settings.read().agentOptions[agent] ?? {},
       logger: logger.child({ component: "delegation" }),
     });
     mcp.start([
@@ -190,7 +209,7 @@ export async function startWirebot(
         outboundDirectory,
         logger: logger.child({ component: "messaging" }),
       }),
-      automationTool(scheduledRuns),
+      automationTool(schedules),
     ]);
 
     const bridge = new Bridge({
@@ -202,7 +221,9 @@ export async function startWirebot(
         settings: agentSettings,
         logger: logger.child({ component: "sign-in" }),
       }),
-      scheduledRuns,
+      schedules,
+      delegations,
+      questions,
       chats,
       publicUrl,
       browserAuth,
@@ -210,16 +231,27 @@ export async function startWirebot(
     });
     for (const channel of channels) {
       resources.push(channel);
-      await channel.start(bridge.handleMessage);
+      await channel.start(bridge);
     }
+    const announce = async (url: string | undefined): Promise<void> => {
+      for (const channel of channels) await channel.webAppAt?.(url);
+    };
+    tunnel?.onChange((url) => {
+      // While there is no address, the messengers keep the last one.
+      if (url !== undefined) void announce(url);
+    });
+    await announce(publicUrl());
     resources.push(scheduledRuns);
     await scheduledRuns.start();
+    // Stopped first: a task that a shutdown cuts short goes on after it.
+    resources.push(delegations);
+    delegations.start();
 
     logger.info("Wirebot is ready", {
       version: wirebotVersion,
       agents: agents.list().map((agent) => agent.id),
       workspace: config.workspace,
-      webApp: publicUrl === undefined ? `${config.host}:${config.port}/app` : `${publicUrl}/app`,
+      webApp: `${publicUrl() ?? `${config.host}:${config.port}`}/app`,
       channels: channels.map((channel) => channel.name),
     });
     return { conversations, controller, stop };
@@ -266,7 +298,6 @@ function sharedResources(config: AppConfig): SharedResources {
 
 function createChannels(
   config: AppConfig,
-  publicUrl: string | undefined,
   chatSettings: AgentSettings | undefined,
   logger: Logger,
 ): MessagingChannel[] {
@@ -281,7 +312,6 @@ function createChannels(
         config.telegramPollTimeout,
         attachments,
         logger.child({ component: "telegram" }),
-        publicUrl === undefined ? undefined : `${publicUrl}/miniapp`,
       ),
     );
   }
@@ -297,28 +327,33 @@ function createChannels(
   }
   if (config.discord !== undefined) {
     channels.push(
-      new DiscordChannel(config.discord, logger.child({ component: "discord" }), chatSettings),
+      new DiscordChannel(
+        config.discord,
+        attachments,
+        logger.child({ component: "discord" }),
+        chatSettings,
+      ),
     );
   }
   return channels;
 }
 
+/** A quick tunnel to the web app, where it has no address of its own; one that is down is opened again. */
 async function startTunnel(
   config: AppConfig,
   logger: Logger,
   resources: Stoppable[],
-): Promise<string | undefined> {
-  if (config.tunnelMode !== "auto") return undefined;
+): Promise<QuickTunnel | undefined> {
+  if (config.publicUrl !== undefined || config.tunnelMode !== "auto") return undefined;
+  const tunnel = new QuickTunnel({
+    host: config.host,
+    port: config.port,
+    logger: logger.child({ component: "tunnel" }),
+  });
   try {
-    const tunnel = new QuickTunnel({
-      host: config.host,
-      port: config.port,
-      logger: logger.child({ component: "tunnel" }),
-    });
-    const url = await tunnel.start();
+    await tunnel.start();
     resources.push(tunnel);
-    logger.info("The Wirebot web app is exposed through a TryCloudflare quick tunnel", { url });
-    return url;
+    return tunnel;
   } catch (error) {
     logger.warn(
       "The quick tunnel failed to start and no PUBLIC_URL is set; browser sign-in links are unavailable. Set PUBLIC_URL, install cloudflared, or check outbound network access to Cloudflare.",

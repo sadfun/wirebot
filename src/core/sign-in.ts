@@ -19,8 +19,19 @@ import type { Conversations } from "../conversation/service.js";
 import { deferred } from "../shared/async.js";
 import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
-import type { InboundMessage, MessageResponder } from "./channel.js";
-import { commandText } from "./commands.js";
+import {
+  askChoice,
+  type ChoiceOption,
+  commandText,
+  type InboundMessage,
+  type MessageResponder,
+} from "./channel.js";
+
+/**
+ * How long a choice on the way to a sign-in stays open. It holds up everyone
+ * whose messages wait for the account, so it is not left open for good.
+ */
+const choiceMs = 10 * 60_000;
 
 /** Whether a message may go to its agent: now, never, or once a sign-in it started ends. */
 type SignInGate =
@@ -28,12 +39,12 @@ type SignInGate =
   | { readonly state: "refused" }
   | { readonly state: "signing-in"; readonly signedIn: Promise<boolean> };
 
-/** A sign-in under way, and the chat it asks its questions in. */
+/** A sign-in under way: it asks its questions of whoever sent `message`, in that chat. */
 interface Running {
+  readonly agent: AcpAgent;
+  readonly message: InboundMessage;
   /** Whether the messages it holds may go on. */
   readonly done: Promise<boolean>;
-  readonly chat: string;
-  readonly title: string | undefined;
 }
 
 export interface SignInOptions {
@@ -62,12 +73,20 @@ export class SignIn {
     this.#logger = options.logger;
   }
 
-  /** Take a message that answers a sign-in waiting for a code. */
+  /**
+   * Take a message that answers a sign-in waiting for a code. A code is one
+   * word: whatever else the person writes meanwhile is not for the sign-in.
+   */
   public takeCode(message: InboundMessage): boolean {
     const key = codeKey(message);
     const resolve = this.#codes.get(key);
     const code = message.text.trim();
-    if (resolve === undefined || message.command !== undefined || code.length === 0) return false;
+    const isCode =
+      /^\S+$/u.test(code) &&
+      message.command === undefined &&
+      message.syntheticText !== true &&
+      message.attachments.length === 0;
+    if (resolve === undefined || !isCode) return false;
     this.#codes.delete(key);
     resolve(code);
     return true;
@@ -84,7 +103,7 @@ export class SignIn {
     if (status?.state !== "unauthenticated") return { state: "ready" };
     if (!maySignIn) {
       await message.responder.sendText(
-        `${agent.name} isn't signed in yet. A Wirebot admin can sign it in with ${commandText(message.address.channel, "login")} in a private chat with me.`,
+        `${agent.name} isn't signed in yet. A Wirebot admin can sign it in with ${commandText({ ...message.address, isPrivate: true }, `login ${agent.id}`)} in a private chat with me. Send your message again then.`,
       );
       return { state: "refused" };
     }
@@ -103,13 +122,16 @@ export class SignIn {
     const status = await agent.authStatus().catch(() => undefined);
     if (status?.state === "authenticated") {
       await message.responder.sendText(
-        `${agent.name} is ${accountSummary(status)}. Send ${commandText(message.address.channel, "logout")} first to switch accounts.`,
+        `${agent.name} is ${accountSummary(status)}. Send ${commandText(message.address, `logout ${agent.id}`)} first to switch accounts.`,
       );
       return;
     }
-    if (this.#running.has(agent.id)) {
+    const running = this.#running.get(agent.id);
+    if (running !== undefined) {
       await message.responder.sendText(
-        `A sign-in to ${agent.name} is already waiting; finish that one.`,
+        isOwn(running, message)
+          ? `A sign-in to ${agent.name} is already waiting; finish that one.`
+          : `${signingIn(running)} already.`,
       );
       return;
     }
@@ -120,13 +142,13 @@ export class SignIn {
     const agent = this.#agents.get(agentId);
     if (this.#running.has(agent.id)) {
       await message.responder.sendText(
-        `A sign-in to ${agent.name} is under way; finish that one first.`,
+        `A sign-in to ${agent.name} is under way. Sign out once it is done.`,
       );
       return;
     }
     await agent.logout();
     await message.responder.sendText(
-      `Signed out of ${agent.name}. Send ${commandText(message.address.channel, "login")} to sign in again.`,
+      `Signed out of ${agent.name}. Send ${commandText(message.address, `login ${agent.id}`)} to sign in again.`,
     );
   }
 
@@ -165,11 +187,11 @@ export class SignIn {
     const running = this.#running.get(agent.id);
     if (running !== undefined) return running.done;
     const done = work().finally(() => this.#running.delete(agent.id));
-    this.#running.set(agent.id, { done, chat: message.address.key, title: message.address.title });
+    this.#running.set(agent.id, { agent, message, done });
     return done;
   }
 
-  /** Hold a message for the agent's sign-in under way, saying where it waits. */
+  /** Hold a message for the agent's sign-in under way, saying whom and where it waits for. */
   private async hold(running: Running, message: InboundMessage): Promise<SignInGate> {
     await message.responder.sendText(waitingText(running, message));
     return { state: "signing-in", signedIn: this.held(running, message) };
@@ -181,7 +203,7 @@ export class SignIn {
    */
   private async held(running: Running, message: InboundMessage): Promise<boolean> {
     const signedIn = await running.done;
-    if (!signedIn && running.chat !== message.address.key) {
+    if (!signedIn && !isSameChat(running, message)) {
       await message.responder
         .sendText(
           "That sign-in didn't go through, so this message wasn't sent. Send it again once you're signed in.",
@@ -268,11 +290,13 @@ export class SignIn {
     if (agents.length === 1) return agent;
     const choice =
       signedIn.length === 0
-        ? await message.responder.askChoice(
+        ? await choose(
+            message.responder,
             welcomeText,
             agents.map((option) => ({ id: option.id, label: option.name })),
           )
-        : await message.responder.askChoice(
+        : await choose(
+            message.responder,
             `${agent.name} isn't signed in, so it can't answer yet.`,
             [
               { id: agent.id, label: `Sign in to ${agent.name}` },
@@ -314,7 +338,8 @@ export class SignIn {
       const chosen =
         methods.length <= 1
           ? methods[0]?.methodId
-          : await responder.askChoice(
+          : await choose(
+              responder,
               `How do you want to sign in to ${agent.name}?`,
               methods.map((option) => ({ id: option.methodId, label: option.name })),
             );
@@ -323,7 +348,7 @@ export class SignIn {
         await responder.sendText(
           methods.length === 0
             ? `${agent.name} offers no sign-in that works from a chat.`
-            : `No way to sign in was chosen. Send ${commandText(message.address.channel, "login")} to try again.`,
+            : `No way to sign in was chosen. Send ${commandText(message.address, `login ${agent.id}`)} to try again.`,
         );
         return false;
       }
@@ -332,7 +357,7 @@ export class SignIn {
       this.#logger.warn("Sign-in failed", { agent: agent.id, error: errorMessage(error) });
       await responder
         .sendText(
-          `${loginError(error)} Send ${commandText(message.address.channel, "login")} to try again.`,
+          `${sentence(loginError(error))} Send ${commandText(message.address, `login ${agent.id}`)} to try again.`,
         )
         .catch(() => undefined);
       return false;
@@ -370,6 +395,14 @@ export class SignIn {
   }
 }
 
+async function choose(
+  responder: MessageResponder,
+  prompt: string,
+  options: readonly ChoiceOption[],
+): Promise<string | undefined> {
+  return await askChoice(responder, prompt, options, AbortSignal.timeout(choiceMs));
+}
+
 export function accountSummary(status: AuthStatusResponse): string {
   switch (status.state) {
     case "authenticated": {
@@ -395,13 +428,35 @@ const welcomeText = `${introText}\n\nWhich provider do you use? Sign in to it he
 
 /** What a message held for a sign-in waits for, and where. */
 function waitingText(running: Running, message: InboundMessage): string {
-  const where =
-    running.chat === message.address.key
-      ? "above"
-      : running.title === undefined
-        ? "in another chat"
-        : `in “${running.title}”`;
+  if (!isOwn(running, message)) {
+    return `${signingIn(running)}. I'll answer this message once that is done.`;
+  }
+  const { title } = running.message.address;
+  const where = isSameChat(running, message)
+    ? "above"
+    : title === undefined
+      ? "in another chat"
+      : `in “${title}”`;
   return `A sign-in is waiting for you ${where}. Finish it, and I'll answer this message too.`;
+}
+
+/** Whether the sign-in is that of the message's sender, who alone can finish it. */
+function isOwn(running: Running, message: InboundMessage): boolean {
+  return running.message.sender.id === message.sender.id;
+}
+
+function isSameChat(running: Running, message: InboundMessage): boolean {
+  return running.message.address.key === message.address.key;
+}
+
+/** Whose sign-in it is, for everyone else. */
+function signingIn({ agent, message }: Running): string {
+  return `${message.sender.displayName} is signing in to ${agent.name}`;
+}
+
+/** A provider's own words may come without their full stop. */
+function sentence(text: string): string {
+  return /[.!?]$/u.test(text) ? text : `${text}.`;
 }
 
 function codeKey(message: InboundMessage): string {

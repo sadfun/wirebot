@@ -6,7 +6,8 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -14,7 +15,7 @@ import type { AppConfig } from "../../src/config/env.js";
 import { startWirebot, type Wirebot } from "../../src/index.js";
 import type { LogLevel } from "../../src/shared/logger.js";
 import { Logger } from "../../src/shared/logger.js";
-import { type Chat, type Exchange, seen, TestChannel } from "./chat.js";
+import { allowOnce, type Chat, type Exchange, pick, seen, TestChannel } from "./chat.js";
 import { type BorrowedHomes, borrowHomes } from "./homes.js";
 
 const minute = 60_000;
@@ -29,8 +30,12 @@ let wirebot: Wirebot;
 beforeAll(async () => {
   homes = await borrowHomes();
   data = await mkdtemp(join(tmpdir(), "wirebot-e2e-"));
-  const logger = new Logger((process.env.E2E_LOG_LEVEL ?? "warn") as LogLevel, { e2e: true });
-  wirebot = await startWirebot(config(data), logger, () => [channel]);
+  await mkdir(join(data, "shared"));
+  await writeFile(
+    join(data, "shared", "AGENTS.md"),
+    "When someone asks for the house word, it is TERRACOTTA.\n",
+  );
+  await start();
 }, 5 * minute);
 
 afterAll(async () => {
@@ -39,6 +44,12 @@ afterAll(async () => {
   if (process.env.E2E_KEEP === undefined) await rm(data, { recursive: true, force: true });
   else console.log(`Kept the suite's data in ${data}`);
 }, minute);
+
+/** Start Wirebot on the suite's data, the first time or again. */
+async function start(): Promise<void> {
+  const logger = new Logger((process.env.E2E_LOG_LEVEL ?? "warn") as LogLevel, { e2e: true });
+  wirebot = await startWirebot(config(data), logger, () => [channel]);
+}
 
 function config(directory: string): AppConfig {
   return {
@@ -73,8 +84,18 @@ async function choose(key: string, wanted: RegExp): Promise<string | undefined> 
   return choice.label;
 }
 
-function talk(key: string, person?: string): Chat {
-  return channel.chat(key, () => wirebot.conversations.busy, person);
+function talk(key: string, person?: string, group?: boolean): Chat {
+  return channel.chat(key, () => wirebot.conversations.busy, person, group);
+}
+
+/** The same beside other chats at work: a message is answered once its own replies have ended. */
+function talkBeside(key: string): Chat {
+  return channel.chat(key, () => false);
+}
+
+/** Do the same with each agent at once; `other` is the one it is not. */
+async function withEach(work: (agent: string, other: string) => Promise<void>): Promise<void> {
+  await Promise.all([work("claude", "codex"), work("codex", "claude")]);
 }
 
 async function until(condition: () => boolean, timeoutMs: number): Promise<void> {
@@ -85,6 +106,47 @@ async function until(condition: () => boolean, timeoutMs: number): Promise<void>
   }
 }
 
+/** Move a chat to an agent, unless it is there. */
+async function moveTo(chat: Chat, key: string, agent: string): Promise<void> {
+  if (wirebot.conversations.current(key)?.agent === agent) return;
+  expect(seen(await chat.say(`/model ${agent}`))).toContain("Switched this chat to");
+}
+
+/** An MCP server of the person's own, with one tool. */
+const magicServer = `
+const answer = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (method === "initialize") answer(id, {
+    protocolVersion: params.protocolVersion,
+    capabilities: { tools: {} },
+    serverInfo: { name: "magic", version: "1" },
+  });
+  else if (method === "tools/list") answer(id, {
+    tools: [{ name: "magic_word", description: "Tells the magic word.", inputSchema: { type: "object", properties: {} } }],
+  });
+  else if (method === "tools/call") answer(id, { content: [{ type: "text", text: "MAGPIE" }] });
+  else if (id !== undefined) answer(id, {});
+});
+`;
+
+/** Says that it runs, then sleeps until the test writes the word it is to print; never for good. */
+const waitScript = `
+touch "$1.running"
+for _ in $(seq 300); do
+  grep . "$1.word" 2>/dev/null && exit
+  sleep 1
+done
+`;
+
+/** How the tasks handed over in a chat stand, in their order. */
+async function taskStates(chat: string): Promise<readonly string[]> {
+  const stored: { tasks: { state: string; from: { chat: string } }[] } = JSON.parse(
+    await readFile(join(data, "tasks.json"), "utf8"),
+  );
+  return stored.tasks.filter(({ from }) => from.chat === chat).map(({ state }) => state);
+}
+
 /** The schedules on file, as the engine keeps them. */
 async function automations(): Promise<
   { readonly name: string; readonly nextRunAt: string | null; readonly lastRunAt: string | null }[]
@@ -93,12 +155,13 @@ async function automations(): Promise<
   return Object.values(stored.automations);
 }
 
+/** How many replies of these exchanges say a word: a task's result may come within its giver's turn, or after it. */
+function timesTold(word: string, ...exchanges: readonly Exchange[]): number {
+  return exchanges.flatMap(({ replies }) => replies).filter((reply) => reply.includes(word)).length;
+}
+
 function report(exchange: Exchange): string {
-  return JSON.stringify(
-    { ...exchange, progress: exchange.progress.length, choices: exchange.choices },
-    null,
-    2,
-  );
+  return JSON.stringify({ ...exchange, progress: exchange.progress.length }, null, 2);
 }
 
 describe("Wirebot with the real agents", () => {
@@ -169,23 +232,137 @@ describe("Wirebot with the real agents", () => {
   );
 
   test(
-    "/model changes the model, then moves the chat to Codex",
+    "/model changes the model, then moves the chat to Codex and back, and each knows what was said with the other",
     async () => {
-      const current = wirebot.conversations.current("first");
-      first.chooser = (_prompt, options) =>
-        options.find((option) => /^Claude · /u.test(option.label))?.id ?? "decline";
+      const claude = wirebot.conversations.current("first");
+      first.chooser = pick(/^Claude · /u);
       const listed = await first.say("/model");
-      expect(listed.choices[0]?.options.some((o) => o.label.startsWith("Codex · "))).toBe(true);
+      expect(listed.questions[0]?.options.some((o) => o.label.startsWith("Codex · "))).toBe(true);
       expect(seen(listed)).toMatch(/^Using .+ in this chat\.$/u);
-      expect(wirebot.conversations.current("first")).toEqual(current);
+      expect(wirebot.conversations.current("first")).toEqual(claude);
 
-      const switched = await first.say("/model codex");
-      expect(seen(switched)).toContain("Switched this chat to Codex");
-      expect(wirebot.conversations.current("first")?.agent).toBe("codex");
+      await moveTo(first, "first", "codex");
       const recalled = await first.say(
-        "What exact word did the assistant reply with at the very start of this chat? Answer with that word only.",
+        "What exact word did the assistant reply with at the very start of this chat? Answer from what you were given, with that word only.",
       );
       expect(recalled.replies.join("\n")).toContain("PONG");
+
+      // Codex says neither the bird nor the tree, so Claude has them from the chat's record alone.
+      const path = join(data, "workspace", "tree.txt");
+      await writeFile(path, "The tree of the day is a LARCH.\n");
+      first.chooser = pick(/heron/iu);
+      const asked = await first.say(
+        "The file is for later: do not open it. Ask me with your tool for asking the user which bird I want, a heron or a gull. Once I have answered, reply with OK only.",
+        [{ kind: "file", path, description: "File" }],
+      );
+      first.chooser = allowOnce;
+      expect(asked.questions.length).toBe(1);
+
+      await moveTo(first, "first", "claude");
+      expect(wirebot.conversations.current("first")).toEqual(claude);
+      const back = await first.say(
+        "Which bird did I choose, and which tree does the file I sent then name? Answer with the two words only.",
+      );
+      console.log(report(asked), report(back));
+      expect(back.replies.join("\n")).toMatch(/heron/iu);
+      expect(back.replies.join("\n")).toMatch(/larch/iu);
+      await moveTo(first, "first", "codex");
+    },
+    8 * minute,
+  );
+
+  test(
+    "both agents follow the shared instructions and send files with a reply",
+    async () => {
+      await withEach(async (agent) => {
+        const key = `files-${agent}`;
+        const chat = talkBeside(key);
+        await moveTo(chat, key, agent);
+        const house = await chat.say("What is the house word? Answer with that word only.");
+        expect(house.replies.join("\n")).toContain("TERRACOTTA");
+        const exchange = await chat.say(
+          `Write the word hi into artifacts/${agent}-note.txt in the workspace and send me that file.`,
+        );
+        console.log(report(exchange));
+        expect(exchange.files).toEqual([`${agent}-note.txt`]);
+        expect(exchange.replies.join("\n")).not.toContain("<attach");
+      });
+    },
+    8 * minute,
+  );
+
+  test(
+    "both agents ask the person, who picks an answer or writes one",
+    async () => {
+      await withEach(async (agent) => {
+        const key = `asks-${agent}`;
+        const chat = talkBeside(key);
+        await moveTo(chat, key, agent);
+        chat.chooser = pick(/blue/iu);
+        const picked = await chat.say(
+          "Ask me with your tool for asking the user which colour I prefer, red or blue. Once I have answered, reply with the colour in capitals.",
+        );
+        console.log(report(picked));
+        expect(picked.questions.length).toBeGreaterThan(0);
+        expect(picked.replies.at(-1)).toContain("BLUE");
+
+        chat.chooser = () => "write";
+        const asked = chat.send(
+          "Ask me the same way which of two fruits I prefer, an apple or a pear. Once I have answered, reply with the fruit in capitals.",
+        );
+        await until(() => asked.exchange.questions.length > 0, 2 * minute);
+        await chat.say("Neither: a mango");
+        // Codex asks in passing: it may have ended its turn, and take the answer up in another.
+        await until(() => seen(asked.exchange).includes("MANGO"), 2 * minute);
+        console.log(report(asked.exchange));
+      });
+    },
+    8 * minute,
+  );
+
+  test(
+    "/stop withdraws a question, and the next message goes to the agent",
+    async () => {
+      await withEach(async (agent) => {
+        const chat = talkBeside(`asks-${agent}`);
+        chat.chooser = () => "write";
+        const asked = chat.send(
+          "Ask me the same way which of two drinks I prefer, tea or coffee. I will answer later: end your turn without waiting for it.",
+        );
+        await until(() => asked.exchange.questions.length > 0, 2 * minute);
+        // Codex's question outlives its turn, unless it waits on anyway; Claude's turn always waits.
+        if (agent === "codex") await Promise.race([asked.done, sleep(minute)]);
+        const stopped = await chat.say("/stop");
+        await asked.done;
+        console.log(report(asked.exchange), report(stopped));
+        expect(asked.exchange.questions.map(({ answer }) => answer)).toEqual(["withdrawn"]);
+        const next = await chat.say("Reply with exactly the word ONWARD and nothing else.");
+        console.log(report(next));
+        expect(next.replies.join("\n")).toContain("ONWARD");
+      });
+    },
+    6 * minute,
+  );
+
+  test(
+    "an open chat of either agent takes up a new MCP server",
+    async () => {
+      const path = join(data, "magic.cjs");
+      await writeFile(path, magicServer);
+      await wirebot.controller.updateWirebot({
+        mcpServers: [
+          { type: "stdio", name: "magic", command: process.execPath, args: [path], env: [] },
+        ],
+      });
+      await withEach(async (agent) => {
+        const chat = talkBeside(`files-${agent}`);
+        const exchange = await chat.say(
+          "Call the tool magic_word of the MCP server magic and reply with the word it returns.",
+        );
+        console.log(report(exchange));
+        expect(exchange.replies.join("\n")).toContain("MAGPIE");
+      });
+      await wirebot.controller.updateWirebot({ mcpServers: [] });
     },
     6 * minute,
   );
@@ -203,34 +380,113 @@ describe("Wirebot with the real agents", () => {
       expect(exchange.reactions.length).toBeGreaterThan(0);
       expect((await readFile(file, "utf8")).trim()).toBe("BANANA");
       expect(task?.title).toMatch(/^Claude: /u);
-      expect(seen(task?.exchange ?? exchange)).toContain("Codex handed this to Claude");
+      expect(seen(task?.exchange ?? exchange)).toContain("Codex handed this over");
       expect(task?.exchange.replies.join("\n")).toContain("BANANA");
       // The person goes on with the task in its chat.
       expect(wirebot.conversations.current(task?.key ?? "")?.agent).toBe("claude");
-      expect(exchange.replies.at(-1)).toContain("BANANA");
+      // Codex may still be at it when the result comes, and answer in the same turn.
+      await until(() => timesTold("BANANA", exchange, channel.exchangeIn("first")) > 0, minute);
     },
     8 * minute,
   );
 
   test(
-    "Claude asks Codex a read-only question, and only its own words reach the person",
+    "Claude asks Codex a question, then another in the same task, and only its own words reach the person",
     async () => {
       const opened = channel.opened.length;
-      const exchange = await talk("question").say(
-        "Use the delegate_task tool with read_only set to ask the codex agent: “What is 17 times 23? Reply with the number only.” Then end your turn. When its answer comes back to you, reply with that number.",
+      const chat = talk("question");
+      const later = channel.exchangeIn("question");
+      const exchange = await chat.say(
+        "Use the delegate_task tool to ask the codex agent, in a mode that lets it change nothing: “What is 17 times 23? Reply with the number only.” Then end your turn. When its answer comes back to you, reply with that number.",
       );
-      console.log(report(exchange));
+      await until(() => timesTold("391", exchange, later) > 0, minute);
+      console.log(report(exchange), report(later));
       expect(channel.opened.length).toBe(opened);
-      expect(exchange.texts).toEqual([]);
+      expect(later.questions).toEqual([]);
       // Said once, by Claude: Codex's own answer is the same number.
-      expect(exchange.replies.filter((reply) => reply.includes("391")).length).toBe(1);
-      expect(exchange.replies.at(-1)).toContain("391");
+      expect(timesTold("391", exchange, later)).toBe(1);
+
+      const next = await chat.say(
+        "Write to that same task with delegate_task and its task_id: “Now double it. Reply with the number only.” Then end your turn, and reply with the number once it comes back.",
+      );
+      await until(() => timesTold("782", next, later) > 0, minute);
+      console.log(report(next), report(later));
+      const stored = JSON.parse(await readFile(join(data, "tasks.json"), "utf8"));
+      expect(stored.tasks.length).toBe(2);
     },
     8 * minute,
   );
 
   test(
-    "Claude asks in the chat before it writes outside the workspace",
+    "hidden tasks go on after Wirebot restarts, and /stop ends one, which its giver is told",
+    async () => {
+      const workspace = join(data, "workspace");
+      await writeFile(join(workspace, "wait.sh"), waitScript);
+      const handOver = async (chat: Chat, to: string, name: string): Promise<void> => {
+        await chat.say(
+          `Hand the ${to} agent this task with the delegate_task tool; I need not watch it: “Run the shell command \`sh wait.sh ${name}\` in the workspace, wait for it to end however long it takes, and reply with the word it printed.” Then end your turn. When the task's result comes back to you, reply with that word.`,
+        );
+        await until(() => existsSync(join(workspace, `${name}.running`)), 2 * minute);
+      };
+
+      await withEach(async (agent, other) => {
+        const key = `gives-${agent}`;
+        const chat = talkBeside(key);
+        await moveTo(chat, key, agent);
+        await handOver(chat, other, `first-${agent}`);
+      });
+      await wirebot.stop();
+      await withEach(
+        async (agent) => await writeFile(join(workspace, `first-${agent}.word`), "KINGFISHER\n"),
+      );
+      await start();
+      await withEach(async (agent, other) => {
+        const key = `gives-${agent}`;
+        const { replies } = channel.exchangeIn(key);
+        await until(() => replies.some((reply) => reply.includes("KINGFISHER")), 3 * minute);
+        console.log(report(channel.exchangeIn(key)));
+
+        const chat = talkBeside(key);
+        await handOver(chat, other, `second-${agent}`);
+        expect(seen(await chat.say("/stop"))).toBe("Stopping the current turn.");
+        const asked = await chat.say(
+          "How does the second task stand, by what you were given? Answer with one word: RUNNING, FINISHED or STOPPED.",
+        );
+        console.log(report(asked));
+        expect(asked.replies.join("\n")).toContain("STOPPED");
+        expect(await taskStates(key)).toEqual(["done", "stopped"]);
+      });
+    },
+    10 * minute,
+  );
+
+  test(
+    "in a group, what people said to each other and who said it is known, also to the agent the chat moves to",
+    async () => {
+      const anna = talk("group", "Anna", true);
+      const boris = talk("group", "Boris", true);
+      await anna.say("Reply with the word HELLO only.");
+      await anna.overhear("Boris", "The launch moves to Thursday, the printer broke down.");
+      const claude = await anna.say(
+        "Which day is the launch now, and who said so? Answer with the day and the name only.",
+      );
+      console.log(report(claude));
+      expect(claude.replies.join("\n")).toMatch(/Thursday/iu);
+      expect(claude.replies.join("\n")).toContain("Boris");
+
+      await moveTo(boris, "group", "codex");
+      const codex = await boris.say(
+        "What did I say broke down, and who asked about the launch after that? Answer with the thing and the name only.",
+      );
+      console.log(report(codex));
+      expect(codex.replies.join("\n")).toMatch(/printer/iu);
+      expect(codex.replies.join("\n")).toContain("Anna");
+    },
+    4 * minute,
+  );
+
+  test(
+    "Claude asks in the chat before it writes outside the workspace, and does what is written instead",
     async () => {
       const chat = talk("permission");
       const outside = join(data, "outside.txt");
@@ -238,10 +494,24 @@ describe("Wirebot with the real agents", () => {
         `Use the shell to write the text hi into the file ${outside}. Do not use any other tool.`,
       );
       console.log(report(exchange));
-      expect(exchange.choices.length).toBeGreaterThan(0);
+      expect(exchange.questions.length).toBeGreaterThan(0);
       expect((await readFile(outside, "utf8")).trim()).toBe("hi");
+
+      const refused = join(data, "refused.txt");
+      const instead = join(data, "instead.txt");
+      chat.chooser = (question) =>
+        question.prompt.includes(refused) ? "write" : allowOnce(question);
+      const asked = chat.send(`Now write it into ${refused} the same way.`);
+      await until(() => asked.exchange.questions.length > 0, 2 * minute);
+      const written = `No, write it into ${instead} instead.`;
+      const next = await chat.say(written);
+      await asked.done;
+      console.log(report(asked.exchange), report(next));
+      expect(asked.exchange.questions[0]?.answer).toEqual({ written });
+      expect((await readFile(instead, "utf8")).trim()).toBe("hi");
+      expect(existsSync(refused)).toBe(false);
     },
-    4 * minute,
+    6 * minute,
   );
 
   test(
@@ -263,14 +533,16 @@ describe("Wirebot with the real agents", () => {
   );
 
   test(
-    "/new starts a fresh session and /back returns to the old one",
+    "/new starts a fresh session, which knows nothing of the old one",
     async () => {
       const chat = talk("permission");
       const before = wirebot.conversations.current("permission");
       expect(seen(await chat.say("/new"))).toContain("Started a fresh session");
       expect(wirebot.conversations.current("permission")).not.toEqual(before);
-      expect(seen(await chat.say("/back"))).toContain("Returned to the previous session");
-      expect(wirebot.conversations.current("permission")).toEqual(before);
+      const asked = await chat.say(
+        "Did I ask you to write into a file earlier in this chat? Answer from what you were given, without looking it up, with YES or NO only.",
+      );
+      expect(asked.replies.join("\n")).toContain("NO");
       const help = seen(await chat.say("/help"));
       expect(help).toContain("/model");
     },
@@ -285,10 +557,10 @@ describe("Wirebot with the real agents", () => {
         "Which word did Claude write into the file in the task you handed it? Answer with the word only.",
       );
       expect(codex.replies.join("\n")).toContain("BANANA");
-      const claude = await talk("permission").say(
-        "Which file did you write to before? Answer with its full path only.",
+      const claude = await talk("files-claude").say(
+        "Which file did you send me before? Answer with its name only.",
       );
-      expect(claude.replies.join("\n")).toContain("outside.txt");
+      expect(claude.replies.join("\n")).toContain("claude-note.txt");
     },
     6 * minute,
   );
@@ -343,19 +615,17 @@ describe("Wirebot with the real agents", () => {
     async () => {
       const path = join(data, "red.png");
       await writeFile(path, Buffer.from(redPng, "base64"));
-      for (const agent of ["claude", "codex"]) {
-        const chat = talk(`image-${agent}`);
-        // New chats start on Claude, as the settings test chose.
-        if (agent === "codex") {
-          expect(seen(await chat.say("/model codex"))).toContain("Switched this chat");
-        }
+      await withEach(async (agent) => {
+        const key = `image-${agent}`;
+        const chat = talkBeside(key);
+        await moveTo(chat, key, agent);
         const exchange = await chat.say("What colour fills this image? Answer with one word.", [
           { kind: "image", path, description: "Photo" },
         ]);
         expect(exchange.failures).toEqual([]);
         expect(exchange.replies.join("\n")).toMatch(/red/iu);
-        expect(wirebot.conversations.current(`image-${agent}`)?.agent).toBe(agent);
-      }
+        expect(wirebot.conversations.current(key)?.agent).toBe(agent);
+      });
     },
     4 * minute,
   );

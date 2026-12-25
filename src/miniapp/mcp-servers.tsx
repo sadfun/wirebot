@@ -117,13 +117,13 @@ export function McpServers({
       </Group>
       <Hint>
         Wirebot gets these servers in every chat session, with every provider, beside its own tools.
-        Open chats load a change when their provider restarts (Settings › Providers) or after /new.
+        Open chats take up a change at once, or as soon as they finish what they are working on.
       </Hint>
       {open?.kind === "edit" ? editor(open.index) : undefined}
       {open?.kind === "remove" ? (
         <ConfirmDialog
           title={`Remove ${servers[open.index]?.name ?? "this server"}?`}
-          description="Wirebot stops getting its tools in sessions started after this."
+          description="Wirebot stops getting its tools, in open chats too."
           error={error === undefined ? undefined : messageOf(error)}
           busy={busy}
           confirmLabel="Remove"

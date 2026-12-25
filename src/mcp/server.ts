@@ -33,7 +33,8 @@ export function wirebotTool<Input extends z.ZodObject>(tool: WirebotTool<Input>)
   return tool;
 }
 
-const maxRequestBytes = 64 * 1_024;
+/** The longest is a task handed over: its text in any script, escaped as JSON. */
+const maxRequestBytes = 1_024 * 1_024;
 
 export class WirebotMcpServer implements ToolAccess {
   #server: ReturnType<typeof Bun.serve> | undefined;

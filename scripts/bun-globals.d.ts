@@ -28,6 +28,8 @@ declare const Bun: {
     success: boolean;
     logs: readonly { message: string }[];
   }>;
+  /** An executable's path, found on the PATH that Bun started with; null when there is none. */
+  which(command: string): string | null;
   markdown: {
     render(
       input: string,

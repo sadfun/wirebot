@@ -5,7 +5,8 @@
  */
 import type { SharedSkill } from "../agents/shared.js";
 import type { SkillResource } from "../agents/skill-browser.js";
-import type { ManagedSchedule } from "../automations/engine.js";
+import type { WebCreate, WebUpdate } from "../automations/operations.js";
+import type { ManagedSchedule } from "../automations/schedules.js";
 import type { McpServerSetting } from "../core/settings-store.js";
 import type { AgentUsage, SettingsView } from "./controller.js";
 import type { ValidationIssue } from "./server.js";
@@ -113,29 +114,14 @@ export async function requestSchedules(): Promise<readonly ManagedSchedule[]> {
   return (value as { readonly schedules: readonly ManagedSchedule[] }).schedules;
 }
 
-export async function requestCreateSchedule(
-  input: Readonly<{
-    name: string;
-    prompt: string;
-    rrule: string;
-    time_zone: string;
-    idempotency_key: string;
-  }>,
-): Promise<ManagedSchedule> {
+export async function requestCreateSchedule(input: WebCreate): Promise<ManagedSchedule> {
   const value = await requestJson("/api/schedules", { method: "POST", ...jsonBody(input) });
   return (value as { readonly schedule: ManagedSchedule }).schedule;
 }
 
 export async function requestUpdateSchedule(
   id: string,
-  input: Readonly<{
-    expected_revision: number;
-    name?: string;
-    prompt?: string;
-    rrule?: string;
-    time_zone?: string;
-    status?: ManagedSchedule["status"];
-  }>,
+  input: WebUpdate,
 ): Promise<ManagedSchedule> {
   const value = await requestJson(`/api/schedules/${encodeURIComponent(id)}`, {
     method: "PATCH",

@@ -14,6 +14,7 @@ import type { AgentSettings, SettingField } from "../agents/settings.js";
 import { type SharedSkill, sharedSkills } from "../agents/shared.js";
 import { readSkillResource, type SkillResource } from "../agents/skill-browser.js";
 import type { Conversations } from "../conversation/service.js";
+import type { Sessions } from "../conversation/sessions.js";
 import type { McpServerSetting, WirebotSettingsStore } from "../core/settings-store.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import { wirebotVersion } from "../shared/version.js";
@@ -58,22 +59,25 @@ export class MiniAppController {
   readonly #settings: AgentSettings;
   readonly #store: WirebotSettingsStore;
   readonly #conversations: Conversations;
+  readonly #sessions: Sessions;
 
   public constructor(options: {
     readonly agents: Agents;
     readonly settings: AgentSettings;
     readonly store: WirebotSettingsStore;
     readonly conversations: Conversations;
+    readonly sessions: Sessions;
   }) {
     this.#agents = options.agents;
     this.#settings = options.settings;
     this.#store = options.store;
     this.#conversations = options.conversations;
+    this.#sessions = options.sessions;
   }
 
-  /** Whether an agent is working, so an update waits. */
+  /** Whether an update has to wait for what the agents do. */
   public get busy(): boolean {
-    return this.#conversations.busy;
+    return this.#conversations.wouldInterrupt;
   }
 
   public async view(): Promise<SettingsView> {
@@ -98,6 +102,8 @@ export class MiniAppController {
   public async updateWirebot(input: unknown): Promise<SettingsView> {
     const update = wirebotUpdateSchema.parse(input);
     await this.#store.update((current) => ({ ...current, ...update }));
+    // Open chats take up MCP servers that changed, those at work once they are done.
+    this.#sessions.refresh();
     return await this.view();
   }
 

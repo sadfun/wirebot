@@ -36,7 +36,10 @@ export function isInlineImage(attachment: InboundAttachment): boolean {
   );
 }
 
-/** Context first, as its own blocks, then the message and its images. */
+/**
+ * Context first, as its own blocks, then the message and its images. Nobody
+ * quoted in the context can end its block, or begin another in Wirebot's name.
+ */
 export async function promptBlocks(
   text: string,
   images: readonly InboundAttachment[],
@@ -45,7 +48,7 @@ export async function promptBlocks(
   const contextBlocks = Object.entries(context).map(
     ([name, value]): ContentBlock => ({
       type: "text",
-      text: `<context name="${name}">\n${value}\n</context>`,
+      text: `<context name="${name}">\n${value.replaceAll(/<(?=\/?context[\s>])/giu, "<\\")}\n</context>`,
     }),
   );
   const imageBlocks = await Promise.all(

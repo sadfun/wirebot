@@ -6,6 +6,11 @@ export function isSessionNotFound(error: unknown): boolean {
   return error instanceof RequestError && error.code === -32002;
 }
 
+/** The same, of a session known to be gone without asking the agent. */
+export function sessionNotFound(sessionId: string): RequestError {
+  return RequestError.resourceNotFound(sessionId);
+}
+
 /** The agent refused a value it was sent (`-32602`). */
 export function isInvalidParams(error: unknown): boolean {
   return error instanceof RequestError && error.code === -32602;
