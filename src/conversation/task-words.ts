@@ -11,9 +11,6 @@ import { compactTruncate } from "../shared/text.js";
 import type { UsableModes } from "./task-modes.js";
 import { chatOf, type Task } from "./tasks.js";
 
-/** How long a last message goes back whole, in UTF-8 bytes; a longer one is read with `task_status`, not cut. */
-const wholeMessage = 16_000;
-
 /** What a task's agent knows beside the task. */
 export function taskFraming(from: string, shown: boolean): string {
   const seen = shown
@@ -54,13 +51,8 @@ export function endedText(
       ? "The person has not seen it: they hear of it from you."
       : `It ran in “${task.opened.title}”, where the person sees it and can go on with it.`,
   ];
-  return `${facts.filter(Boolean).join(" ")} ${lastWords(task, message)}`;
-}
-
-function lastWords(task: Task, message: string | undefined): string {
-  if (message === undefined) return "It left no message.";
-  if (Buffer.byteLength(message) <= wholeMessage) return `Its last message:\n\n${message}`;
-  return `Its last message is long: read it whole with task_status, task_id ${task.id}.`;
+  const words = message === undefined ? "It left no message." : `Its last message:\n\n${message}`;
+  return `${facts.filter(Boolean).join(" ")} ${words}`;
 }
 
 /** The same for the person, when the agent they asked cannot be told. */

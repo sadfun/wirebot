@@ -5,11 +5,8 @@ import type { Logger } from "../shared/logger.js";
 
 const chatSessionSchema = z.strictObject({
   sessionId: z.string().min(1),
-  /**
-   * How far into the chat's record the session was given what others said;
-   * null when nobody noted it, for a session from before Wirebot did.
-   */
-  seen: z.number().int().nonnegative().nullable(),
+  /** How far into the chat's record the session was given what others said. */
+  seen: z.number().int().nonnegative(),
 });
 
 const conversationSchema = z.strictObject({
@@ -25,20 +22,6 @@ const conversationSchema = z.strictObject({
 
 type Conversation = z.infer<typeof conversationSchema>;
 
-const sessionSchema = z.object({ agent: z.string().min(1), sessionId: z.string().min(1) });
-
-const conversationsV3Schema = z.object({
-  version: z.literal(3),
-  conversations: z.record(
-    z.string(),
-    z.object({
-      active: sessionSchema.nullable(),
-      /** The sessions it was in before, the latest first. */
-      previous: z.array(sessionSchema).default([]),
-    }),
-  ),
-});
-
 /** Before ACP every session was a Codex thread, and Codex's ACP adapter keeps its ids. */
 const codexEraSchema = z
   .object({
@@ -46,11 +29,18 @@ const codexEraSchema = z
     conversations: z.record(z.string(), z.object({ activeThreadId: z.string().min(1) })),
   })
   .transform((stored) => ({
+    version: 4 as const,
     conversations: Object.fromEntries(
-      Object.entries(stored.conversations).map(([key, { activeThreadId }]) => [
-        key,
-        { active: { agent: preAcpAgent, sessionId: activeThreadId }, previous: [] },
-      ]),
+      Object.entries(stored.conversations).map(
+        ([key, { activeThreadId }]): [string, Conversation] => [
+          key,
+          {
+            active: preAcpAgent,
+            sessions: { [preAcpAgent]: { sessionId: activeThreadId, seen: 0 } },
+            start: 0,
+          },
+        ],
+      ),
     ),
   }));
 
@@ -59,29 +49,8 @@ const storedSchema = z.union([
     version: z.literal(4),
     conversations: z.record(z.string(), conversationSchema),
   }),
-  z.union([conversationsV3Schema, codexEraSchema]).transform((stored) => ({
-    version: 4 as const,
-    conversations: Object.fromEntries(
-      Object.entries(stored.conversations).map(
-        ([key, { active, previous }]): [string, Conversation] => [
-          key,
-          active === null
-            ? empty
-            : { active: active.agent, sessions: keptBefore(active, previous[0]), start: 0 },
-        ],
-      ),
-    ),
-  })),
+  codexEraSchema,
 ]);
-
-/** The chat's session, and the one it had with another agent just before: `/new` would have left one of the same agent. */
-function keptBefore(active: SessionRef, left: SessionRef | undefined): Conversation["sessions"] {
-  return Object.fromEntries(
-    [left, active]
-      .filter((ref) => ref !== undefined)
-      .map(({ agent, sessionId }) => [agent, { sessionId, seen: null }]),
-  );
-}
 
 type Stored = {
   readonly version: 4;
@@ -124,7 +93,7 @@ export class ConversationStore extends JsonStore<Stored> {
   }
 
   /** How much of the chat the session was given; the conversation's start for one that is not the chat's. */
-  public seen(conversationKey: string, ref: SessionRef): number | null {
+  public seen(conversationKey: string, ref: SessionRef): number {
     const { sessions, start } = this.get(conversationKey);
     const session = sessions[ref.agent];
     return session?.sessionId === ref.sessionId ? session.seen : start;
@@ -170,7 +139,7 @@ export class ConversationStore extends JsonStore<Stored> {
     const existing = this.get(conversationKey);
     const session = existing.sessions[ref.agent];
     // The chat may have moved on meanwhile, and another message may have brought more.
-    if (session?.sessionId !== ref.sessionId || (session.seen ?? -1) >= seen) return;
+    if (session?.sessionId !== ref.sessionId || session.seen >= seen) return;
     await this.put(conversationKey, {
       ...existing,
       sessions: { ...existing.sessions, [ref.agent]: { ...session, seen } },

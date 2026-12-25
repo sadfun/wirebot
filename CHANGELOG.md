@@ -2,6 +2,18 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.6.0-beta15] - 2026-12-25
+
+### Changed
+
+- A chat you move to another provider comes with its whole history, up to 300,000 bytes, some 100,000 tokens. It was cut at 64,000 bytes. In a longer chat the oldest of what was done is left out first, and messages last.
+- What a handed-over task found always comes back whole. Past 16,000 bytes the agent had to look it up.
+- **Docker**: an update from 0.5 moves what is in `/data/workspace` to `/data/workspace/default` and leaves no links behind. Full paths written down before, as in a script or a schedule's prompt, need `/default` added. A folder of the host's mounted inside `/data/workspace` stays where it is.
+
+### Removed
+
+- What carried chats, schedules and files over from the earlier 0.6.0 betas. What 0.5 kept is carried over as before.
+
 ## [0.6.0-beta14] - 2026-12-25
 
 What to do yourself after this update:

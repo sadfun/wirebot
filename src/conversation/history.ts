@@ -6,8 +6,13 @@
  */
 import type { IndexedEntry } from "./transcript.js";
 
-/** How much of a chat one message brings, in UTF-8 bytes: about 16,000 tokens. */
-export const handedBytes = 64_000;
+/**
+ * How much of a chat one message brings, in UTF-8 bytes: some 100,000 tokens of
+ * talk, or 135,000 of dense command output, so that it fits a window of 200,000
+ * with room left to work. One bound for every model: an agent does not say how
+ * large its window is before it has answered once.
+ */
+export const handedBytes = 300_000;
 /** How many runs of entries left out are named one by one. */
 const namedGaps = 20;
 

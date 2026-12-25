@@ -24,7 +24,7 @@ const currentSchema = z.strictObject({
   automations: automationsSchema,
   runs: runsSchema,
   /** One-offs that ran and left the list: a message of such a run still leads back to its session. */
-  finished: automationsSchema.default({}),
+  finished: automationsSchema,
 });
 
 type StoredState = z.infer<typeof currentSchema>;

@@ -36,7 +36,6 @@ export async function borrowHomes(): Promise<BorrowedHomes> {
     restores.push(
       await keepPath(join(home, "config.toml")),
       await keepPath(join(home, "settings.json")),
-      await keepPath(join(home, profile.instructions)),
       await keepEntries(join(home, profile.skills)),
     );
   }

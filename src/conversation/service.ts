@@ -955,7 +955,7 @@ export class Conversations {
   private async unseen(session: LiveSession): Promise<Unseen> {
     const { origin, ref, briefed } = session;
     const seen = this.#store.seen(origin.conversationKey, ref);
-    const from = briefed === undefined ? seen : Math.max(seen ?? 0, briefed.upTo);
+    const from = briefed === undefined ? seen : Math.max(seen, briefed.upTo);
     return await this.#transcripts.unseen(origin.conversationKey, ref.sessionId, from);
   }
 

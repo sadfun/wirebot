@@ -107,10 +107,9 @@ export class Transcripts {
 
   /**
    * What the chat holds that a session was not given: from position `seen` on,
-   * without what the session itself was told and said. A session from before
-   * Wirebot noted what each had seen (`seen` null) saw all up to its last word.
+   * without what the session itself was told and said.
    */
-  public async unseen(conversation: string, session: string, seen: number | null): Promise<Unseen> {
+  public async unseen(conversation: string, session: string, seen: number): Promise<Unseen> {
     return await this.#writes.run(
       this.path(conversation),
       async () => await this.readUnseen(conversation, session, seen),
@@ -170,30 +169,20 @@ export class Transcripts {
     return matches.reverse();
   }
 
-  private async readUnseen(
-    conversation: string,
-    session: string,
-    seen: number | null,
-  ): Promise<Unseen> {
+  private async readUnseen(conversation: string, session: string, seen: number): Promise<Unseen> {
     const path = this.path(conversation);
     const read = this.#read.get(path) ?? start;
     // Nothing is written meanwhile: writing waits its turn behind this.
     const offset = await sizeOf(path);
-    const from = seen !== null && seen >= read.index && offset >= read.offset ? read : start;
-    let entries: IndexedEntry[] = [];
-    let spoke = false;
+    const from = seen >= read.index && offset >= read.offset ? read : start;
+    const entries: IndexedEntry[] = [];
     let length = from.index;
     for await (const entry of this.entries(conversation, from)) {
       length = entry.index + 1;
-      if (entry.session === session) {
-        spoke = true;
-        if (seen === null) entries = [];
-      } else if (seen === null || entry.index >= seen) {
-        entries.push(entry);
-      }
+      if (entry.session !== session && entry.index >= seen) entries.push(entry);
     }
     this.#read.set(path, { index: length, offset });
-    return { entries: seen === null && !spoke ? [] : entries, length };
+    return { entries, length };
   }
 
   private async ids(conversation: string): Promise<ReadonlySet<string>> {

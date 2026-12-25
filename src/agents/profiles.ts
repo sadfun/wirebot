@@ -21,9 +21,8 @@ export interface AgentProfile {
   readonly adapter: string;
   /** The environment variable that points the agent at its home, and the home's name in Wirebot's data. */
   readonly home: { readonly variable: string; readonly directory: string };
-  /** Where, inside its home, the agent reads user skills and personal instructions. */
+  /** Where, inside its home, the agent reads user skills. */
   readonly skills: string;
-  readonly instructions: string;
   /**
    * The values of the agent's `mode` option that work here, in the Wirebot
    * container or not, by how much they let a session do on its own: 0 changes
@@ -52,7 +51,6 @@ const codex: AgentProfile = {
   adapter: "@agentclientprotocol/codex-acp",
   home: { variable: "CODEX_HOME", directory: "codex-home" },
   skills: "skills",
-  instructions: "AGENTS.md",
   // All but full access need its command sandbox (bubblewrap), which Docker's
   // default seccomp and AppArmor profiles keep from starting: in the container
   // Codex would ask before every command instead.
@@ -82,7 +80,6 @@ const claude: AgentProfile = {
   adapter: "@agentclientprotocol/claude-agent-acp",
   home: { variable: "CLAUDE_CONFIG_DIR", directory: "claude-home" },
   skills: "skills",
-  instructions: "CLAUDE.md",
   // Claude Code itself holds a session to its mode, container or not.
   modes: () => ({ plan: 0, default: 1, acceptEdits: 2, auto: 3, bypassPermissions: 4 }),
   // "Before the first session, there is no query to read through" (its quota-status.ts).

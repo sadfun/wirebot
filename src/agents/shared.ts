@@ -50,7 +50,6 @@ export async function shareWithAgent(
 ): Promise<void> {
   await ensureDirectory(shared.skills);
   await linkSkills(skillSources(shared), join(home, profile.skills), logger);
-  await unlinkInstructions(shared.instructions, join(home, profile.instructions));
 }
 
 async function linkSkills(
@@ -79,11 +78,6 @@ async function linkSkills(
     const path = join(target, name);
     if ((await linkTarget(path)) !== source) await symlink(source, path, "dir");
   }
-}
-
-/** Earlier versions linked the shared instructions here: the agent would read them twice. */
-async function unlinkInstructions(shared: string, target: string): Promise<void> {
-  if ((await linkTarget(target)) === shared) await rm(target, { force: true });
 }
 
 async function skillNames(source: string): Promise<readonly string[]> {
