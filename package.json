@@ -1,6 +1,6 @@
 {
   "name": "wirebot",
-  "version": "0.6.0-beta12",
+  "version": "0.6.0-beta13",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.4",

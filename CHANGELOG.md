@@ -2,6 +2,12 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.6.0-beta13] - 2026-12-25
+
+### Changed
+
+- A task one agent hands to another (`delegate_task`) works out of sight, and the agent you asked answers you with its result. It used to open a Telegram topic, or a Slack or Discord thread, of its own every time, which was too much for what is mostly a second opinion. Only the task's permission requests reach your chat, saying whose they are. Say that you want to watch the task or talk to its agent yourself, and it runs in a topic or thread as before: `delegate_task` takes `start_in_chat`, the chat to open it in.
+
 ## [0.6.0-beta12] - 2026-12-22
 
 ### Added

@@ -33,9 +33,9 @@ missing permission and does not run the task in the shared parent channel. Exist
 private, announcement, forum, and media-post threads are already conversation boundaries. The bot
 must be added to a private thread before it can read or answer there.
 
-A task one agent hands to another (`delegate_task`) gets a new public thread of its own in the
-same text channel, with the same two thread permissions; without them, or from a DM, it runs in
-the conversation it came from.
+A task one agent hands to another (`delegate_task`) works out of sight, and only its permission
+requests reach the conversation. When you ask to watch it, it gets a new public thread of its own in
+a text channel, with the same two thread permissions; a DM has no threads, so name a channel there.
 
 ## 3. Copy allowed user IDs
 

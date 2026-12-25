@@ -21,7 +21,7 @@ import { isRequestCancelled } from "../acp/errors.js";
 import { known } from "../acp/known.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import { answerElicitation, answerPermission } from "./interaction.js";
-import type { Invocation } from "./invocation.js";
+import type { Asking, Invocation } from "./invocation.js";
 import { type RenderContext, ReplyView, silentStream } from "./reply.js";
 
 export interface SessionRef {
@@ -126,6 +126,11 @@ export class LiveSession implements SessionListener {
     return this.#view?.invocation ?? {};
   }
 
+  /** Whom the agent's questions go to now. */
+  private get asks(): Asking | undefined {
+    return this.invocation.responder ?? this.invocation.asks;
+  }
+
   /** How long the session has been quiet; zero while it is busy. */
   public get quietFor(): number {
     return this.busy ? 0 : Date.now() - this.#quietSince;
@@ -211,14 +216,14 @@ export class LiveSession implements SessionListener {
     request: RequestPermissionRequest,
     signal: AbortSignal,
   ): Promise<RequestPermissionResponse> {
-    return await answerPermission(this.#view?.invocation.responder, request, signal);
+    return await answerPermission(this.asks, request, signal);
   }
 
   public async elicitation(
     request: CreateElicitationRequest,
     signal: AbortSignal,
   ): Promise<CreateElicitationResponse> {
-    return await answerElicitation(this.#view?.invocation.responder, request, signal);
+    return await answerElicitation(this.asks, request, signal);
   }
 
   public disconnected(error: Error): void {

@@ -25,6 +25,9 @@ const listedChats = 100;
 /** A guest's mention is work for nobody: it reaches no chat but the one it came from. */
 export const forNobody = "This work is for nobody, so it reaches no other chat.";
 
+/** A chat's id, as `chats` lists it. */
+export const chatId = z.string().trim().min(1).max(2_048);
+
 export function messagingTools(options: MessagingOptions): readonly WirebotTool[] {
   return [
     wirebotTool({
@@ -56,7 +59,7 @@ export function messagingTools(options: MessagingOptions): readonly WirebotTool[
       description:
         "Send a message as the bot to a chat from chats: a person's direct chat, a group, a channel or a thread, on any messenger Wirebot is connected to. People there can answer it as they answer the bot. To answer in this chat, reply as usual. Link a workspace file in the text, as in a reply, to attach it.",
       inputSchema: z.strictObject({
-        chat: z.string().trim().min(1).max(2_048).describe("A chat's id from chats."),
+        chat: chatId.describe("A chat's id from chats."),
         text: z.string().trim().min(1).max(20_000),
       }),
       execute: async (input, session) => await send(options, session, input.chat, input.text),
@@ -73,7 +76,6 @@ async function send(
   const { owner, run } = session.invocation;
   if (owner === undefined) throw new Error(forNobody);
   const chat = await destination(options.chats, session, id);
-  if (chat === undefined) throw new Error(`There is no chat ${id}. The chats tool lists them.`);
   const staging = join(options.outboundDirectory, crypto.randomUUID());
   try {
     const attachments = await attached(options.workspace, staging, chat, text);
@@ -95,23 +97,25 @@ async function send(
   }
 }
 
-/** Where a message goes: what sending needs of a chat. */
+/** Where a message goes, or a task's chat is opened: what either needs of a chat. */
 type Destination = Pick<KnownChat, "id" | "channel" | "target" | "title">;
 
 /**
  * The chat an id names. The work's own chat is where its invocation says, also
  * when nobody has written there since Wirebot began noting chats (a schedule's).
  */
-async function destination(
+export async function destination(
   chats: Chats,
   session: LiveSession,
   id: string,
-): Promise<Destination | undefined> {
+): Promise<Destination> {
   const { deliveryTarget } = session.invocation;
   if (id === session.origin.conversationKey && deliveryTarget !== undefined) {
     return { id, channel: session.origin.connector, target: deliveryTarget, title: "this chat" };
   }
-  return await chats.find(id);
+  const chat = await chats.find(id);
+  if (chat === undefined) throw new Error(`There is no chat ${id}. The chats tool lists them.`);
+  return chat;
 }
 
 /** The files the text links, for a messenger that takes files: one that does not keeps the links as text. */

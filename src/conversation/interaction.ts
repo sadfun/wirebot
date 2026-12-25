@@ -1,7 +1,7 @@
 /**
  * The agent's questions to the user, asked in the chat: permission requests
  * with the agent's own options, and elicitations that a chat can answer (a
- * single choice, or a page to open). Nobody watching means no.
+ * single choice, or a page to open). Nobody to ask means no.
  */
 import type {
   CreateElicitationRequest,
@@ -11,36 +11,37 @@ import type {
   RequestPermissionResponse,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { known } from "../acp/known.js";
-import type { ChoiceOption, MessageResponder } from "../core/channel.js";
+import type { ChoiceOption } from "../core/channel.js";
+import type { Asking } from "./invocation.js";
 
 const cancelled: RequestPermissionResponse = { outcome: { outcome: "cancelled" } };
 const declined: CreateElicitationResponse = { action: "decline" };
 
 export async function answerPermission(
-  responder: MessageResponder | undefined,
+  asks: Asking | undefined,
   request: RequestPermissionRequest,
   signal: AbortSignal,
 ): Promise<RequestPermissionResponse> {
-  if (responder === undefined) {
+  if (asks === undefined) {
     const reject = request.options.find((option) => option.kind === "reject_once");
     return reject === undefined ? cancelled : selected(reject.optionId);
   }
   const prompt = [request.title, request.description].filter(Boolean).join("\n\n");
   const options = request.options.map((option) => ({ id: option.optionId, label: option.name }));
-  const answer = await responder.askChoice(prompt, options, signal);
+  const answer = await asks.askChoice(prompt, options, signal);
   const option = options.find((candidate) => candidate.id === answer);
   return option === undefined ? cancelled : selected(option.id);
 }
 
 export async function answerElicitation(
-  responder: MessageResponder | undefined,
+  asks: Asking | undefined,
   received: CreateElicitationRequest,
   signal: AbortSignal,
 ): Promise<CreateElicitationResponse> {
-  if (responder === undefined) return declined;
+  if (asks === undefined) return declined;
   const request = known(received, "mode");
   if (request.mode === "url") {
-    await responder.sendText(request.message, {
+    await asks.sendText(request.message, {
       button: { label: "Open", kind: "url", url: request.url },
     });
     return { action: "accept" };
@@ -53,7 +54,7 @@ export async function answerElicitation(
   const options = choices(schema);
   if (options === undefined) return declined;
   const question = [request.message, schema.title, schema.description].filter(Boolean).join("\n\n");
-  const answer = await responder.askChoice(question, options, signal);
+  const answer = await asks.askChoice(question, options, signal);
   const option = options.find((candidate) => candidate.id === answer);
   if (option === undefined) return declined;
   return {

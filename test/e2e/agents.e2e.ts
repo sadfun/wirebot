@@ -191,12 +191,11 @@ describe("Wirebot with the real agents", () => {
   );
 
   test(
-    "Codex hands Claude a task, which runs in a chat of its own and reports back",
+    "Codex hands Claude a task the person wants to watch, which runs in a chat of its own and reports back",
     async () => {
-      channel.roomForChats = true;
       const file = join(data, "workspace", "delegated.txt");
       const exchange = await first.say(
-        `Use the delegate_task tool to hand the claude agent this task: “Write the word BANANA into the file ${file}, then reply with the file's contents.” React to my message with 👍 using react_to_last_message, then end your turn. When the task's result comes back to you, reply with the word it wrote.`,
+        `Use the delegate_task tool to hand the claude agent this task: “Write the word BANANA into the file ${file}, then reply with the file's contents.” I want to watch Claude work on it, in a thread of its own in this chat. React to my message with 👍 using react_to_last_message, then end your turn. When the task's result comes back to you, reply with the word it wrote.`,
       );
       console.log(report(exchange));
       const task = channel.opened.at(-1);
@@ -214,16 +213,17 @@ describe("Wirebot with the real agents", () => {
   );
 
   test(
-    "Claude asks Codex a read-only question in the chat it came from, where there is no room beside it",
+    "Claude asks Codex a read-only question, and only its own words reach the person",
     async () => {
-      channel.roomForChats = false;
       const opened = channel.opened.length;
       const exchange = await talk("question").say(
         "Use the delegate_task tool with read_only set to ask the codex agent: “What is 17 times 23? Reply with the number only.” Then end your turn. When its answer comes back to you, reply with that number.",
       );
       console.log(report(exchange));
       expect(channel.opened.length).toBe(opened);
-      expect(seen(exchange)).toContain("Claude handed");
+      expect(exchange.texts).toEqual([]);
+      // Said once, by Claude: Codex's own answer is the same number.
+      expect(exchange.replies.filter((reply) => reply.includes("391")).length).toBe(1);
       expect(exchange.replies.at(-1)).toContain("391");
     },
     8 * minute,

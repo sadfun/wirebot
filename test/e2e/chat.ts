@@ -58,8 +58,6 @@ export class TestChannel implements MessagingChannel {
   public readonly name = channelName;
   public readonly published: Published[] = [];
   public readonly opened: OpenedTestChat[] = [];
-  /** Whether a chat has room for chats beside it, as a Telegram chat with topics has. */
-  public roomForChats = true;
   #handler: MessageHandler | undefined;
 
   public isAuthorized(): boolean {
@@ -83,7 +81,6 @@ export class TestChannel implements MessagingChannel {
     _owner: ProviderReference,
     title: string,
   ): Promise<OpenedChat | undefined> {
-    if (!this.roomForChats) return undefined;
     const key = `${beside.id}/${this.opened.length + 1}`;
     const exchange = emptyExchange();
     this.opened.push({ key, title, exchange });

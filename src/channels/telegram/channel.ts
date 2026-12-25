@@ -250,6 +250,8 @@ export class TelegramChannel implements MessagingChannel {
     if (!this.isAuthorized(owner)) return undefined;
     const isPrivate = chatId > 0;
     if (isPrivate && this.#bot.botInfo.has_topics_enabled !== true) return undefined;
+    // In someone else's private chat the owner would neither see it nor answer it.
+    if (isPrivate && chatId !== Number(owner.id)) return undefined;
     const name = title.slice(0, 128);
     // Read first, so that a failure leaves no topic behind.
     const chat = await this.#bot.api.getChat(chatId);

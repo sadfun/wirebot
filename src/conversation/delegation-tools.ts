@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { type WirebotTool, wirebotTool } from "../mcp/server.js";
 import type { Delegations } from "./delegation.js";
+import { chatId } from "./messaging.js";
 
 const taskId = z.string().trim().min(1).max(64).describe("A task's id from delegate_task.");
 
@@ -20,7 +21,7 @@ export function delegationTools(
     }),
     wirebotTool({
       name: "delegate_task",
-      description: `Hand a task to an agent: ${agents.map((agent) => `${agent.id} (${agent.name})`).join(", ")}. It runs as a session of its own with every tool that agent has (files, commands, its MCP servers), in the person's settings for that agent. Use it for another agent, or for yours on another model or effort; for work your own model can do as it is, use your own subagents instead. The task sees only \`task\`, not this conversation, so say everything it needs. This returns at once with the task's id. When the task ends, its last message comes back to you as a message in this chat, so go on or end your turn meanwhile. Where the messenger has room, the task runs in a chat of its own beside this one (a Telegram topic, a Slack or Discord thread), where the person follows it, answers its questions and can go on with it; otherwise it runs in this chat.`,
+      description: `Hand a task to an agent: ${agents.map((agent) => `${agent.id} (${agent.name})`).join(", ")}. It runs as a session of its own, out of the person's sight, with every tool that agent has (files, commands, its MCP servers), in the person's settings for that agent. Use it for another agent, or for yours on another model or effort; for work your own model can do as it is, use your own subagents instead. The task sees only \`task\`, not this conversation, so say everything it needs. This returns at once with the task's id. When the task ends, its last message comes back to you as a message in this chat, so go on or end your turn meanwhile, and tell the person then what matters of it: they see nothing of the task but its permission requests.`,
       inputSchema: z.strictObject({
         agent: z.enum(agentIds),
         task: z
@@ -35,7 +36,7 @@ export function delegationTools(
           .min(1)
           .max(100)
           .optional()
-          .describe("A few words naming the task, for its chat's title."),
+          .describe("A few words naming the task."),
         model: z
           .string()
           .trim()
@@ -55,6 +56,11 @@ export function delegationTools(
           .describe(
             "Keep it from changing anything, as for a review or a question, where the agent can (the agents tool says).",
           ),
+        start_in_chat: chatId
+          .optional()
+          .describe(
+            "Only when the person says outright that they want to watch the task work, or to talk to its agent themselves. Usually they do not: asking what another agent thinks, or for its review or help, is not that, so leave this out. A chat's id from chats, this one's or another's: the task then runs in a new topic (Telegram) or thread (Slack, Discord) opened there, where the person sees it and can go on with it.",
+          ),
       }),
       execute: async (input, session) =>
         await delegations.start(session, {
@@ -64,19 +70,20 @@ export function delegationTools(
           model: input.model,
           options: input.options,
           readOnly: input.read_only,
+          startInChat: input.start_in_chat,
         }),
     }),
     wirebotTool({
       name: "task_status",
       description:
-        "A task handed over in this chat: whether it is working, done, stopped or failed, where it runs, and its last message once it has ended. Its end comes to you by itself; read this only when you need it sooner.",
+        "A task handed over in this chat: whether it is working, done, stopped or failed, the chat opened for it if any, and its last message once it has ended. Its end comes to you by itself; read this only when you need it sooner.",
       inputSchema: z.strictObject({ task_id: taskId }),
       execute: async (input, session) => delegations.status(session, input.task_id),
     }),
     wirebotTool({
       name: "task_cancel",
       description:
-        "Stop a task handed over in this chat. Its chat stays, for the person to go on in.",
+        "Stop a task handed over in this chat. A chat opened for it stays, for the person to go on in.",
       inputSchema: z.strictObject({ task_id: taskId }),
       execute: async (input, session) => await delegations.cancel(session, input.task_id),
     }),

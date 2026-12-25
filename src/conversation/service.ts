@@ -408,8 +408,9 @@ export class Conversations {
 
   /**
    * Start work one session hands to another (a delegated task), in a session
-   * of its own. In a chat of its own the session becomes that chat's, for the
-   * person to go on there; in the chat it came from it is a session apart.
+   * of its own. In a chat opened for it the session becomes that chat's, for
+   * the person to go on there; hidden, it is a session apart in the chat it
+   * came from.
    * Resolves once the agent has taken the task in, with its reply.
    */
   public async handOver(work: HandOver): Promise<HandedOver> {
