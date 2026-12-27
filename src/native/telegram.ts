@@ -34,20 +34,21 @@ export function telegramApi(botToken: string, apiBase: string, port: number): Na
         forwardedHeaders(request.headers),
         request.body,
       );
-      return withoutRealToken(answer, botToken, local);
+      return answer.headers.has("location") ? await notFollowed(answer, upstream) : answer;
     },
   };
 }
 
-/** A redirect names the path it was asked for, which holds the real token: the client gets its own. */
-function withoutRealToken(answer: Response, botToken: string, local: string): Response {
-  const location = answer.headers.get("location");
-  if (location === null) return answer;
-  const named = location
-    .replaceAll(botToken, local)
-    .replaceAll(encodeURIComponent(botToken), encodeURIComponent(local));
-  answer.headers.set("location", named);
-  return answer;
+/**
+ * A redirect names the URL it was asked for, real token and all, in its
+ * Location and often in its page too, and a client with only the local
+ * token could not follow it: it is not passed on.
+ */
+async function notFollowed(answer: Response, upstream: URL): Promise<Response> {
+  // A page that broke off already cannot be cancelled, and its error names that URL.
+  await answer.body?.cancel().catch(() => undefined);
+  const description = `Bad Gateway: the Bot API at ${upstream.host} redirects, which Wirebot does not follow; set TELEGRAM_API_BASE to where it leads`;
+  return Response.json({ ok: false, error_code: 502, description }, { status: 502 });
 }
 
 /** python-telegram-bot percent-encodes the token's colon in file paths. */

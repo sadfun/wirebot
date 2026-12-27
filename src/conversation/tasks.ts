@@ -61,7 +61,7 @@ type Stored = z.infer<typeof storedSchema>;
 /** How many ended tasks are kept, the latest: past that, one is only read in its chat's record. */
 const keptEnded = 1_000;
 
-/** The chat a task runs in: the one opened for it, or one nobody sees, by an id its tools take. */
+/** The chat a task runs in: the one opened for it, or one nobody sees. */
 export function chatOf(task: Pick<Task, "id" | "opened">): string {
   return task.opened?.key ?? `task:${task.id}`;
 }

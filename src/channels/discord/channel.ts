@@ -28,11 +28,13 @@ import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { ArrivalQueue } from "../arrivals.js";
 import type { Journal } from "../journal.js";
+import { idList } from "../native-ids.js";
 import { type DiscordMessagingApi, discordMessagingApi } from "./api.js";
 import {
   chatFor,
   type DiscordChat,
   discordAddress,
+  discordChannelOf,
   discordChatKey,
   discordThreadName,
   threadPermissions,
@@ -214,6 +216,12 @@ export class DiscordChannel implements MessagingChannel {
     return { key: discordChatKey(id), target: discordDeliveryTarget(id) };
   }
 
+  /** A channel, a thread or a direct chat, as Discord's API names it. */
+  public idsOf(key: string): string | undefined {
+    const channelId = discordChannelOf(key);
+    return channelId === undefined ? undefined : idList([["channel_id", channelId]]);
+  }
+
   public async stop(): Promise<void> {
     this.#inbox = undefined;
     await this.#questions.closeAll();
@@ -294,7 +302,7 @@ export class DiscordChannel implements MessagingChannel {
       ? { channelId: message.channelId, replyToMessageId: message.id }
       : await chatFor(message, written, command?.name, this.#logger);
     if (chat === undefined) return undefined;
-    // Files and the talk around take a moment to read, in which the person sees the bot has the message.
+    // Files take a moment to read, in which the person sees the bot has the message.
     void this.#api.sendTyping(chat.channelId).catch(() => undefined);
     const userId = message.author.id;
     const displayName = discordDisplayName(message);

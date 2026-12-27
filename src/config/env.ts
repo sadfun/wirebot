@@ -40,10 +40,11 @@ const envSchema = z.object({
 });
 
 /**
- * Bridge-owned variables (credentials and channel wiring) that must never
- * reach agent, npm or cloudflared subprocess environments. Kept next to the
- * schema so a new secret variable is scrubbed in the same edit that adds it;
- * `externalProcessEnvironment` in shared/environment.ts consumes this set.
+ * Variables that agent, npm and cloudflared subprocesses never inherit from
+ * Wirebot: its credentials and channel wiring, and what it tells agents
+ * itself. Kept next to the schema so a new secret variable is scrubbed in
+ * the same edit that adds it; `externalProcessEnvironment` in
+ * shared/environment.ts consumes this set.
  */
 export const bridgeOnlyEnvironmentKeys: ReadonlySet<string> = new Set([
   // No longer read, but an older installation's .env may still hold them.
@@ -61,6 +62,15 @@ export const bridgeOnlyEnvironmentKeys: ReadonlySet<string> = new Set([
   "TELEGRAM_API_BASE",
   "TELEGRAM_BOT_TOKEN",
   "TELEGRAM_POLL_TIMEOUT",
+  // What src/native tells agents: inherited, they are those of the Wirebot that started this one.
+  "SVDIR",
+  "WIREBOT_DISCORD_API",
+  "WIREBOT_DISCORD_TOKEN",
+  "WIREBOT_EVENTS",
+  "WIREBOT_SLACK_API",
+  "WIREBOT_SLACK_TOKEN",
+  "WIREBOT_TELEGRAM_API",
+  "WIREBOT_TELEGRAM_TOKEN",
 ]);
 
 export interface SlackConfig {

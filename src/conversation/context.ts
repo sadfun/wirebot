@@ -2,6 +2,8 @@
 
 export interface SessionContext {
   readonly connector: string;
+  /** The ids of the chat the session began in, in its messenger's API; undefined for a key of no chat, as a hidden task's or a guest's. */
+  readonly chat: string | undefined;
   readonly agentName: string;
   /** Explain the chat bridge (the user can turn this off in settings). */
   readonly remoteClient: boolean;
@@ -13,8 +15,8 @@ export interface SessionContext {
 export function sessionInstructions(context: SessionContext): string {
   return [
     context.remoteClient ? remoteClientContext(context.connector, context.agentName) : "",
-    // Whatever the person turned off of the above: these are the ids in each message, and its tools.
-    messengerContext(connectorDisplayName(context.connector), context.connector),
+    // Whatever the person turned off of the above: these are the chat's ids and each message's, and its tools.
+    messengerContext(connectorDisplayName(context.connector), context.connector, context.chat),
     context.container ? containerEnvironmentContext : "",
     context.shared.length === 0 ? "" : `${sharedHeading}\n\n${context.shared}`,
   ]
@@ -66,9 +68,17 @@ All normal ${harnessName} filesystem, shell, network, approval, and project beha
  * Where the chat is in its messenger, and how to reach the messenger itself:
  * through its own API, which models know, with the bot's rights.
  */
-function messengerContext(connectorName: string, connector: string): string {
+function messengerContext(
+  connectorName: string,
+  connector: string,
+  chat: string | undefined,
+): string {
   const variable = `WIREBOT_${connector.toUpperCase()}`;
-  return `You get only the messages people address to you in this ${connectorName} chat. Each comes with its ids in ${connectorName}'s API. When more of the conversation would clearly help you understand a message, look it up yourself; otherwise just answer.
+  const began =
+    chat === undefined
+      ? ""
+      : `This session began in the ${connectorName} chat whose ids in its API are ${chat}. `;
+  return `${began}You get only the messages people address to you in this ${connectorName} chat. Each comes with its ids in ${connectorName}'s API. When more of the conversation would clearly help you understand a message, look it up yourself; otherwise just answer.
 
 ${connectorName}'s own Bot API is yours, with the bot's rights, at $${variable}_API with the token $${variable}_TOKEN, and so are those of the other messengers Wirebot is connected to: read chats, send messages and files anywhere the bot can, react to a message. A reaction can be the whole response, or come with a reply; don't announce it. Wirebot alone holds the bot's stream of updates: never take it (getUpdates, a webhook, a Socket Mode or Gateway connection); every event is copied, as it comes, to a file in $WIREBOT_EVENTS that any number of scripts can follow. The wirebot-messengers skill has the details.`;
 }

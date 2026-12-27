@@ -25,6 +25,7 @@ import type { Logger } from "../../shared/logger.js";
 import { ArrivalQueue } from "../arrivals.js";
 import { decodeCommandAction } from "../command-actions.js";
 import type { Decide, Journal } from "../journal.js";
+import { idList } from "../native-ids.js";
 import { type SlackApi, type SlackPlace, slackWebClient, webSlackApi } from "./api.js";
 import { SlackAuthorization } from "./authorization.js";
 import { mentionedCommandRefusal, parseSlashCommand, slashCommandRefusal } from "./commands.js";
@@ -32,7 +33,7 @@ import { type SettingsAccess, SlackConfigUi, slackConfigActionPrefix } from "./c
 import { SlackDirectory } from "./directory.js";
 import { SlackEnvelopes, type SlackSlashCommandPayload } from "./envelopes.js";
 import { escapeSlackEntities } from "./format.js";
-import { conversationKey, SlackInbound } from "./inbound.js";
+import { conversationKey, SlackInbound, slackPlaceOf } from "./inbound.js";
 import { commandActionPrefix, type SlackPress } from "./interaction.js";
 import {
   type BotIdentity,
@@ -171,6 +172,16 @@ export class SlackChannel implements MessagingChannel {
       key: conversationKey({ channel: id, threadTs: undefined }),
       target: slackDeliveryTarget(id, isDirectChat(id) ? "im" : "channel"),
     };
+  }
+
+  /** A direct chat, or a thread of a channel, as Slack's API names it. */
+  public idsOf(key: string): string | undefined {
+    const place = slackPlaceOf(key);
+    if (place === undefined) return undefined;
+    return idList([
+      ["channel", place.channel],
+      ["thread_ts", place.threadTs],
+    ]);
   }
 
   /**

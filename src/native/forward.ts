@@ -3,7 +3,6 @@
  * the status, the headers but the hop-by-hop ones, and both bodies streamed,
  * so an upload or a download goes through without Wirebot holding it.
  */
-import { errorMessage } from "../shared/errors.js";
 
 /** Headers of one connection, not of the request: each side sets its own; Host comes from the upstream. */
 const hopByHop = [
@@ -57,8 +56,9 @@ export async function forward(
   try {
     answer = await fetch(upstream, init);
   } catch (error) {
-    const reason = errorMessage(error);
-    return new Response(`Wirebot could not reach ${upstream.host}: ${reason}\n`, { status: 502 });
+    // Bun's message may name the URL, with Telegram's real token in it; the code says enough.
+    const { code = "no answer" } = error as { readonly code?: string };
+    return new Response(`Wirebot could not reach ${upstream.host}: ${code}\n`, { status: 502 });
   }
   return new Response(answer.body && unnamed(answer.body, upstream.host), {
     status: answer.status,

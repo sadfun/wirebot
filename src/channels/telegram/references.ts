@@ -20,6 +20,23 @@ function keySuffix(destination: TelegramDestination): string {
   }
 }
 
+const keyPattern = /^telegram:(-?\d+):(?:(\d+)|direct:(\d+))$/u;
+
+/** The place a conversation's key names; undefined for a key of another kind, such as a guest's. */
+export function telegramPlaceOf(key: string): TelegramPlace | undefined {
+  const [, chat, topic, direct] = keyPattern.exec(key) ?? [];
+  const chatId = Number(chat);
+  if (!Number.isSafeInteger(chatId)) return undefined;
+  if (direct !== undefined) {
+    return {
+      chatId,
+      destination: { kind: "directMessagesTopic", directMessagesTopicId: Number(direct) },
+    };
+  }
+  if (topic === "0") return { chatId, destination: { kind: "chat" } };
+  return { chatId, destination: { kind: "topic", messageThreadId: Number(topic) } };
+}
+
 const destinationSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("chat") }),
   z.object({ kind: z.literal("topic"), messageThreadId: z.number().int() }),

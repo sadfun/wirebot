@@ -17,11 +17,12 @@ import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { encodeCommandAction } from "../command-actions.js";
 import type { Journal } from "../journal.js";
+import { idList } from "../native-ids.js";
 import { DraftTraffic } from "./draft-traffic.js";
 import type { FileSource } from "./inbound-files.js";
 import { uploadLimitMegabytes } from "./limits.js";
 import { registerCommands, registerMenuButton } from "./menu.js";
-import { isPersonalChat, type TelegramPlace } from "./place.js";
+import { isPersonalChat, type TelegramPlace, telegramChatIds } from "./place.js";
 import { TelegramPolling } from "./polling.js";
 import { TelegramPoster } from "./poster.js";
 import { TelegramQuestions } from "./questions.js";
@@ -31,6 +32,7 @@ import {
   parseTelegramDeliveryTarget,
   telegramConversationKey,
   telegramDeliveryTarget,
+  telegramPlaceOf,
 } from "./references.js";
 import { type TelegramAnswering, TelegramResponder } from "./responder.js";
 
@@ -154,6 +156,12 @@ export class TelegramChannel implements MessagingChannel {
     if (!Number.isSafeInteger(chatId)) return undefined;
     const place: TelegramPlace = { chatId, destination: { kind: "chat" } };
     return { key: telegramConversationKey(place), target: telegramDeliveryTarget(place) };
+  }
+
+  /** A chat or a topic, by the parameters a send there takes. */
+  public idsOf(key: string): string | undefined {
+    const place = telegramPlaceOf(key);
+    return place === undefined ? undefined : idList(telegramChatIds(place));
   }
 
   public async publish(

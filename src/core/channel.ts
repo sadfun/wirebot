@@ -335,6 +335,13 @@ export interface MessagingChannel {
    */
   named?(id: string): NamedChat | undefined;
   /**
+   * The ids in the messenger's own API of the chat a `ConversationAddress.key`
+   * names, as "chat_id=-100123, message_thread_id=7": what an agent is told of
+   * the chat its session began in. Undefined for a key of no chat there, such
+   * as a guest's.
+   */
+  idsOf?(key: string): string | undefined;
+  /**
    * Open a chat beside the one `beside` names, for `owner` to follow and
    * answer: a topic in Telegram, a thread in a Slack or Discord channel.
    * Undefined where there is no room for one, as in a direct chat without

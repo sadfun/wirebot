@@ -12,6 +12,9 @@ import {
   privateChatOnlyText,
 } from "../../core/commands.js";
 
+/** As the app's manifest names it. A command someone adds to the app beside it is for a script. */
+export const wirebotSlashCommand = "/wirebot";
+
 /** What follows `/wirebot`: a command and its arguments as written. Anything else asks for help. */
 export function parseSlashCommand(typed: string): InboundCommand {
   const [, word = "", args = ""] = /^(\S*)\s*([\s\S]*)$/u.exec(typed.trim()) ?? [];

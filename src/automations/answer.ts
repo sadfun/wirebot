@@ -9,7 +9,8 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { takeAttachments } from "../conversation/attachments.js";
 import { delivered, stageFiles, unattachedText } from "../conversation/output-files.js";
-import type { RunAnswer } from "../conversation/service.js";
+import { cutShort } from "../conversation/reply.js";
+import { type RunAnswer, runStopped } from "../conversation/service.js";
 import type { Transcripts } from "../conversation/transcript.js";
 import type {
   LostFile,
@@ -50,9 +51,18 @@ export class RunMessages {
     this.#options = options;
   }
 
-  /** Post a run's answer; nothing once `signal` says the run was stopped. */
-  public async answer(place: RunPlace, answer: RunAnswer, signal?: AbortSignal): Promise<void> {
-    const words = answer.reply.text.trim();
+  /**
+   * Post a run's answer, once its turn has ended by itself. A run that did
+   * not get to its end throws: its turn was stopped or cut short, `signal`
+   * stopped it before the answer went, or the answer could not go.
+   */
+  public async answer(place: RunPlace, answer: RunAnswer, signal: AbortSignal): Promise<void> {
+    const { reply } = answer;
+    if (reply.ended === "stopped") throw runStopped();
+    // Cut short, it may not have said what it had to: it fails, which its chat is told.
+    const reason = cutShort(reply);
+    if (reason !== undefined) throw new Error(reason);
+    const words = reply.text.trim();
     if (words.length === 0 || words === nothingToSay) return;
     const { text, paths } = takeAttachments(words);
     const staging = join(this.#options.outboundDirectory, crypto.randomUUID());
@@ -67,7 +77,7 @@ export class RunMessages {
         ...(files.length === 0 ? {} : { attachments: files }),
         actions: [{ label: "Continue this run", command: { name: "continue", args: place.runId } }],
       };
-      if (signal?.aborted === true) return;
+      if (signal.aborted) throw runStopped();
       const lost = await this.publish(place.target, message);
       await this.record(place, answer, message.text, delivered(files, lost));
     } finally {

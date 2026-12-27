@@ -1,7 +1,7 @@
 /**
  * Messages on their way to the core. One that takes a while to read, for its
- * files or the talk around it, is known to the core from when it came, so that
- * a stop or a new session in its chat takes it back.
+ * files, is known to the core from when it came, so that a stop or a new
+ * session in its chat takes it back.
  */
 import type { Arrival, InboundMessage } from "../core/channel.js";
 import { KeyedSerialQueue } from "../shared/async.js";

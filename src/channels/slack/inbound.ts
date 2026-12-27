@@ -197,3 +197,10 @@ export class SlackInbound {
 export function conversationKey({ channel, threadTs }: SlackPlace): string {
   return `slack:${channel}:${threadTs ?? "main"}`;
 }
+
+/** The place a conversation's key names; undefined for a key of another kind. */
+export function slackPlaceOf(key: string): SlackPlace | undefined {
+  const [, channel, thread] = /^slack:([A-Z0-9]+):(main|\d+\.\d+)$/u.exec(key) ?? [];
+  if (channel === undefined) return undefined;
+  return { channel, threadTs: thread === "main" ? undefined : thread };
+}

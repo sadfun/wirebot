@@ -164,7 +164,7 @@ Without `PUBLIC_URL`, Wirebot opens a [TryCloudflare quick tunnel](https://devel
 | `HOST` / `PORT`             | `0.0.0.0` / `8787`         | Web app listener (container default)     |
 | `LOG_LEVEL`                 | `info`                     | `debug`, `info`, `warn`, or `error`      |
 
-Every variable Wirebot does not own reaches the agents' environment, so an agent's own settings, such as `OPENAI_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, work as they do on your computer. The messengers' tokens never reach the agents: they get the local addresses of [the messengers' own APIs](#the-messengers-own-apis) instead.
+Every variable Wirebot does not own reaches the agents' environment, so an agent's own settings, such as `OPENAI_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, work as they do on your computer. The messengers' tokens are not among them: the agents get the local addresses of [the messengers' own APIs](#the-messengers-own-apis) instead.
 
 ## Sign in the providers
 
@@ -201,7 +201,7 @@ The agents' own subagents (Claude's Task tool, Codex's subagents) work as before
 
 ### The messengers' own APIs
 
-An agent works with a messenger through the messenger's own Bot API, which models know well, with the bot's rights: it reads a thread or a channel when more of the conversation would help, writes to other chats and people, sends files and reacts. Wirebot gives every agent a local address for each connected messenger that puts the bot's token in, `WIREBOT_TELEGRAM_API`, `WIREBOT_SLACK_API` and `WIREBOT_DISCORD_API`, each with a token of its own for that address (`WIREBOT_TELEGRAM_TOKEN`…), on ports 8788, 8789 and 8790 of `127.0.0.1` (`WIREBOT_API_PORT` moves them; a second Wirebot on the same host's network needs ports of its own here too). The bot's real tokens never reach the agents. Each message comes to the agent with its ids in that API, the chat's, the message's and its author's, and the bundled `wirebot-messengers` skill says the rest.
+An agent works with a messenger through the messenger's own Bot API, which models know well, with the bot's rights: it reads a thread or a channel when more of the conversation would help, writes to other chats and people, sends files and reacts. Wirebot gives every agent a local address for each connected messenger that puts the bot's token in, `WIREBOT_TELEGRAM_API`, `WIREBOT_SLACK_API` and `WIREBOT_DISCORD_API`, each with a token of its own for that address (`WIREBOT_TELEGRAM_TOKEN`…), on ports 8788, 8789 and 8790 of `127.0.0.1` (`WIREBOT_API_PORT` moves them; a second Wirebot on the same host's network needs ports of its own here too). The agents' environment holds these, not the bot's real tokens. That keeps the real ones out of the agents' scripts and logs, not out of their reach: an agent runs as the same user as Wirebot. Each message comes to the agent with its ids in that API, the chat's, the message's and its author's, and a session is told those of the chat it began in, so that a scheduled run knows its own. The bundled `wirebot-messengers` skill says the rest.
 
 What an agent may do there is all the bot may do: the address passes every call on.
 

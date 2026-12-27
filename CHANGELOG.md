@@ -7,12 +7,12 @@ All notable changes to Wirebot are documented in this file.
 What to do yourself after this update:
 
 - **Slack**: put the manifest from [docs/slack.md](docs/slack.md) into your app and reinstall the app. Its new permissions let the agents use Slack's own API as the bot (`reactions:read`), and its new events (`reaction_added`, `reaction_removed`) reach the agents' scripts.
-- **Schedules**: one whose prompt says to post with `send_message` needs no change, as a run's last message is now posted by itself. One that writes to another chat names it by Wirebot's own id (such as `telegram:-100123:7`, from `chats`): change its prompt in `/schedules` or the web app to the chat's id in the messenger (`chat_id`, a Slack or Discord channel id) and say that the run writes there through the messenger's API.
+- **Schedules**: a run's last message is now posted in the schedule's chat, so a prompt that says to post there with `send_message` should just say what to tell. One that writes to another chat names it by Wirebot's own id, from `chats`: put that chat's ids in the messenger in its place, say that the run writes there through the messenger's API, and say to end with `NO_REPLY` if the schedule's own chat should hear nothing. `telegram:-100123:7` is `chat_id` -100123 with `message_thread_id` 7 (`:0` is the chat itself, `:direct:5` is `direct_messages_topic_id` 5); `slack:C123:1700000000.000100` is `channel` C123 with `thread_ts` 1700000000.000100 (`:main` is the channel itself); `discord:<id>` is the `channel_id`, a thread's too. Ask an agent to change the prompt, or change it in the web app's **Schedules** tab: `/schedules` only lists them.
 
 ### Added
 
-- Agents use each messenger's own Bot API, which they know well, with the bot's rights: they read a thread or a channel when more of the conversation would help, write to other chats and people, send files and react. Wirebot gives them a local address per messenger that puts the bot's token in (`WIREBOT_TELEGRAM_API`, `WIREBOT_SLACK_API`, `WIREBOT_DISCORD_API`, on ports 8788–8790 of `127.0.0.1`; `WIREBOT_API_PORT` moves them); the real tokens still never reach them. The bundled `wirebot-messengers` skill says how.
-- Each message reaches the agent with its ids in the messenger's API: the chat's, the thread's, the message's and its author's.
+- Agents use each messenger's own Bot API, which they know well, with the bot's rights: they read a thread or a channel when more of the conversation would help, write to other chats and people, send files and react. Wirebot gives them a local address per messenger that puts the bot's token in (`WIREBOT_TELEGRAM_API`, `WIREBOT_SLACK_API`, `WIREBOT_DISCORD_API`, on ports 8788–8790 of `127.0.0.1`; `WIREBOT_API_PORT` moves them); their environment still holds none of the real tokens. The bundled `wirebot-messengers` skill says how.
+- Each message reaches the agent with its ids in the messenger's API: the chat's, the thread's, the message's and its author's. A session's system prompt names the chat it began in by the same ids, so a scheduled run knows its chat.
 - Every event the bot receives is copied, as it comes, to `/data/events/<messenger>.jsonl`, one JSON line each, marked when Wirebot took it as its own. Any number of scripts can follow it at once without taking anything from Wirebot, which alone holds the bot's stream: “watch #alerts and DM me when someone mentions me” works. A file is renamed `.1` at 50 MB, so about 100 MB are kept per messenger.
 - **Docker**: long-running scripts are services of runit: a directory `/data/services/<name>/` with an executable `run`, in any language, runs while Wirebot does, again after a restart or an update, and again when it exits.
 
@@ -24,6 +24,11 @@ What to do yourself after this update:
 - A task's whole record, and what a handover left out, are files the agent reads itself, named to it.
 - Wirebot keeps running when another program reads the bot's Telegram updates or sets a webhook, or when Slack limits its connections: it says so in its log and listens again. It used to stop.
 - Telegram buttons that Wirebot did not post are left to whoever posted them: Wirebot no longer answers their presses or takes them off.
+
+### Fixed
+
+- When Wirebot stops while a scheduled run goes on with what a task it handed over found, the run is told again after the restart, and its answer comes. It used to be lost.
+- A task a scheduled run handed over goes on, after a restart too, only while the schedule's owner may still use Wirebot, as the runs themselves do.
 
 ### Removed
 

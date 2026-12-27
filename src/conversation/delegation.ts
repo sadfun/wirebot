@@ -12,9 +12,11 @@ import type { SessionConfigOption } from "@agentclientprotocol/sdk/experimental/
 import type { AcpAgent } from "../acp/agent.js";
 import { findOption, type OptionValue } from "../acp/options.js";
 import type { Agents } from "../agents/registry.js";
-import type { RunMessages } from "../automations/answer.js";
+import type { RunMessages, RunPlace } from "../automations/answer.js";
+import { isAllowed } from "../automations/schedules.js";
 import {
   commandText,
+  type MessagingChannel,
   type OpenedChat,
   type ProviderReference,
   sameReference,
@@ -27,7 +29,7 @@ import { compactTruncate } from "../shared/text.js";
 import { connectorDisplayName } from "./context.js";
 import type { Invocation } from "./invocation.js";
 import { cutShort, type FinishedReply } from "./reply.js";
-import type { ChatRequest, Conversations } from "./service.js";
+import type { ChatRequest, Conversations, RunAnswer } from "./service.js";
 import type { LiveSession } from "./session.js";
 import { modelOf, type Sessions } from "./sessions.js";
 import { usableModes } from "./task-modes.js";
@@ -69,6 +71,8 @@ export interface DelegationsOptions {
   readonly transcripts: Transcripts;
   readonly tasks: Tasks;
   readonly chats: Chats;
+  /** The messengers: whether the owner of a scheduled run's tasks may still use Wirebot. */
+  readonly channels: readonly MessagingChannel[];
   readonly questions: Questions;
   /** Where a scheduled run that goes on once a task it handed over ended posts its answer. */
   readonly runMessages: RunMessages;
@@ -121,17 +125,14 @@ export class Delegations {
   public async begin(from: LiveSession, request: TaskRequest): Promise<object> {
     const owner = ownerOf(from);
     return await this.giving(
-      from,
+      from.origin.conversationKey,
       async (signal) => await this.handOver(from, owner, request, signal),
     );
   }
 
-  /** Give a task's agent work: a stop of the chat it comes from ends that on its way too. */
-  private async giving<T>(
-    from: LiveSession,
-    give: (signal: AbortSignal) => Promise<T>,
-  ): Promise<T> {
-    const work = this.#options.conversations.sideWork(from.origin.conversationKey);
+  /** Give a task's agent, or a scheduled run's, work from a chat: a stop of the chat ends that on its way too. */
+  private async giving<T>(chat: string, give: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const work = this.#options.conversations.sideWork(chat);
     try {
       return await give(work.signal);
     } finally {
@@ -186,7 +187,7 @@ export class Delegations {
   public async followUp(from: LiveSession, id: string, text: string): Promise<object> {
     const owner = ownerOf(from);
     return await this.giving(
-      from,
+      from.origin.conversationKey,
       async (signal) => await this.write(from, owner, this.task(from, id), text, signal),
     );
   }
@@ -329,6 +330,7 @@ export class Delegations {
 
   /** Go on with a task a restart cut short. */
   private async takeUp(task: Task): Promise<void> {
+    if (!(await this.allowed(task))) return;
     const chat = chatOf(task);
     const session = this.#options.conversations.current(chat);
     const last = await this.#options.transcripts.last(
@@ -449,6 +451,21 @@ export class Delegations {
     return task.opened === undefined && this.#options.conversations.worksIn(chatOf(task));
   }
 
+  /**
+   * Whether a task may go on by itself, or have the session that handed it
+   * over go on: what a scheduled run handed over does so only while the
+   * schedule's owner may use Wirebot, as the runs do. Otherwise it is left as
+   * it is, for a later start to look again.
+   */
+  private async allowed(task: Task): Promise<boolean> {
+    const { unattended, owner } = task.from;
+    if (!unattended || (await isAllowed(this.#options.channels, owner))) return true;
+    this.#options.logger.warn("Left a schedule's task alone: its owner is not allowed any more", {
+      task: task.id,
+    });
+    return false;
+  }
+
   /** Nobody is to be told how a task ended any more. */
   private async settled(id: string): Promise<void> {
     if (this.#tasks.find(id)?.reported === false) await this.#tasks.change(id, { reported: true });
@@ -477,6 +494,7 @@ export class Delegations {
    * whatever agent the chat is by now, or the scheduled run's.
    */
   private async report(task: Task, runsOn = false): Promise<void> {
+    if (!(await this.allowed(task))) return;
     const text = endedText(task, this.nameOf(task), await this.lastMessage(task), runsOn);
     const { chat } = task.from;
     const giver = this.#tasks.at(chat);
@@ -516,19 +534,35 @@ export class Delegations {
     if (run === undefined || continued) {
       return await conversations.tell(chat, said, this.invocationIn(task, giver));
     }
-    const told = await conversations.tellRun(run, { ...chat, unattended: true }, said, {
-      owner: from.owner,
-      deliveryTarget: from.target,
-      run,
-    });
-    if (told.answer !== undefined && from.target !== undefined) {
+    const request = { ...chat, unattended: true };
+    const invocation = { owner: from.owner, deliveryTarget: from.target, run };
+    // Its turn and the posting of its answer are one work, which a stop of its chat ends.
+    return await this.giving(from.chat, async (signal) => {
+      const told = await conversations.tellRun(run, request, said, invocation, signal);
+      if (!told.taken || told.answer === undefined || from.target === undefined) return told.taken;
       const place = { runId: run.id, name: run.name, target: from.target, chat: from.chat };
-      const reason = cutShort(told.answer.reply);
-      const { runMessages } = this.#options;
-      if (reason === undefined) await runMessages.answer(place, told.answer);
-      else if (told.answer.reply.ended !== "stopped") await runMessages.failure(place, reason);
+      return await this.posted(place, told.answer, signal);
+    });
+  }
+
+  /**
+   * Post what a scheduled run answered once it was told how a task ended, as
+   * its first answer is: one that cannot go tells the chat that the run
+   * failed, and never the task's own words. False when the shutdown cut it
+   * short, for the next start to tell the run again.
+   */
+  private async posted(place: RunPlace, answer: RunAnswer, signal: AbortSignal): Promise<boolean> {
+    const { runMessages, logger } = this.#options;
+    try {
+      await runMessages.answer(place, answer, signal);
+    } catch (error) {
+      if (this.#stopping) return false;
+      // A run its chat stopped was stopped by its people, who need not hear of it.
+      if (signal.aborted) return true;
+      logger.error("Scheduled run failed", error, { runId: place.runId });
+      await runMessages.failure(place, errorMessage(error));
     }
-    return told.taken;
+    return true;
   }
 
   /** Tell the person themselves: the agent they asked cannot. */

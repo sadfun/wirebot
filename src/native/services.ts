@@ -8,7 +8,7 @@
  * stop, and starts it again when it ends on its own: a crash must not leave
  * the scripts unsupervised.
  */
-import { type ChildProcess, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -20,8 +20,6 @@ import type { Logger } from "../shared/logger.js";
 
 const runsvdir = "runsvdir";
 const restartPauseMs = 2_000;
-/** runsvdir exits as soon as it has told each service's runsv to stop it. */
-const hangUpWaitMs = 5_000;
 
 export class Services {
   public readonly directory: string;
@@ -29,8 +27,6 @@ export class Services {
   readonly #logger: Logger;
   readonly #stopping = new AbortController();
   #running: Promise<void> = Promise.resolve();
-  /** runsvdir now: its process group holds its runsv processes and their services. */
-  #child: ChildProcess | undefined;
 
   private constructor(directory: string, environment: NodeJS.ProcessEnv, logger: Logger) {
     this.directory = directory;
@@ -71,8 +67,7 @@ export class Services {
   /** Stop every service: runit asks each to end, and what has not within a few seconds is killed. */
   public async stop(): Promise<void> {
     this.#stopping.abort();
-    await Promise.race([this.#running, sleep(hangUpWaitMs, undefined, { ref: false })]);
-    if (this.#child !== undefined) await endProcess(this.#child);
+    await this.#running;
   }
 
   private async keepRunning(): Promise<void> {
@@ -89,12 +84,11 @@ export class Services {
   }
 
   /**
-   * Runs runsvdir until it ends, and says how it ended. Stopping hangs it up:
-   * on HUP it stops every service and exits, where on TERM they would run on.
-   * Its runsv processes stay in its process group (no `-P`), and whatever
-   * ended runsvdir, the rest of the group is ended after it, killed if need
-   * be: a runsv that outlived it would keep its service, out of reach of the
-   * next runsvdir and of Wirebot's stop.
+   * Runs runsvdir until it ends or Wirebot stops, and says how it ended. Either
+   * way its whole process group is ended then, killed if need be: its runsv
+   * processes stay in it (no `-P`), and on TERM each stops its service and
+   * exits; one that outlived runsvdir would keep its service, out of reach of
+   * the next runsvdir and of Wirebot's stop.
    */
   private async supervise(): Promise<string> {
     const child = spawn(runsvdir, [this.directory], {
@@ -103,16 +97,13 @@ export class Services {
       // A group of its own: a Ctrl-C in Wirebot's terminal reaches the services only through Wirebot.
       detached: true,
     });
-    this.#child = child;
     const ended = deferred<string>();
     child.once("error", (error) => ended.resolve(`runsvdir failed: ${error.message}`));
     child.once("exit", (code, by) => ended.resolve(`runsvdir exited (${by ?? code})`));
-    const hangUp = (): void => {
-      child.kill("SIGHUP");
-    };
-    this.#stopping.signal.addEventListener("abort", hangUp, { once: true });
+    const stop = (): void => ended.resolve("Wirebot stops");
+    this.#stopping.signal.addEventListener("abort", stop, { once: true });
     const reason = await ended.promise;
-    this.#stopping.signal.removeEventListener("abort", hangUp);
+    this.#stopping.signal.removeEventListener("abort", stop);
     await endProcess(child);
     return reason;
   }

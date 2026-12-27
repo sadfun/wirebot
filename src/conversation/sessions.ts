@@ -73,6 +73,8 @@ export interface SessionsOptions {
   readonly transcripts: Transcripts;
   readonly records: SessionRecords;
   readonly settings: () => WirebotSettings;
+  /** The ids of a session's chat in its messenger's API, which its system prompt names; undefined where it has none. */
+  readonly chatIds: (origin: SessionOrigin) => string | undefined;
   readonly workspace: string;
   readonly outboundDirectory: string;
   readonly container: boolean;
@@ -361,7 +363,7 @@ export class Sessions {
    * opens a session.
    */
   public async newInstructions(session: LiveSession): Promise<string | undefined> {
-    const text = await this.instructions(session.agent, session.origin.connector);
+    const text = await this.instructions(session.agent, session.origin);
     return this.#options.records.hasInstructions(session.ref, text) ? undefined : text;
   }
 
@@ -595,9 +597,10 @@ export class Sessions {
   }
 
   /** Wirebot's part of a session's system prompt, with the user's shared instructions. */
-  private async instructions(agent: AcpAgent, connector: string): Promise<string> {
+  private async instructions(agent: AcpAgent, origin: SessionOrigin): Promise<string> {
     return sessionInstructions({
-      connector,
+      connector: origin.connector,
+      chat: this.#options.chatIds(origin),
       agentName: agent.name,
       remoteClient: this.#options.settings().remoteClientContext,
       container: this.#options.container,
@@ -616,7 +619,7 @@ export class Sessions {
     token: string,
   ) {
     const meta = this.#options.agents.profile(agent.id).sessionMeta?.(request.unattended === true);
-    const instructions = await this.instructions(agent, request.connector);
+    const instructions = await this.instructions(agent, request);
     const wirebot: McpServer = {
       type: "http",
       name: "wirebot",

@@ -49,6 +49,11 @@ export function discordChatKey(channelId: string): string {
   return `discord:${channelId}`;
 }
 
+/** The channel, thread or direct chat a key names; undefined for a key of another kind. */
+export function discordChannelOf(key: string): string | undefined {
+  return /^discord:(\d{15,20})$/u.exec(key)?.[1];
+}
+
 export function discordThreadName(text: string): string {
   const firstLine =
     text

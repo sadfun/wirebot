@@ -29,7 +29,7 @@ import { changedInstructions } from "./context.js";
 import { handedHistory } from "./history.js";
 import type { Invocation } from "./invocation.js";
 import { isInlineImage, messageText, promptBlocks, type Said, withTranscripts } from "./prompt.js";
-import { cutShort, type FinishedReply } from "./reply.js";
+import type { FinishedReply } from "./reply.js";
 import {
   type Briefed,
   type LiveSession,
@@ -117,6 +117,11 @@ export interface RunAnswer {
 export interface RunTold {
   readonly taken: boolean;
   readonly answer?: RunAnswer | undefined;
+}
+
+/** A scheduled run that a stop of its chat, or the shutdown, ended before it was done. */
+export function runStopped(): BridgeError {
+  return new BridgeError("The scheduled run was stopped.", "INTERRUPTED");
 }
 
 /** Taken as the turn ends: a heartbeat's session gets its own model back after. */
@@ -605,36 +610,34 @@ export class Conversations {
   /**
    * The same for a session that may not be its chat's: a scheduled run's. It
    * gets the words once it is idle, in a turn that holds its lane to the end,
-   * so that nothing joins work nobody watches, and whose end is the run's to post.
+   * so that nothing joins work nobody watches, and whose end is the run's to
+   * post. `signal` is that of the caller's `sideWork`, kept until it has
+   * posted the end, so that a stop of the chat ends both.
    */
   public async tellRun(
     ref: SessionRef,
     request: ChatRequest,
     said: Incoming,
     invocation: Invocation,
+    signal: AbortSignal,
   ): Promise<RunTold> {
     const key = request.conversationKey;
-    const work = this.sideWork(key);
-    try {
-      for (;;) {
-        if (this.#restart !== undefined) await this.#restart;
-        const lane = this.isCurrent(key, ref) ? key : sessionKey(ref);
-        const { told, behind } = await this.#lanes.run(lane, async () => {
-          const session = await this.#sessions.resume(ref, request);
-          const prompt = await this.promptOf(session, said);
-          if (work.signal.aborted) return { told: { taken: false } };
-          if (session.busy) return { behind: session };
-          const sent = await this.dispatch(session, prompt, invocation);
-          const taken = await sent.taken;
-          const reply = await sent.view?.result;
-          return { told: { taken, answer: reply && answerOf(session, reply) } };
-        });
-        if (behind === undefined) return told;
-        // Outside the lane, where the person's messages still reach the work.
-        await behind.idle();
-      }
-    } finally {
-      work.done();
+    for (;;) {
+      if (this.#restart !== undefined) await this.#restart;
+      const lane = this.isCurrent(key, ref) ? key : sessionKey(ref);
+      const { told, behind } = await this.#lanes.run(lane, async () => {
+        const session = await this.#sessions.resume(ref, request);
+        const prompt = await this.promptOf(session, said);
+        if (signal.aborted) return { told: { taken: false } };
+        if (session.busy) return { behind: session };
+        const sent = await this.dispatch(session, prompt, invocation);
+        const taken = await sent.taken;
+        const reply = await sent.view?.result;
+        return { told: { taken, answer: reply && answerOf(session, reply) } };
+      });
+      if (behind === undefined) return told;
+      // Outside the lane, where the person's messages still reach the work.
+      await behind.idle();
     }
   }
 
@@ -673,19 +676,13 @@ export class Conversations {
     await this.#sessions.title(session, turn.title);
     await turn.started(session.ref);
     const prompt = await this.promptOf(session, { role: "wirebot", text: turn.prompt });
-    const stopped = new BridgeError("The scheduled run was stopped.", "INTERRUPTED");
     if (turn.signal.aborted) {
       // Nothing was said: a cron run's new session is not kept.
       if (turn.session === undefined) await this.#sessions.discard(session);
-      throw stopped;
+      throw runStopped();
     }
-    // Nobody watches it work: its last message is posted once it is done.
-    const reply = await this.promptAlone(session, prompt, turn.invocation);
-    if (reply.ended === "stopped") throw stopped;
-    // Cut short, it may not have said what it had to: it fails, which its chat is told.
-    const reason = cutShort(reply);
-    if (reason !== undefined) throw new Error(reason);
-    return answerOf(session, reply);
+    // Nobody watches it work: its last message is posted once it is done, or why it is not.
+    return answerOf(session, await this.promptAlone(session, prompt, turn.invocation));
   }
 
   /** Stop what the chat's sessions do, and withdraw what they ask; false when there was nothing. */
@@ -1099,7 +1096,8 @@ function currentValues(
 
 /**
  * Whether a message may go to the session's work now: it is idle, or working
- * for the same person. Not for a scheduled run of theirs, whose reply nobody sees.
+ * for the same person. Not for a scheduled run of theirs, whose answer is posted
+ * as the run's, not as a reply to them.
  */
 function joins(session: LiveSession, invocation: Invocation): boolean {
   if (!session.busy) return true;

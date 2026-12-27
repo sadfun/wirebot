@@ -1,7 +1,7 @@
 /** Where in Telegram something is said, and how its API is told to post there. */
 import type { Message } from "grammy/types";
 import type { MessageContext } from "../../core/channel.js";
-import { nativeIds } from "../native-ids.js";
+import { type NamedId, nativeIds } from "../native-ids.js";
 
 export type TelegramDestination =
   | { readonly kind: "chat" }
@@ -85,13 +85,20 @@ export function telegramIds(
   fromId: number,
   messageId: number | undefined,
 ): MessageContext {
-  const { message_thread_id: thread, direct_messages_topic_id: topic } =
-    telegramSendParameters(place);
   return nativeIds("telegram", [
-    ["chat_id", place.chatId],
-    ["message_thread_id", thread],
-    ["direct_messages_topic_id", topic],
+    ...telegramChatIds(place),
     ["message_id", messageId],
     ["from.id", fromId],
   ]);
+}
+
+/** Where a chat or a topic is, by the parameters a send there takes. */
+export function telegramChatIds(place: TelegramPlace): readonly NamedId[] {
+  const { message_thread_id: thread, direct_messages_topic_id: topic } =
+    telegramSendParameters(place);
+  return [
+    ["chat_id", place.chatId],
+    ["message_thread_id", thread],
+    ["direct_messages_topic_id", topic],
+  ];
 }

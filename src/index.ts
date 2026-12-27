@@ -120,12 +120,15 @@ export async function startWirebot(
     const mcp = new WirebotMcpServer(logger.child({ component: "mcp" }));
     resources.push(mcp);
     const transcripts = new Transcripts(join(data, "transcripts"));
+    // The connectors, by name, once they are made below.
+    const connected = new Map<string, MessagingChannel>();
     const sessions = new Sessions({
       agents,
       tools: mcp,
       transcripts,
       records,
       settings: () => settings.read(),
+      chatIds: (origin) => connected.get(origin.connector)?.idsOf?.(origin.conversationKey),
       workspace: config.workspace,
       outboundDirectory,
       container: config.container,
@@ -141,9 +144,8 @@ export async function startWirebot(
       logger: logger.child({ component: "conversations" }),
     });
 
-    const authChannels = new Map<string, MessagingChannel>();
     const browserAuth = new BrowserAuth(
-      (owner) => authChannels.get(owner.provider)?.isAuthorizedAdmin?.(owner) ?? false,
+      (owner) => connected.get(owner.provider)?.isAuthorizedAdmin?.(owner) ?? false,
     );
     const agentSettings = new AgentSettings(agents, settings);
     const controller = new MiniAppController({
@@ -174,7 +176,7 @@ export async function startWirebot(
       config.publicUrl === undefined && tunnel === undefined ? agentSettings : undefined,
       logger,
     );
-    for (const channel of channels) authChannels.set(channel.name, channel);
+    for (const channel of channels) connected.set(channel.name, channel);
     const chats = new Chats(
       join(data, "chats.json"),
       channels,
@@ -207,6 +209,7 @@ export async function startWirebot(
       transcripts,
       tasks,
       chats,
+      channels,
       questions,
       runMessages,
       startingOptions: (agent) => settings.read().agentOptions[agent] ?? {},

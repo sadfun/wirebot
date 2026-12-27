@@ -8,6 +8,7 @@ import { trimInsertionOrdered } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import type { Decide, Journal } from "../journal.js";
+import { wirebotSlashCommand } from "./commands.js";
 import {
   isWirebotAction,
   readPress,
@@ -23,7 +24,14 @@ interface Envelope {
   readonly body?: unknown;
 }
 
+/** An Events API payload: an event, or a notice such as `app_rate_limited` that has none. */
+interface EventsPayload {
+  readonly type?: unknown;
+  readonly event?: SlackEvent;
+}
+
 export interface SlackSlashCommandPayload {
+  readonly command?: string;
   readonly text?: string;
   readonly user_id?: string;
   readonly channel_id?: string;
@@ -36,6 +44,7 @@ export interface SlackHandlers {
   readonly bot: () => BotIdentity | undefined;
   /** It says through `decide` whether the event was Wirebot's, every time and once. */
   readonly event: (event: SlackEvent, bot: BotIdentity, decide: Decide) => Promise<void>;
+  /** Wirebot's own command, `/wirebot`. */
   readonly slashCommand: (payload: SlackSlashCommandPayload) => Promise<void>;
   /** A press of one of Wirebot's own controls. */
   readonly press: (press: SlackPress) => Promise<void>;
@@ -69,13 +78,9 @@ export class SlackEnvelopes {
     this.acknowledge(envelope);
     if (this.cameBefore(envelope)) return;
     const { type, body } = envelope;
-    if (type === "events_api") await this.event(body as { event?: SlackEvent } | undefined);
+    if (type === "events_api") await this.event(body as EventsPayload | undefined);
     else if (type === "interactive") await this.interaction(body as SlackInteractivePayload);
-    else if (type === "slash_commands") {
-      // The app's only command is Wirebot's.
-      this.#journal.write(body, true);
-      await this.#handlers.slashCommand(body as SlackSlashCommandPayload);
-    }
+    else if (type === "slash_commands") await this.command(body as SlackSlashCommandPayload);
   }
 
   /** First, whatever it is: Slack sends an envelope again when its ack is a few seconds late. */
@@ -105,12 +110,17 @@ export class SlackEnvelopes {
     return false;
   }
 
-  private async event(body: { event?: SlackEvent } | undefined): Promise<void> {
+  private async event(body: EventsPayload | undefined): Promise<void> {
     const event = body?.event;
+    if (event === undefined) {
+      // `app_rate_limited`: Slack drops what is over the app's hourly limit, a gap in the stream.
+      this.#logger.warn("Slack is dropping the app's events", { type: body?.type });
+      this.#journal.write(body, false);
+      return;
+    }
     const bot = this.#handlers.bot();
-    // `app_rate_limited` has no event. The bot's own messages come back, every few seconds while
-    // one streams.
-    if (event === undefined || bot === undefined || isBotsOwn(event, bot)) return;
+    // The bot's own messages come back, every few seconds while one streams.
+    if (bot === undefined || isBotsOwn(event, bot)) return;
     const decide = this.#journal.hold(event);
     try {
       await this.#handlers.event(event, bot, decide);
@@ -125,5 +135,11 @@ export class SlackEnvelopes {
     const own = press !== undefined && isWirebotAction(press.actionId);
     this.#journal.write(payload, own);
     if (own) await this.#handlers.press(press);
+  }
+
+  private async command(payload: SlackSlashCommandPayload): Promise<void> {
+    const own = payload.command === wirebotSlashCommand;
+    this.#journal.write(payload, own);
+    if (own) await this.#handlers.slashCommand(payload);
   }
 }
