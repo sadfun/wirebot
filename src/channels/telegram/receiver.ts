@@ -1,8 +1,8 @@
 /**
- * What Telegram brings, sorted: what a person the bot obeys says goes to the
- * core as a message or a command, and presses on the bot's own buttons go to
- * the question or the command they are of. The rest, such as what others say
- * in a group, is the journal's alone.
+ * What Telegram brings, sorted: what a person the bot obeys says to it goes to
+ * the core as a message or a command, and presses on the bot's own buttons go to
+ * the question or the command they are of. The rest, such as what people say to
+ * each other in a group, is the journal's alone.
  */
 import type { CallbackQuery, Message, MessageGenerationStopped, Update, User } from "grammy/types";
 import type {
@@ -12,17 +12,17 @@ import type {
   Inbox,
 } from "../../core/channel.js";
 import { type CommandReading, readCommand } from "../../core/commands.js";
-import { KeyedSerialQueue, withTimeout } from "../../shared/async.js";
+import { type Deferred, deferred, KeyedSerialQueue, withTimeout } from "../../shared/async.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { readArriving } from "../arrivals.js";
 import { decodeCommandAction } from "../command-actions.js";
-import { AlbumCollector } from "./albums.js";
+import { AlbumCollector, type AlbumMessages } from "./albums.js";
 import { ArrivingMessage } from "./arriving.js";
 import { matchTelegramCommand } from "./command.js";
 import { TelegramGuestResponder } from "./guest.js";
 import { type FileSource, InboundFiles } from "./inbound-files.js";
-import { isTelegramTopicLifecycleMessage } from "./message.js";
+import { callsBot, isTelegramTopicLifecycleMessage } from "./message.js";
 import { chatName, personName, telegramChatTitle } from "./names.js";
 import { isPersonalChat, type TelegramPlace, telegramIds, telegramPlace } from "./place.js";
 import { readPress } from "./question-text.js";
@@ -46,7 +46,7 @@ type Said = Pick<
   "text" | "syntheticText" | "context" | "command" | "attachments" | "acknowledge"
 >;
 
-/** A message the bot takes: who said it, and where it is answered. */
+/** A message of a person the bot obeys: who said it, and where it is answered. */
 interface Sent {
   readonly place: TelegramPlace;
   readonly from: User;
@@ -56,6 +56,8 @@ export class TelegramReceiver {
   readonly #reception: TelegramReception;
   readonly #logger: Logger;
   readonly #albums = new AlbumCollector((sender, album) => this.albumArrived(sender, album));
+  /** Whether each album of a group still being joined is to the bot, by its id. */
+  readonly #albumsToBot = new Map<string, Deferred<boolean>>();
   /** A person's messages in a chat, in order: what follows an album waits for its files. */
   readonly #handover = new KeyedSerialQueue();
 
@@ -69,27 +71,27 @@ export class TelegramReceiver {
    * item is with the others: updates are handled at once, and only begin in order.
    */
   public async receive(message: Message): Promise<void> {
-    const sent = this.taken(message);
+    const sent = this.sent(message);
     if (sent === undefined) {
       this.leave(message);
       return;
     }
     const { place, from } = sent;
     const { questions } = this.#reception.answering;
-    this.#logger.debug("Accepted Telegram message", idsOf(message));
     const sender = `${telegramConversationKey(place)}:${from.id}`;
-    const begin = (): ArrivingMessage => new ArrivingMessage(message, sent, this.files());
     if (message.media_group_id !== undefined) {
-      this.#albums.add(sender, message.media_group_id, message, begin);
+      this.#albums.add(sender, message.media_group_id, message);
       return;
     }
+    if (!this.isToBot([message], sent)) return;
+    this.#logger.debug("Accepted Telegram message", idsOf(message));
     this.#albums.flush(sender);
     const { command, whole } = this.reading(message);
     if (command !== undefined && !whole) {
       await this.deliver(this.command(message, sent, command));
       return;
     }
-    const arriving = begin();
+    const arriving = new ArrivingMessage([message], sent, this.files());
     const inbound = this.compose(arriving);
     // A new session does not wait for the messages it takes back, nor an answer for what is no answer.
     const isFirst = command !== undefined || questions.expects(from.id, place);
@@ -116,7 +118,7 @@ export class TelegramReceiver {
     if (!this.takesGuest(message)) return;
     const { answering, botUsername } = this.#reception;
     const place: TelegramPlace = { chatId: message.chat.id, destination: { kind: "chat" } };
-    const arriving = new ArrivingMessage(message, { place, from }, this.files(), references);
+    const arriving = new ArrivingMessage([message], { place, from }, this.files(), references);
     const content = await arriving.content();
     // A bare mention calls the bot to what it replies to or comes with, and is kept for it.
     // Telegram usernames are [A-Za-z0-9_], so no regex escaping is needed.
@@ -204,10 +206,19 @@ export class TelegramReceiver {
     });
   }
 
-  private albumArrived(sender: string, album: ArrivingMessage): void {
+  private albumArrived(sender: string, messages: AlbumMessages): void {
+    const [first] = messages;
+    const sent = this.sent(first);
+    const isToBot = sent !== undefined && this.isToBot(messages, sent);
+    const id = first.media_group_id ?? "";
+    this.#albumsToBot.get(id)?.resolve(isToBot);
+    this.#albumsToBot.delete(id);
+    if (!isToBot) return;
+    this.#logger.debug("Accepted Telegram album", idsOf(first));
+    const album = new ArrivingMessage(messages, sent, this.files());
     const coming = this.onItsWay(album, this.compose(album));
     this.handOver(sender, coming).catch((error: unknown) => {
-      this.#logger.error("Telegram album could not be read", error, idsOf(album.first));
+      this.#logger.error("Telegram album could not be read", error, idsOf(first));
     });
   }
 
@@ -249,21 +260,47 @@ export class TelegramReceiver {
   /**
    * Whether an update is Wirebot's own: a message or a command it takes, a
    * press on one of its buttons, Stop on its draft. The journal says so of
-   * each, as the handlers decide it.
+   * each, as the handlers decide it: of a group album's item once the album is whole.
    */
-  public isOwn(update: Update): boolean {
-    if (update.message !== undefined) return this.taken(update.message) !== undefined;
+  public isOwn(update: Update): boolean | Promise<boolean> {
+    if (update.message !== undefined) return this.takes(update.message);
     if (update.guest_message !== undefined) return this.takesGuest(update.guest_message);
     if (update.callback_query !== undefined) return isOwnPress(update.callback_query.data ?? "");
     const stopped = update.stopped_message_generation;
     return stopped !== undefined && this.isAllowed(stopped.chat);
   }
 
+  private takes(message: Message): boolean | Promise<boolean> {
+    const sent = this.sent(message);
+    if (sent === undefined) return false;
+    const { media_group_id: albumId } = message;
+    if (albumId === undefined || isPersonalChat(sent.place)) return this.isToBot([message], sent);
+    const verdict = this.#albumsToBot.get(albumId) ?? deferred<boolean>();
+    this.#albumsToBot.set(albumId, verdict);
+    return verdict.promise;
+  }
+
   /**
-   * A message the bot takes, with its place: what a person it obeys says in
-   * a chat it can answer in, unless it is a command to another bot.
+   * Whether a message, or an album, is to the bot. In a person's own chat with
+   * it every one is. In a group it takes a command, a tag or a reply to the bot,
+   * also in a topic it opened, so that people can talk there. The one exception
+   * answers a question the bot has asked its sender.
    */
-  private taken(message: Message): Sent | undefined {
+  private isToBot(messages: AlbumMessages, { place, from }: Sent): boolean {
+    const { botUsername, answering } = this.#reception;
+    if (isPersonalChat(place) || answering.questions.expects(from.id, place)) return true;
+    return messages.some(
+      (message) =>
+        matchTelegramCommand(message, botUsername).kind === "command" ||
+        callsBot(message, botUsername),
+    );
+  }
+
+  /**
+   * Who said a message, and where: a person the bot obeys, in a chat it can
+   * answer in, and not as a command to another bot.
+   */
+  private sent(message: Message): Sent | undefined {
     const { from } = message;
     if (from === undefined || isTelegramTopicLifecycleMessage(message)) return undefined;
     const place = telegramPlace(message);

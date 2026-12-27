@@ -233,7 +233,10 @@ export class TelegramChannel implements MessagingChannel {
       if (this.cameBefore(context.update.update_id)) return;
       // The bot's own service messages come back, as a topic it opened or a message it pinned.
       if (context.update.message?.from?.id !== context.me.id) {
-        this.#journal.write(context.update, receiver.isOwn(context.update));
+        const decide = this.#journal.hold(context.update);
+        const isOwn = receiver.isOwn(context.update);
+        if (isOwn instanceof Promise) void isOwn.then(decide);
+        else decide(isOwn);
       }
       await next();
     });

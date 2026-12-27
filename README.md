@@ -225,7 +225,7 @@ Skills, instructions and MCP servers are configured once, and every agent has th
 
 A message you send while the agent works goes to it straight away. The agent folds it into the work it is doing, or takes it right after; Wirebot marks it with 👀, and the reply follows your latest message.
 
-In a group chat, a channel or a thread, the agent is told who wrote each message. It gets the messages addressed to the bot (in Telegram, those of the people allowed); when what was said around one would help, it reads it from the messenger itself, or on Telegram, whose API keeps no history, from the copy of events.
+In a group chat, a channel or a thread, the agent is told who wrote each message. It gets the messages addressed to the bot by the people allowed; when what was said around one would help, it reads it from the messenger itself, or on Telegram, whose API keeps no history, from the copy of events.
 
 ### Questions and permission requests
 
@@ -264,7 +264,7 @@ Any other command goes to the chat's provider as written, so the provider's own 
 
 In a private chat you see the agent think and write as it goes, and Telegram's Stop button does what `/stop` does. An album is one message to the agent. Captions, replies, forwards, polls, contacts, locations and checklists reach it as text.
 
-In a group, every message of an allowed person that Telegram passes on goes to the agent. What others say there starts no work and is not given to the agent, which finds it in the copy of events when it needs it. Bots start with Telegram's privacy mode on: in a group the bot then sees only commands, replies to it and perhaps mentions, and nothing of what people say to each other. To let it follow the conversation, turn privacy mode off in @BotFather (`/setprivacy`) and add the bot to the group again, or make it an admin there.
+In a group, tag the bot, reply to one of its messages or send a command: whatever else people say there starts no work, also in a topic the bot opened for a task. When the agent asks you something, your next message there is the answer, with no tag needed. The agent finds the rest of the talk in the copy of events when it needs it, as far as the bot sees it: bots start with Telegram's privacy mode on, and then get only what is addressed to them, so there a question is best answered with its buttons or a reply. To let the bot follow the conversation, turn privacy mode off in @BotFather (`/setprivacy`) and add the bot to the group again, or make it an admin there.
 
 A reply and its files are one message: up to 50 photos, videos, GIFs, audio files and documents, with a picture where the text shows it. If Telegram refuses a file as a photo or video, it goes as a document; one that cannot go at all is named in the chat, and the text and the other files still arrive. Called as a guest in a chat it is not in, the bot can send text only.
 

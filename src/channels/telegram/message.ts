@@ -83,6 +83,19 @@ export function isTelegramTopicLifecycleMessage(message: Message): boolean {
   );
 }
 
+/** Whether a message tags the bot, or answers one of the bot's. */
+export function callsBot(message: Message, botUsername: string): boolean {
+  const { reply_to_message: answered } = message;
+  // In a topic what answers no message answers the topic's opening, the bot's own in one it opened.
+  const isReply =
+    answered?.from?.username === botUsername && !isTelegramTopicLifecycleMessage(answered);
+  if (isReply) return true;
+  // Telegram usernames are [A-Za-z0-9_], so no regex escaping is needed.
+  const tag = new RegExp(`(?<!\\w)@${botUsername}\\b`, "iu");
+  const { lines } = describePayload(message, { files: [], fileIds: new Set() }, "current");
+  return lines.some((line) => tag.test(line));
+}
+
 /** Read a message, or an album: its messages in order, one of which has the caption. */
 export function normalizeTelegramMessage(
   messages: readonly [Message, ...Message[]],

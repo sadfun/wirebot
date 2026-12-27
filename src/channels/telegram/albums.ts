@@ -5,38 +5,40 @@
  * says something else, since a chat's messages keep their order.
  */
 import type { Message } from "grammy/types";
-import type { ArrivingMessage } from "./arriving.js";
 
 /** Items come within a round trip to Telegram of each other. */
 const quietMs = 500;
 
+/** An album's messages, in order. */
+export type AlbumMessages = readonly [Message, ...Message[]];
+
 interface Album {
   readonly id: string;
-  readonly message: ArrivingMessage;
+  readonly messages: [Message, ...Message[]];
   timer: NodeJS.Timeout;
 }
 
 export class AlbumCollector {
   /** The album each sender is in the middle of: a person in a chat. */
   readonly #albums = new Map<string, Album>();
-  readonly #complete: (sender: string, message: ArrivingMessage) => void;
+  readonly #complete: (sender: string, album: AlbumMessages) => void;
 
   /** `complete` gets each album once, whole. */
-  public constructor(complete: (sender: string, message: ArrivingMessage) => void) {
+  public constructor(complete: (sender: string, album: AlbumMessages) => void) {
     this.#complete = complete;
   }
 
-  /** Take an item of the album `id`; `begin` makes a message of it when it is the first. */
-  public add(sender: string, id: string, item: Message, begin: () => ArrivingMessage): void {
+  /** Take an item of the album `id`. */
+  public add(sender: string, id: string, item: Message): void {
     const album = this.#albums.get(sender);
     if (album?.id === id) {
-      album.message.join(item);
+      album.messages.push(item);
       clearTimeout(album.timer);
       album.timer = this.timer(sender);
       return;
     }
     this.flush(sender);
-    this.#albums.set(sender, { id, message: begin(), timer: this.timer(sender) });
+    this.#albums.set(sender, { id, messages: [item], timer: this.timer(sender) });
   }
 
   /** The sender's album has all its items. */
@@ -45,7 +47,7 @@ export class AlbumCollector {
     if (album === undefined) return;
     clearTimeout(album.timer);
     this.#albums.delete(sender);
-    this.#complete(sender, album.message);
+    this.#complete(sender, album.messages);
   }
 
   public flushAll(): void {

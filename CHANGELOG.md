@@ -2,6 +2,12 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- In a Telegram group the bot answers when it is called, as in Slack: by a tag, a reply to one of its messages, or a command; the answer to its own question needs none of them. With privacy mode off, or as the group's admin, it used to answer every message of the people allowed.
+
 ## [0.6.0-beta16] - 2026-12-27
 
 What to do yourself after this update:

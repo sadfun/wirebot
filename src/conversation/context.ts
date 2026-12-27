@@ -78,18 +78,8 @@ function messengerContext(
   const chat =
     chatIds === undefined
       ? ""
-      : `This session began in the ${connectorName} chat whose ids in its API are ${chatIds}. ${whatComes(connectorName, connector)} Each comes with its ids in ${connectorName}'s API. When more of the conversation would clearly help you understand a message, look it up yourself; otherwise just answer.\n\n`;
+      : `This session began in the ${connectorName} chat whose ids in its API are ${chatIds}. You get only the messages people address to you in this ${connectorName} chat. Each comes with its ids in ${connectorName}'s API. When more of the conversation would clearly help you understand a message, look it up yourself; otherwise just answer.\n\n`;
   return `${chat}${connectorName}'s own Bot API is yours, with the bot's rights, at $${variable}_API with the token $${variable}_TOKEN when they are set, and so are those of the other messengers Wirebot is connected to: read chats, send messages and files anywhere the bot can, react to a message. A reaction can be the whole response, or come with a reply; don't announce it. Wirebot alone holds the bot's stream of updates: never take it (getUpdates, a webhook, a Socket Mode or Gateway connection); every event is copied, as it comes, to a file in $WIREBOT_EVENTS that any number of scripts can follow. The wirebot-messengers skill has the details.`;
-}
-
-/**
- * Which of the chat's messages reach the agent: in a Telegram group, every one of
- * the people allowed that the bot sees, to it or not; elsewhere what is written to it.
- */
-function whatComes(connectorName: string, connector: string): string {
-  return connector === "telegram"
-    ? "You get only the messages that the people allowed to use Wirebot write in this Telegram chat, as far as the bot sees them, so in a group some may be meant for others."
-    : `You get only the messages people address to you in this ${connectorName} chat.`;
 }
 
 /** Identifies the official Wirebot container; detailed guidance lives in its bundled skill. */
