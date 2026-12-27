@@ -14,6 +14,8 @@ import type { Logger } from "../../shared/logger.js";
 
 const firstWaitMs = 5_000;
 const longestWaitMs = 60_000;
+/** A runner that waits before its next try, as Telegram asked of it, does not hear a stop. */
+const stopWaitMs = 1_000;
 
 export class TelegramPolling {
   readonly #bot: Bot;
@@ -41,7 +43,7 @@ export class TelegramPolling {
 
   public async stop(): Promise<void> {
     this.#stopped.abort();
-    await this.#runner?.stop();
+    await Promise.race([this.#runner?.stop(), sleep(stopWaitMs, undefined, { ref: false })]);
   }
 
   private async again(error: unknown, ranMs: number): Promise<void> {

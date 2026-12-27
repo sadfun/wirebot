@@ -31,6 +31,8 @@ const ofMessages: ReadonlySet<string> = new Set([
   "MESSAGE_DELETE",
 ]);
 const waitingLimit = 1_000;
+/** By then discord.js has gone through what came before it was ready, a few in each turn of the event loop. */
+const catchUpMs = 10_000;
 
 export class DiscordDispatches {
   readonly #journal: Journal;
@@ -57,6 +59,9 @@ export class DiscordDispatches {
         });
       }
     });
+    this.#client.once(Events.ClientReady, () => {
+      setTimeout(() => this.settle(), catchUpMs).unref();
+    });
   }
 
   /**
@@ -68,6 +73,14 @@ export class DiscordDispatches {
     if (decide === undefined) return;
     this.#waiting.delete(id);
     if (toWirebot !== undefined) decide(toWirebot);
+  }
+
+  /**
+   * What is still undecided is nobody's: discord.js gives the connector no
+   * message of a channel it does not know, as one deleted meanwhile.
+   */
+  public settle(): void {
+    for (const id of [...this.#waiting.keys()]) this.decided(id, false);
   }
 
   private take({ t, d }: Dispatch): void {

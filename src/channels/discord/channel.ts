@@ -226,6 +226,7 @@ export class DiscordChannel implements MessagingChannel {
     this.#inbox = undefined;
     await this.#questions.closeAll();
     await this.#client.destroy();
+    this.#dispatches.settle();
     await this.#journal.settled();
   }
 

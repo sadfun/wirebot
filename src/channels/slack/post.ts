@@ -17,7 +17,7 @@ import { postReply } from "../post-reply.js";
 import { isFormRefused, type SlackApi, type SlackBody, type SlackPlace } from "./api.js";
 import { buttonRows, label, type SlackBlock, type SlackButton, section } from "./blocks.js";
 import { escapeSlackEntities, markdownToMrkdwn, mrkdwnParts } from "./format.js";
-import { commandActionPrefix } from "./interaction.js";
+import { commandActionPrefix, linkAction } from "./interaction.js";
 import {
   cutToBytes,
   filesPerMessage,
@@ -233,7 +233,7 @@ export function linkButton(button: ActionButton): SlackButton {
   return {
     type: "button",
     text: label(button.label),
-    action_id: "wirebot_link",
+    action_id: linkAction,
     url: button.url,
   };
 }

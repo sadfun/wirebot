@@ -5,6 +5,8 @@ import { isQuestionAction } from "./question-blocks.js";
 
 /** The `action_id` of the buttons that run a command, such as a reply's Stop. */
 export const commandActionPrefix = "wirebot_cmd";
+/** The `action_id` of a button that opens a page, which Slack opens itself: its press asks for nothing. */
+export const linkAction = "wirebot_link";
 
 /** Subset of a Slack `block_actions` payload relevant to the connector. */
 export interface SlackInteractivePayload {
@@ -50,12 +52,13 @@ export interface SlackPress {
   readonly ticked: readonly string[];
 }
 
-/** Whether a control is one of Wirebot's own: a question's, the settings', or one that runs a command. */
+/** Whether a control is one of Wirebot's own: a question's, the settings', one that runs a command or opens a page. */
 export function isWirebotAction(actionId: string): boolean {
   return (
     isQuestionAction(actionId) ||
     actionId.startsWith(slackConfigActionPrefix) ||
-    actionId.startsWith(commandActionPrefix)
+    actionId.startsWith(commandActionPrefix) ||
+    actionId === linkAction
   );
 }
 

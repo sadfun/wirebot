@@ -427,7 +427,7 @@ describe("Wirebot with the real agents", () => {
   );
 
   test(
-    "hidden tasks go on after Wirebot restarts, and /stop ends one, which its giver is told",
+    "a hidden task that a restart cut short is sent on by its giver, and /stop ends one, which its giver is told",
     async () => {
       const workspace = join(data, "workspace");
       await writeFile(join(workspace, "wait.sh"), waitScript);

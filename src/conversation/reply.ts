@@ -307,7 +307,7 @@ export class ReplyView {
       );
     }
     if (!this.#tools.has(id) && this.#answer.size > 0) {
-      this.#lastWords = this.answerText() || this.#lastWords;
+      this.#lastWords = this.lastText();
       this.#commentary = previewText(this.answerText());
       this.#work.said(this.#commentary);
       this.#answer.clear();
@@ -325,17 +325,22 @@ export class ReplyView {
 
   /**
    * What the agent wrote last, of a reply nobody watches: its caller has not
-   * seen the words before a tool call, so when none follow they are it.
+   * seen the words before a tool call, so when none follow they are it. Of a
+   * scheduled run it is the last message alone, as the run is told: that one
+   * may be the word for having nothing to say.
    */
   private lastText(): string {
-    return this.answerText() || this.#lastWords;
+    const said = this.invocation.run === undefined ? this.answerText() : this.messages().at(-1);
+    return said || this.#lastWords;
   }
 
   private answerText(): string {
-    return [...this.#answer.values()]
-      .map((text) => text.trim())
-      .filter((text) => text.length > 0)
-      .join("\n\n");
+    return this.messages().join("\n\n");
+  }
+
+  /** The reply so far, message by message. */
+  private messages(): readonly string[] {
+    return [...this.#answer.values()].map((text) => text.trim()).filter((text) => text.length > 0);
   }
 
   /** Bring the stream to the reply as it is now, without the files it names. */

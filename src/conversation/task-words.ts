@@ -9,7 +9,7 @@ import {
 } from "../acp/options.js";
 import { compactTruncate } from "../shared/text.js";
 import type { UsableModes } from "./task-modes.js";
-import type { Task } from "./tasks.js";
+import { interruptedReason, type Task } from "./tasks.js";
 
 /** What a task's agent knows beside the task. */
 export function taskFraming(from: string, task: Task): string {
@@ -23,24 +23,17 @@ export function taskFraming(from: string, task: Task): string {
   return `${from} handed you a task: it is this session's first message, and ${from} may write to you again. Do it yourself (your own subagents are fine), without handing it on with delegate_task. When you end your turn, your last message goes back to ${from}, so end with what you did or found, complete enough to act on. ${seen}`;
 }
 
-/** Sent to a task that a restart of Wirebot cut short. */
-export function continued(unread: readonly string[]): string {
-  const more =
-    unread.length === 0 ? "" : `\n\nSent to you since, and not read:\n\n${unread.join("\n\n")}`;
-  return `[Wirebot] Wirebot restarted. Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.${more}`;
-}
-
 /** After a restart, for a session told again how a task ended: it may have been told in a turn cut short. */
 export const toldAgain =
   "[Wirebot] Wirebot restarted. You may have been told this before, in a turn that was cut short: a step it took may have taken effect. Before you repeat one that changes state, confirm it did not.";
 
-export const lostReason = "Wirebot restarted before the task began.";
-export const interruptedReason = "Wirebot restarted while it worked, too many times in a row.";
+/** For whoever handed over a task that a restart cut short. */
+const goOnWithIt =
+  "Unless it is not needed any more, have it go on: write to it with delegate_task and its task_id. It still knows all it did, but perhaps not what you wrote to it last. A command or other action it had started may have finished or may still be running: have it check that before it repeats one that changes state.";
 
 /** For whoever wrote to a task whose agent did not take the words, and goes on without them. */
-export function notTakenText(task: Task, words: readonly string[], reason: string): string {
-  const missed = words.map((text) => `> ${compactTruncate(text, 300)}`).join("\n");
-  return `[Wirebot] Task ${task.id}, “${task.title}”, works on without what you wrote to it, since its agent did not take that in: ${reason}\n\n${missed}`;
+export function notTakenText(task: Task, words: string, reason: string): string {
+  return `[Wirebot] Task ${task.id}, “${task.title}”, works on without what you wrote to it, since its agent did not take that in: ${reason}\n\n> ${compactTruncate(words, 300)}`;
 }
 
 /** How a task ended, for the session that handed it over. */
@@ -58,6 +51,7 @@ export function endedText(
     task.opened === undefined
       ? "The person has not seen it: they hear of it from you."
       : `It ran in “${task.opened.title}”, where the person sees it and can go on with it.`,
+    task.reason === interruptedReason ? goOnWithIt : "",
   ];
   const words = message === undefined ? "It left no message." : `Its last message:\n\n${message}`;
   return `${facts.filter(Boolean).join(" ")} ${words}`;

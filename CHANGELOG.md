@@ -23,12 +23,13 @@ What to do yourself after this update:
 - `start_in_chat` takes the chat's id as the messenger's API gives it.
 - A task's whole record, and what a handover left out, are files the agent reads itself, named to it.
 - Wirebot keeps running when another program reads the bot's Telegram updates or sets a webhook, or when Slack limits its connections: it says so in its log and listens again. It used to stop.
+- When a restart of Wirebot cuts a handed-over task short, the agent that handed it over is told, and has the task go on, or not. Wirebot used to send the task on by itself, up to three times. The task still knows all it did.
 - Telegram buttons that Wirebot did not post are left to whoever posted them: Wirebot no longer answers their presses or takes them off.
 
 ### Fixed
 
 - When Wirebot stops while a scheduled run goes on with what a task it handed over found, the run is told again after the restart, and its answer comes. It used to be lost.
-- After a restart, a task a scheduled run handed over goes on only while the schedule's owner may still use Wirebot, as the runs themselves do.
+- After a restart, a scheduled run hears of a task it handed over only while the schedule's owner may still use Wirebot, as the runs themselves do.
 
 ### Removed
 

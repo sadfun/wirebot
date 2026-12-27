@@ -18,7 +18,8 @@ const runSchema = z.strictObject({
   apart: z.boolean(),
 });
 
-const taskSchema = z.strictObject({
+/** Not strict: beta15 kept more of a task, which nothing reads any more. */
+const taskSchema = z.object({
   id: z.string().min(1),
   title: z.string(),
   agent: z.string().min(1),
@@ -40,8 +41,6 @@ const taskSchema = z.strictObject({
     unattended: z.boolean(),
   }),
   state: z.enum(["working", "done", "stopped", "failed"]),
-  /** What was written to it that its agent has not read yet, for a restart to bring again. */
-  unread: z.array(z.string()).optional(),
   /** Why it failed. */
   reason: z.string().optional(),
   startedAt: z.string(),
@@ -49,14 +48,15 @@ const taskSchema = z.strictObject({
   endedAt: z.string().optional(),
   /** The session that handed it over has been told how it ended, or need not be. */
   reported: z.boolean(),
-  /** How often it was taken up again after Wirebot restarted. */
-  restarts: z.number().int().nonnegative(),
 });
 
 export type Task = Readonly<z.infer<typeof taskSchema>>;
 
 const storedSchema = z.strictObject({ version: z.literal(1), tasks: z.array(taskSchema) });
 type Stored = z.infer<typeof storedSchema>;
+
+/** Why a task failed that was at work when Wirebot stopped. */
+export const interruptedReason = "Wirebot restarted while it worked.";
 
 /** How many ended tasks are kept, the latest: past that, one is only read in its chat's record. */
 const keptEnded = 1_000;
@@ -69,6 +69,25 @@ export function chatOf(task: Pick<Task, "id" | "opened">): string {
 export class Tasks extends JsonStore<Stored> {
   public constructor(path: string, logger: Logger) {
     super(path, storedSchema, { version: 1, tasks: [] }, logger, "Ignoring invalid task list");
+  }
+
+  /**
+   * A task at work when Wirebot stopped was cut short, however Wirebot
+   * stopped. That is its end from here on, before anything can write to it:
+   * whoever handed it over is told, and has it go on.
+   */
+  public override async load(): Promise<void> {
+    await super.load();
+    if (!this.state.tasks.some(({ state }) => state === "working")) return;
+    const cutShort: Partial<Task> = {
+      state: "failed",
+      reason: interruptedReason,
+      endedAt: new Date().toISOString(),
+      reported: false,
+    };
+    await this.put(
+      this.state.tasks.map((task) => (task.state === "working" ? { ...task, ...cutShort } : task)),
+    );
   }
 
   public all(): readonly Task[] {
@@ -87,11 +106,6 @@ export class Tasks extends JsonStore<Stored> {
   /** The tasks handed over in a chat that are still working. */
   public workingFrom(chat: string): readonly Task[] {
     return this.state.tasks.filter((task) => task.state === "working" && task.from.chat === chat);
-  }
-
-  /** The tasks handed over in a chat whose end its agent has still to hear of. */
-  public unheardFrom(chat: string): readonly Task[] {
-    return this.state.tasks.filter((task) => !task.reported && task.from.chat === chat);
   }
 
   /** Keep a task, and return those no longer kept, to make room. */
