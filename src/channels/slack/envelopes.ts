@@ -1,7 +1,7 @@
 /**
  * What Slack sends over Socket Mode, envelope by envelope: each is acknowledged
- * at once, one that comes again is dropped, and the rest goes to the journal,
- * and to the connector when it is Wirebot's.
+ * at once, an event that comes again is dropped, and the rest goes to the
+ * journal, and to the connector when it is Wirebot's.
  */
 import type { SocketModeClient } from "@slack/socket-mode";
 import { trimInsertionOrdered } from "../../shared/collections.js";
@@ -27,6 +27,7 @@ interface Envelope {
 /** An Events API payload: an event, or a notice such as `app_rate_limited` that has none. */
 interface EventsPayload {
   readonly type?: unknown;
+  readonly event_id?: unknown;
   readonly event?: SlackEvent;
 }
 
@@ -52,7 +53,7 @@ export interface SlackHandlers {
 
 /**
  * Slack delivers at most 30,000 events an hour and repeats one within about 6
- * minutes, so the last 30,000 hold every event it can repeat.
+ * minutes, so the last 30,000 events hold every one it can repeat.
  */
 export const rememberedEvents = 30_000;
 
@@ -80,14 +81,16 @@ export class SlackEnvelopes {
 
   private async take(envelope: Envelope): Promise<void> {
     this.acknowledge(envelope);
-    if (this.cameBefore(envelope)) return;
     const { type, body } = envelope;
     if (type === "events_api") await this.event(body as EventsPayload | undefined);
     else if (type === "interactive") await this.interaction(body as SlackInteractivePayload);
     else if (type === "slash_commands") await this.command(body as SlackSlashCommandPayload);
   }
 
-  /** First, whatever it is: Slack sends an envelope again when its ack is a few seconds late. */
+  /**
+   * First, whatever it is: an ack later than 3 seconds makes Slack send an
+   * event again, and show a command or a press to the person as failed.
+   */
   private acknowledge({ ack, envelope_id: envelopeId }: Envelope): void {
     if (envelopeId === undefined) return;
     void ack().catch((error: unknown) => {
@@ -96,25 +99,19 @@ export class SlackEnvelopes {
   }
 
   /**
-   * An event Slack retries keeps its `event_id`; an envelope a dropped
-   * connection brings again keeps its own id. Neither may run twice.
+   * An event Slack sends again keeps its `event_id`. A command or a press it
+   * does not send again.
    */
-  private cameBefore({ envelope_id: envelopeId, body }: Envelope): boolean {
-    const eventId = (body as { event_id?: unknown } | undefined)?.event_id;
-    const key =
-      typeof eventId === "string"
-        ? `event:${eventId}`
-        : envelopeId === undefined
-          ? undefined
-          : `envelope:${envelopeId}`;
-    if (key === undefined) return false;
-    if (this.#seen.has(key)) return true;
-    this.#seen.add(key);
+  private cameBefore(eventId: unknown): boolean {
+    if (typeof eventId !== "string") return false;
+    if (this.#seen.has(eventId)) return true;
+    this.#seen.add(eventId);
     trimInsertionOrdered(this.#seen, rememberedEvents);
     return false;
   }
 
   private async event(body: EventsPayload | undefined): Promise<void> {
+    if (this.cameBefore(body?.event_id)) return;
     const event = body?.event;
     if (event === undefined) {
       // `app_rate_limited`: Slack drops what is over the app's hourly limit, a gap in the stream.

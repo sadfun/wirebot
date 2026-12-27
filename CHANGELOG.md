@@ -19,7 +19,7 @@ What to do yourself after this update:
 ### Changed
 
 - A scheduled run's last message is posted in its chat, with **Continue this run**. A run with nothing to tell says `NO_REPLY`, and nothing is posted. It used to have to send its message itself.
-- In a group, a channel or a thread the agent gets only the messages addressed to the bot, and reads what was said around them itself when that helps. Wirebot used to add the latest messages (50 of a Slack thread, 20 of a channel; 100 of a Discord thread, 30 of a channel; in Telegram what the bot overheard).
+- In a group, a channel or a thread the agent gets only the messages addressed to the bot (in Telegram, those of the people allowed), and reads what was said around them itself when that helps. Wirebot used to add the latest messages (50 of a Slack thread, 20 of a channel; 100 of a Discord thread, 30 of a channel; in Telegram what the bot overheard).
 - `start_in_chat` takes the chat's id as the messenger's API gives it.
 - A task's whole record, and what a handover left out, are files the agent reads itself, named to it.
 - Wirebot keeps running when another program reads the bot's Telegram updates or sets a webhook, or when Slack limits its connections: it says so in its log and listens again. It used to stop.

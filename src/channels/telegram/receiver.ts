@@ -169,17 +169,12 @@ export class TelegramReceiver {
     void api
       .answerCallbackQuery(query.id, { text: "Opening scheduled run…" })
       .catch(() => undefined);
-    const said = {
-      id: `callback:${query.id}`,
-      text: commandLine(command),
-      command,
-      attachments: [],
-    };
+    const said: Said = { text: commandLine(command), command, attachments: [] };
     await this.deliver(this.inbound(said, addressOf(message, place), { place, from: query.from }));
   }
 
   /** The person pressed Stop on a draft: the same as sending /stop where it is shown. */
-  public async generationStopped(stopped: MessageGenerationStopped, id: number): Promise<void> {
+  public async generationStopped(stopped: MessageGenerationStopped): Promise<void> {
     const { chat: person, message_thread_id: messageThreadId } = stopped;
     if (!this.isAllowed(person)) return;
     const command = { name: "stop", args: "" };
@@ -193,7 +188,7 @@ export class TelegramReceiver {
       isPrivate: true,
       title: messageThreadId === undefined ? chatName(person) : undefined,
     };
-    const said = { id: `stop:${id}`, text: commandLine(command), command, attachments: [] };
+    const said: Said = { text: commandLine(command), command, attachments: [] };
     await this.deliver(this.inbound(said, address, { place, from: person }));
   }
 

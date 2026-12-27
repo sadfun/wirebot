@@ -244,9 +244,10 @@ export class TelegramChannel implements MessagingChannel {
       await receiver.receiveGuest(message, update.reference_messages ?? message.reference_messages);
     });
     this.#bot.on("callback_query", async (context) => await receiver.press(context.callbackQuery));
-    this.#bot.on("stopped_message_generation", async (context) => {
-      await receiver.generationStopped(context.stoppedMessageGeneration, context.update.update_id);
-    });
+    this.#bot.on(
+      "stopped_message_generation",
+      async (context) => await receiver.generationStopped(context.stoppedMessageGeneration),
+    );
     this.#bot.catch((error) => {
       this.#logger.error("Telegram middleware failed", error.error, {
         updateId: error.ctx.update.update_id,
