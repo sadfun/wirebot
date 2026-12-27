@@ -87,17 +87,13 @@ thread somebody else opened, mention the bot or reply to it when you want it to 
 
 ### What the agent sees in a server
 
-With each message to the bot, the agent gets what people said around it, with their names:
+The agent gets the messages addressed to the bot, each with its ids in Discord's API, and reads the
+thread or the channel around one itself when that would help: so you can discuss something first and
+then write `@Wirebot what do you think?`. When you reply to a message, the agent gets that message
+with its files.
 
-- in a thread, its last 100 messages and the message it was opened from;
-- for a mention in a channel, the channel's last 30 messages of the past day.
-
-So you can discuss something first and then write `@Wirebot what do you think?`, or mention the bot
-without a word. The messages of other bots and webhooks count too, such as an alert you ask about.
-When you reply to a message, the agent gets that message with its files.
-
-People who are not on the allowlist cannot give the bot work, but the agent sees what they write in
-the channels and threads you call it to.
+People who are not on the allowlist cannot give the bot work, but the agent can read what they write
+where the bot can read.
 
 ### Commands
 
@@ -183,7 +179,7 @@ run's session without changing where the runs write.
   for a verified large app, not approved.
 - If Wirebot can read a channel but cannot answer, check **Send Messages** and **Send Messages in
   Threads** on the channel and its category.
-- If the agent says it could not read earlier messages, grant **Read Message History** there.
+- If the agent says it could not read the channel or the thread, grant **Read Message History** there.
 - If an answer says a file could not be attached for lack of a permission, grant **Attach Files**
   there.
 - If a mention gets a warning about threads, grant **Create Public Threads** and **Send Messages in

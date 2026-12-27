@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { Agents } from "./agents/registry.js";
 import { AgentSettings } from "./agents/settings.js";
 import type { SharedResources } from "./agents/shared.js";
+import { RunMessages } from "./automations/answer.js";
 import { ScheduledRunsEngine } from "./automations/engine.js";
 import { Schedules } from "./automations/schedules.js";
 import { AutomationStore } from "./automations/store.js";
@@ -181,13 +182,19 @@ export async function startWirebot(
     );
     await chats.load();
 
-    const scheduledRuns = new ScheduledRunsEngine({
-      store: automations,
-      conversations,
+    const runMessages = new RunMessages({
       channels,
       transcripts,
       workspace: config.workspace,
       outboundDirectory,
+      logger: logger.child({ component: "scheduled-runs" }),
+    });
+    const scheduledRuns = new ScheduledRunsEngine({
+      store: automations,
+      conversations,
+      channels,
+      messages: runMessages,
+      workspace: config.workspace,
       logger: logger.child({ component: "scheduled-runs" }),
     });
     const schedules = new Schedules({ store: automations, conversations, channels, chats });
@@ -201,6 +208,7 @@ export async function startWirebot(
       tasks,
       chats,
       questions,
+      runMessages,
       startingOptions: (agent) => settings.read().agentOptions[agent] ?? {},
       logger: logger.child({ component: "delegation" }),
     });
@@ -265,7 +273,8 @@ async function startNativeAccess(
   logger: Logger,
   resources: Stoppable[],
 ): Promise<Readonly<Record<string, string>>> {
-  const apis = serveNativeApis(nativeApis(config), logger.child({ component: "native-api" }));
+  const apiLogger = logger.child({ component: "native-api" });
+  const apis = serveNativeApis(nativeApis(config), config.port, apiLogger);
   resources.push(apis);
   const environment = agentEnvironment(config, apis.listening);
   const services = await Services.start(

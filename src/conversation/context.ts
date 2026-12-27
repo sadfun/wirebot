@@ -13,6 +13,8 @@ export interface SessionContext {
 export function sessionInstructions(context: SessionContext): string {
   return [
     context.remoteClient ? remoteClientContext(context.connector, context.agentName) : "",
+    // Whatever the person turned off of the above: these are the ids in each message, and its tools.
+    messengerContext(connectorDisplayName(context.connector), context.connector),
     context.container ? containerEnvironmentContext : "",
     context.shared.length === 0 ? "" : `${sharedHeading}\n\n${context.shared}`,
   ]
@@ -35,8 +37,6 @@ function remoteClientContext(connector: string, harnessName: string): string {
   return `This ${harnessName} session is operated through Wirebot, a remote messaging bridge. The user reads and replies through ${connectorName} and is not present at the machine where ${harnessName} and its commands run.
 
 Only what you write after your last tool call is your reply: say everything the user needs there. What you wrote before it they see at most in passing, while you work.
-
-${messengerContext(connectorName, connector)}
 
 Host-local UI is not visible or accessible to the user:
 - Do not open browsers, GUI applications, editors, file managers, or OAuth pages as a way of handing work to the user.

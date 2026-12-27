@@ -23,12 +23,14 @@ export function discordApi(botToken: string, port: number): NativeApi {
     answer: async (request) => {
       const url = new URL(request.url);
       if (!url.pathname.startsWith("/api/")) return new Response("Not Found\n", { status: 404 });
-      if (!isLocalToken(request.headers.get("authorization") ?? "", `Bot ${local}`)) {
+      const authorization = request.headers.get("authorization");
+      // Without one it goes on as it is, as an interaction's answer or a webhook's message does, with their own token.
+      if (authorization !== null && !isLocalToken(authorization, `Bot ${local}`)) {
         return Response.json({ message: "401: Unauthorized", code: 0 }, { status: 401 });
       }
 
       const headers = forwardedHeaders(request.headers);
-      headers.set("authorization", `Bot ${botToken}`);
+      if (authorization !== null) headers.set("authorization", `Bot ${botToken}`);
       if (!/^DiscordBot \(/u.test(headers.get("user-agent") ?? "")) {
         headers.set("user-agent", userAgent);
       }

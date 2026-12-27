@@ -26,6 +26,6 @@ export function scheduledPrompt(
 ${automation.prompt}
 </instructions>
 
-Read the memory file before doing the work, and update it with concise durable context before finishing. This is an unattended run: you cannot ask anyone a question or wait for approval. Your last message is posted in the schedule's chat as it is. When the run has nothing the person needs to hear, as when they asked to hear only of something that did not happen, make your last message exactly ${nothingToSay}, and nothing is posted.
+Read the memory file before doing the work, and update it with concise durable context before finishing. This is an unattended run: you cannot ask anyone a question or wait for approval. Your last message is posted in the schedule's chat as it is, with the files it names in \`<attach path="…"/>\` lines: an image you make goes too only when you save it in the workspace and attach it. When the run has nothing the person needs to hear, as when they asked to hear only of something that did not happen, make your last message exactly ${nothingToSay}, and nothing is posted.
 </${envelope}>`;
 }

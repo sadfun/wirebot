@@ -77,13 +77,11 @@ export class SlackInbound {
       context: { ...content.context, ...ids },
       responder,
       acknowledge: async () => {
-        await this.#reading.web.reactions
-          .add({ channel: event.channel, timestamp: event.ts, name: "eyes" })
-          .catch((error: unknown) => {
-            // Marked already: the person's or another app's 👀 is as good.
-            if ((error as { data?: { error?: string } }).data?.error !== "already_reacted")
-              throw error;
-          });
+        await this.#reading.web.reactions.add({
+          channel: event.channel,
+          timestamp: event.ts,
+          name: "eyes",
+        });
       },
     };
   }

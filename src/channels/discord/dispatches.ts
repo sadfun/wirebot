@@ -17,10 +17,12 @@ interface DispatchData {
   readonly id?: string;
   readonly channel_id?: string;
   readonly author?: { readonly id?: string };
+  /** READY's: the servers whose state follows, each in a GUILD_CREATE. */
+  readonly guilds?: readonly { readonly id?: string }[];
 }
 
-/** Of the connection, not of anybody's doing; a server's whole state comes in GUILD_CREATE. */
-const leftOut: ReadonlySet<string> = new Set(["READY", "RESUMED", "GUILD_CREATE"]);
+/** Of the connection, not of anybody's doing. */
+const leftOut: ReadonlySet<string> = new Set(["READY", "RESUMED"]);
 /** What the connector decides on, by the dispatch's `d.id`. */
 const decidedOn: ReadonlySet<string> = new Set(["MESSAGE_CREATE", "INTERACTION_CREATE"]);
 const ofMessages: ReadonlySet<string> = new Set([
@@ -35,6 +37,8 @@ export class DiscordDispatches {
   readonly #client: Client;
   readonly #logger: Logger;
   readonly #waiting = new Map<string, Decide>();
+  /** The servers READY named, whose GUILD_CREATE is their state as the session begins, not a join. */
+  #starting = new Set<string>();
 
   public constructor(journal: Journal, client: Client, logger: Logger) {
     this.#journal = journal;
@@ -67,6 +71,8 @@ export class DiscordDispatches {
   }
 
   private take({ t, d }: Dispatch): void {
+    if (t === "READY") this.#starting = new Set((d?.guilds ?? []).flatMap(({ id }) => id ?? []));
+    if (t === "GUILD_CREATE" && d?.id !== undefined && this.#starting.delete(d.id)) return;
     if (typeof t !== "string" || leftOut.has(t) || this.isBotsOwn(t, d) || this.cameBefore(t, d)) {
       return;
     }

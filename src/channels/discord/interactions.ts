@@ -72,6 +72,13 @@ export class DiscordInteractions {
   }
 
   private workFor(interaction: Interaction): (() => Promise<void>) | undefined {
+    // Wirebot's commands are the application's own; a server's are some script's.
+    if (
+      (interaction.isCommand() || interaction.isAutocomplete()) &&
+      interaction.commandGuildId !== null
+    ) {
+      return undefined;
+    }
     if (interaction.isAutocomplete()) return async () => await this.complete(interaction);
     if (interaction.isChatInputCommand()) return async () => await this.runFromMenu(interaction);
     if (!interaction.isButton() && !interaction.isStringSelectMenu()) return undefined;

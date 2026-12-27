@@ -5,7 +5,7 @@
  * whether Wirebot took the event as its own, which a script then leaves alone.
  * Writing holds nothing up, never throws, and a failure only logs.
  */
-import { appendFile, mkdir, rename, stat } from "node:fs/promises";
+import { appendFile, mkdir, open, rename, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
@@ -18,7 +18,6 @@ export type Decide = (toWirebot: boolean) => void;
 
 export class Journal {
   readonly #file: string;
-  readonly #rotationBytes: number;
   readonly #logger: Logger;
   #lines: string[] = [];
   #writing: Promise<void> | undefined;
@@ -26,10 +25,9 @@ export class Journal {
   #size: number | undefined;
   #failing = false;
 
-  public constructor(file: string, logger: Logger, rotateAtBytes = rotationBytes) {
+  public constructor(file: string, logger: Logger) {
     this.#file = file;
     this.#logger = logger;
-    this.#rotationBytes = rotateAtBytes;
   }
 
   /** Write an event Wirebot has decided on. */
@@ -84,17 +82,23 @@ export class Journal {
     this.#writing = undefined;
   }
 
-  private async put(text: string): Promise<void> {
-    const bytes = Buffer.byteLength(text);
+  private async put(lines: string): Promise<void> {
     try {
-      let size = this.#size ?? (await this.sizeNow());
+      let text = lines;
+      let size = this.#size;
+      if (size === undefined) {
+        size = await this.sizeNow();
+        // A line a crash or a full disk cut short would swallow the next one.
+        if (size > 0 && !(await endsLine(this.#file, size))) text = `\n${lines}`;
+      }
       // A rename keeps a reader at the old file until it has read it out; `tail -F` then opens the new one.
-      if (size > 0 && size + bytes > this.#rotationBytes) {
+      if (size > 0 && size + Buffer.byteLength(text) > rotationBytes) {
         await rename(this.#file, `${this.#file}.1`);
         size = 0;
+        text = lines;
       }
       await appendFile(this.#file, text, { mode: 0o600 });
-      this.#size = size + bytes;
+      this.#size = size + Buffer.byteLength(text);
       this.#failing = false;
     } catch (error) {
       this.#size = undefined;
@@ -117,5 +121,17 @@ export class Journal {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
       throw error;
     }
+  }
+}
+
+/** Whether a file of `size` bytes ends with a whole line. */
+async function endsLine(file: string, size: number): Promise<boolean> {
+  const handle = await open(file, "r");
+  try {
+    const last = Buffer.alloc(1);
+    await handle.read(last, 0, 1, size - 1);
+    return last[0] === 0x0a;
+  } finally {
+    await handle.close();
   }
 }

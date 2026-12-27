@@ -37,7 +37,7 @@ import {
   type SessionRef,
   sessionKey,
 } from "./session.js";
-import type { OpenRequest, Sessions } from "./sessions.js";
+import { modelOf, type OpenRequest, type Sessions } from "./sessions.js";
 import type { Incoming, Transcripts, Unseen } from "./transcript.js";
 import {
   answerNote,
@@ -105,10 +105,28 @@ export interface ScheduledTurn {
   started(session: SessionRef): Promise<void>;
 }
 
-/** How a scheduled run finished, and the session it ran in. */
+/** How a scheduled run's turn finished, and who wrote it, as its chat's record keeps it. */
 export interface RunAnswer {
   readonly reply: FinishedReply;
-  readonly session: LiveSession;
+  readonly agent: string;
+  readonly sessionId: string;
+  readonly model?: string | undefined;
+}
+
+/** What became of words told to a scheduled run: whether its session took them, and how the turn they began ended. */
+export interface RunTold {
+  readonly taken: boolean;
+  readonly answer?: RunAnswer | undefined;
+}
+
+/** Taken as the turn ends: a heartbeat's session gets its own model back after. */
+function answerOf(session: LiveSession, reply: FinishedReply): RunAnswer {
+  return {
+    reply,
+    agent: session.agent.id,
+    sessionId: session.ref.sessionId,
+    ...modelOf(session.configOptions),
+  };
 }
 
 /** A chat that starts with a message of its own, not with a person's: a task's. */
@@ -468,7 +486,6 @@ export class Conversations {
     };
   }
 
-  /** Run scheduled work, in the lane that `tryAcquireBackground` gave it. */
   /** Work a scheduled run; resolves with how it finished, for its answer to be posted. */
   public async runScheduled(turn: ScheduledTurn): Promise<RunAnswer> {
     const request: OpenRequest = {
@@ -588,31 +605,31 @@ export class Conversations {
   /**
    * The same for a session that may not be its chat's: a scheduled run's. It
    * gets the words once it is idle, in a turn that holds its lane to the end,
-   * so that nothing joins work nobody watches.
+   * so that nothing joins work nobody watches, and whose end is the run's to post.
    */
   public async tellRun(
     ref: SessionRef,
     request: ChatRequest,
     said: Incoming,
     invocation: Invocation,
-  ): Promise<boolean> {
+  ): Promise<RunTold> {
     const key = request.conversationKey;
     const work = this.sideWork(key);
     try {
       for (;;) {
         if (this.#restart !== undefined) await this.#restart;
         const lane = this.isCurrent(key, ref) ? key : sessionKey(ref);
-        const { taken, behind } = await this.#lanes.run(lane, async () => {
+        const { told, behind } = await this.#lanes.run(lane, async () => {
           const session = await this.#sessions.resume(ref, request);
           const prompt = await this.promptOf(session, said);
-          if (work.signal.aborted) return { taken: false };
+          if (work.signal.aborted) return { told: { taken: false } };
           if (session.busy) return { behind: session };
           const sent = await this.dispatch(session, prompt, invocation);
           const taken = await sent.taken;
-          await sent.view?.result;
-          return { taken };
+          const reply = await sent.view?.result;
+          return { told: { taken, answer: reply && answerOf(session, reply) } };
         });
-        if (behind === undefined) return taken;
+        if (behind === undefined) return told;
         // Outside the lane, where the person's messages still reach the work.
         await behind.idle();
       }
@@ -668,7 +685,7 @@ export class Conversations {
     // Cut short, it may not have said what it had to: it fails, which its chat is told.
     const reason = cutShort(reply);
     if (reason !== undefined) throw new Error(reason);
-    return { reply, session };
+    return answerOf(session, reply);
   }
 
   /** Stop what the chat's sessions do, and withdraw what they ask; false when there was nothing. */

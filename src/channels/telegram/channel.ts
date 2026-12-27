@@ -12,6 +12,7 @@ import type {
   OutboundMessage,
   ProviderReference,
 } from "../../core/channel.js";
+import { trimInsertionOrdered } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { encodeCommandAction } from "../command-actions.js";
@@ -37,6 +38,9 @@ interface WithReferences {
   readonly reference_messages?: readonly Message[];
 }
 
+/** getUpdates' largest batch. */
+const rememberedUpdates = 100;
+
 export class TelegramChannel implements MessagingChannel {
   public readonly name = "telegram";
   readonly #bot: Bot;
@@ -46,6 +50,7 @@ export class TelegramChannel implements MessagingChannel {
   readonly #files: FileSource;
   readonly #answering: TelegramAnswering;
   readonly #journal: Journal;
+  readonly #seenUpdates = new Set<string>();
   #receiver: TelegramReceiver | undefined;
   #polling: TelegramPolling | undefined;
 
@@ -100,10 +105,12 @@ export class TelegramChannel implements MessagingChannel {
       {
         fetch: {
           timeout: this.#pollTimeout,
-          // Edits, reactions and the bot's own membership are for the journal alone.
+          // Edits, channel posts, reactions and the bot's own membership are for the journal alone.
           allowed_updates: [
             "message",
             "edited_message",
+            "channel_post",
+            "edited_channel_post",
             "guest_message",
             "callback_query",
             "message_reaction",
@@ -198,10 +205,28 @@ export class TelegramChannel implements MessagingChannel {
     };
   }
 
+  /**
+   * A poll begun again starts from Telegram's last confirmed offset, so it
+   * gets again what the last poll took and did not confirm: at most one batch,
+   * of at most 100 updates. Not by the highest id: after a week without
+   * updates Telegram picks the next id at random.
+   */
+  private cameBefore(updateId: number): boolean {
+    const key = String(updateId);
+    if (this.#seenUpdates.has(key)) return true;
+    this.#seenUpdates.add(key);
+    trimInsertionOrdered(this.#seenUpdates, rememberedUpdates);
+    return false;
+  }
+
   private listen(receiver: TelegramReceiver): void {
     // First of all, and as it came: what the handlers below make of an update, the receiver tells already.
     this.#bot.use(async (context, next) => {
-      this.#journal.write(context.update, receiver.isOwn(context.update));
+      if (this.cameBefore(context.update.update_id)) return;
+      // The bot's own service messages come back, as a topic it opened or a message it pinned.
+      if (context.update.message?.from?.id !== context.me.id) {
+        this.#journal.write(context.update, receiver.isOwn(context.update));
+      }
       await next();
     });
     this.#bot.on("message", async (context) => await receiver.receive(context.message));

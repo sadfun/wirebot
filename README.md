@@ -75,7 +75,7 @@ TELEGRAM_BOT_TOKEN=123456:replace-me
 TELEGRAM_ALLOWED_USER_IDS=123456789
 ```
 
-`TELEGRAM_ALLOWED_USER_IDS` is a comma-separated list. Other accounts cannot give Wirebot work, not by a guest-mode mention either; in a group the agent does get what they say, as context.
+`TELEGRAM_ALLOWED_USER_IDS` is a comma-separated list. Other accounts cannot give Wirebot work, not by a guest-mode mention either; what they say in a group is in the copy of events agents can read.
 
 For Slack instead, or as well, follow the [Slack connector setup](docs/slack.md) and set `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, and `SLACK_ALLOWED_USER_IDS`. For Discord, follow the [Discord connector setup](docs/discord.md) and set `DISCORD_BOT_TOKEN` and `DISCORD_ALLOWED_USER_IDS`.
 
@@ -201,13 +201,13 @@ The agents' own subagents (Claude's Task tool, Codex's subagents) work as before
 
 ### The messengers' own APIs
 
-An agent works with a messenger through the messenger's own Bot API, which models know well, with the bot's rights: it reads a thread or a channel when more of the conversation would help, writes to other chats and people, sends files and reacts. Wirebot gives every agent a local address for each connected messenger that puts the bot's token in, `WIREBOT_TELEGRAM_API`, `WIREBOT_SLACK_API` and `WIREBOT_DISCORD_API`, each with a token of its own for that address (`WIREBOT_TELEGRAM_TOKEN`…), on ports 8788, 8789 and 8790 of `127.0.0.1` (`WIREBOT_API_PORT` moves them). The bot's real tokens never reach the agents. Each message comes to the agent with its ids in that API, the chat's, the message's and its author's, and the bundled `wirebot-messengers` skill says the rest.
+An agent works with a messenger through the messenger's own Bot API, which models know well, with the bot's rights: it reads a thread or a channel when more of the conversation would help, writes to other chats and people, sends files and reacts. Wirebot gives every agent a local address for each connected messenger that puts the bot's token in, `WIREBOT_TELEGRAM_API`, `WIREBOT_SLACK_API` and `WIREBOT_DISCORD_API`, each with a token of its own for that address (`WIREBOT_TELEGRAM_TOKEN`…), on ports 8788, 8789 and 8790 of `127.0.0.1` (`WIREBOT_API_PORT` moves them; a second Wirebot on the same host's network needs ports of its own here too). The bot's real tokens never reach the agents. Each message comes to the agent with its ids in that API, the chat's, the message's and its author's, and the bundled `wirebot-messengers` skill says the rest.
 
 What an agent may do there is all the bot may do: the address passes every call on.
 
 Only Wirebot reads the bot's stream of incoming updates, which each messenger gives to one reader at a time. Every event it receives is copied, as it comes, to `/data/events/<messenger>.jsonl`, a JSON line each, marked `to_wirebot` when Wirebot took it as its own (a message it gave to a session, a press of its own button), so that scripts can follow a chat, as many at once as you like, without taking anything from Wirebot: “watch #alerts and DM me when someone mentions me” works. Each file holds up to 50 MB before it is renamed `<messenger>.jsonl.1`, so the two keep about 100 MB per messenger. On Telegram, whose API keeps no history, the file is also the only record of what the bot saw.
 
-A long-running script is kept up in the container by `runsvdir` (runit), which Wirebot starts: a directory `/data/services/<name>/` with an executable `run` in any language runs as long as Wirebot does, again after a restart or an image update, and again when it exits. The agents know how; `sv status <name>` shows one.
+A long-running script is kept up in the container by `runsvdir` (runit), which Wirebot starts: a directory `/data/services/<name>/` with an executable `run` in any language runs as long as Wirebot does, again after a restart or an image update, and again when it exits. The agents know how; `sv status /data/services/<name>` shows one.
 
 ## Shared skills, instructions and MCP servers
 
@@ -221,7 +221,7 @@ Skills, instructions and MCP servers are configured once, and every agent has th
 
 A message you send while the agent works goes to it straight away. The agent folds it into the work it is doing, or takes it right after; Wirebot marks it with 👀, and the reply follows your latest message.
 
-In a group chat, a channel or a thread, the agent is told who wrote each message. It gets only the messages addressed to the bot; when what was said around one would help, it reads it from the messenger itself.
+In a group chat, a channel or a thread, the agent is told who wrote each message. It gets the messages addressed to the bot (in Telegram, those of the people allowed); when what was said around one would help, it reads it from the messenger itself, or on Telegram, whose API keeps no history, from the copy of events.
 
 ### Questions and permission requests
 
@@ -233,7 +233,7 @@ A question waits for as long as you need. `/stop`, `/new` and moving the chat to
 
 Files you send are saved under `.wirebot/attachments` in the workspace and named to the agent; images go as images to an agent that takes them.
 
-An agent sends files as part of its reply: it names each on a line of its own, `<attach path="artifacts/report.pdf"/>`, which you do not see, and the reply arrives with its files, in one message wherever the messenger can show them so. A scheduled run's answer attaches files the same way. A path or a link in the text sends nothing. Only files in the workspace can be attached; images the agent generates come with the reply by themselves. When a file could not be attached, you are told which and why, and so is the agent, with the next message.
+An agent sends files as part of its reply: it names each on a line of its own, `<attach path="artifacts/report.pdf"/>`, which you do not see, and the reply arrives with its files, in one message wherever the messenger can show them so. A scheduled run's answer attaches files the same way. A path or a link in the text sends nothing. Only files in the workspace can be attached; images the agent generates come with a chat's reply by themselves, not with a scheduled run's answer. When a file could not be attached, you are told which and why; of a chat's reply, the agent is told too, with the next message.
 
 ## Commands
 
@@ -260,21 +260,21 @@ Any other command goes to the chat's provider as written, so the provider's own 
 
 In a private chat you see the agent think and write as it goes, and Telegram's Stop button does what `/stop` does. An album is one message to the agent. Captions, replies, forwards, polls, contacts, locations and checklists reach it as text.
 
-In a group, every message of an allowed person that Telegram passes on goes to the agent. What others say there does not start any work, but the agent gets it, with their names, along with the next message it answers. Bots start with Telegram's privacy mode on: in a group the bot then sees only commands, replies to it and perhaps mentions, and nothing of what people say to each other. To let it follow the conversation, turn privacy mode off in @BotFather (`/setprivacy`) and add the bot to the group again, or make it an admin there.
+In a group, every message of an allowed person that Telegram passes on goes to the agent. What others say there starts no work and is not given to the agent, which finds it in the copy of events when it needs it. Bots start with Telegram's privacy mode on: in a group the bot then sees only commands, replies to it and perhaps mentions, and nothing of what people say to each other. To let it follow the conversation, turn privacy mode off in @BotFather (`/setprivacy`) and add the bot to the group again, or make it an admin there.
 
 A reply and its files are one message: up to 50 photos, videos, GIFs, audio files and documents, with a picture where the text shows it. If Telegram refuses a file as a photo or video, it goes as a document; one that cannot go at all is named in the chat, and the text and the other files still arrive. Called as a guest in a chat it is not in, the bot can send text only.
 
-Telegram's hosted Bot API lets a bot download files of up to 20 MB and send files of up to 50 MB. Of a larger file you send, the agent gets the name and the reason; a larger one of the agent's is named in the chat. Set `TELEGRAM_API_BASE` to a [local Bot API server](https://core.telegram.org/bots/api#using-a-local-bot-api-server) to remove the download limit and send larger files.
+Telegram's hosted Bot API lets a bot download files of up to 20 MB and send files of up to 50 MB. Of a larger file you send, the agent gets the name and the reason; a larger one of the agent's is named in the chat. Set `TELEGRAM_API_BASE` to a [local Bot API server](https://core.telegram.org/bots/api#using-a-local-bot-api-server) to remove the download limit and send larger files. In its `--local` mode, the path `getFile` answers with names the bot's real token, so the agents see it.
 
 ## Slack
 
-Wirebot connects to Slack over [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode), so it needs no public URL. A direct message with the bot is one conversation; in channels the bot answers mentions in threads, and each thread is a conversation of its own. With each message to it in a channel or thread, the bot also reads what others said there before, with their names. When the agent asks something, the question arrives with buttons, a menu or checkboxes; you can also just write your answer, in a thread without a mention too.
+Wirebot connects to Slack over [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode), so it needs no public URL. A direct message with the bot is one conversation; in channels the bot answers mentions in threads, and each thread is a conversation of its own. When what others said in the thread or the channel would help, the agent reads it through Slack's API. When the agent asks something, the question arrives with buttons, a menu or checkboxes; you can also just write your answer, in a thread without a mention too.
 
 [docs/slack.md](docs/slack.md) walks through creating the Slack app from a manifest, collecting both tokens, and first steps.
 
 ## Discord
 
-Wirebot connects through the Discord Gateway with [discord.js](https://github.com/discordjs/discord.js), so it needs no inbound webhook or public URL. Direct messages are ordinary conversations. In a server, mention the bot in a text channel and Wirebot opens a thread for the task; in that thread you write on without a mention. In a thread somebody else opened, mention the bot when you want it to act. With each message in a server the agent gets what people said around it, with their names. Nothing the bot writes pings anyone.
+Wirebot connects through the Discord Gateway with [discord.js](https://github.com/discordjs/discord.js), so it needs no inbound webhook or public URL. Direct messages are ordinary conversations. In a server, mention the bot in a text channel and Wirebot opens a thread for the task; in that thread you write on without a mention. In a thread somebody else opened, mention the bot when you want it to act. When what people said around a message would help, the agent reads it through Discord's API. Nothing Wirebot writes pings anyone.
 
 [docs/discord.md](docs/discord.md) covers the Developer Portal intent, invite permissions, user IDs, and first run.
 
@@ -346,7 +346,7 @@ bun run compile    # single-file executable in dist/wirebot
 docker build .     # the release image
 ```
 
-Source runs keep the agents' own sandboxes on — Codex's `workspace-write` and Claude's `acceptEdits` mode — and store state under `./.wirebot`. They install the pinned agents on first start (`agents/bun.lock`, run by Wirebot itself as Bun). cloudflared and curl-impersonate come from PATH: without cloudflared or `PUBLIC_URL` there is no web address, and without curl-impersonate voice messages are not transcribed. `wirebot check` starts every agent and says whether it is signed in.
+Source runs keep the agents' own sandboxes on — Codex's `workspace-write` and Claude's `acceptEdits` mode — and store state under `./.wirebot`. There an agent asks before a command reaches a messenger's API, so a scheduled run, which nobody answers, cannot write to other chats. They install the pinned agents on first start (`agents/bun.lock`, run by Wirebot itself as Bun). cloudflared and curl-impersonate come from PATH: without cloudflared or `PUBLIC_URL` there is no web address, and without curl-impersonate voice messages are not transcribed. `wirebot check` starts every agent and says whether it is signed in.
 
 Messaging transports depend only on `src/core/channel.ts`; Telegram, Slack, and Discord implement the same contract. Agents depend only on ACP: `src/acp` is the client, and `src/agents/profiles.ts` says what ACP does not — which adapter runs an agent, where it keeps its home, and its defaults. Adding an ACP agent is one entry there and one line in `agents/package.json`. Every session gets Wirebot's own MCP server, on localhost, with a bearer token of its own, so a tool knows which chat and session it acts for.
 

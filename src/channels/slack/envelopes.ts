@@ -1,7 +1,7 @@
 /**
  * What Slack sends over Socket Mode, envelope by envelope: each is acknowledged
- * at once, one that comes again is dropped, and the rest goes to the connector
- * or, when it is none of Wirebot's, to the journal alone.
+ * at once, one that comes again is dropped, and the rest goes to the journal,
+ * and to the connector when it is Wirebot's.
  */
 import type { SocketModeClient } from "@slack/socket-mode";
 import { trimInsertionOrdered } from "../../shared/collections.js";
@@ -72,6 +72,8 @@ export class SlackEnvelopes {
     if (type === "events_api") await this.event(body as { event?: SlackEvent } | undefined);
     else if (type === "interactive") await this.interaction(body as SlackInteractivePayload);
     else if (type === "slash_commands") {
+      // The app's only command is Wirebot's.
+      this.#journal.write(body, true);
       await this.#handlers.slashCommand(body as SlackSlashCommandPayload);
     }
   }
@@ -120,7 +122,8 @@ export class SlackEnvelopes {
 
   private async interaction(payload: SlackInteractivePayload): Promise<void> {
     const press = readPress(payload);
-    if (press !== undefined && isWirebotAction(press.actionId)) await this.#handlers.press(press);
-    else this.#journal.write(payload, false);
+    const own = press !== undefined && isWirebotAction(press.actionId);
+    this.#journal.write(payload, own);
+    if (own) await this.#handlers.press(press);
   }
 }

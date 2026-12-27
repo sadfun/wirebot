@@ -94,8 +94,8 @@ const claude: AgentProfile = {
     CLAUDE_CODE_REMOTE: undefined,
   }),
   // Wirebot's own tools never ask, whatever the home's settings say: a scheduled
-  // run has nobody to ask, and the owner lets them reach every chat. With nobody
-  // to ask it does not get the tool for asking either, and decides itself.
+  // run has nobody to ask. With nobody to ask it does not get the tool for asking
+  // either, and decides itself.
   sessionMeta: (unattended) => ({
     claudeCode: {
       options: {

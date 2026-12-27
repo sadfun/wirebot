@@ -60,9 +60,32 @@ export async function forward(
     const reason = errorMessage(error);
     return new Response(`Wirebot could not reach ${upstream.host}: ${reason}\n`, { status: 502 });
   }
-  return new Response(answer.body, {
+  return new Response(answer.body && unnamed(answer.body, upstream.host), {
     status: answer.status,
     statusText: answer.statusText,
     headers: forwardedHeaders(answer.headers),
+  });
+}
+
+/**
+ * The answer's body as it comes, but an error in it says only which host
+ * broke off: Bun prints a body's error with the URL it was fetched from,
+ * which holds Telegram's real token.
+ */
+function unnamed(body: ReadableStream<Uint8Array>, host: string): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  return new ReadableStream({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) controller.close();
+        else controller.enqueue(value);
+      } catch {
+        controller.error(new Error(`${host} ended its answer early`));
+      }
+    },
+    async cancel(reason) {
+      await reader.cancel(reason);
+    },
   });
 }

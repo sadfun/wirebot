@@ -28,9 +28,26 @@ export function telegramApi(botToken: string, apiBase: string, port: number): Na
       const [, file = "", token = "", rest = ""] = match;
       if (!isLocalToken(decoded(token), local)) return unauthorized();
       const upstream = new URL(`${apiBase}${file}/bot${botToken}${rest}${url.search}`);
-      return await forward(request, upstream, forwardedHeaders(request.headers), request.body);
+      const answer = await forward(
+        request,
+        upstream,
+        forwardedHeaders(request.headers),
+        request.body,
+      );
+      return withoutRealToken(answer, botToken, local);
     },
   };
+}
+
+/** A redirect names the path it was asked for, which holds the real token: the client gets its own. */
+function withoutRealToken(answer: Response, botToken: string, local: string): Response {
+  const location = answer.headers.get("location");
+  if (location === null) return answer;
+  const named = location
+    .replaceAll(botToken, local)
+    .replaceAll(encodeURIComponent(botToken), encodeURIComponent(local));
+  answer.headers.set("location", named);
+  return answer;
 }
 
 /** python-telegram-bot percent-encodes the token's colon in file paths. */

@@ -12,6 +12,7 @@ import type { SessionConfigOption } from "@agentclientprotocol/sdk/experimental/
 import type { AcpAgent } from "../acp/agent.js";
 import { findOption, type OptionValue } from "../acp/options.js";
 import type { Agents } from "../agents/registry.js";
+import type { RunMessages } from "../automations/answer.js";
 import {
   commandText,
   type OpenedChat,
@@ -69,6 +70,8 @@ export interface DelegationsOptions {
   readonly tasks: Tasks;
   readonly chats: Chats;
   readonly questions: Questions;
+  /** Where a scheduled run that goes on once a task it handed over ended posts its answer. */
+  readonly runMessages: RunMessages;
   /** The person's options for each agent's new sessions. */
   readonly startingOptions: (agent: string) => Readonly<Record<string, OptionValue>>;
   readonly logger: Logger;
@@ -513,11 +516,19 @@ export class Delegations {
     if (run === undefined || continued) {
       return await conversations.tell(chat, said, this.invocationIn(task, giver));
     }
-    return await conversations.tellRun(run, { ...chat, unattended: true }, said, {
+    const told = await conversations.tellRun(run, { ...chat, unattended: true }, said, {
       owner: from.owner,
       deliveryTarget: from.target,
       run,
     });
+    if (told.answer !== undefined && from.target !== undefined) {
+      const place = { runId: run.id, name: run.name, target: from.target, chat: from.chat };
+      const reason = cutShort(told.answer.reply);
+      const { runMessages } = this.#options;
+      if (reason === undefined) await runMessages.answer(place, told.answer);
+      else if (told.answer.reply.ended !== "stopped") await runMessages.failure(place, reason);
+    }
+    return told.taken;
   }
 
   /** Tell the person themselves: the agent they asked cannot. */

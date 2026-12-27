@@ -79,7 +79,7 @@ export class Transcripts {
 
   public async append(conversation: string, entry: TranscriptEntry): Promise<void> {
     const path = this.path(conversation);
-    await this.#writes.run(path, async () => await this.write(path, [entry]));
+    await this.#writes.run(path, async () => await this.write(path, entry));
   }
 
   /** How many entries the chat has, once those on their way are kept. */
@@ -132,11 +132,11 @@ export class Transcripts {
     return { entries, length };
   }
 
-  private async write(path: string, entries: readonly TranscriptEntry[]): Promise<void> {
+  private async write(path: string, entry: TranscriptEntry): Promise<void> {
     this.#directoryReady ??= ensureDirectory(this.#directory);
     await this.#directoryReady;
-    // On lines of their own also after one that a crash or a full disk cut short.
-    await appendFile(path, `\n${entries.map(lineOf).join("")}`, { mode: 0o600 });
+    // On a line of its own also after one that a crash or a full disk cut short.
+    await appendFile(path, `\n${lineOf(entry)}`, { mode: 0o600 });
   }
 
   /** The chat's entries, from its start or a known place, read a line at a time: a chat's history only grows. */

@@ -7,7 +7,7 @@ All notable changes to Wirebot are documented in this file.
 What to do yourself after this update:
 
 - **Slack**: put the manifest from [docs/slack.md](docs/slack.md) into your app and reinstall the app. Its new permissions let the agents use Slack's own API as the bot (`reactions:read`), and its new events (`reaction_added`, `reaction_removed`) reach the agents' scripts.
-- Scripts and prompts that named `send_message`, `chats` or the history tools: nothing to change in a schedule; a run's answer is now posted by itself.
+- **Schedules**: one whose prompt says to post with `send_message` needs no change, as a run's last message is now posted by itself. One that writes to another chat names it by Wirebot's own id (such as `telegram:-100123:7`, from `chats`): change its prompt in `/schedules` or the web app to the chat's id in the messenger (`chat_id`, a Slack or Discord channel id) and say that the run writes there through the messenger's API.
 
 ### Added
 

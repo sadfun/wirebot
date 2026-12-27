@@ -13,10 +13,9 @@ What works in Slack:
   answers in a thread. Each thread is a conversation of its own. Every message
   to the bot needs a mention, in a thread it already answers in too, so people
   can talk there undisturbed.
-- **What people said in between**: with each message to it the bot reads what
-  others wrote in the thread, with their names: the first message and the
-  latest 50. When you call it with a new message of a channel, it reads the
-  channel's latest 20, none older than a day.
+- **What people said in between**: when it would help, the agent reads the
+  thread or the channel through Slack's API, so you can discuss something
+  first and then ask the bot what it thinks.
 - **Files, both ways**: what you attach reaches the agent, and what the agent
   makes comes in the same message as its answer.
 - **Questions**: when the agent asks something, or needs your permission, the
@@ -219,13 +218,8 @@ app's slash command run inside a thread. So there are two ways to give one:
 
 - **Authorization**: messages, commands, and button clicks from users outside
   `SLACK_ALLOWED_USER_IDS` are ignored (and logged). What they say in a thread
-  is part of what the bot reads there. Scheduled runs re-check the owner
+  is there for the agent to read. Scheduled runs re-check the owner
   against the allowlist before every unattended execution.
-- **Reading a thread**: the bot is given the words of other people and of other
-  bots, their alerts included, with a word for each file or picture: ask for a
-  file by attaching it to a message to the bot. When Slack does not let it read
-  the thread, your message still goes, and the agent is told that it lacks the
-  rest.
 - **Files you send**: up to 100 MB each, of any type, forwarded ones and those
   from a channel shared with another workspace included. Of a file kept in
   Google Drive, Dropbox or alike the agent gets the link. Files are downloaded

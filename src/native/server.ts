@@ -14,9 +14,14 @@ export interface ServedApis {
 
 type Server = ReturnType<typeof Bun.serve>;
 
-export function serveNativeApis(apis: readonly NativeApi[], logger: Logger): ServedApis {
+/** `webPort` is the web app's, which starts after these and must find its port free. */
+export function serveNativeApis(
+  apis: readonly NativeApi[],
+  webPort: number,
+  logger: Logger,
+): ServedApis {
   const served = apis.flatMap((api) => {
-    const server = listen(api, logger);
+    const server = listen(api, webPort, logger);
     return server === undefined ? [] : [{ api, server }];
   });
   return {
@@ -28,7 +33,11 @@ export function serveNativeApis(apis: readonly NativeApi[], logger: Logger): Ser
   };
 }
 
-function listen(api: NativeApi, logger: Logger): Server | undefined {
+function listen(api: NativeApi, webPort: number, logger: Logger): Server | undefined {
+  if (api.port === webPort) {
+    leftOut(api, "it is the web app's port (PORT): move these with WIREBOT_API_PORT", logger);
+    return undefined;
+  }
   try {
     const server = Bun.serve({
       hostname: "127.0.0.1",
@@ -45,11 +54,15 @@ function listen(api: NativeApi, logger: Logger): Server | undefined {
     });
     return server;
   } catch (error) {
-    logger.warn("The messenger's API for agents could not listen; agents go without it", {
-      messenger: api.messenger,
-      port: api.port,
-      error: errorMessage(error),
-    });
+    leftOut(api, errorMessage(error), logger);
     return undefined;
   }
+}
+
+function leftOut(api: NativeApi, error: string, logger: Logger): void {
+  logger.warn("The messenger's API for agents could not listen; agents go without it", {
+    messenger: api.messenger,
+    port: api.port,
+    error,
+  });
 }

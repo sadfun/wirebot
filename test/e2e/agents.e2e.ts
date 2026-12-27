@@ -615,6 +615,26 @@ describe("Wirebot with the real agents", () => {
   );
 
   test(
+    "a scheduled run that hands a task over posts its answer once the task comes back",
+    async () => {
+      const chat = talk("scheduled-task");
+      const file = join(data, "workspace", "fruit.txt");
+      await writeFile(file, "PAPAYA\n");
+      const exchange = await chat.say(
+        `In two minutes, have the codex agent read the file ${file}, with the delegate_task tool, and tell me the word in it once its result comes back. Schedule it with the automation_update tool.`,
+      );
+      console.log(report(exchange));
+      const told = () =>
+        channel.published.filter(
+          (p) => p.target.id === "scheduled-task" && p.message.text.includes("PAPAYA"),
+        );
+      await until(() => told().length > 0, 7 * minute);
+      expect(told()[0]?.message.text.startsWith("⏱")).toBe(true);
+    },
+    10 * minute,
+  );
+
+  test(
     "both agents see an image sent with a message",
     async () => {
       const path = join(data, "red.png");
