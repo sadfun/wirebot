@@ -22,7 +22,6 @@ import type {
   InboundMessage,
   Inbox,
   ProviderReference,
-  SaidInChat,
   Suggestion,
 } from "./channel.js";
 import type { Chats } from "./chats.js";
@@ -89,16 +88,11 @@ export class Bridge implements Inbox {
   }
 
   private async receive(message: InboundMessage, received: Date): Promise<void> {
-    const { address, command } = message;
-    const { conversations } = this.#options;
-    conversations.addressed(address.key, message.id);
-    // Noted first: whatever the message is, the chat is one an agent can write to.
+    const { command } = message;
+    // Noted first: whatever the message is, the chat is one Wirebot has talked in.
     await this.#options.chats.seen(message).catch((error: unknown) => {
       this.#options.logger.warn("Could not note a chat", { error });
     });
-    if (message.earlier !== undefined && !address.isGuest) {
-      await conversations.overheard(address.key, message.earlier);
-    }
     // Taken back while it was read: a stop or a new session has said so in the chat.
     if (message.arrival?.signal.aborted === true) return;
     if (this.#options.signIn.takeCode(message)) return;
@@ -108,12 +102,6 @@ export class Bridge implements Inbox {
     }
     if (command === undefined && this.answersQuestion(message, received)) return;
     await this.sendToAgent(message, received);
-  }
-
-  public async overheard(address: ConversationAddress, said: SaidInChat): Promise<void> {
-    // A chat nobody has talked to Wirebot in is none of its business.
-    if (address.isGuest || !this.#options.chats.knows(address.key)) return;
-    await this.#options.conversations.overheard(address.key, [said]);
   }
 
   public async suggest(
@@ -209,7 +197,7 @@ export class Bridge implements Inbox {
       invocation: {
         responder,
         asks: this.#options.questions.asking(responder, address.key, owner),
-        react: message.react,
+        acknowledge: message.acknowledge,
         owner,
         ownerName: sender.displayName,
         deliveryTarget: guest ? undefined : address.deliveryTarget,

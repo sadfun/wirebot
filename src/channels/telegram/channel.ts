@@ -1,5 +1,4 @@
 /** The Telegram connector: the bot's connection, and what the core asks of it. */
-import { type RunnerHandle, run } from "@grammyjs/runner";
 import { Bot } from "grammy";
 import type { InlineKeyboardMarkup, Message, Update } from "grammy/types";
 import type {
@@ -8,6 +7,7 @@ import type {
   MessageCommandAction,
   MessageResponder,
   MessagingChannel,
+  NamedChat,
   OpenedChat,
   OutboundMessage,
   ProviderReference,
@@ -15,11 +15,13 @@ import type {
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { encodeCommandAction } from "../command-actions.js";
+import type { Journal } from "../journal.js";
 import { DraftTraffic } from "./draft-traffic.js";
 import type { FileSource } from "./inbound-files.js";
 import { uploadLimitMegabytes } from "./limits.js";
 import { registerCommands, registerMenuButton } from "./menu.js";
 import { isPersonalChat, type TelegramPlace } from "./place.js";
+import { TelegramPolling } from "./polling.js";
 import { TelegramPoster } from "./poster.js";
 import { TelegramQuestions } from "./questions.js";
 import { waitingOutRateLimits } from "./rate-limit.js";
@@ -43,8 +45,9 @@ export class TelegramChannel implements MessagingChannel {
   readonly #logger: Logger;
   readonly #files: FileSource;
   readonly #answering: TelegramAnswering;
+  readonly #journal: Journal;
   #receiver: TelegramReceiver | undefined;
-  #runner: RunnerHandle | undefined;
+  #polling: TelegramPolling | undefined;
 
   public constructor(
     token: string,
@@ -52,10 +55,12 @@ export class TelegramChannel implements MessagingChannel {
     allowedUserIds: ReadonlySet<number>,
     pollTimeout: number,
     attachmentDirectory: string,
+    journal: Journal,
     logger: Logger,
   ) {
     this.#allowedUserIds = allowedUserIds;
     this.#pollTimeout = pollTimeout;
+    this.#journal = journal;
     this.#logger = logger;
     this.#bot = new Bot(token, { client: { apiRoot } });
     const { api } = this.#bot;
@@ -90,21 +95,28 @@ export class TelegramChannel implements MessagingChannel {
       logger: this.#logger,
     });
     this.listen(this.#receiver);
-    this.#runner = run(this.#bot, {
-      runner: {
+    this.#polling = new TelegramPolling(
+      this.#bot,
+      {
         fetch: {
           timeout: this.#pollTimeout,
+          // Edits, reactions and the bot's own membership are for the journal alone.
           allowed_updates: [
             "message",
+            "edited_message",
             "guest_message",
             "callback_query",
+            "message_reaction",
+            "my_chat_member",
             "stopped_message_generation",
           ],
         },
         retryInterval: "exponential",
         silent: true,
       },
-    });
+      this.#logger,
+    );
+    this.#polling.start();
   }
 
   /** Point the button beside the message field at the web app, or at the commands where there is none. */
@@ -123,9 +135,18 @@ export class TelegramChannel implements MessagingChannel {
   }
 
   public async stop(): Promise<void> {
-    await this.#runner?.stop();
+    await this.#polling?.stop();
     await this.#receiver?.finish();
     await this.#answering.questions.closeAll();
+    await this.#journal.settled();
+  }
+
+  /** A chat by its chat_id, as Telegram's API names it. */
+  public named(id: string): NamedChat | undefined {
+    const chatId = /^-?\d+$/u.test(id) ? Number(id) : Number.NaN;
+    if (!Number.isSafeInteger(chatId)) return undefined;
+    const place: TelegramPlace = { chatId, destination: { kind: "chat" } };
+    return { key: telegramConversationKey(place), target: telegramDeliveryTarget(place) };
   }
 
   public async publish(
@@ -178,6 +199,11 @@ export class TelegramChannel implements MessagingChannel {
   }
 
   private listen(receiver: TelegramReceiver): void {
+    // First of all, and as it came: what the handlers below make of an update, the receiver tells already.
+    this.#bot.use(async (context, next) => {
+      this.#journal.write(context.update, receiver.isOwn(context.update));
+      await next();
+    });
     this.#bot.on("message", async (context) => await receiver.receive(context.message));
     this.#bot.on("guest_message", async (context) => {
       const update: Update & WithReferences = context.update;

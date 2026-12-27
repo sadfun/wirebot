@@ -1,0 +1,126 @@
+/**
+ * What Slack sends over Socket Mode, envelope by envelope: each is acknowledged
+ * at once, one that comes again is dropped, and the rest goes to the connector
+ * or, when it is none of Wirebot's, to the journal alone.
+ */
+import type { SocketModeClient } from "@slack/socket-mode";
+import { trimInsertionOrdered } from "../../shared/collections.js";
+import { errorMessage } from "../../shared/errors.js";
+import type { Logger } from "../../shared/logger.js";
+import type { Decide, Journal } from "../journal.js";
+import {
+  isWirebotAction,
+  readPress,
+  type SlackInteractivePayload,
+  type SlackPress,
+} from "./interaction.js";
+import { type BotIdentity, isBotsOwn, type SlackEvent } from "./message.js";
+
+interface Envelope {
+  readonly ack: (response?: unknown) => Promise<void>;
+  readonly envelope_id?: string;
+  readonly type?: string;
+  readonly body?: unknown;
+}
+
+export interface SlackSlashCommandPayload {
+  readonly text?: string;
+  readonly user_id?: string;
+  readonly channel_id?: string;
+  readonly response_url?: string;
+}
+
+/** What the connector does with what comes. */
+export interface SlackHandlers {
+  /** Undefined until the bot has signed in. */
+  readonly bot: () => BotIdentity | undefined;
+  /** It says through `decide` whether the event was Wirebot's, every time and once. */
+  readonly event: (event: SlackEvent, bot: BotIdentity, decide: Decide) => Promise<void>;
+  readonly slashCommand: (payload: SlackSlashCommandPayload) => Promise<void>;
+  /** A press of one of Wirebot's own controls. */
+  readonly press: (press: SlackPress) => Promise<void>;
+}
+
+const rememberedEnvelopes = 500;
+
+export class SlackEnvelopes {
+  readonly #journal: Journal;
+  readonly #handlers: SlackHandlers;
+  readonly #logger: Logger;
+  readonly #seen = new Set<string>();
+
+  public constructor(journal: Journal, handlers: SlackHandlers, logger: Logger) {
+    this.#journal = journal;
+    this.#handlers = handlers;
+    this.#logger = logger;
+  }
+
+  /** Take every envelope the socket brings, of any type. */
+  public listen(socket: SocketModeClient): void {
+    socket.on("slack_event", (envelope: Envelope) => {
+      // A listener that throws would end in an unhandled rejection inside the client.
+      void this.take(envelope).catch((error: unknown) => {
+        this.#logger.error("Slack event handling failed", error);
+      });
+    });
+  }
+
+  private async take(envelope: Envelope): Promise<void> {
+    this.acknowledge(envelope);
+    if (this.cameBefore(envelope)) return;
+    const { type, body } = envelope;
+    if (type === "events_api") await this.event(body as { event?: SlackEvent } | undefined);
+    else if (type === "interactive") await this.interaction(body as SlackInteractivePayload);
+    else if (type === "slash_commands") {
+      await this.#handlers.slashCommand(body as SlackSlashCommandPayload);
+    }
+  }
+
+  /** First, whatever it is: Slack sends an envelope again when its ack is a few seconds late. */
+  private acknowledge({ ack, envelope_id: envelopeId }: Envelope): void {
+    if (envelopeId === undefined) return;
+    void ack().catch((error: unknown) => {
+      this.#logger.debug("Slack envelope acknowledgement failed", { error: errorMessage(error) });
+    });
+  }
+
+  /**
+   * An event Slack retries keeps its `event_id`; an envelope a dropped
+   * connection brings again keeps its own id. Neither may run twice.
+   */
+  private cameBefore({ envelope_id: envelopeId, body }: Envelope): boolean {
+    const eventId = (body as { event_id?: unknown } | undefined)?.event_id;
+    const key =
+      typeof eventId === "string"
+        ? `event:${eventId}`
+        : envelopeId === undefined
+          ? undefined
+          : `envelope:${envelopeId}`;
+    if (key === undefined) return false;
+    if (this.#seen.has(key)) return true;
+    this.#seen.add(key);
+    trimInsertionOrdered(this.#seen, rememberedEnvelopes);
+    return false;
+  }
+
+  private async event(body: { event?: SlackEvent } | undefined): Promise<void> {
+    const event = body?.event;
+    const bot = this.#handlers.bot();
+    // `app_rate_limited` has no event. The bot's own messages come back, every few seconds while
+    // one streams.
+    if (event === undefined || bot === undefined || isBotsOwn(event, bot)) return;
+    const decide = this.#journal.hold(event);
+    try {
+      await this.#handlers.event(event, bot, decide);
+    } catch (error) {
+      decide(false);
+      throw error;
+    }
+  }
+
+  private async interaction(payload: SlackInteractivePayload): Promise<void> {
+    const press = readPress(payload);
+    if (press !== undefined && isWirebotAction(press.actionId)) await this.#handlers.press(press);
+    else this.#journal.write(payload, false);
+  }
+}

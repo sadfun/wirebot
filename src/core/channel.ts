@@ -11,11 +11,10 @@ export interface ConversationAddress {
   readonly title?: string | undefined;
 }
 
-/** A channel the messenger lists for the bot, where it can post though nobody has talked to it there. */
-export interface ListedChannel {
+/** A chat as the messenger's own id names it: where a chat can be opened beside it. */
+export interface NamedChat {
   /** Its id among the chats, as `ConversationAddress.key` names a chat. */
   readonly key: string;
-  readonly title: string;
   readonly target: ProviderReference;
 }
 
@@ -194,18 +193,6 @@ export async function askChoice(
 /** Named texts the agent receives beside a message's own words. */
 export type MessageContext = Readonly<Record<string, string>>;
 
-/** Something said in a chat the bot is in, though not to the bot. */
-export interface SaidInChat {
-  /** The messenger's id of the message, as `InboundMessage.id` is: the core keeps each once. */
-  readonly id: string;
-  /** When it was said, in ISO 8601. */
-  readonly at: string;
-  /** Who said it, as people there know them. */
-  readonly sender: string;
-  /** Its words, with a word on any media it carried. */
-  readonly text: string;
-}
-
 export interface InboundMessage {
   readonly id: string;
   readonly address: ConversationAddress;
@@ -227,13 +214,6 @@ export interface InboundMessage {
   /** What the agent should know with the message that the sender did not write, such as the message it replies to. */
   readonly context?: MessageContext;
   /**
-   * What was said in the chat lately though not to the bot, oldest first, from
-   * a messenger that can be asked for it. It may repeat what an earlier message
-   * brought: the core tells by the ids. The bot's own messages, and those to
-   * the bot, stay out.
-   */
-  readonly earlier?: readonly SaidInChat[];
-  /**
    * Whether the sender may run instance-admin commands. Connectors compute it
    * from their admin configuration; the bridge enforces it once.
    */
@@ -241,8 +221,8 @@ export interface InboundMessage {
   readonly responder: MessageResponder;
   /** The message's own, from a connector that took a while to read it: the core ends it. */
   readonly arrival?: Arrival;
-  /** React to this inbound message; provider credentials and IDs stay in the connector. */
-  readonly react?: (reaction: string) => Promise<void>;
+  /** Mark this message 👀: the agent took it into the work under way. */
+  readonly acknowledge?: () => Promise<void>;
 }
 
 /**
@@ -271,8 +251,6 @@ export interface Inbox {
   arriving(chat: string): Arrival;
   /** A message or a command to the bot. */
   received(message: InboundMessage): Promise<void>;
-  /** Something said in a chat the bot is in but not to it, from a messenger that cannot be asked for it later. */
-  overheard(address: ConversationAddress, said: SaidInChat): Promise<void>;
   /**
    * Values for a command's argument, best first: for `model`, the models; for
    * `login` and `logout`, the providers; for `agentCommandName`, the
@@ -351,8 +329,11 @@ export interface MessagingChannel {
    * opens at another address. It does not reject.
    */
   webAppAt?(url: string | undefined): Promise<void>;
-  /** The channels the bot is in, where the messenger can list them. */
-  channels?(): Promise<readonly ListedChannel[]>;
+  /**
+   * The chat an id of the messenger's own API names (Telegram's chat_id, a
+   * Slack channel, a Discord channel); undefined when it is no such id.
+   */
+  named?(id: string): NamedChat | undefined;
   /**
    * Open a chat beside the one `beside` names, for `owner` to follow and
    * answer: a topic in Telegram, a thread in a Slack or Discord channel.

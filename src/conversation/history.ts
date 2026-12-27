@@ -2,7 +2,7 @@
  * The chat's history as it is handed to an agent that has not seen it: after
  * the chat moved to it, came back to it, or when others spoke meanwhile. Built
  * as T3 Code builds its handover: whole entries within a bound, what matters
- * most first, the rest named so that the agent can look it up.
+ * most first, the rest named where the agent can read it: the chat's file.
  */
 import type { IndexedEntry } from "./transcript.js";
 
@@ -25,9 +25,10 @@ interface Item {
   readonly text: string;
 }
 
-/** The entries as the agent reads them; undefined when there are none. */
+/** The entries as the agent reads them, kept in `file`; undefined when there are none. */
 export function handedHistory(
   entries: readonly IndexedEntry[],
+  file: string,
   agentName: (id: string) => string,
 ): string | undefined {
   if (entries.length === 0) return undefined;
@@ -52,7 +53,10 @@ export function handedHistory(
     ...[...shown].map(([heading, parts]) =>
       [heading, ...parts.map((part) => part.text)].join("\n"),
     ),
-    ...leftOut(items.filter((item) => !kept.has(item))),
+    ...leftOut(
+      items.filter((item) => !kept.has(item)),
+      file,
+    ),
   ].join("\n\n");
 }
 
@@ -133,8 +137,8 @@ function* byImportance(items: readonly Item[]): Generator<Item> {
   yield* items.filter(work).toReversed();
 }
 
-/** Say which entries did not fit, in runs, and how to read them. */
-function leftOut(items: readonly Item[]): readonly string[] {
+/** Say which entries did not fit, in runs, and where to read them. */
+function leftOut(items: readonly Item[], file: string): readonly string[] {
   const runs: { from: number; to: number }[] = [];
   for (const { entry } of items) {
     const run = runs.at(-1);
@@ -148,6 +152,6 @@ function leftOut(items: readonly Item[]): readonly string[] {
     .join(", ");
   const more = runs.length > namedGaps ? " and earlier ones" : "";
   return [
-    `Too long to fit here, in whole or in part: ${named}${more}. The \`wirebot\` MCP server's conversation_history reads them.`,
+    `Too long to fit here, in whole or in part: ${named}${more}. The chat's whole record is ${file}: a JSON object per line, #0 the first, with \`text\` and, for an agent's answer, what it did before it (\`did\`); a line that does not parse is no entry.`,
   ];
 }

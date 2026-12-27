@@ -30,8 +30,8 @@ const currentSchema = z.strictObject({
 type StoredState = z.infer<typeof currentSchema>;
 
 /**
- * Before a run said what it had to with `send_message`, Wirebot posted its
- * result, as each schedule's notification policy said, and kept what it posted.
+ * Up to 0.5, Wirebot posted a run's result as each schedule's notification
+ * policy said, and kept what it posted. A run now decides that itself.
  */
 const resultEraSchema = z
   .strictObject({

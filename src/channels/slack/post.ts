@@ -17,6 +17,7 @@ import { postReply } from "../post-reply.js";
 import { isFormRefused, type SlackApi, type SlackBody, type SlackPlace } from "./api.js";
 import { buttonRows, label, type SlackBlock, type SlackButton, section } from "./blocks.js";
 import { escapeSlackEntities, markdownToMrkdwn, mrkdwnParts } from "./format.js";
+import { commandActionPrefix } from "./interaction.js";
 import {
   cutToBytes,
   filesPerMessage,
@@ -245,7 +246,7 @@ function commandButtons(message: OutboundMessage, logger: Logger): readonly Slac
         {
           type: "button",
           text: label(name),
-          action_id: `wirebot_cmd_${index}`,
+          action_id: `${commandActionPrefix}_${index}`,
           value: encodeSlackCommandValue(command.name, command.args),
         },
       ];

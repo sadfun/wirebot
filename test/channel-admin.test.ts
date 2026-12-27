@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { DiscordChannel } from "../src/channels/discord/channel.js";
+import { Journal } from "../src/channels/journal.js";
 import { SlackChannel } from "../src/channels/slack/channel.js";
 import { TelegramChannel } from "../src/channels/telegram/channel.js";
 import { Logger } from "../src/shared/logger.js";
 
 const logger = new Logger("error");
+// Never written: these connectors are not started.
+const journal = new Journal("/tmp/unused/events.jsonl", logger);
 describe("Connector browser admin policy", () => {
   for (const provider of ["discord", "slack"] as const) {
     test(`${provider} requires both ordinary access and the configured admin list`, async () => {
@@ -16,7 +19,7 @@ describe("Connector browser admin policy", () => {
         };
         const channel =
           provider === "discord"
-            ? new DiscordChannel(config, "/tmp/unused", logger)
+            ? new DiscordChannel(config, "/tmp/unused", journal, logger)
             : new SlackChannel(
                 {
                   ...config,
@@ -25,6 +28,7 @@ describe("Connector browser admin policy", () => {
                   allowAllWorkspaceMembers: false,
                 },
                 "/tmp/unused",
+                journal,
                 logger,
               );
         try {
@@ -57,6 +61,7 @@ describe("Connector browser admin policy", () => {
       new Set([42]),
       30,
       "/tmp/unused",
+      journal,
       logger,
     );
     try {

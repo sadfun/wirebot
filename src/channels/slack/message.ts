@@ -1,6 +1,6 @@
 /**
- * Slack's messages as they come, in events and in the history alike: which of
- * them are to the bot and where they are answered, and which are commands.
+ * Slack's messages as they come in events: which of them are to the bot and
+ * where they are answered, which are commands, and which are the bot's own.
  */
 import type { InboundCommand } from "../../core/channel.js";
 import { commandName } from "../../core/commands.js";
@@ -42,7 +42,7 @@ export interface SlackAttachment {
   readonly message_blocks?: readonly unknown[];
 }
 
-/** Subset of a message as the history lists it. */
+/** Subset of a Slack message. */
 export interface SlackMessage {
   readonly subtype?: string;
   readonly user?: string;
@@ -63,8 +63,22 @@ type SlackChannelKind = "im" | "channel" | "group" | "mpim";
 
 /** Subset of a Slack Events API `message` event relevant to the bridge. */
 export interface SlackMessageEvent extends SlackMessage {
+  readonly type: "message" | "app_mention";
   readonly channel: string;
   readonly channel_type: SlackChannelKind;
+}
+
+/** An Events API event of any type; one of a message changed or deleted holds the message. */
+export interface SlackEvent extends Partial<SlackMessage> {
+  readonly type: string;
+  readonly message?: SlackMessage;
+  readonly previous_message?: SlackMessage;
+}
+
+/** Who the bot is in Slack, as a person and as an app: its own messages carry either. */
+export interface BotIdentity {
+  readonly userId: string;
+  readonly botId: string | undefined;
 }
 
 const personSubtypes: ReadonlySet<string | undefined> = new Set([
@@ -98,9 +112,13 @@ export function isForBot(event: SlackMessageEvent, botUserId: string, awaited: b
   return event.channel_type === "im" || awaited || mentions(event, botUserId);
 }
 
-/** Whether a person called the bot with this message of a channel or a thread. */
-export function isCallToBot(message: SlackMessage, botUserId: string): boolean {
-  return isFromPerson(message, botUserId) && mentions(message, botUserId);
+/** The bot's own message, or its edit or deletion of one: each comes back, every few seconds while it streams. */
+export function isBotsOwn(event: SlackEvent, bot: BotIdentity): boolean {
+  if (event.type !== "message") return false;
+  const message = event.message ?? event.previous_message ?? event;
+  return (
+    message.user === bot.userId || (message.bot_id !== undefined && message.bot_id === bot.botId)
+  );
 }
 
 function isFromPerson(message: SlackMessage, botUserId: string): boolean {

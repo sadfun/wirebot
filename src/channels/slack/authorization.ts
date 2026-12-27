@@ -46,6 +46,10 @@ export class SlackAuthorization {
     this.#botTeamId = teamId;
   }
 
+  public get teamId(): string | undefined {
+    return this.#botTeamId;
+  }
+
   public isAllowed(userId: string): boolean | Promise<boolean> {
     if (!this.#config.allowAllWorkspaceMembers) return this.#config.allowedUserIds.has(userId);
     const cached = this.#membership.get(userId);

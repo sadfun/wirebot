@@ -10,30 +10,38 @@ import type {
   InboundCommand,
   InboundMessage,
   Inbox,
-  ListedChannel,
   LostFile,
   MessageResponder,
   MessagingChannel,
+  NamedChat,
   OpenedChat,
   OutboundMessage,
   ProviderReference,
 } from "../../core/channel.js";
 import { instanceAdminOnlyText, privateChatOnlyText } from "../../core/commands.js";
-import { trimInsertionOrdered } from "../../shared/collections.js";
+import { trimInsertionOrderedMap } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { ArrivalQueue } from "../arrivals.js";
 import { decodeCommandAction } from "../command-actions.js";
+import type { Decide, Journal } from "../journal.js";
 import { type SlackApi, type SlackPlace, slackWebClient, webSlackApi } from "./api.js";
 import { SlackAuthorization } from "./authorization.js";
 import { mentionedCommandRefusal, parseSlashCommand, slashCommandRefusal } from "./commands.js";
 import { type SettingsAccess, SlackConfigUi, slackConfigActionPrefix } from "./config-ui.js";
 import { SlackDirectory } from "./directory.js";
+import { SlackEnvelopes, type SlackSlashCommandPayload } from "./envelopes.js";
 import { escapeSlackEntities } from "./format.js";
-import type { BotIdentity } from "./history.js";
 import { conversationKey, SlackInbound } from "./inbound.js";
-import { readPress, type SlackInteractivePayload, type SlackPress } from "./interaction.js";
-import { conversationOf, isDirectChat, isForBot, type SlackMessageEvent } from "./message.js";
+import { commandActionPrefix, type SlackPress } from "./interaction.js";
+import {
+  type BotIdentity,
+  conversationOf,
+  isDirectChat,
+  isForBot,
+  type SlackEvent,
+  type SlackMessageEvent,
+} from "./message.js";
 import { publishSlackMessage } from "./post.js";
 import { isQuestionAction } from "./question-blocks.js";
 import { SlackQuestions } from "./questions.js";
@@ -45,21 +53,7 @@ import {
   SlackResponder,
 } from "./reply.js";
 
-interface SocketEnvelope {
-  readonly ack: (response?: unknown) => Promise<void>;
-  readonly envelope_id?: string;
-  readonly body?: unknown;
-  readonly event?: unknown;
-}
-
-interface SlackSlashCommandPayload {
-  readonly text?: string;
-  readonly user_id?: string;
-  readonly channel_id?: string;
-  readonly response_url?: string;
-}
-
-const recentEventLimit = 500;
+const recentMessageLimit = 500;
 /**
  * A mention in a channel the bot is in comes as two events. The one named
  * `message` says more, so the other waits this long for it.
@@ -76,18 +70,22 @@ export class SlackChannel implements MessagingChannel {
   readonly #questions: SlackQuestions;
   readonly #inbound: SlackInbound;
   readonly #configUi: SlackConfigUi | undefined;
+  readonly #journal: Journal;
   readonly #logger: Logger;
   readonly #arrivals = new ArrivalQueue(async (message) => await this.deliver(message));
-  readonly #recentEvents = new Set<string>();
+  /** Whether each recent message was Wirebot's, by channel and ts: its twin is given the same. */
+  readonly #verdicts = new Map<string, PromiseWithResolvers<boolean>>();
   #inbox: Inbox | undefined;
   #bot: BotIdentity | undefined;
 
   public constructor(
     config: SlackConfig,
     attachmentDirectory: string,
+    journal: Journal,
     logger: Logger,
     configAccess?: SettingsAccess,
   ) {
+    this.#journal = journal;
     this.#logger = logger;
     this.#web = slackWebClient(config.botToken);
     this.#api = webSlackApi(this.#web);
@@ -108,19 +106,17 @@ export class SlackChannel implements MessagingChannel {
         ? undefined
         : new SlackConfigUi(this.#api, configAccess, logger.child({ component: "slack-config" }));
     this.#socket = new SocketModeClient({ appToken: config.appToken, logLevel: LogLevel.ERROR });
-    this.on("message", async ({ event }) => await this.handleMessage(event as SlackMessageEvent));
-    this.on(
-      "app_mention",
-      async ({ event }) => await this.handleMention(event as SlackMessageEvent),
+    const envelopes = new SlackEnvelopes(
+      journal,
+      {
+        bot: () => this.#bot,
+        event: async (event, bot, decide) => await this.handleEvent(event, bot, decide),
+        slashCommand: async (payload) => await this.handleSlashCommand(payload),
+        press: async (press) => await this.handlePress(press),
+      },
+      logger,
     );
-    this.on(
-      "slash_commands",
-      async ({ body }) => await this.handleSlashCommand(body as SlackSlashCommandPayload),
-    );
-    this.on(
-      "interactive",
-      async ({ body }) => await this.handlePress(readPress(body as SlackInteractivePayload)),
-    );
+    envelopes.listen(this.#socket);
   }
 
   public async start(inbox: Inbox): Promise<void> {
@@ -143,6 +139,7 @@ export class SlackChannel implements MessagingChannel {
       this.#logger.debug("Slack socket disconnect failed", { error: errorMessage(error) });
     });
     await this.#questions.closeAll();
+    await this.#journal.settled();
   }
 
   public isAuthorized(principal: ProviderReference): boolean | Promise<boolean> {
@@ -167,13 +164,13 @@ export class SlackChannel implements MessagingChannel {
     return new SlackResponder(this.answering(person.id, { channel, threadTs }));
   }
 
-  /** The channels the bot is in, for an app that may read them. */
-  public async channels(): Promise<readonly ListedChannel[]> {
-    return (await this.#directory.joinedChannels()).map(({ id, name, isPrivate }) => ({
-      key: `slack:${id}`,
-      title: name,
-      target: slackDeliveryTarget(id, isPrivate ? "group" : "channel"),
-    }));
+  /** A channel or a direct chat by its id: C…, G… or D…. */
+  public named(id: string): NamedChat | undefined {
+    if (!/^[CDG][A-Z0-9]+$/u.test(id)) return undefined;
+    return {
+      key: conversationKey({ channel: id, threadTs: undefined }),
+      target: slackDeliveryTarget(id, isDirectChat(id) ? "im" : "channel"),
+    };
   }
 
   /**
@@ -198,47 +195,63 @@ export class SlackChannel implements MessagingChannel {
     };
   }
 
-  private on(name: string, work: (envelope: SocketEnvelope) => Promise<void>): void {
-    this.#socket.on(name, (envelope: SocketEnvelope) => {
-      void this.withAck(envelope, work);
-    });
-  }
-
-  private async withAck(
-    envelope: SocketEnvelope,
-    work: (envelope: SocketEnvelope) => Promise<void>,
-  ): Promise<void> {
-    // Slack retries unacknowledged envelopes after a few seconds, so always
-    // acknowledge first and process afterwards.
-    void envelope.ack().catch((error: unknown) => {
-      this.#logger.debug("Slack envelope acknowledgement failed", { error: errorMessage(error) });
-    });
-    // A dropped connection can redeliver an envelope whose ack was lost;
-    // slash commands and button clicks must not execute twice.
-    const envelopeId = envelope.envelope_id;
-    if (envelopeId !== undefined && this.wasRecentlyProcessed(`envelope:${envelopeId}`)) return;
-    try {
-      await work(envelope);
-    } catch (error) {
-      this.#logger.error("Slack event handling failed", error);
-    }
+  /** Only a message, or a mention, can be Wirebot's. */
+  private async handleEvent(event: SlackEvent, bot: BotIdentity, decide: Decide): Promise<void> {
+    if (event.type === "message") {
+      await this.handleMessage(event as SlackMessageEvent, bot, decide);
+    } else if (event.type === "app_mention") {
+      await this.handleMention(event as SlackMessageEvent, bot, decide);
+    } else decide(false);
   }
 
   /**
    * The message that invites the bot to a channel comes as a mention only. An
    * edit that adds a mention does too, and is no new message.
    */
-  private async handleMention(event: SlackMessageEvent): Promise<void> {
-    if (event.edited !== undefined) return;
+  private async handleMention(
+    event: SlackMessageEvent,
+    bot: BotIdentity,
+    decide: Decide,
+  ): Promise<void> {
+    if (event.edited !== undefined) {
+      decide(false);
+      return;
+    }
     await sleep(mentionGraceMs);
-    await this.handleMessage({ ...event, channel_type: "channel" });
+    await this.handleMessage({ ...event, channel_type: "channel" }, bot, decide);
   }
 
-  private async handleMessage(event: SlackMessageEvent): Promise<void> {
-    const bot = this.#bot;
+  /** A message, or the mention that is its twin: the first of the two is taken, and both are given its verdict. */
+  private async handleMessage(
+    event: SlackMessageEvent,
+    bot: BotIdentity,
+    decide: Decide,
+  ): Promise<void> {
+    const key = `${event.channel}:${event.ts}`;
+    const twin = this.#verdicts.get(key);
+    if (twin !== undefined) {
+      void twin.promise.then(decide);
+      return;
+    }
+    const verdict = Promise.withResolvers<boolean>();
+    this.#verdicts.set(key, verdict);
+    trimInsertionOrderedMap(this.#verdicts, recentMessageLimit);
+    void verdict.promise.then(decide);
+    try {
+      await this.takeMessage(event, bot, () => verdict.resolve(true));
+    } finally {
+      verdict.resolve(false);
+    }
+  }
+
+  /** `taken` is called once the message is Wirebot's to answer. */
+  private async takeMessage(
+    event: SlackMessageEvent,
+    bot: BotIdentity,
+    taken: () => void,
+  ): Promise<void> {
     const userId = event.user;
-    if (bot === undefined || userId === undefined) return;
-    if (this.wasRecentlyProcessed(`message:${event.channel}:${event.ts}`)) return;
+    if (userId === undefined) return;
     const place = conversationOf(event);
     const isForUs = (): boolean =>
       isForBot(event, bot.userId, this.#questions.takesWriting(userId, place));
@@ -247,7 +260,7 @@ export class SlackChannel implements MessagingChannel {
     if (arrival === undefined) return;
     const read = async (): Promise<InboundMessage | undefined> =>
       // A message just before this one may have answered the question that made this one ours.
-      isForUs() ? await this.read(event, userId, bot) : undefined;
+      isForUs() ? await this.read(event, userId, bot, taken) : undefined;
     if (this.#inbound.reading(event, bot).urgent) await this.#arrivals.takeNow(chat, arrival, read);
     else await this.#arrivals.take(chat, arrival, read);
   }
@@ -257,6 +270,7 @@ export class SlackChannel implements MessagingChannel {
     event: SlackMessageEvent,
     userId: string,
     bot: BotIdentity,
+    taken: () => void,
   ): Promise<InboundMessage | undefined> {
     if (!(await this.#authorization.isAllowed(userId))) {
       this.#logger.warn("Ignored Slack message from unauthorized user", { userId });
@@ -264,7 +278,9 @@ export class SlackChannel implements MessagingChannel {
     }
     const responder = new SlackResponder(this.answering(userId, conversationOf(event)));
     const message = await this.#inbound.message(event, userId, bot, responder);
-    if (message?.command === undefined || message.address.isPrivate) return message;
+    if (message === undefined) return undefined;
+    taken();
+    if (message.command === undefined || message.address.isPrivate) return message;
     const inThread = event.thread_ts !== undefined;
     const refusal = mentionedCommandRefusal(message.command.name, inThread);
     if (refusal === undefined) return message;
@@ -312,14 +328,14 @@ export class SlackChannel implements MessagingChannel {
     return undefined;
   }
 
-  private async handlePress(press: SlackPress | undefined): Promise<void> {
-    if (press === undefined) return;
+  /** A press of one of Wirebot's own controls. */
+  private async handlePress(press: SlackPress): Promise<void> {
     const { actionId, userId } = press;
     if (!(await this.#authorization.isAllowed(userId))) {
       this.#logger.warn("Ignored Slack interaction from unauthorized user", { userId });
     } else if (isQuestionAction(actionId)) await this.#questions.press(press);
     else if (actionId.startsWith(slackConfigActionPrefix)) await this.handleConfigPress(press);
-    else if (actionId.startsWith("wirebot_cmd")) await this.handleCommandPress(press);
+    else if (actionId.startsWith(commandActionPrefix)) await this.handleCommandPress(press);
   }
 
   private async handleConfigPress(press: SlackPress): Promise<void> {
@@ -386,12 +402,5 @@ export class SlackChannel implements MessagingChannel {
       userId,
       logger: this.#logger.child({ userId, conversation: conversationKey(place) }),
     };
-  }
-
-  private wasRecentlyProcessed(key: string): boolean {
-    if (this.#recentEvents.has(key)) return true;
-    this.#recentEvents.add(key);
-    trimInsertionOrdered(this.#recentEvents, recentEventLimit);
-    return false;
   }
 }

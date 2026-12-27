@@ -1,49 +1,60 @@
 /**
  * What a message to the bot brings the agent: its words, its files saved in
- * the workspace, the message it replies to with that one's files, and what
- * was said around it in a server.
+ * the workspace, the message it replies to with that one's files, and
+ * Discord's ids of it.
  */
 import { type Message, MessageType } from "discord.js";
 import type { InboundMessage, MessageContext } from "../../core/channel.js";
+import type { Logger } from "../../shared/logger.js";
+import { nativeIds } from "../native-ids.js";
 import { type DiscordFile, filesOf, type SavedFiles, saveFiles } from "./file.js";
-import { earlierTalk, type HistoryOptions } from "./history.js";
 import { carriedText, discordDisplayName, thisBotName, wholeText, writtenText } from "./message.js";
 
 export type IncomingContent = Required<
-  Pick<InboundMessage, "text" | "syntheticText" | "attachments" | "context" | "earlier">
+  Pick<InboundMessage, "text" | "syntheticText" | "attachments" | "context">
 >;
 
-export interface IncomingOptions extends HistoryOptions {
+export interface IncomingOptions {
+  readonly botUserId: string;
   readonly attachmentDirectory: string;
+  readonly logger: Logger;
 }
 
 const bareMentionText = "[Mentioned you without a word]";
 
-/** Read a message; `opensChat` when it starts a thread of its own. */
 export async function readIncoming(
   message: Message,
-  opensChat: boolean,
-  options: IncomingOptions,
+  { botUserId, attachmentDirectory, logger }: IncomingOptions,
 ): Promise<IncomingContent> {
-  const { botUserId, attachmentDirectory, logger } = options;
   const repliedTo = await repliedToMessage(message);
   const files = [
     ...filesOf(message),
     ...(repliedTo === undefined ? [] : filesOf(repliedTo, "Replied-to")),
   ];
-  const [saved, earlier] = await Promise.all([
-    saveFiles(files, attachmentDirectory, logger),
-    message.inGuild() ? earlierTalk(message, opensChat, options) : undefined,
-  ]);
+  const saved = await saveFiles(files, attachmentDirectory, logger);
   return {
     ...textOf(message, files, saved, botUserId),
     attachments: saved.attachments,
-    context: {
-      ...(repliedTo === undefined ? {} : replyContext(repliedTo, botUserId)),
-      ...(earlier?.problem === undefined ? {} : { "discord.earlier": earlier.problem }),
-    },
-    earlier: earlier?.said ?? [],
+    context: repliedTo === undefined ? {} : replyContext(repliedTo, botUserId),
   };
+}
+
+/** Where the message is in Discord's API, which an agent may call itself; `answeredIn` is the chat Wirebot answers in. */
+export function messageIds(message: Message, answeredIn: string): MessageContext {
+  const opened =
+    answeredIn === message.channelId
+      ? ""
+      : `; Wirebot answers in the thread ${answeredIn} it opened from it`;
+  return nativeIds(
+    "discord",
+    [
+      ["guild_id", message.guildId],
+      ["channel_id", message.channelId],
+      ["message_id", message.id],
+      ["author.id", message.author.id],
+    ],
+    opened,
+  );
 }
 
 function textOf(

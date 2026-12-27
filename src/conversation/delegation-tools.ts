@@ -2,7 +2,6 @@
 import { z } from "zod";
 import { type WirebotTool, wirebotTool } from "../mcp/server.js";
 import type { Delegations } from "./delegation.js";
-import { chatId } from "./messaging.js";
 
 const taskId = z.string().trim().min(1).max(64).describe("A task's id from delegate_task.");
 
@@ -59,10 +58,14 @@ export function delegationTools(
             .describe(
               "Other options by id or category, such as thought_level, with values the agents tool lists.",
             ),
-          start_in_chat: chatId
+          start_in_chat: z
+            .string()
+            .trim()
+            .min(1)
+            .max(200)
             .optional()
             .describe(
-              "Only when the person says outright that they want to watch the task work, or to talk to its agent themselves. Usually they do not: asking what another agent thinks, or for its review or help, is not that, so leave this out. A chat's id from chats, this one's or another's: the task then runs in a new topic (Telegram) or thread (Slack, Discord) opened there, where the person sees it and can go on with it.",
+              "Only when the person says outright that they want to watch the task work, or to talk to its agent themselves. Usually they do not: asking what another agent thinks, or for its review or help, is not that, so leave this out. A chat on this messenger, by the id its API gives it (Telegram's chat_id, a Slack or Discord channel id), this one's or another's: the task then runs in a new topic (Telegram) or thread (Slack, Discord) opened there, where the person sees it and can go on with it.",
             ),
         })
         .refine((input) => (input.agent === undefined) !== (input.task_id === undefined), {
@@ -86,7 +89,7 @@ export function delegationTools(
     wirebotTool({
       name: "task_status",
       description:
-        "A task handed over in this chat: whether it is working, done, stopped or failed, and its whole last message once it has ended. Its end comes to you by itself: read this for a last message that was too long to come with it, or to see what a stopped task had said. All that was said in a task is in the record of its `chat`, which conversation_history and conversation_search read.",
+        "A task handed over in this chat: whether it is working, done, stopped or failed, and its whole last message once it has ended. Its end comes to you by itself: read this for a last message that was too long to come with it, or to see what a stopped task had said. All that was said in the task is in its `record`, a file with a JSON object per line: what each side wrote (`text`) and what the task's agent did before each answer (`did`).",
       inputSchema: z.strictObject({ task_id: taskId }),
       execute: async (input, session) => await delegations.status(session, input.task_id),
     }),

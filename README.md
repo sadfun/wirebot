@@ -158,12 +158,13 @@ Without `PUBLIC_URL`, Wirebot opens a [TryCloudflare quick tunnel](https://devel
 | `WIREBOT_AGENTS`            | every provider             | The providers to run, such as `claude,codex` |
 | `WIREBOT_DATA_DIR`          | `/data` (container)        | Where Wirebot keeps its state            |
 | `WIREBOT_WORKSPACE`         | `/data/workspace/default`  | The agents' working directory            |
+| `WIREBOT_API_PORT`          | `8788`                     | First of the messengers' API ports for agents (Telegram, then Slack, Discord) |
 | `CODEX_API_KEY`             | unset                      | OpenAI API key instead of a ChatGPT plan |
 | `ANTHROPIC_API_KEY`         | unset                      | Anthropic API key instead of a Claude plan |
 | `HOST` / `PORT`             | `0.0.0.0` / `8787`         | Web app listener (container default)     |
 | `LOG_LEVEL`                 | `info`                     | `debug`, `info`, `warn`, or `error`      |
 
-Every variable Wirebot does not own reaches the agents' environment, so an agent's own settings, such as `OPENAI_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, work as they do on your computer. The messengers' tokens never reach the agents.
+Every variable Wirebot does not own reaches the agents' environment, so an agent's own settings, such as `OPENAI_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, work as they do on your computer. The messengers' tokens never reach the agents: they get the local addresses of [the messengers' own APIs](#the-messengers-own-apis) instead.
 
 ## Sign in the providers
 
@@ -194,15 +195,19 @@ An agent can hand a task to another agent, or to itself on another model or effo
 
 The task works out of sight: you asked one agent, and it comes back to you with what the other did or found. Only the task's questions and permission requests reach your chat, saying whose they are, and `/stop` there stops it too, with whatever it handed on.
 
-When you say that you want to watch a task work, or to talk to its agent yourself, it runs in a chat of its own instead, named after the agent and the task (`start_in_chat`, which takes the chat to open it in): a new topic in Telegram (in a group with topics where the bot may manage them, or in your private chat with it once topics are on for the bot in BotFather), or a new thread in a Slack or Discord server channel. It opens with the task as it was handed over; you follow the work and answer its questions there, and can go on talking to that agent afterwards.
+When you say that you want to watch a task work, or to talk to its agent yourself, it runs in a chat of its own instead, named after the agent and the task (`start_in_chat`, which takes the chat to open it in, by the id the messenger's API gives it): a new topic in Telegram (in a group with topics where the bot may manage them, or in your private chat with it once topics are on for the bot in BotFather), or a new thread in a Slack or Discord server channel. It opens with the task as it was handed over; you follow the work and answer its questions there, and can go on talking to that agent afterwards.
 
 The agents' own subagents (Claude's Task tool, Codex's subagents) work as before; `delegate_task` is for what they cannot do: another agent, model or effort.
 
-### Writing to other chats
+### The messengers' own APIs
 
-An agent can write to other chats: `chats` lists the chats Wirebot is in — every direct chat, group, channel and thread where someone has written to it, with who did, and the Slack and Discord channels the bot is a member of — and `send_message` posts to one as the bot, with files if the message has any. People answer it as they answer the bot, and the agent of that chat gets what was sent, and from where, with the next message there.
+An agent works with a messenger through the messenger's own Bot API, which models know well, with the bot's rights: it reads a thread or a channel when more of the conversation would help, writes to other chats and people, sends files and reacts. Wirebot gives every agent a local address for each connected messenger that puts the bot's token in, `WIREBOT_TELEGRAM_API`, `WIREBOT_SLACK_API` and `WIREBOT_DISCORD_API`, each with a token of its own for that address (`WIREBOT_TELEGRAM_TOKEN`…), on ports 8788, 8789 and 8790 of `127.0.0.1` (`WIREBOT_API_PORT` moves them). The bot's real tokens never reach the agents. Each message comes to the agent with its ids in that API, the chat's, the message's and its author's, and the bundled `wirebot-messengers` skill says the rest.
 
-Any session of yours may write to any chat, without asking; a Telegram guest mention may not. Claude's sessions open with Wirebot's tools allowed (`mcp__wirebot`), whatever its `settings.json` says, so a scheduled run, which has nobody to ask, can use them too.
+What an agent may do there is all the bot may do: the address passes every call on.
+
+Only Wirebot reads the bot's stream of incoming updates, which each messenger gives to one reader at a time. Every event it receives is copied, as it comes, to `/data/events/<messenger>.jsonl`, a JSON line each, marked `to_wirebot` when Wirebot took it as its own (a message it gave to a session, a press of its own button), so that scripts can follow a chat, as many at once as you like, without taking anything from Wirebot: “watch #alerts and DM me when someone mentions me” works. Each file holds up to 50 MB before it is renamed `<messenger>.jsonl.1`, so the two keep about 100 MB per messenger. On Telegram, whose API keeps no history, the file is also the only record of what the bot saw.
+
+A long-running script is kept up in the container by `runsvdir` (runit), which Wirebot starts: a directory `/data/services/<name>/` with an executable `run` in any language runs as long as Wirebot does, again after a restart or an image update, and again when it exits. The agents know how; `sv status <name>` shows one.
 
 ## Shared skills, instructions and MCP servers
 
@@ -216,7 +221,7 @@ Skills, instructions and MCP servers are configured once, and every agent has th
 
 A message you send while the agent works goes to it straight away. The agent folds it into the work it is doing, or takes it right after; Wirebot marks it with 👀, and the reply follows your latest message.
 
-In a group chat, a channel or a thread, the agent is told who wrote each message, and gets with it what was said there since it last answered, by whom and when, so “what do you think?” after a discussion works.
+In a group chat, a channel or a thread, the agent is told who wrote each message. It gets only the messages addressed to the bot; when what was said around one would help, it reads it from the messenger itself.
 
 ### Questions and permission requests
 
@@ -228,7 +233,7 @@ A question waits for as long as you need. `/stop`, `/new` and moving the chat to
 
 Files you send are saved under `.wirebot/attachments` in the workspace and named to the agent; images go as images to an agent that takes them.
 
-An agent sends files as part of its reply: it names each on a line of its own, `<attach path="artifacts/report.pdf"/>`, which you do not see, and the reply arrives with its files, in one message wherever the messenger can show them so. `send_message` attaches files the same way. A path or a link in the text sends nothing. Only files in the workspace can be attached; images the agent generates come with the reply by themselves. When a file could not be attached, you are told which and why, and so is the agent, with the next message.
+An agent sends files as part of its reply: it names each on a line of its own, `<attach path="artifacts/report.pdf"/>`, which you do not see, and the reply arrives with its files, in one message wherever the messenger can show them so. A scheduled run's answer attaches files the same way. A path or a link in the text sends nothing. Only files in the workspace can be attached; images the agent generates come with the reply by themselves. When a file could not be attached, you are told which and why, and so is the agent, with the next message.
 
 ## Commands
 
@@ -285,14 +290,14 @@ Scheduled runs follow the [Codex Desktop scheduled-task model](https://developer
 
 - A cron run starts a fresh session for each occurrence, with the chat's agent. A heartbeat revisits the session in which it was created.
 - A heartbeat waits for its chat to be quiet, as it continues one of the chat's sessions; a message sent meanwhile waits for it. A cron run has a session of its own and does not hold the chat up.
-- Nobody reads a run's answer. A run tells people what it has to with `send_message`: in the chat the schedule belongs to, or in the chats and to the people its prompt names. When it has nothing it was asked to tell, it sends nothing. If a run fails, or the agent stops it short, Wirebot says so in the schedule's chat; a run the chat stopped with `/stop` is not reported.
+- A run's last message is posted in the schedule's chat, as **⏱ name** and the answer, once the run is done. A run with nothing to tell, such as one asked to tell only of something that did not happen, says so with the word `NO_REPLY`, and nothing is posted. A run that should write elsewhere, to other chats or people, does it through the messenger's own API, as its prompt says. If a run fails, or the agent stops it short, Wirebot says so in the schedule's chat; a run the chat stopped with `/stop` is not reported.
 - Each schedule gets a small memory file under the workspace's `.wirebot/automations` directory, which the run reads and may update.
 
-A run's messages do not change the chat's session: your next message still goes to the session you were using, and its agent gets what the run sent with it. A run's message in its own chat carries **Continue this run**, which switches the chat to the run's session when the conversation is idle.
+A run's answer does not change the chat's session: your next message still goes to the session you were using, and its agent gets the answer with it. The answer carries **Continue this run**, which switches the chat to the run's session when the conversation is idle.
 
 Rules follow RFC 5545 in the schedule's time zone, through its clock changes, and are worked out by [rrule-temporal](https://github.com/ggaabe/rrule-temporal). `FREQ` goes from `MINUTELY` to `YEARLY`, with `INTERVAL`, `COUNT`, `UNTIL`, `BYMINUTE`, `BYHOUR`, `BYDAY`, `BYMONTHDAY`, `BYMONTH`, `BYSETPOS` and `WKST`. A rule that never comes due, or that takes too long to work out, is refused with the reason.
 
-Wirebot must be running when work comes due: it does not wake a machine that is off. If it was down when runs were due, each schedule makes up for them with one run when Wirebot is back. Processes the agents start do not survive a restart of the container, so a scheduled run is also the way to start them again or watch over them. Wirebot keeps the latest 100 run records of each schedule.
+Wirebot must be running when work comes due: it does not wake a machine that is off. If it was down when runs were due, each schedule makes up for them with one run when Wirebot is back. A program that must keep running is a service under `/data/services` (see [The messengers' own APIs](#the-messengers-own-apis)). Wirebot keeps the latest 100 run records of each schedule.
 
 ## The web app
 
@@ -319,9 +324,7 @@ The app is for the bot's admins, not for Slack's workspace or Discord's server r
 
 ## Reactions
 
-An agent can react to your latest message with `react_to_last_message`, and is encouraged to where it fits; a reaction can stand on its own, without a reply. Scheduled runs have no message to react to.
-
-A reaction is an emoji, or a standard shortcode such as `:thumbsup:`, `:heart:` or `:thumbsup::skin-tone-4:`. Custom ones are Slack's workspace `:names:`, Discord's server `:names:` or `<:name:id>` (`<a:name:id>` when animated), and Telegram's `:custom_emoji_123456789:` where the chat permits it. On Telegram the bot has one reaction on a message, so a new one takes its place. Slack requires `reactions:write`; Discord requires Add Reactions and Read Message History.
+Wirebot marks with 👀 a message you send while the agent works, once the agent takes it into that work. An agent reacts to messages itself, through the messenger's API, where a reaction fits; a reaction can stand on its own, without a reply. Slack needs `reactions:write` for it; Discord, Add Reactions and Read Message History.
 
 ## Source development
 

@@ -1,7 +1,7 @@
 /**
  * What was said in each chat, whoever it was said to: people's messages as
  * the agent took them in, its replies as they were delivered with what it did
- * for them, what people said to each other, and Wirebot's own word. Agents
+ * for them, and Wirebot's own word. Agents
  * keep their own histories; this one is the chat's, which every agent that
  * joins it is given. Append-only JSON lines per chat.
  */
@@ -15,11 +15,11 @@ export interface TranscriptEntry {
   readonly at: string;
   /**
    * Whose words they are: `user`, a person's to Wirebot; `chat`, a person's in
-   * the chat, though not to Wirebot; `agent`, an agent's; `wirebot`, Wirebot's
-   * own, such as how a task ended.
+   * the chat, though not to Wirebot, as beta15 and before kept them; `agent`, an
+   * agent's; `wirebot`, Wirebot's own, such as how a task ended.
    */
   readonly role: "user" | "agent" | "chat" | "wirebot";
-  /** The messenger's id of a person's message, which is kept once. */
+  /** The messenger's id of a person's message. */
   readonly id?: string;
   /** Who said it, as people there know them. */
   readonly name?: string;
@@ -64,14 +64,11 @@ interface Place {
 }
 
 const start: Place = { index: 0, offset: 0 };
-const snippetRadius = 300;
 
 export class Transcripts {
   readonly #directory: string;
   /** Appends to one chat's file, one at a time. */
   readonly #writes = new KeyedSerialQueue();
-  /** The messengers' ids on record, by file: read from it once, then kept with it. */
-  readonly #ids = new Map<string, Set<string>>();
   /** How far each file was last read, so that a message reads what came since, not a chat of years. */
   readonly #read = new Map<string, Place>();
   #directoryReady: Promise<void> | undefined;
@@ -83,17 +80,6 @@ export class Transcripts {
   public async append(conversation: string, entry: TranscriptEntry): Promise<void> {
     const path = this.path(conversation);
     await this.#writes.run(path, async () => await this.write(path, [entry]));
-  }
-
-  /** Keep messages that may be on record already, by their ids. */
-  public async appendNew(conversation: string, entries: readonly TranscriptEntry[]): Promise<void> {
-    if (entries.length === 0) return;
-    const path = this.path(conversation);
-    await this.#writes.run(path, async () => {
-      const known = await this.ids(conversation);
-      const fresh = entries.filter(({ id }) => id === undefined || !known.has(id));
-      if (fresh.length > 0) await this.write(path, fresh);
-    });
   }
 
   /** How many entries the chat has, once those on their way are kept. */
@@ -116,20 +102,6 @@ export class Transcripts {
     );
   }
 
-  /** Up to `limit` entries before position `before`, or the latest ones; oldest first. */
-  public async history(
-    conversation: string,
-    before: number | undefined,
-    limit: number,
-  ): Promise<readonly IndexedEntry[]> {
-    const page: IndexedEntry[] = [];
-    for await (const entry of this.entries(conversation)) {
-      if (before !== undefined && entry.index >= before) break;
-      keepLast(page, entry, limit);
-    }
-    return page;
-  }
-
   /** The last entry that `matches`, once those on their way are kept. */
   public async last(
     conversation: string,
@@ -142,31 +114,6 @@ export class Transcripts {
       }
       return last;
     });
-  }
-
-  /** Messages containing every word of `query`, newest first, cut around the first word. */
-  public async search(
-    conversation: string,
-    query: string,
-    limit: number,
-  ): Promise<readonly IndexedEntry[]> {
-    const words = query
-      .toLowerCase()
-      .split(/\s+/u)
-      .filter((word) => word.length > 0);
-    if (words.length === 0) return [];
-    const matches: IndexedEntry[] = [];
-    for await (const entry of this.entries(conversation)) {
-      const lower = entry.text.toLowerCase();
-      if (!words.every((word) => lower.includes(word))) continue;
-      const { did: _did, ...found } = entry;
-      keepLast(
-        matches,
-        { ...found, text: snippet(entry.text, lower.indexOf(words[0] ?? "")) },
-        limit,
-      );
-    }
-    return matches.reverse();
   }
 
   private async readUnseen(conversation: string, session: string, seen: number): Promise<Unseen> {
@@ -185,23 +132,11 @@ export class Transcripts {
     return { entries, length };
   }
 
-  private async ids(conversation: string): Promise<ReadonlySet<string>> {
-    const path = this.path(conversation);
-    const known = this.#ids.get(path);
-    if (known !== undefined) return known;
-    const ids = new Set<string>();
-    for await (const { id } of this.entries(conversation)) if (id !== undefined) ids.add(id);
-    this.#ids.set(path, ids);
-    return ids;
-  }
-
   private async write(path: string, entries: readonly TranscriptEntry[]): Promise<void> {
     this.#directoryReady ??= ensureDirectory(this.#directory);
     await this.#directoryReady;
     // On lines of their own also after one that a crash or a full disk cut short.
     await appendFile(path, `\n${entries.map(lineOf).join("")}`, { mode: 0o600 });
-    const ids = this.#ids.get(path);
-    for (const { id } of entries) if (id !== undefined) ids?.add(id);
   }
 
   /** The chat's entries, from its start or a known place, read a line at a time: a chat's history only grows. */
@@ -224,7 +159,8 @@ export class Transcripts {
     }
   }
 
-  private path(conversation: string): string {
+  /** The chat's file, which agents may read themselves: a JSON line per entry. */
+  public path(conversation: string): string {
     const name = createHash("sha256").update(conversation).digest("hex").slice(0, 32);
     return join(this.#directory, `${name}.jsonl`);
   }
@@ -251,16 +187,4 @@ function parse(line: string): TranscriptEntry | undefined {
   } catch {
     return undefined;
   }
-}
-
-function keepLast<T>(kept: T[], item: T, limit: number): void {
-  kept.push(item);
-  if (kept.length > limit) kept.shift();
-}
-
-function snippet(text: string, at: number): string {
-  if (text.length <= snippetRadius * 2) return text;
-  const start = Math.max(0, at - snippetRadius);
-  const end = Math.min(text.length, at + snippetRadius);
-  return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
 }

@@ -91,7 +91,6 @@ export interface Sent {
   readonly taken: Promise<boolean>;
 }
 
-const acknowledgement = "👀";
 /** How long an agent may take to begin telling how what it ran in the background ended. */
 const reportingMs = 30_000;
 
@@ -408,7 +407,7 @@ export class LiveSession implements SessionListener {
     } else if (this.#view.invocation !== pending.invocation) {
       // Taken into running work: its reply answers this message now.
       this.#view.invocation = pending.invocation;
-      void pending.invocation.react?.(acknowledgement).catch(() => undefined);
+      void pending.invocation.acknowledge?.().catch(() => undefined);
     }
     this.settle();
     return true;

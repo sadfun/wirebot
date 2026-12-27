@@ -1,5 +1,10 @@
 /** A press on a control of a message of the bot's, as Slack tells of it. */
 import type { SlackPlace } from "./api.js";
+import { slackConfigActionPrefix } from "./config-ui.js";
+import { isQuestionAction } from "./question-blocks.js";
+
+/** The `action_id` of the buttons that run a command, such as a reply's Stop. */
+export const commandActionPrefix = "wirebot_cmd";
 
 /** Subset of a Slack `block_actions` payload relevant to the connector. */
 export interface SlackInteractivePayload {
@@ -43,6 +48,15 @@ export interface SlackPress {
   readonly message: Readonly<{ ts: string; text?: string; blocks?: readonly unknown[] }>;
   /** The values of the options ticked in the message. */
   readonly ticked: readonly string[];
+}
+
+/** Whether a control is one of Wirebot's own: a question's, the settings', or one that runs a command. */
+export function isWirebotAction(actionId: string): boolean {
+  return (
+    isQuestionAction(actionId) ||
+    actionId.startsWith(slackConfigActionPrefix) ||
+    actionId.startsWith(commandActionPrefix)
+  );
 }
 
 export function readPress(payload: SlackInteractivePayload): SlackPress | undefined {

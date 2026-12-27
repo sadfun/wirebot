@@ -120,17 +120,6 @@ export function normalizeTelegramMessage(
   };
 }
 
-/**
- * A message said to somebody else, as a line of the chat: its words and a word
- * on its media, whose files stay in Telegram. Empty for what nobody said, such
- * as word of who joined.
- */
-export function overheardText(message: Message): string {
-  const { lines, media } = describePayload(message, { files: [], fileIds: new Set() }, "current");
-  const said = cleanLines([...lines, media.length === 0 ? undefined : mediaLine(media)]);
-  return said.length === 0 ? "" : [...forwarded(message), ...said].join("\n");
-}
-
 function mediaLine(media: readonly string[]): string {
   return `[${media.join(", ")}]`;
 }

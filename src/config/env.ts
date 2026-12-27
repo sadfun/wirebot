@@ -34,6 +34,8 @@ const envSchema = z.object({
   CODEX_WORKSPACE: z.string().min(1).optional(),
   HOST: z.string().min(1).default("127.0.0.1"),
   PORT: z.coerce.number().int().min(1).max(65_535).default(8787),
+  /** Telegram's API for agents listens here, Slack's on the next port and Discord's on the one after. */
+  WIREBOT_API_PORT: z.coerce.number().int().min(1).max(65_533).default(8788),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
 });
 
@@ -102,6 +104,8 @@ export interface AppConfig {
   readonly workspace: string;
   readonly host: string;
   readonly port: number;
+  /** The first port of the messengers' APIs for agents (see `src/native`). */
+  readonly apiPort: number;
   readonly logLevel: LogLevel;
 }
 
@@ -131,6 +135,7 @@ export function loadAppConfig(environment: NodeJS.ProcessEnv = process.env): App
     workspace: resolve(parsed.WIREBOT_WORKSPACE ?? parsed.CODEX_WORKSPACE ?? ".wirebot/workspace"),
     host: parsed.HOST,
     port: parsed.PORT,
+    apiPort: parsed.WIREBOT_API_PORT,
     logLevel: parsed.LOG_LEVEL,
   };
 }

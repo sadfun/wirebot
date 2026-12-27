@@ -28,13 +28,13 @@ RUN bun build --compile --minify --bytecode --sourcemap \
 # Runtime stage: an Ubuntu machine for the agents. Wirebot, the agents'
 # adapters and Wirebot's skills live in the image under /opt/wirebot; everything the user should
 # keep across image updates lives in the /data volume, with /usr/local and
-# /home/linuxbrew symlinked into it.
+# /home/linuxbrew symlinked into it. runit supervises the agents' scripts in /data/services.
 FROM ubuntu:24.04
 ARG TARGETARCH
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      tini ca-certificates curl wget git git-lfs openssh-client gnupg \
+      tini runit ca-certificates curl wget git git-lfs openssh-client gnupg \
       sudo locales tzdata file less procps psmisc htop \
       nano vim-tiny \
       unzip zip tar gzip bzip2 xz-utils zstd \

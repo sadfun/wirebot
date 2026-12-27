@@ -43,13 +43,17 @@ export async function installAgents(toolchains: string, logger: Logger): Promise
   return directory;
 }
 
-/** How to start a profile's adapter from an installed agents directory. */
+/**
+ * How to start a profile's adapter from an installed agents directory, with
+ * `environment` added to what it inherits.
+ */
 export async function agentCommand(
   agents: string,
   profile: AgentProfile,
   home: string,
   workspace: string,
   container: boolean,
+  environment: Readonly<Record<string, string>>,
 ): Promise<AgentCommand> {
   const packageDirectory = join(agents, "node_modules", profile.adapter);
   const packageJson = JSON.parse(
@@ -60,7 +64,7 @@ export async function agentCommand(
   const bin =
     typeof packageJson.bin === "string" ? packageJson.bin : Object.values(packageJson.bin ?? {})[0];
   if (bin === undefined) throw new Error(`${profile.adapter} has no executable.`);
-  const env = bunEnvironment({ [profile.home.variable]: home });
+  const env = bunEnvironment({ ...environment, [profile.home.variable]: home });
   for (const [key, value] of Object.entries(profile.env?.(container) ?? {})) {
     if (value === undefined) delete env[key];
     else env[key] = value;

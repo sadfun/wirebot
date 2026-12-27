@@ -24,18 +24,20 @@ What works in Slack:
   it takes. Only you can answer it. You can also just write your answer: your
   next message there is it, and in a thread it needs no mention.
 - **Scheduled runs** write to the channel or thread they were created in, with a
-  Continue button, or to the chats their prompt names.
+  Continue button; a run with nothing to tell posts nothing. A run whose prompt
+  names other chats or people writes to them through Slack's own API.
 - **Tasks of other agents**: a task one agent hands to another
   (`delegate_task`) works out of sight, and only its questions and permission
   requests reach the conversation. When you ask to watch it, it runs in a new
   thread of a channel, under a message that names it; mention the bot there to
   go on with that agent. The bot DM has no threads of its own, so name a channel
   there.
-- **Writing to other chats**: an agent can post to any channel the bot is in,
-  and to any DM or thread where someone has written to it (`chats`,
-  `send_message`). Listing the channels and naming them needs `channels:read`
-  and `groups:read`; without them, only chats someone has written in are listed,
-  untitled.
+- **Slack's own API**: an agent calls Slack's Web API with the bot's rights,
+  through a local address that puts the bot token in: it reads a channel or a
+  thread when more of the conversation would help, posts to other channels and
+  people, sends files and reacts. What it can do there is what the scopes below
+  give the bot. Every event the bot gets is also copied to a file that the
+  agent's scripts can follow.
 
 The full web app works without Telegram. In a bot DM, `/wirebot config` or
 `/wirebot web` gives admins a one-use browser sign-in link (valid for 5 minutes).
@@ -71,6 +73,7 @@ oauth_config:
     bot:
       - app_mentions:read
       - chat:write
+      - reactions:read
       - reactions:write
       - im:history
       - channels:history
@@ -90,6 +93,8 @@ settings:
       - message.groups
       - message.im
       - message.mpim
+      - reaction_added
+      - reaction_removed
   interactivity:
     is_enabled: true
   org_deploy_enabled: false
@@ -111,6 +116,8 @@ gives:
   invite the bot to a channel. Without it that one message goes unanswered, and
   you mention the bot again.
 - `reactions:write`: the bot's emoji reactions.
+- `reactions:read` with the `reaction_added` and `reaction_removed` events:
+  reactions in the copy of events that agents' scripts follow.
 - `channels:read` and `groups:read`: the names of channels, and the list of
   those the bot is in.
 

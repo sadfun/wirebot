@@ -1,6 +1,6 @@
 {
   "name": "wirebot",
-  "version": "0.6.0-beta15",
+  "version": "0.6.0-beta16",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.4",
@@ -28,12 +28,11 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.14.0",
-    "@emoji-mart/data": "^1.2.1",
     "@grammyjs/runner": "^2.0.3",
     "@modelcontextprotocol/server": "^2.0.0",
     "@radix-ui/react-switch": "^1.2.6",
-    "@slack/socket-mode": "^3.0.0",
-    "@slack/web-api": "^8.0.0",
+    "@slack/socket-mode": "^3.2.1",
+    "@slack/web-api": "^8.10.0",
     "clsx": "^2.1.1",
     "discord.js": "^14.27.0",
     "grammy": "^1.48.0",

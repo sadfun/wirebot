@@ -53,27 +53,6 @@ export async function attachmentWords(
   return author.length === 0 || said.length === 0 ? said : `${author}: ${said}`;
 }
 
-/** Everything a message of the history says, its media as a word each. */
-export async function wholeMessage(
-  message: SlackMessage,
-  directory: SlackDirectory,
-): Promise<string> {
-  const attached = await Promise.all(
-    attachedTo(message).map(async (attachment) => {
-      const words = await attachmentWords(attachment, directory);
-      return words.length > 0 && attachment.is_share === true ? `[forwarded] ${words}` : words;
-    }),
-  );
-  const own = message.text?.trim() || (attached.length === 0 ? blockWords(message.blocks) : "");
-  return [
-    await plainWords(own, directory),
-    ...attached,
-    (message.files ?? []).map(mediaWord).join(" "),
-  ]
-    .filter((part) => part.length > 0)
-    .join("\n");
-}
-
 /** The text in an app's blocks, a line for each, for a message that has no text beside them. */
 function blockWords(blocks: readonly unknown[] = []): string {
   return blocks

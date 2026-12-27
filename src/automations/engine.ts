@@ -1,17 +1,24 @@
 /**
  * The runs of the schedules: taking those that are due and working them in the
- * chat's agent without getting in the user's way. A run says what it has to
- * itself, with `send_message`; the engine posts only a failure.
+ * chat's agent without getting in the user's way, then posting the run's
+ * answer, or its failure, in the schedule's chat.
  */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Conversations } from "../conversation/service.js";
+import type { Conversations, RunAnswer } from "../conversation/service.js";
 import { parseSessionKey, sessionKey } from "../conversation/session.js";
-import type { MessagingChannel } from "../core/channel.js";
+import type { Transcripts } from "../conversation/transcript.js";
+import type {
+  LostFile,
+  MessagingChannel,
+  OutboundMessage,
+  ProviderReference,
+} from "../core/channel.js";
 import { errorMessage } from "../shared/errors.js";
 import { ensureDirectory } from "../shared/fs.js";
 import type { Logger } from "../shared/logger.js";
 import { truncate } from "../shared/text.js";
+import { postAnswer } from "./answer.js";
 import { scheduledPrompt } from "./prompt.js";
 import { nextRun } from "./recurrence.js";
 import { isAllowed } from "./schedules.js";
@@ -28,9 +35,12 @@ const failureLength = 4_000;
 export interface ScheduledRunsEngineOptions {
   readonly store: AutomationStore;
   readonly conversations: Conversations;
-  /** The messengers: whether a schedule's owner may still use Wirebot, and where a failure is posted. */
+  /** The messengers: whether a schedule's owner may still use Wirebot, and where a run's answer is posted. */
   readonly channels: readonly MessagingChannel[];
+  /** The chats' records, which keep a run's answer as posted. */
+  readonly transcripts: Transcripts;
   readonly workspace: string;
+  readonly outboundDirectory: string;
   readonly logger: Logger;
 }
 
@@ -44,7 +54,9 @@ export class ScheduledRunsEngine {
   readonly #store: AutomationStore;
   readonly #conversations: Conversations;
   readonly #channels: readonly MessagingChannel[];
+  readonly #transcripts: Transcripts;
   readonly #workspace: string;
+  readonly #outboundDirectory: string;
   readonly #logger: Logger;
   /** The runs under way, by their schedule: one at a time of each. */
   readonly #inFlight = new Map<string, Promise<void>>();
@@ -56,7 +68,9 @@ export class ScheduledRunsEngine {
     this.#store = options.store;
     this.#conversations = options.conversations;
     this.#channels = options.channels;
+    this.#transcripts = options.transcripts;
     this.#workspace = options.workspace;
+    this.#outboundDirectory = options.outboundDirectory;
     this.#logger = options.logger;
   }
 
@@ -181,7 +195,9 @@ export class ScheduledRunsEngine {
       const claimed = await this.#store.claimRun({ run, ...next });
       // Changed, paused or deleted since it was found due.
       if (claimed === undefined) return;
-      await this.runAgent(claimed, run, lane.signal);
+      const answer = await this.runAgent(claimed, run, lane.signal);
+      // An answer that could not be posted is a run that failed: nobody heard of it.
+      await this.post(claimed, run, answer);
       await this.record(run, { status: "succeeded" });
     } catch (error) {
       if (this.#stopping) return;
@@ -225,9 +241,9 @@ export class ScheduledRunsEngine {
     automation: AutomationDefinition,
     run: AutomationRun,
     signal: AbortSignal,
-  ): Promise<void> {
+  ): Promise<RunAnswer> {
     const memoryPath = await this.ensureMemoryFile(automation.id);
-    await this.#conversations.runScheduled({
+    return await this.#conversations.runScheduled({
       conversationKey: automation.conversation.id,
       connector: automation.conversation.provider,
       prompt: scheduledPrompt(automation, run, memoryPath, new Date()),
@@ -245,6 +261,21 @@ export class ScheduledRunsEngine {
     });
   }
 
+  private async post(
+    automation: AutomationDefinition,
+    run: AutomationRun,
+    answer: RunAnswer,
+  ): Promise<void> {
+    const posting = {
+      transcripts: this.#transcripts,
+      workspace: this.#workspace,
+      outboundDirectory: this.#outboundDirectory,
+      publish: async (target: ProviderReference, message: OutboundMessage) =>
+        await this.publish(target, message),
+    };
+    await postAnswer(posting, automation, run, answer);
+  }
+
   /** Tell the schedule's chat that a run failed: the run itself may have said nothing. */
   private async reportFailure(
     automation: AutomationDefinition,
@@ -252,17 +283,25 @@ export class ScheduledRunsEngine {
     error: string,
   ): Promise<void> {
     const failure = truncate(`Scheduled run failed: ${error}`, failureLength);
-    const target = automation.deliveryTarget;
     try {
-      const channel = this.#channels.find((candidate) => candidate.name === target.provider);
-      if (channel === undefined) throw new Error(`No messaging provider for ${target.provider}`);
-      await channel.publish(target, { text: `⏱ ${automation.name}\n\n${failure}` });
+      await this.publish(automation.deliveryTarget, {
+        text: `⏱ ${automation.name}\n\n${failure}`,
+      });
     } catch (deliveryError) {
       this.#logger.error("Could not deliver scheduled-run failure", deliveryError, {
         automationId: automation.id,
         runId: run.id,
       });
     }
+  }
+
+  private async publish(
+    target: ProviderReference,
+    message: OutboundMessage,
+  ): Promise<readonly LostFile[]> {
+    const channel = this.#channels.find((candidate) => candidate.name === target.provider);
+    if (channel === undefined) throw new Error(`No messaging provider for ${target.provider}`);
+    return await channel.publish(target, message);
   }
 
   /** What the runs of a schedule tell each other, in a file they read and write themselves. */

@@ -8,17 +8,16 @@ import { Schedules } from "./automations/schedules.js";
 import { AutomationStore } from "./automations/store.js";
 import { automationTool } from "./automations/tool.js";
 import { DiscordChannel } from "./channels/discord/channel.js";
+import { Journal } from "./channels/journal.js";
 import { SlackChannel } from "./channels/slack/channel.js";
 import { TelegramChannel } from "./channels/telegram/channel.js";
 import { type AppConfig, loadAppConfig } from "./config/env.js";
 import { Delegations } from "./conversation/delegation.js";
 import { delegationTools } from "./conversation/delegation-tools.js";
-import { messagingTools } from "./conversation/messaging.js";
 import { Conversations } from "./conversation/service.js";
 import { SessionRecords } from "./conversation/session-records.js";
 import { Sessions } from "./conversation/sessions.js";
 import { Tasks } from "./conversation/tasks.js";
-import { conversationTools } from "./conversation/tools.js";
 import { Transcripts } from "./conversation/transcript.js";
 import { Bridge } from "./core/bridge.js";
 import type { MessagingChannel } from "./core/channel.js";
@@ -32,6 +31,9 @@ import { BrowserAuth } from "./miniapp/browser-auth.js";
 import { MiniAppController } from "./miniapp/controller.js";
 import { MiniAppServer } from "./miniapp/server.js";
 import { QuickTunnel } from "./miniapp/tunnel.js";
+import { agentEnvironment, eventsDirectory, nativeApis } from "./native/apis.js";
+import { serveNativeApis } from "./native/server.js";
+import { Services } from "./native/services.js";
 import { deferred } from "./shared/async.js";
 import { errorMessage } from "./shared/errors.js";
 import { ensureDirectory } from "./shared/fs.js";
@@ -89,7 +91,8 @@ export async function startWirebot(
 
   try {
     await ensureDirectory(outboundDirectory);
-    const agents = await createAgents(config, logger);
+    const environment = await startNativeAccess(config, logger, resources);
+    const agents = await createAgents(config, logger, environment);
     resources.push(agents);
 
     const store = new ConversationStore(
@@ -182,7 +185,9 @@ export async function startWirebot(
       store: automations,
       conversations,
       channels,
+      transcripts,
       workspace: config.workspace,
+      outboundDirectory,
       logger: logger.child({ component: "scheduled-runs" }),
     });
     const schedules = new Schedules({ store: automations, conversations, channels, chats });
@@ -199,18 +204,7 @@ export async function startWirebot(
       startingOptions: (agent) => settings.read().agentOptions[agent] ?? {},
       logger: logger.child({ component: "delegation" }),
     });
-    mcp.start([
-      ...conversationTools(transcripts),
-      ...delegationTools(delegations, agents.list()),
-      ...messagingTools({
-        chats,
-        transcripts,
-        workspace: config.workspace,
-        outboundDirectory,
-        logger: logger.child({ component: "messaging" }),
-      }),
-      automationTool(schedules),
-    ]);
+    mcp.start([...delegationTools(delegations, agents.list()), automationTool(schedules)]);
 
     const bridge = new Bridge({
       conversations,
@@ -261,8 +255,38 @@ export async function startWirebot(
   }
 }
 
-/** The agents this Wirebot runs, with their homes and shared skills in place. */
-export async function createAgents(config: AppConfig, logger: Logger): Promise<Agents> {
+/**
+ * The messengers' own APIs and the supervisor of the agents' services, before
+ * any agent starts: what agents are told of them, each one's process gets at
+ * its start. A messenger whose API could not listen is left out of it.
+ */
+async function startNativeAccess(
+  config: AppConfig,
+  logger: Logger,
+  resources: Stoppable[],
+): Promise<Readonly<Record<string, string>>> {
+  const apis = serveNativeApis(nativeApis(config), logger.child({ component: "native-api" }));
+  resources.push(apis);
+  const environment = agentEnvironment(config, apis.listening);
+  const services = await Services.start(
+    config.dataDirectory,
+    environment,
+    logger.child({ component: "services" }),
+  );
+  if (services === undefined) return environment;
+  resources.push(services);
+  return { ...environment, SVDIR: services.directory };
+}
+
+/**
+ * The agents this Wirebot runs, with their homes and shared skills in place;
+ * each one's process gets `environment` besides its own.
+ */
+export async function createAgents(
+  config: AppConfig,
+  logger: Logger,
+  environment: Readonly<Record<string, string>>,
+): Promise<Agents> {
   const data = config.dataDirectory;
   await Promise.all([data, config.workspace, join(data, "shared")].map(ensureDirectory));
   return await Agents.create(
@@ -274,6 +298,7 @@ export async function createAgents(config: AppConfig, logger: Logger): Promise<A
       enabled: config.agents,
       container: config.container,
       shared: sharedResources(config),
+      environment,
     },
     logger.child({ component: "agents" }),
   );
@@ -302,6 +327,11 @@ function createChannels(
   logger: Logger,
 ): MessagingChannel[] {
   const attachments = join(config.workspace, ".wirebot", "attachments");
+  const journal = (name: string): Journal =>
+    new Journal(
+      join(eventsDirectory(config.dataDirectory), `${name}.jsonl`),
+      logger.child({ component: `${name}-journal` }),
+    );
   const channels: MessagingChannel[] = [];
   if (config.telegram !== undefined) {
     channels.push(
@@ -311,6 +341,7 @@ function createChannels(
         config.telegram.allowedUserIds,
         config.telegramPollTimeout,
         attachments,
+        journal("telegram"),
         logger.child({ component: "telegram" }),
       ),
     );
@@ -320,6 +351,7 @@ function createChannels(
       new SlackChannel(
         config.slack,
         attachments,
+        journal("slack"),
         logger.child({ component: "slack" }),
         chatSettings,
       ),
@@ -330,6 +362,7 @@ function createChannels(
       new DiscordChannel(
         config.discord,
         attachments,
+        journal("discord"),
         logger.child({ component: "discord" }),
         chatSettings,
       ),

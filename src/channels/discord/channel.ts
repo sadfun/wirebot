@@ -3,23 +3,15 @@
  * the messages and commands to the bot, in the order they came, and answers
  * where they stand.
  */
-import {
-  ChannelType,
-  Client,
-  Events,
-  GatewayIntentBits,
-  type Message,
-  Partials,
-  PermissionFlagsBits,
-} from "discord.js";
+import { ChannelType, Client, Events, GatewayIntentBits, type Message, Partials } from "discord.js";
 import type { DiscordConfig } from "../../config/env.js";
 import type {
   InboundMessage,
   Inbox,
-  ListedChannel,
   LostFile,
   MessageResponder,
   MessagingChannel,
+  NamedChat,
   OpenedChat,
   OutboundMessage,
   ProviderReference,
@@ -35,7 +27,7 @@ import { trimInsertionOrdered } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { ArrivalQueue } from "../arrivals.js";
-import { reactToDiscordMessage } from "../reactions.js";
+import type { Journal } from "../journal.js";
 import { type DiscordMessagingApi, discordMessagingApi } from "./api.js";
 import {
   chatFor,
@@ -47,7 +39,8 @@ import {
 } from "./chat.js";
 import { menuCommands } from "./commands.js";
 import { DiscordConfigUi, type SettingsAccess } from "./config-ui.js";
-import { readIncoming } from "./incoming.js";
+import { DiscordDispatches } from "./dispatches.js";
+import { messageIds, readIncoming } from "./incoming.js";
 import { DiscordInteractions } from "./interactions.js";
 import {
   carriesMedia,
@@ -77,6 +70,8 @@ export class DiscordChannel implements MessagingChannel {
   readonly #configUi: DiscordConfigUi | undefined;
   readonly #questions: DiscordQuestions;
   readonly #interactions: DiscordInteractions;
+  readonly #dispatches: DiscordDispatches;
+  readonly #journal: Journal;
   readonly #recentEvents = new Set<string>();
   readonly #arrivals = new ArrivalQueue(async (message) => await this.deliver(message));
   #inbox: Inbox | undefined;
@@ -85,9 +80,11 @@ export class DiscordChannel implements MessagingChannel {
   public constructor(
     config: DiscordConfig,
     attachmentDirectory: string,
+    journal: Journal,
     logger: Logger,
     configAccess?: SettingsAccess,
   ) {
+    this.#journal = journal;
     this.#botToken = config.botToken;
     this.#allowedUserIds = config.allowedUserIds;
     this.#adminUserIds = config.adminUserIds;
@@ -99,6 +96,9 @@ export class DiscordChannel implements MessagingChannel {
         GatewayIntentBits.GuildMessages,
         GatewayIntentBits.DirectMessages,
         GatewayIntentBits.MessageContent,
+        // For the journal alone: the connector does nothing with reactions.
+        GatewayIntentBits.GuildMessageReactions,
+        GatewayIntentBits.DirectMessageReactions,
       ],
       partials: [Partials.Channel],
       allowedMentions: { parse: [], repliedUser: false },
@@ -108,6 +108,7 @@ export class DiscordChannel implements MessagingChannel {
       enforceNonce: true,
     });
     this.#api = discordMessagingApi(this.#client);
+    this.#dispatches = new DiscordDispatches(journal, this.#client, logger);
     this.#questions = new DiscordQuestions(this.#api, logger);
     this.#configUi =
       configAccess === undefined
@@ -207,41 +208,32 @@ export class DiscordChannel implements MessagingChannel {
     };
   }
 
-  /** The server text channels the bot can post in. */
-  public async channels(): Promise<readonly ListedChannel[]> {
-    const me = this.#client.user;
-    if (me === null) return [];
-    return [...this.#client.channels.cache.values()].flatMap((channel): ListedChannel[] =>
-      (channel.type === ChannelType.GuildText || channel.type === ChannelType.GuildAnnouncement) &&
-      channel
-        .permissionsFor(me)
-        ?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages]) === true
-        ? [
-            {
-              key: discordChatKey(channel.id),
-              title: `${channel.guild.name} › #${channel.name}`,
-              target: discordDeliveryTarget(channel.id),
-            },
-          ]
-        : [],
-    );
+  /** A channel, a thread or a direct chat, by its snowflake. */
+  public named(id: string): NamedChat | undefined {
+    if (!/^\d{15,20}$/u.test(id)) return undefined;
+    return { key: discordChatKey(id), target: discordDeliveryTarget(id) };
   }
 
   public async stop(): Promise<void> {
     this.#inbox = undefined;
     await this.#questions.closeAll();
     await this.#client.destroy();
+    await this.#journal.settled();
   }
 
   private listen(): void {
+    this.#dispatches.listen();
     this.#client.on(Events.MessageCreate, (message) => {
       void this.handleMessage(message).catch((error: unknown) => {
         this.#logger.error("Discord message handling failed", error, { messageId: message.id });
       });
     });
     this.#client.on(Events.InteractionCreate, (interaction) => {
-      if (this.wasRecentlyProcessed(`interaction:${interaction.id}`)) return;
-      void this.#interactions.handle(interaction);
+      const again = this.wasRecentlyProcessed(`interaction:${interaction.id}`);
+      this.#dispatches.decided(
+        interaction.id,
+        again ? undefined : this.#interactions.take(interaction),
+      );
     });
     this.#client.on(Events.Error, (error) => {
       this.#logger.error("Discord client error", error);
@@ -254,19 +246,23 @@ export class DiscordChannel implements MessagingChannel {
     });
   }
 
+  /** Whether the message is Wirebot's is known before the first await: the journal waits on it. */
   private async handleMessage(message: Message): Promise<void> {
     const botUserId = this.#botUserId;
-    if (this.#inbox === undefined || botUserId === undefined) return;
-    if (this.wasRecentlyProcessed(`message:${message.channelId}:${message.id}`)) return;
-    const userId = message.author.id;
-    // While a question may be answered in writing, what the person writes there is to the bot.
-    const answers =
-      isFromPerson(message) && this.#questions.takesWriting(userId, message.channelId);
-    if (!answers && !isToBot(message, botUserId)) return;
-    if (!this.#allowedUserIds.has(userId)) {
-      this.#logger.warn("Ignored Discord message from unauthorized user", { userId });
+    if (this.#inbox === undefined || botUserId === undefined) {
+      this.#dispatches.decided(message.id, false);
       return;
     }
+    if (this.wasRecentlyProcessed(`message:${message.channelId}:${message.id}`)) {
+      this.#dispatches.decided(message.id, undefined);
+      return;
+    }
+    // While a question may be answered in writing, what the person writes there is to the bot.
+    const answers =
+      isFromPerson(message) && this.#questions.takesWriting(message.author.id, message.channelId);
+    const taken = this.takes(message, botUserId, answers);
+    this.#dispatches.decided(message.id, taken);
+    if (!taken) return;
     const written = writtenText(message, botUserId);
     const reading = readCommand(parseDiscordCommand(written), carriesMedia(message));
     // A message that opens a thread shares its id, and so its place in the queue, with the thread.
@@ -276,6 +272,14 @@ export class DiscordChannel implements MessagingChannel {
       reading.urgent,
       async () => await this.read(message, botUserId, answers, { ...reading, written }),
     );
+  }
+
+  private takes(message: Message, botUserId: string, answers: boolean): boolean {
+    if (!answers && !isToBot(message, botUserId)) return false;
+    const userId = message.author.id;
+    if (this.#allowedUserIds.has(userId)) return true;
+    this.#logger.warn("Ignored Discord message from unauthorized user", { userId });
+    return false;
   }
 
   /** The message as the core takes it; undefined when it has no chat to be answered in. */
@@ -295,22 +299,25 @@ export class DiscordChannel implements MessagingChannel {
     const userId = message.author.id;
     const displayName = discordDisplayName(message);
     const isPrivate = message.channel.isDMBased();
+    const { context, ...content } = whole
+      ? await readIncoming(message, {
+          botUserId,
+          attachmentDirectory: this.#attachmentDirectory,
+          logger: this.#logger,
+        })
+      : { text: written, attachments: [], context: {} };
     return {
       id: message.id,
       address: discordAddress(this.#client, chat.channelId, isPrivate, displayName),
       sender: { id: userId, displayName },
-      react: (reaction) => reactToDiscordMessage(message, reaction),
+      acknowledge: async () => {
+        await message.react("👀");
+      },
       isAdmin: this.isAdmin(userId),
       responder: this.respond({ ...chat, userId }, displayName),
       ...(command === undefined ? {} : { command }),
-      ...(whole
-        ? await readIncoming(message, chat.channelId !== message.channelId, {
-            botUserId,
-            isAllowed: (id) => this.#allowedUserIds.has(id),
-            attachmentDirectory: this.#attachmentDirectory,
-            logger: this.#logger,
-          })
-        : { text: written, attachments: [] }),
+      ...content,
+      context: { ...context, ...messageIds(message, chat.channelId) },
     };
   }
 

@@ -20,6 +20,8 @@ export interface AgentsConfig {
   readonly enabled: readonly string[] | undefined;
   readonly container: boolean;
   readonly shared: SharedResources;
+  /** What every agent's process gets besides its own: the messengers' APIs and their events. */
+  readonly environment: Readonly<Record<string, string>>;
 }
 
 interface Entry {
@@ -65,6 +67,7 @@ export class Agents {
           home,
           config.workspace,
           config.container,
+          config.environment,
         );
         const agent = new AcpAgent(
           profile.id,

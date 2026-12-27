@@ -1,7 +1,6 @@
 /**
  * What people write to the bot in Slack, as the messages the core takes: the
- * words and the files, what is forwarded with them, and what was said before
- * them that the bot has not seen.
+ * words and the files, what is forwarded with them, and Slack's ids of them.
  */
 import { join } from "node:path";
 import type { WebClient } from "@slack/web-api";
@@ -12,16 +11,15 @@ import type {
   MessageResponder,
 } from "../../core/channel.js";
 import { type CommandReading, readCommand } from "../../core/commands.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
-import { reactToSlackMessage } from "../reactions.js";
-import { type SlackApi, type SlackPlace, slackErrorCode } from "./api.js";
+import { nativeIds } from "../native-ids.js";
+import type { SlackApi, SlackPlace } from "./api.js";
 import type { SlackAuthorization } from "./authorization.js";
 import { attachedTo, attachmentWords, plainWords } from "./content.js";
 import type { SlackDirectory } from "./directory.js";
 import { receiveFiles } from "./file.js";
-import { type BotIdentity, SlackHistory } from "./history.js";
 import {
+  type BotIdentity,
   conversationOf,
   isDirectChat,
   parseSlackCommand,
@@ -44,16 +42,14 @@ interface SlackReading {
 /** What a message says; `command` when it is one. */
 type Content = Pick<
   InboundMessage,
-  "text" | "syntheticText" | "command" | "attachments" | "context" | "earlier"
+  "text" | "syntheticText" | "command" | "attachments" | "context"
 >;
 
 export class SlackInbound {
   readonly #reading: SlackReading;
-  readonly #history: SlackHistory;
 
   public constructor(reading: SlackReading) {
     this.#reading = reading;
-    this.#history = new SlackHistory(reading.api, reading.directory, reading.authorization);
   }
 
   /** What a message to the bot is, as far as its own text tells: the ids in it are not names yet. */
@@ -73,13 +69,22 @@ export class SlackInbound {
     if (content === undefined) return undefined;
     const isDirect = event.channel_type === "im";
     const place = conversationOf(event);
+    const ids = this.ids(event.channel, userId, event.thread_ts, event.ts);
     return {
       id: event.ts,
       ...(await this.chatWith(userId, place, isDirect)),
       ...content,
+      context: { ...content.context, ...ids },
       responder,
-      react: (reaction) =>
-        reactToSlackMessage(this.#reading.web, event.channel, event.ts, reaction),
+      acknowledge: async () => {
+        await this.#reading.web.reactions
+          .add({ channel: event.channel, timestamp: event.ts, name: "eyes" })
+          .catch((error: unknown) => {
+            // Marked already: the person's or another app's 👀 is as good.
+            if ((error as { data?: { error?: string } }).data?.error !== "already_reacted")
+              throw error;
+          });
+      },
     };
   }
 
@@ -96,8 +101,25 @@ export class SlackInbound {
       text: [`/${command.name}`, command.args].filter(Boolean).join(" "),
       command,
       attachments: [],
+      context: this.ids(place.channel, userId, place.threadTs, undefined),
       responder,
     };
+  }
+
+  /** Where the message is in Slack's API, which an agent may call itself. */
+  private ids(
+    channel: string,
+    user: string,
+    threadTs: string | undefined,
+    ts: string | undefined,
+  ): MessageContext {
+    return nativeIds("slack", [
+      ["team", this.#reading.authorization.teamId],
+      ["channel", channel],
+      ["thread_ts", threadTs],
+      ["ts", ts],
+      ["user", user],
+    ]);
   }
 
   private async chatWith(
@@ -144,7 +166,7 @@ export class SlackInbound {
     const command = parsed === undefined ? {} : { command: parsed };
     if (!reading.whole) return { text: words, ...command, attachments: [] };
 
-    const [received, forwarded, before] = await Promise.all([
+    const [received, forwarded] = await Promise.all([
       receiveFiles(files, {
         api,
         botToken,
@@ -152,7 +174,6 @@ export class SlackInbound {
         logger,
       }),
       Promise.all(forwards.map(async (forward) => await attachmentWords(forward, directory))),
-      this.saidBefore(event, bot),
     ]);
     const said = forwarded.filter((text) => text.length > 0);
     const own = parsed?.args === "" ? "" : words;
@@ -168,37 +189,10 @@ export class SlackInbound {
       text: written || filler,
       syntheticText: written.length === 0,
       attachments: received.attachments,
-      ...before,
-      context: {
-        ...before.context,
-        ...(said.length === 0
-          ? {}
-          : { "slack.forwarded": `Forwarded with the message:\n${said.join("\n\n")}` }),
-      },
+      ...(said.length === 0
+        ? {}
+        : { context: { "slack.forwarded": `Forwarded with the message:\n${said.join("\n\n")}` } }),
     };
-  }
-
-  /** What was said around the message though not to the bot. In a direct chat it has all of it. */
-  private async saidBefore(
-    event: SlackMessageEvent,
-    bot: BotIdentity,
-  ): Promise<Pick<InboundMessage, "earlier"> & { readonly context?: MessageContext }> {
-    if (event.channel_type === "im") return {};
-    try {
-      return { earlier: await this.#history.before(event, bot) };
-    } catch (error) {
-      this.#reading.logger.warn("Could not read earlier Slack messages", {
-        channel: event.channel,
-        threadTs: event.thread_ts,
-        error: errorMessage(error),
-      });
-      const reason = slackErrorCode(error) ?? "it gave no answer";
-      return {
-        context: {
-          "slack.earlier": `Wirebot could not read the messages before this one from Slack: ${reason}.`,
-        },
-      };
-    }
   }
 }
 

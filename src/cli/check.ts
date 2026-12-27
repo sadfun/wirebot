@@ -11,7 +11,8 @@ import { Logger } from "../shared/logger.js";
 
 export async function checkAgents(): Promise<number> {
   const config = loadAppConfig();
-  const agents = await createAgents(config, new Logger("warn", { service: "wirebot" }));
+  // No messenger is connected, so the agents are given none of their APIs.
+  const agents = await createAgents(config, new Logger("warn", { service: "wirebot" }), {});
   try {
     const results = await Promise.all(
       agents.list().map(async (agent) => {

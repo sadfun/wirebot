@@ -19,6 +19,7 @@ import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { compactTruncate } from "../../shared/text.js";
 import { decodeCommandAction } from "../command-actions.js";
+import { nativeIds } from "../native-ids.js";
 import { discordAddress } from "./chat.js";
 import { CommandAnswer } from "./command-answer.js";
 import { commandOf, isAnsweredInPrivate, menuChoices } from "./commands.js";
@@ -63,16 +64,32 @@ export class DiscordInteractions {
     this.#host = host;
   }
 
-  public async handle(interaction: Interaction): Promise<void> {
-    if (interaction.isAutocomplete()) {
-      await this.complete(interaction);
-      return;
+  /** Start on an interaction; false, and nothing done, for one with none of Wirebot's controls. */
+  public take(interaction: Interaction): boolean {
+    const work = this.workFor(interaction);
+    if (work !== undefined) void this.doing(interaction, work);
+    return work !== undefined;
+  }
+
+  private workFor(interaction: Interaction): (() => Promise<void>) | undefined {
+    if (interaction.isAutocomplete()) return async () => await this.complete(interaction);
+    if (interaction.isChatInputCommand()) return async () => await this.runFromMenu(interaction);
+    if (!interaction.isButton() && !interaction.isStringSelectMenu()) return undefined;
+    const { customId } = interaction;
+    if (this.#host.questions.owns(customId)) {
+      return async () => await this.#host.questions.press(interaction);
     }
+    if (customId.startsWith(`${discordConfigActionPrefix}:`)) {
+      return async () => await this.pressSettings(interaction);
+    }
+    const command = interaction.isButton() ? decodeCommandAction(customId) : undefined;
+    if (!interaction.isButton() || command === undefined) return undefined;
+    return async () => await this.pressCommand(interaction, command);
+  }
+
+  private async doing(interaction: Interaction, work: () => Promise<void>): Promise<void> {
     try {
-      if (interaction.isChatInputCommand()) await this.runFromMenu(interaction);
-      else if (interaction.isButton() || interaction.isStringSelectMenu()) {
-        await this.press(interaction);
-      }
+      await work();
     } catch (error) {
       this.#host.logger.error("Discord interaction handling failed", error, {
         interactionId: interaction.id,
@@ -151,22 +168,6 @@ export class DiscordInteractions {
     return undefined;
   }
 
-  private async press(interaction: ButtonInteraction | StringSelectMenuInteraction): Promise<void> {
-    const { customId } = interaction;
-    if (this.#host.questions.owns(customId)) {
-      await this.#host.questions.press(interaction);
-      return;
-    }
-    if (customId.startsWith(`${discordConfigActionPrefix}:`)) {
-      await this.pressSettings(interaction);
-      return;
-    }
-    const command = interaction.isButton() ? decodeCommandAction(customId) : undefined;
-    if (interaction.isButton() && command !== undefined) {
-      await this.pressCommand(interaction, command);
-    }
-  }
-
   private async pressCommand(
     interaction: ButtonInteraction,
     command: InboundCommand,
@@ -232,6 +233,11 @@ export class DiscordInteractions {
       text: asTyped(command),
       command,
       attachments: [],
+      context: nativeIds("discord", [
+        ["guild_id", interaction.guildId],
+        ["channel_id", channelId],
+        ["user.id", user.id],
+      ]),
       isAdmin: this.#host.isAdmin(user.id),
     }));
   }

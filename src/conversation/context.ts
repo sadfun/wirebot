@@ -36,7 +36,7 @@ function remoteClientContext(connector: string, harnessName: string): string {
 
 Only what you write after your last tool call is your reply: say everything the user needs there. What you wrote before it they see at most in passing, while you work.
 
-\`react_to_last_message\` (emoji or :shortcode:): Reactions are part of the conversation. Use them at your discretion when a brief nonverbal response feels appropriate. A reaction can serve as the entire response, or come with a reply: then react first and write the reply after it. Don’t announce or explain it unless the user asks. It’s also fine not to react.
+${messengerContext(connectorName, connector)}
 
 Host-local UI is not visible or accessible to the user:
 - Do not open browsers, GUI applications, editors, file managers, or OAuth pages as a way of handing work to the user.
@@ -55,11 +55,22 @@ When referencing code or files in replies:
 - Refer to code with a repository-relative path and line number as inline code, for example \`src/app/main.ts:42\`.
 - When you know the repository's public remote (for example on GitHub) and the relevant branch or commit, prefer a full https URL to the file and line so the reference is clickable in chat.
 
-What was said in this chat and you have not seen (with another provider, among the people in it, or by Wirebot) comes to you with the next message.
+What was said to Wirebot in this chat and you have not seen (with another provider, or by Wirebot) comes to you with the next message.
 
-Wirebot's tools (the \`wirebot\` MCP server) also let you read and search the chat's whole record; list the chats Wirebot is in and write to people there (\`chats\`, \`send_message\`); schedule work for later; and hand a task to another agent, or to yours on another model or effort, as a session of its own whose last message comes back to you (\`delegate_task\`). For work your own model can do as it is, use your own subagents.
+Wirebot's tools (the \`wirebot\` MCP server) let you schedule work for later, and hand a task to another agent, or to yours on another model or effort, as a session of its own whose last message comes back to you (\`delegate_task\`). For work your own model can do as it is, use your own subagents.
 
 All normal ${harnessName} filesystem, shell, network, approval, and project behavior remains unchanged. Wirebot changes only how the user communicates with ${harnessName}.`;
+}
+
+/**
+ * Where the chat is in its messenger, and how to reach the messenger itself:
+ * through its own API, which models know, with the bot's rights.
+ */
+function messengerContext(connectorName: string, connector: string): string {
+  const variable = `WIREBOT_${connector.toUpperCase()}`;
+  return `You get only the messages people address to you in this ${connectorName} chat. Each comes with its ids in ${connectorName}'s API. When more of the conversation would clearly help you understand a message, look it up yourself; otherwise just answer.
+
+${connectorName}'s own Bot API is yours, with the bot's rights, at $${variable}_API with the token $${variable}_TOKEN, and so are those of the other messengers Wirebot is connected to: read chats, send messages and files anywhere the bot can, react to a message. A reaction can be the whole response, or come with a reply; don't announce it. Wirebot alone holds the bot's stream of updates: never take it (getUpdates, a webhook, a Socket Mode or Gateway connection); every event is copied, as it comes, to a file in $WIREBOT_EVENTS that any number of scripts can follow. The wirebot-messengers skill has the details.`;
 }
 
 /** Identifies the official Wirebot container; detailed guidance lives in its bundled skill. */

@@ -5,13 +5,6 @@ import type { Logger } from "../../shared/logger.js";
 import { slackErrorCode } from "./api.js";
 import type { SlackUserProfileForAuthorization } from "./authorization.js";
 
-interface JoinedChannel {
-  readonly id: string;
-  /** With its `#`. */
-  readonly name: string;
-  readonly isPrivate: boolean;
-}
-
 const rememberedNames = 500;
 
 export class SlackDirectory {
@@ -57,26 +50,6 @@ export class SlackDirectory {
       });
     }
     return this.#people.get(userId) ?? userId;
-  }
-
-  /** The channels the bot is in, for an app that may read them (`channels:read`, `groups:read`). */
-  public async joinedChannels(): Promise<readonly JoinedChannel[]> {
-    const joined: JoinedChannel[] = [];
-    let cursor: string | undefined;
-    do {
-      const page = await this.#web.users.conversations({
-        types: "public_channel,private_channel",
-        exclude_archived: true,
-        limit: 200,
-        ...(cursor === undefined ? {} : { cursor }),
-      });
-      for (const { id, name, is_private: isPrivate = false } of page.channels ?? []) {
-        if (id !== undefined && name !== undefined)
-          joined.push({ id, name: `#${name}`, isPrivate });
-      }
-      cursor = page.response_metadata?.next_cursor || undefined;
-    } while (cursor !== undefined);
-    return joined;
   }
 
   public async channelName(channelId: string): Promise<string | undefined> {

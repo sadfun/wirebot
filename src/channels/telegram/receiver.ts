@@ -1,9 +1,10 @@
 /**
  * What Telegram brings, sorted: what a person the bot obeys says goes to the
- * core as a message or a command, what others say in a group is overheard, and
- * presses go to the question or the command their button is of.
+ * core as a message or a command, and presses on the bot's own buttons go to
+ * the question or the command they are of. The rest, such as what others say
+ * in a group, is the journal's alone.
  */
-import type { CallbackQuery, Message, MessageGenerationStopped, User } from "grammy/types";
+import type { CallbackQuery, Message, MessageGenerationStopped, Update, User } from "grammy/types";
 import type {
   ConversationAddress,
   InboundCommand,
@@ -16,15 +17,15 @@ import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { readArriving } from "../arrivals.js";
 import { decodeCommandAction } from "../command-actions.js";
-import { reactToTelegramMessage } from "../reactions.js";
 import { AlbumCollector } from "./albums.js";
 import { ArrivingMessage } from "./arriving.js";
 import { matchTelegramCommand } from "./command.js";
 import { TelegramGuestResponder } from "./guest.js";
 import { type FileSource, InboundFiles } from "./inbound-files.js";
-import { isTelegramTopicLifecycleMessage, overheardText } from "./message.js";
-import { chatName, personName, speakerName, telegramChatTitle } from "./names.js";
-import { isPersonalChat, type TelegramPlace, telegramPlace } from "./place.js";
+import { isTelegramTopicLifecycleMessage } from "./message.js";
+import { chatName, personName, telegramChatTitle } from "./names.js";
+import { isPersonalChat, type TelegramPlace, telegramIds, telegramPlace } from "./place.js";
+import { readPress } from "./question-text.js";
 import { telegramConversationKey, telegramDeliveryTarget } from "./references.js";
 import { type TelegramAnswering, TelegramResponder } from "./responder.js";
 
@@ -42,8 +43,14 @@ interface TelegramReception {
 
 type Said = Pick<
   InboundMessage,
-  "id" | "text" | "syntheticText" | "context" | "command" | "attachments" | "react"
+  "id" | "text" | "syntheticText" | "context" | "command" | "attachments" | "acknowledge"
 >;
+
+/** A message the bot takes: who said it, and where it is answered. */
+interface Sent {
+  readonly place: TelegramPlace;
+  readonly from: User;
+}
 
 export class TelegramReceiver {
   readonly #reception: TelegramReception;
@@ -62,24 +69,16 @@ export class TelegramReceiver {
    * item is with the others: updates are handled at once, and only begin in order.
    */
   public async receive(message: Message): Promise<void> {
-    const { from } = message;
-    if (from === undefined || isTelegramTopicLifecycleMessage(message)) return;
+    const sent = this.taken(message);
+    if (sent === undefined) {
+      this.leave(message);
+      return;
+    }
+    const { place, from } = sent;
     const { questions } = this.#reception.answering;
-    const place = telegramPlace(message);
-    if (place === undefined) {
-      this.#logger.warn("Ignored unroutable Telegram direct message", idsOf(message));
-      return;
-    }
-    const match = matchTelegramCommand(message, this.#reception.botUsername);
-    if (!this.isAllowed(from) || match.kind === "otherBot") {
-      await this.overhear(message, place);
-      return;
-    }
-
     this.#logger.debug("Accepted Telegram message", idsOf(message));
     const sender = `${telegramConversationKey(place)}:${from.id}`;
-    const begin = (): ArrivingMessage =>
-      new ArrivingMessage(message, { place, from }, this.files());
+    const begin = (): ArrivingMessage => new ArrivingMessage(message, sent, this.files());
     if (message.media_group_id !== undefined) {
       this.#albums.add(sender, message.media_group_id, message, begin);
       return;
@@ -87,7 +86,7 @@ export class TelegramReceiver {
     this.#albums.flush(sender);
     const { command, whole } = this.reading(message);
     if (command !== undefined && !whole) {
-      await this.deliver(this.command(message, { place, from }, command));
+      await this.deliver(this.command(message, sent, command));
       return;
     }
     const arriving = begin();
@@ -114,8 +113,8 @@ export class TelegramReceiver {
       this.refuse(message);
       return;
     }
+    if (!this.takesGuest(message)) return;
     const { answering, botUsername } = this.#reception;
-    if (matchTelegramCommand(message, botUsername).kind === "otherBot") return;
     const place: TelegramPlace = { chatId: message.chat.id, destination: { kind: "chat" } };
     const arriving = new ArrivingMessage(message, { place, from }, this.files(), references);
     const content = await arriving.content();
@@ -128,6 +127,11 @@ export class TelegramReceiver {
       ...content,
       // A guest's message goes to the agent as written: Wirebot's commands act on a chat, and a guest has none.
       text: text.length > 0 ? text : content.text,
+      // Not the guest query's id: Wirebot answers the call, and it takes one answer.
+      context: {
+        ...content.context,
+        ...telegramIds(place, from.id, message.message_id),
+      },
       id: `guest:${queryId}`,
       address: {
         channel: "telegram",
@@ -142,10 +146,15 @@ export class TelegramReceiver {
     });
   }
 
-  /** Take a press on a button of the bot's. */
+  /**
+   * Take a press on a button of the bot's. Another's, such as one an agent's
+   * script sent, is that script's to answer: it keeps its buttons.
+   */
   public async press(query: CallbackQuery): Promise<void> {
     const { api, questions } = this.#reception.answering;
-    const command = decodeCommandAction(query.data ?? "");
+    const data = query.data ?? "";
+    if (!isOwnPress(data)) return;
+    const command = decodeCommandAction(data);
     if (command === undefined) {
       await questions.press(query);
       return;
@@ -241,20 +250,46 @@ export class TelegramReceiver {
     }
   }
 
-  /** Pass on what was said in a group to others than the bot, or by those it does not obey. */
-  private async overhear(message: Message, place: TelegramPlace): Promise<void> {
-    if (isPersonalChat(place)) {
-      this.refuse(message);
-      return;
-    }
-    const text = overheardText(message);
-    if (text.length === 0) return;
-    await this.#reception.inbox.overheard(addressOf(message, place), {
-      id: String(message.message_id),
-      at: new Date(message.date * 1_000).toISOString(),
-      sender: speakerName(message),
-      text,
-    });
+  /**
+   * Whether an update is Wirebot's own: a message or a command it takes, a
+   * press on one of its buttons, Stop on its draft. The journal says so of
+   * each, as the handlers decide it.
+   */
+  public isOwn(update: Update): boolean {
+    if (update.message !== undefined) return this.taken(update.message) !== undefined;
+    if (update.guest_message !== undefined) return this.takesGuest(update.guest_message);
+    if (update.callback_query !== undefined) return isOwnPress(update.callback_query.data ?? "");
+    const stopped = update.stopped_message_generation;
+    return stopped !== undefined && this.isAllowed(stopped.chat);
+  }
+
+  /**
+   * A message the bot takes, with its place: what a person it obeys says in
+   * a chat it can answer in, unless it is a command to another bot.
+   */
+  private taken(message: Message): Sent | undefined {
+    const { from } = message;
+    if (from === undefined || isTelegramTopicLifecycleMessage(message)) return undefined;
+    const place = telegramPlace(message);
+    if (place === undefined || !this.isAllowed(from)) return undefined;
+    const match = matchTelegramCommand(message, this.#reception.botUsername);
+    return match.kind === "otherBot" ? undefined : { place, from };
+  }
+
+  /** A guest's message the bot takes: a person it obeys called it, and no other bot. */
+  private takesGuest(message: Message): boolean {
+    const { from, guest_query_id: queryId } = message;
+    if (from === undefined || queryId === undefined || !this.isAllowed(from)) return false;
+    return matchTelegramCommand(message, this.#reception.botUsername).kind !== "otherBot";
+  }
+
+  /** Say why a message the bot does not take is left, where it is worth saying. */
+  private leave(message: Message): void {
+    if (message.from === undefined || isTelegramTopicLifecycleMessage(message)) return;
+    const place = telegramPlace(message);
+    if (place === undefined) {
+      this.#logger.warn("Ignored unroutable Telegram direct message", idsOf(message));
+    } else if (isPersonalChat(place)) this.refuse(message);
   }
 
   private refuse(message: Message): void {
@@ -270,11 +305,7 @@ export class TelegramReceiver {
     );
   }
 
-  private command(
-    message: Message,
-    sent: { readonly place: TelegramPlace; readonly from: User },
-    command: InboundCommand,
-  ): InboundMessage {
+  private command(message: Message, sent: Sent, command: InboundCommand): InboundMessage {
     // As typed: an agent reads a command only from a message that is the command alone.
     const said = { text: message.text?.trim() ?? "", command, attachments: [] };
     return this.said(message, sent, said);
@@ -291,17 +322,20 @@ export class TelegramReceiver {
     return content instanceof Promise ? content.then(inbound) : inbound(content);
   }
 
-  /** A person's message in a chat, answered and reacted to where it stands. */
+  /** A person's message in a chat, answered and marked where it stands. */
   private said(
     message: Message,
-    sent: { readonly place: TelegramPlace; readonly from: User },
-    content: Omit<Said, "id" | "react">,
+    sent: Sent,
+    content: Omit<Said, "id" | "acknowledge">,
   ): InboundMessage {
     const { api } = this.#reception.answering;
-    const react = async (reaction: string): Promise<void> =>
-      await reactToTelegramMessage(api, message.chat.id, message.message_id, reaction);
+    const acknowledge = async (): Promise<void> => {
+      await api.setMessageReaction(message.chat.id, message.message_id, [
+        { type: "emoji", emoji: "👀" },
+      ]);
+    };
     return this.inbound(
-      { ...content, id: String(message.message_id), react },
+      { ...content, id: String(message.message_id), acknowledge },
       addressOf(message, sent.place),
       sent,
       message.message_id,
@@ -316,6 +350,7 @@ export class TelegramReceiver {
   ): InboundMessage {
     return {
       ...said,
+      context: { ...said.context, ...telegramIds(place, from.id, messageId) },
       address,
       sender: { id: String(from.id), displayName: personName(from) },
       // Every allowlisted Telegram user is an instance admin.
@@ -357,6 +392,11 @@ function addressOf(message: Message, place: TelegramPlace): ConversationAddress 
     isPrivate: message.chat.type === "private",
     title: telegramChatTitle(message, place.destination),
   };
+}
+
+/** A press on a button Wirebot sent: one of a question's, or one that runs a command. */
+function isOwnPress(data: string): boolean {
+  return decodeCommandAction(data) !== undefined || readPress(data) !== undefined;
 }
 
 function commandLine({ name, args }: InboundCommand): string {

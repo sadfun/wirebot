@@ -457,7 +457,7 @@ export class Sessions {
       invocation: Invocation,
       said: Omit<TranscriptEntry, "at" | "session">,
     ): void => {
-      // A scheduled run says what it has to with messages of its own, which are kept as such.
+      // A scheduled run's prompt is the schedule's, and its answer is kept as it is posted.
       if (invocation.run !== undefined) return;
       keep({ agent: agent.id, ...modelOf(session.configOptions), session: sessionId, ...said });
     };

@@ -13,6 +13,7 @@ import { DraftReplyStream } from "../draft-stream.js";
 import type { SlackApi, SlackBody, SlackPlace } from "./api.js";
 import { buttonRows, label, section } from "./blocks.js";
 import { escapeSlackEntities, mrkdwnParts } from "./format.js";
+import { commandActionPrefix } from "./interaction.js";
 import {
   cutToBytes,
   filesPerMessage,
@@ -204,7 +205,7 @@ function progressBody(content: string): SlackBody {
         {
           type: "button",
           text: label("Stop"),
-          action_id: "wirebot_cmd_stop",
+          action_id: `${commandActionPrefix}_stop`,
           value: encodeCommandAction("stop", ""),
         },
       ]),

@@ -23,8 +23,8 @@ import type { Asking, Questions } from "../core/questions.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { compactTruncate } from "../shared/text.js";
+import { connectorDisplayName } from "./context.js";
 import type { Invocation } from "./invocation.js";
-import { destination, forNobody } from "./messaging.js";
 import { cutShort, type FinishedReply } from "./reply.js";
 import type { ChatRequest, Conversations } from "./service.js";
 import type { LiveSession } from "./session.js";
@@ -44,6 +44,9 @@ import {
 } from "./task-words.js";
 import { chatOf, type Task, type Tasks } from "./tasks.js";
 import type { Incoming, Transcripts } from "./transcript.js";
+
+/** A guest's mention is work for nobody: it reaches no chat but the one it came from. */
+const forNobody = "This work is for nobody, so it hands no task over.";
 
 export interface TaskRequest {
   readonly agent: string;
@@ -596,7 +599,8 @@ export class Delegations {
 
   private async told(task: Task): Promise<object> {
     const last = task.state === "working" ? undefined : await this.lastMessage(task);
-    return describedTask(task, this.nameOf(task), last);
+    const record = this.#options.transcripts.path(chatOf(task));
+    return describedTask(task, this.nameOf(task), last, record);
   }
 
   /** What the task's agent wrote at the end of its work. */
@@ -690,25 +694,25 @@ export class Delegations {
     });
   }
 
-  /** Open a chat for a task in the one an id names, for the person who asked to follow it there. */
+  /** Open a chat for a task beside the one a native id names, for the person who asked to follow it there. */
   private async openChat(
     from: LiveSession,
     owner: ProviderReference,
     id: string,
     title: string,
   ): Promise<OpenedChat> {
-    const chat = await destination(this.#options.chats, from, id);
-    const where = chat.title ?? chat.id;
-    if (chat.channel !== from.origin.connector) {
+    const { connector } = from.origin;
+    const chat = this.#options.chats.named(connector, id);
+    if (chat === undefined) {
       throw new BridgeError(
-        `${where} is on ${chat.channel}, where Wirebot does not know the person who asked on ${from.origin.connector}. Name a chat on ${from.origin.connector}, or hand the task over without start_in_chat.`,
-        "OTHER_MESSENGER",
+        `${id} is no chat id of ${connectorDisplayName(connector)}, so the task did not start. Give one as its API names it: the ids of this chat come with each message.`,
+        "UNKNOWN_CHAT",
       );
     }
-    const opened = await this.#options.chats.openBeside(chat.id, chat.target, owner, title);
+    const opened = await this.#options.chats.openBeside(chat.key, chat.target, owner, title);
     if (opened !== undefined) return opened;
     throw new BridgeError(
-      `Wirebot could not open a topic or a thread in ${where}, so the task did not start. Telegram has them in a group with topics where the bot may manage them, and in the person's private chat once topics are on for the bot in BotFather; Slack and Discord have them in channels, not in direct messages. Tell the person, or hand the task over without start_in_chat.`,
+      `Wirebot could not open a topic or a thread in ${id}, so the task did not start. Telegram has them in a group with topics where the bot may manage them, and in the person's private chat once topics are on for the bot in BotFather; Slack and Discord have them in channels, not in direct messages. Tell the person, or hand the task over without start_in_chat.`,
       "NO_ROOM",
     );
   }

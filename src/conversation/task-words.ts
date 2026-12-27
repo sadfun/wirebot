@@ -9,7 +9,7 @@ import {
 } from "../acp/options.js";
 import { compactTruncate } from "../shared/text.js";
 import type { UsableModes } from "./task-modes.js";
-import { chatOf, type Task } from "./tasks.js";
+import type { Task } from "./tasks.js";
 
 /** What a task's agent knows beside the task. */
 export function taskFraming(from: string, shown: boolean): string {
@@ -80,15 +80,20 @@ function withModel(task: Task, agentName: string): string {
   return task.model === undefined ? agentName : `${agentName} (${task.model})`;
 }
 
-/** A task, as the tools show it. */
-export function describedTask(task: Task, agentName: string, message: string | undefined): object {
+/** A task, as the tools show it, with the file that keeps all that was said in it. */
+export function describedTask(
+  task: Task,
+  agentName: string,
+  message: string | undefined,
+  record: string,
+): object {
   return {
     task_id: task.id,
     title: task.title,
     agent: agentName,
     ...(task.model === undefined ? {} : { model: task.model }),
     state: task.state,
-    chat: chatOf(task),
+    record,
     ...(task.opened === undefined ? {} : { chat_title: task.opened.title }),
     started_at: task.startedAt,
     ...(task.endedAt === undefined || task.state === "working" ? {} : { ended_at: task.endedAt }),

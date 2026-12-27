@@ -7,8 +7,8 @@ export interface Invocation {
   readonly responder?: MessageResponder | undefined;
   /** Whom the agent asks; undefined when nobody can be. */
   readonly asks?: Asking | undefined;
-  /** React to the message the work answers. */
-  readonly react?: ((reaction: string) => Promise<void>) | undefined;
+  /** Mark the message the work answers as taken in. */
+  readonly acknowledge?: (() => Promise<void>) | undefined;
   readonly owner?: ProviderReference | undefined;
   /** The owner's name, as people in the chat know them. */
   readonly ownerName?: string | undefined;

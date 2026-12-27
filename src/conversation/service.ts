@@ -18,16 +18,10 @@ import {
   valueName,
 } from "../acp/options.js";
 import type { Agents } from "../agents/registry.js";
-import {
-  type Arrival,
-  type InboundAttachment,
-  type SaidInChat,
-  sameReference,
-} from "../core/channel.js";
+import { type Arrival, type InboundAttachment, sameReference } from "../core/channel.js";
 import type { ConversationStore } from "../core/conversation-store.js";
 import type { WirebotSettings } from "../core/settings-store.js";
 import { KeyedSerialQueue, sleep, withTimeout } from "../shared/async.js";
-import { trimInsertionOrdered } from "../shared/collections.js";
 import { BridgeError } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import type { VoiceTranscriber } from "../transcription/service.js";
@@ -111,6 +105,12 @@ export interface ScheduledTurn {
   started(session: SessionRef): Promise<void>;
 }
 
+/** How a scheduled run finished, and the session it ran in. */
+export interface RunAnswer {
+  readonly reply: FinishedReply;
+  readonly session: LiveSession;
+}
+
 /** A chat that starts with a message of its own, not with a person's: a task's. */
 export interface NewChat {
   readonly chat: ChatRequest;
@@ -154,8 +154,6 @@ export interface ConversationsOptions {
 
 /** A scheduled run waits this long after the user last wrote in its chat. */
 const quietPeriodMs = 30_000;
-/** How many of the latest messages it knows, all chats together, as told to Wirebot. */
-const rememberedMessages = 1_000;
 /** How long a chat that starts over waits for the word of the work it stopped, to leave it behind too. */
 const stoppingMs = 10_000;
 /** How often a restart looks whether the work it waits for has ended, or waits for a person. */
@@ -175,8 +173,6 @@ export class Conversations {
    * The agent itself holds or folds in messages that arrive while it works.
    */
   readonly #lanes = new KeyedSerialQueue();
-  /** The latest messages people sent to Wirebot, by chat and id. */
-  readonly #addressed = new Set<string>();
   /** What is on its way to each chat's agents, in the order it came, which a stop ends while there is nothing to cancel yet. */
   readonly #sideWork = new Map<string, Set<SideWork>>();
   /** Chats whose new session is being opened. */
@@ -281,25 +277,6 @@ export class Conversations {
     return messageText(said.text, message.connector, said.attachments);
   }
 
-  /** The message is to Wirebot: whatever becomes of it, it is no talk overheard, should the messenger tell of it again. */
-  public addressed(conversationKey: string, id: string): void {
-    this.#addressed.add(messageKey(conversationKey, id));
-    trimInsertionOrdered(this.#addressed, rememberedMessages);
-  }
-
-  /** Keep what was said in the chat though not to Wirebot: the chat's agent gets it with the next message. */
-  public async overheard(conversationKey: string, said: readonly SaidInChat[]): Promise<void> {
-    // A messenger asked for what was said lately tells of what the last `/new` left behind too.
-    const since = this.#store.startedAt(conversationKey);
-    const others = said.filter(
-      ({ id, at }) => at >= since && !this.#addressed.has(messageKey(conversationKey, id)),
-    );
-    await this.#transcripts.appendNew(
-      conversationKey,
-      others.map(({ id, at, sender, text }) => ({ at, role: "chat", id, name: sender, text })),
-    );
-  }
-
   /** Keep a word of Wirebot's own on the chat, for its agent to get with the next message. */
   public async note(conversationKey: string, text: string): Promise<void> {
     await this.#transcripts.append(conversationKey, {
@@ -358,7 +335,6 @@ export class Conversations {
    */
   public async reset(request: ChatRequest, by?: Arrival): Promise<void> {
     const key = request.conversationKey;
-    const now = new Date();
     this.#startingOver.add(key);
     const resetting = this.#lanes.run(key, async () => {
       await this.cancel(key);
@@ -368,7 +344,7 @@ export class Conversations {
         // What is said in the chat while the session opens is the new one's.
         this.closeStopped(key).then(async () => await this.#transcripts.length(key)),
       ]);
-      await this.#store.restart(key, session?.ref, begins, now);
+      await this.#store.restart(key, session?.ref, begins);
     });
     this.abort(key, by);
     // Stopped first too: what holds the lane meanwhile, such as a scheduled run.
@@ -493,7 +469,8 @@ export class Conversations {
   }
 
   /** Run scheduled work, in the lane that `tryAcquireBackground` gave it. */
-  public async runScheduled(turn: ScheduledTurn): Promise<void> {
+  /** Work a scheduled run; resolves with how it finished, for its answer to be posted. */
+  public async runScheduled(turn: ScheduledTurn): Promise<RunAnswer> {
     const request: OpenRequest = {
       conversationKey: turn.conversationKey,
       connector: turn.connector,
@@ -675,7 +652,7 @@ export class Conversations {
     await Promise.all(this.#agents.list().map(async (agent) => await agent.restart()));
   }
 
-  private async runIn(session: LiveSession, turn: ScheduledTurn): Promise<void> {
+  private async runIn(session: LiveSession, turn: ScheduledTurn): Promise<RunAnswer> {
     await this.#sessions.title(session, turn.title);
     await turn.started(session.ref);
     const prompt = await this.promptOf(session, { role: "wirebot", text: turn.prompt });
@@ -685,12 +662,13 @@ export class Conversations {
       if (turn.session === undefined) await this.#sessions.discard(session);
       throw stopped;
     }
-    // The run says what it has to with `send_message`; its reply is read by nobody.
+    // Nobody watches it work: its last message is posted once it is done.
     const reply = await this.promptAlone(session, prompt, turn.invocation);
     if (reply.ended === "stopped") throw stopped;
     // Cut short, it may not have said what it had to: it fails, which its chat is told.
     const reason = cutShort(reply);
     if (reason !== undefined) throw new Error(reason);
+    return { reply, session };
   }
 
   /** Stop what the chat's sessions do, and withdraw what they ask; false when there was nothing. */
@@ -937,6 +915,7 @@ export class Conversations {
       : undefined;
     const history = handedHistory(
       unseen?.entries ?? [],
+      this.#transcripts.path(conversationKey),
       (agent) => this.#agents.find(agent)?.name ?? agent,
     );
     const context = {
@@ -1114,8 +1093,4 @@ function joins(session: LiveSession, invocation: Invocation): boolean {
     invocation.owner !== undefined &&
     sameReference(working, invocation.owner)
   );
-}
-
-function messageKey(conversationKey: string, id: string): string {
-  return `${conversationKey}\0${id}`;
 }

@@ -1,5 +1,7 @@
 /** Where in Telegram something is said, and how its API is told to post there. */
 import type { Message } from "grammy/types";
+import type { MessageContext } from "../../core/channel.js";
+import { nativeIds } from "../native-ids.js";
 
 export type TelegramDestination =
   | { readonly kind: "chat" }
@@ -75,4 +77,21 @@ export function telegramActivityParameters(
     case "directMessagesTopic":
       return {};
   }
+}
+
+/** Where a message is, by the parameters a send there takes, and whose it is: for an agent that calls the API itself. */
+export function telegramIds(
+  place: TelegramPlace,
+  fromId: number,
+  messageId: number | undefined,
+): MessageContext {
+  const { message_thread_id: thread, direct_messages_topic_id: topic } =
+    telegramSendParameters(place);
+  return nativeIds("telegram", [
+    ["chat_id", place.chatId],
+    ["message_thread_id", thread],
+    ["direct_messages_topic_id", topic],
+    ["message_id", messageId],
+    ["from.id", fromId],
+  ]);
 }

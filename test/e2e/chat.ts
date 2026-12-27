@@ -9,6 +9,7 @@ import {
   type Inbox,
   type MessageResponder,
   type MessagingChannel,
+  type NamedChat,
   type OpenedChat,
   type OutboundAttachment,
   type OutboundMessage,
@@ -16,7 +17,6 @@ import {
   type ProgressSnapshot,
   type ProviderReference,
   type Question,
-  type SaidInChat,
   type SendOptions,
   WrittenAnswer,
 } from "../../src/core/channel.js";
@@ -107,6 +107,11 @@ export class TestChannel implements MessagingChannel {
     return [];
   }
 
+  /** A chat's key is its id here, as a messenger's API would name it. */
+  public named(id: string): NamedChat {
+    return { key: id, target: { provider: channelName, resource: "destination", id } };
+  }
+
   public async openChat(
     beside: ProviderReference,
     _owner: ProviderReference,
@@ -159,17 +164,6 @@ export class Chat {
     this.#group = group;
   }
 
-  /** Something said in the chat, though not to Wirebot. */
-  public async overhear(sender: string, text: string): Promise<void> {
-    const said: SaidInChat = {
-      id: `m${++nextMessage}`,
-      at: new Date().toISOString(),
-      sender,
-      text,
-    };
-    await this.#inbox().overheard(this.address(), said);
-  }
-
   /** Send a message and wait until Wirebot has answered it. */
   public async say(
     text: string,
@@ -217,9 +211,12 @@ export class Chat {
         ? {}
         : { command: { name: command[1] as string, args: (command[2] as string).trim() } }),
       attachments,
+      context: {
+        "e2e.ids": `E2E ids of this message: chat=${this.#key}, message_id=m${nextMessage}.`,
+      },
       isAdmin: true,
-      react: async (reaction) => {
-        exchange.reactions.push(reaction);
+      acknowledge: async () => {
+        exchange.reactions.push("👀");
       },
       responder: recordingResponder(exchange, streams, (question) => this.chooser(question)),
     };

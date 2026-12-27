@@ -1,9 +1,11 @@
 /**
- * What a scheduled run tells the agent. Nobody reads its reply: what it has
- * to tell anyone, it sends with `send_message`, to its own chat or wherever
- * its instructions say.
+ * What a scheduled run tells the agent. Its last message is posted in the
+ * schedule's chat, unless it is the word for having nothing to say.
  */
 import type { AutomationDefinition, AutomationRun } from "./types.js";
+
+/** A run's whole last message when the person need hear nothing of it: then nothing is posted. */
+export const nothingToSay = "NO_REPLY";
 
 export function scheduledPrompt(
   automation: AutomationDefinition,
@@ -20,11 +22,10 @@ export function scheduledPrompt(
 <scheduled_for>${run.scheduledFor}</scheduled_for>
 <current_time_iso>${now.toISOString()}</current_time_iso>
 <memory_path>${memoryPath}</memory_path>
-<chat>${automation.conversation.id}</chat>
 <instructions>
 ${automation.prompt}
 </instructions>
 
-Read the memory file before doing the work, and update it with concise durable context before finishing. This is an unattended run: nobody reads your reply, and you cannot ask anyone a question or wait for approval. To tell anyone anything, send it with the wirebot MCP server's send_message tool: to the chat this schedule belongs to (its id is in <chat>), unless the instructions name other chats or people, which the chats tool lists. Send what the instructions ask for; when they ask to hear only of something and it did not happen, send nothing.
+Read the memory file before doing the work, and update it with concise durable context before finishing. This is an unattended run: you cannot ask anyone a question or wait for approval. Your last message is posted in the schedule's chat as it is. When the run has nothing the person needs to hear, as when they asked to hear only of something that did not happen, make your last message exactly ${nothingToSay}, and nothing is posted.
 </${envelope}>`;
 }

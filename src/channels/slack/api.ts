@@ -7,7 +7,7 @@ import { openAsBlob } from "node:fs";
 import { LogLevel, WebClient } from "@slack/web-api";
 import type { SlackBlock } from "./blocks.js";
 import { cutToBytes, textByteLimit } from "./limits.js";
-import type { SlackFile, SlackMessage } from "./message.js";
+import type { SlackFile } from "./message.js";
 
 /** Where messages go: a channel or a direct chat, and the thread in it. */
 export interface SlackPlace {
@@ -50,21 +50,10 @@ export interface SlackApi {
   ): Promise<void>;
   deleteFile(id: string): Promise<void>;
   fileInfo(id: string): Promise<SlackFile>;
-  /** A thread's first message and its latest `limit` before `before`, oldest first. */
-  threadMessages(
-    channel: string,
-    threadTs: string,
-    before: string,
-    limit: number,
-  ): Promise<readonly SlackMessage[]>;
-  /** A channel's latest `limit` messages before `before`, oldest first, without what is in threads. */
-  channelMessages(channel: string, before: string, limit: number): Promise<readonly SlackMessage[]>;
 }
 
 const callTimeoutMs = 30_000;
 const callRetries = 3;
-/** Slack advises pages of at most 200 messages. */
-const threadPage = 200;
 
 export function slackWebClient(botToken: string): WebClient {
   return new WebClient(botToken, {
@@ -146,39 +135,6 @@ export function webSlackApi(web: WebClient): SlackApi {
       const { file } = await web.files.info({ file: id });
       if (file === undefined) throw new Error("Slack did not describe the file");
       return { ...file, id } as SlackFile;
-    },
-    async threadMessages(channel, threadTs, before, limit) {
-      let root: SlackMessage | undefined;
-      let latest: SlackMessage[] = [];
-      let cursor: string | undefined;
-      do {
-        // Slack lists a thread oldest first, so its end is on the last page.
-        const page = await web.conversations.replies({
-          channel,
-          ts: threadTs,
-          latest: before,
-          inclusive: false,
-          limit: threadPage,
-          ...(cursor === undefined ? {} : { cursor }),
-        });
-        const messages = (page.messages ?? []) as readonly SlackMessage[];
-        // Every page brings the first message again.
-        root ??= messages.find((message) => message.ts === threadTs);
-        latest = [...latest, ...messages.filter((message) => message.ts !== threadTs)].slice(
-          -limit,
-        );
-        cursor = page.response_metadata?.next_cursor?.trim() || undefined;
-      } while (cursor !== undefined);
-      return root === undefined ? latest : [root, ...latest];
-    },
-    async channelMessages(channel, before, limit) {
-      const page = await web.conversations.history({
-        channel,
-        latest: before,
-        inclusive: false,
-        limit,
-      });
-      return ((page.messages ?? []) as readonly SlackMessage[]).toReversed();
     },
   };
 }

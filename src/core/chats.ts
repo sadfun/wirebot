@@ -1,18 +1,17 @@
 /**
- * The chats Wirebot can write to: each one it has talked in, as it last saw
- * it, and the channels its messengers list for the bot. An agent lists them
- * with `chats` and writes to one with `send_message`.
+ * The chats Wirebot has talked in, each as it last saw it, in chats.json, which
+ * agents read too (Telegram cannot list a bot's chats); and opening a chat
+ * beside one, for a task the person follows there.
  */
 import { z } from "zod";
 import { JsonStore } from "../shared/json-store.js";
 import type { Logger } from "../shared/logger.js";
 import {
   type InboundMessage,
-  type LostFile,
   type MessageResponder,
   type MessagingChannel,
+  type NamedChat,
   type OpenedChat,
-  type OutboundMessage,
   type ProviderReference,
   providerReferenceSchema,
 } from "./channel.js";
@@ -39,21 +38,6 @@ const storedSchema = z.strictObject({
 });
 
 type Stored = z.infer<typeof storedSchema>;
-
-export interface KnownChat {
-  /** The chat's key, as `ConversationAddress.key` names it. */
-  readonly id: string;
-  /** The messenger: telegram, slack, discord. */
-  readonly channel: string;
-  readonly title: string | undefined;
-  /** A direct chat with one person. */
-  readonly direct: boolean;
-  readonly target: ProviderReference;
-  /** Who wrote to Wirebot there, latest first. */
-  readonly people: readonly string[];
-  /** When someone last wrote to Wirebot there; none for a channel only its messenger lists. */
-  readonly lastActive: string | undefined;
-}
 
 export class Chats extends JsonStore<Stored> {
   readonly #channels: ReadonlyMap<string, MessagingChannel>;
@@ -84,35 +68,14 @@ export class Chats extends JsonStore<Stored> {
     await this.persist({ version: 1, chats: latest({ ...this.state.chats, [address.key]: chat }) });
   }
 
-  /** Whether someone has talked to Wirebot in the chat. */
-  public knows(key: string): boolean {
-    return this.state.chats[key] !== undefined;
-  }
-
   /** What a chat is called, as it was when someone last wrote there. */
   public titleOf(key: string): string | undefined {
     return this.state.chats[key]?.title;
   }
 
-  /** Every chat, latest first, then the channels only a messenger lists. */
-  public async list(): Promise<readonly KnownChat[]> {
-    const listed = await Promise.all(
-      [...this.#channels.values()].map(async (channel) => await this.listed(channel)),
-    );
-    // A messenger's title is its current one; a stored one is as the chat last wrote.
-    const titles = new Map(listed.flat().map((chat) => [chat.id, chat.title]));
-    // Read once the messengers have answered: a chat may have been noted meanwhile.
-    const stored = this.state.chats;
-    const known = Object.entries(stored)
-      .sort(([, left], [, right]) => right.lastActive.localeCompare(left.lastActive))
-      .map(([id, chat]) => ({ ...knownChat(id, chat), title: titles.get(id) ?? chat.title }));
-    return [...known, ...listed.flat().filter((chat) => stored[chat.id] === undefined)];
-  }
-
-  public async find(id: string): Promise<KnownChat | undefined> {
-    const known = this.state.chats[id];
-    if (known !== undefined) return knownChat(id, known);
-    return (await this.list()).find((chat) => chat.id === id);
+  /** The chat an id of a messenger's own API names there; undefined when it names none. */
+  public named(channel: string, id: string): NamedChat | undefined {
+    return this.#channels.get(channel)?.named?.(id);
   }
 
   /**
@@ -145,14 +108,6 @@ export class Chats extends JsonStore<Stored> {
     return opened;
   }
 
-  /** Post a message as the bot; resolves with the files that did not go. */
-  public async publish(
-    target: ProviderReference,
-    message: OutboundMessage,
-  ): Promise<readonly LostFile[]> {
-    return await this.channel(target).publish(target, message);
-  }
-
   /** Answer a person in a chat without a message of theirs to answer. */
   public responder(target: ProviderReference, person: ProviderReference): MessageResponder {
     return this.channel(target).responder(target, person);
@@ -163,28 +118,6 @@ export class Chats extends JsonStore<Stored> {
     if (channel === undefined) throw new Error(`Wirebot is not connected to ${target.provider}.`);
     return channel;
   }
-
-  /** The channels a messenger lists for the bot; none when it lists none, or cannot now. */
-  private async listed(channel: MessagingChannel): Promise<readonly KnownChat[]> {
-    try {
-      return ((await channel.channels?.()) ?? []).map((listed) => ({
-        id: listed.key,
-        channel: channel.name,
-        title: listed.title,
-        direct: false,
-        target: listed.target,
-        people: [],
-        lastActive: undefined,
-      }));
-    } catch (error) {
-      this.#logger.warn("Could not list a messenger's channels", { channel: channel.name, error });
-      return [];
-    }
-  }
-}
-
-function knownChat(id: string, chat: StoredChat): KnownChat {
-  return { id, ...chat, title: chat.title };
 }
 
 /** The chats, when there are too many without the groups and threads quiet longest. */

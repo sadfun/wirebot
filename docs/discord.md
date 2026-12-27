@@ -24,8 +24,8 @@ In **OAuth2 → URL Generator** (or the current **Installation** page), select t
 - Send Messages
 - Send Messages in Threads
 - Create Public Threads
-- Read Message History: the agent then sees what was said around the message you send it, and
-  replies point at your message
+- Read Message History: the agent can read the channel or thread through Discord's API when more
+  of the conversation would help, and replies point at your message
 - Attach Files
 - Add Reactions
 
@@ -163,15 +163,17 @@ messages. A file that is too large, or that the bot may not attach, is named und
 ### Scheduled runs
 
 The schedules are the same list for everyone allowed; new ones made in the web app speak in the
-private chat you asked for the link in. A run writes to the direct message or thread it was made in,
-or to the chats its prompt names. **Continue this run** switches the chat to the run's session
-without changing where the runs write.
+private chat you asked for the link in. A run's answer is posted in the direct message or thread it
+was made in, and a run with nothing to tell posts nothing. A run whose prompt names other chats or
+people writes to them through Discord's own API. **Continue this run** switches the chat to the
+run's session without changing where the runs write.
 
 ## How it writes
 
 - Replies are split at Discord's limit of 2,000 characters and stay in Discord's own Markdown.
-- The first message of an answer replies to yours. Nothing the bot writes pings anyone: not you, not
-  a role, not `@everyone`. Link previews are off.
+- The first message of an answer replies to yours. Nothing Wirebot writes pings anyone: not you, not
+  a role, not `@everyone`. Link previews are off. An agent writing through Discord's own API is
+  told to ping nobody unless you ask for it.
 - While the agent works, one message shows its progress. The answer is a new message below, and the
   progress message goes.
 

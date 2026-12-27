@@ -7,17 +7,6 @@ export function personName(user: Pick<User, "id" | "first_name" | "last_name">):
   return [user.first_name, user.last_name].filter(Boolean).join(" ") || `user #${user.id}`;
 }
 
-/** Who said a message, as people see it: Telegram names a stand-in as the sender of one said for a chat. */
-export function speakerName(message: Message): string {
-  const { sender_chat: chat, author_signature: signature } = message;
-  if (chat === undefined) {
-    return message.from === undefined ? "somebody" : personName(message.from);
-  }
-  // Said for the group itself, a message is an anonymous admin's.
-  if (chat.id !== message.chat.id) return chat.title ?? chatName(chat);
-  return signature === undefined ? "an anonymous admin" : `an anonymous admin (${signature})`;
-}
-
 /** A person with their username, which tells two of a name apart. */
 export function userName(user: User): string {
   const name = personName(user);

@@ -16,7 +16,7 @@ const conversationSchema = z.strictObject({
   sessions: z.record(z.string(), chatSessionSchema),
   /** Where in the chat's record the conversation starts: at the last `/new`. */
   start: z.number().int().nonnegative(),
-  /** When that was. */
+  /** When that was, as beta15 and before kept it: nothing reads it now. */
   startedAt: z.string().optional(),
 });
 
@@ -87,11 +87,6 @@ export class ConversationStore extends JsonStore<Stored> {
     return session === undefined ? undefined : { agent, sessionId: session.sessionId };
   }
 
-  /** When the chat last started over, in ISO 8601; empty when it never did. */
-  public startedAt(conversationKey: string): string {
-    return this.get(conversationKey).startedAt ?? "";
-  }
-
   /** How much of the chat the session was given; the conversation's start for one that is not the chat's. */
   public seen(conversationKey: string, ref: SessionRef): number {
     const { sessions, start } = this.get(conversationKey);
@@ -123,14 +118,11 @@ export class ConversationStore extends JsonStore<Stored> {
     conversationKey: string,
     ref: SessionRef | undefined,
     start: number,
-    now: Date,
   ): Promise<void> {
     await this.put(conversationKey, {
       active: ref?.agent ?? null,
       sessions: ref === undefined ? {} : { [ref.agent]: { sessionId: ref.sessionId, seen: start } },
       start,
-      // To the second, which is as closely as a messenger may time what is said.
-      startedAt: new Date(Math.floor(now.getTime() / 1_000) * 1_000).toISOString(),
     });
   }
 

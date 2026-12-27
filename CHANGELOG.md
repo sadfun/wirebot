@@ -2,6 +2,33 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.6.0-beta16] - 2026-12-27
+
+What to do yourself after this update:
+
+- **Slack**: put the manifest from [docs/slack.md](docs/slack.md) into your app and reinstall the app. Its new permissions let the agents use Slack's own API as the bot (`reactions:read`), and its new events (`reaction_added`, `reaction_removed`) reach the agents' scripts.
+- Scripts and prompts that named `send_message`, `chats` or the history tools: nothing to change in a schedule; a run's answer is now posted by itself.
+
+### Added
+
+- Agents use each messenger's own Bot API, which they know well, with the bot's rights: they read a thread or a channel when more of the conversation would help, write to other chats and people, send files and react. Wirebot gives them a local address per messenger that puts the bot's token in (`WIREBOT_TELEGRAM_API`, `WIREBOT_SLACK_API`, `WIREBOT_DISCORD_API`, on ports 8788–8790 of `127.0.0.1`; `WIREBOT_API_PORT` moves them); the real tokens still never reach them. The bundled `wirebot-messengers` skill says how.
+- Each message reaches the agent with its ids in the messenger's API: the chat's, the thread's, the message's and its author's.
+- Every event the bot receives is copied, as it comes, to `/data/events/<messenger>.jsonl`, one JSON line each, marked when Wirebot took it as its own. Any number of scripts can follow it at once without taking anything from Wirebot, which alone holds the bot's stream: “watch #alerts and DM me when someone mentions me” works. A file is renamed `.1` at 50 MB, so about 100 MB are kept per messenger.
+- **Docker**: long-running scripts are services of runit: a directory `/data/services/<name>/` with an executable `run`, in any language, runs while Wirebot does, again after a restart or an update, and again when it exits.
+
+### Changed
+
+- A scheduled run's last message is posted in its chat, with **Continue this run**. A run with nothing to tell says `NO_REPLY`, and nothing is posted. It used to have to send its message itself.
+- In a group, a channel or a thread the agent gets only the messages addressed to the bot, and reads what was said around them itself when that helps. Wirebot used to add the latest messages (50 of a Slack thread, 20 of a channel; 100 of a Discord thread, 30 of a channel; in Telegram what the bot overheard).
+- `start_in_chat` takes the chat's id as the messenger's API gives it.
+- A task's whole record, and what a handover left out, are files the agent reads itself, named to it.
+- Wirebot keeps running when another program reads the bot's Telegram updates or sets a webhook, or when Slack limits its connections: it says so in its log and listens again. It used to stop.
+- Telegram buttons that Wirebot did not post are left to whoever posted them: Wirebot no longer answers their presses or takes them off.
+
+### Removed
+
+- Wirebot's own tools for chats: `chats`, `send_message`, `react_to_last_message`, `conversation_history` and `conversation_search`. The messengers' APIs do all of it. Wirebot still marks with 👀 a message taken into work under way.
+
 ## [0.6.0-beta15] - 2026-12-27
 
 ### Changed
