@@ -64,7 +64,10 @@ export class Services {
     return services;
   }
 
-  /** Stop every service: runit asks each to end, and what has not within a few seconds is killed. */
+  /**
+   * Stop every service: runsvdir is hung up, and each runsv TERMs its service
+   * once and closes its log after it; what is left after 5 s is killed.
+   */
   public async stop(): Promise<void> {
     this.#stopping.abort();
     await this.#running;
@@ -86,9 +89,9 @@ export class Services {
   /**
    * Runs runsvdir until it ends or Wirebot stops, and says how it ended. Either
    * way its whole process group is ended then, killed if need be: its runsv
-   * processes stay in it (no `-P`), and on TERM each stops its service and
-   * exits; one that outlived runsvdir would keep its service, out of reach of
-   * the next runsvdir and of Wirebot's stop.
+   * processes stay in it (no `-P`), and one that outlived runsvdir would keep
+   * its service, out of reach of the next runsvdir and of Wirebot's stop. After
+   * a crash the group is TERMed, and each runsv stops its service and exits.
    */
   private async supervise(): Promise<string> {
     const child = spawn(runsvdir, [this.directory], {
@@ -100,11 +103,17 @@ export class Services {
     const ended = deferred<string>();
     child.once("error", (error) => ended.resolve(`runsvdir failed: ${error.message}`));
     child.once("exit", (code, by) => ended.resolve(`runsvdir exited (${by ?? code})`));
-    const stop = (): void => ended.resolve("Wirebot stops");
+    // Hung up, runsvdir has each runsv stop its service as runit does: a second TERM from Wirebot
+    // would cut short a service's own graceful stop, and its log's last lines.
+    let hungUp = false;
+    const stop = (): void => {
+      hungUp = child.kill("SIGHUP");
+      ended.resolve("Wirebot stops");
+    };
     this.#stopping.signal.addEventListener("abort", stop, { once: true });
     const reason = await ended.promise;
     this.#stopping.signal.removeEventListener("abort", stop);
-    await endProcess(child);
+    await endProcess(child, hungUp);
     return reason;
   }
 }

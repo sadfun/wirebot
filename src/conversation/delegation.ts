@@ -44,6 +44,7 @@ import {
   notTakenText,
   stoppedNote,
   taskFraming,
+  toldAgain,
 } from "./task-words.js";
 import { chatOf, type Task, type Tasks } from "./tasks.js";
 import type { Incoming, Transcripts } from "./transcript.js";
@@ -107,9 +108,30 @@ export class Delegations {
   /** Go on with what a restart cut short: tasks that were working, and ends nobody was told of. */
   public start(): void {
     for (const task of this.#tasks.all()) {
-      if (task.state === "working") void this.takeUp(task);
-      else if (!task.reported) void this.report(task);
+      if (task.state !== "working" && task.reported) continue;
+      void this.restore(task).catch((error: unknown) => {
+        this.#options.logger.error("Could not go on with a task after a restart", error, {
+          task: task.id,
+        });
+      });
     }
+  }
+
+  /**
+   * What a scheduled run handed over goes on only while the schedule's owner
+   * may still use Wirebot, as the runs do; otherwise it is left as it is, for
+   * a later start to look at again.
+   */
+  private async restore(task: Task): Promise<void> {
+    const { unattended, owner } = task.from;
+    if (unattended && !(await isAllowed(this.#options.channels, owner))) {
+      this.#options.logger.warn("Left a schedule's task alone: its owner is not allowed any more", {
+        task: task.id,
+      });
+      return;
+    }
+    if (task.state === "working") await this.takeUp(task);
+    else await this.report(task, false, true);
   }
 
   /** Before the agents stop: what they cut short is not the tasks' end. */
@@ -330,7 +352,6 @@ export class Delegations {
 
   /** Go on with a task a restart cut short. */
   private async takeUp(task: Task): Promise<void> {
-    if (!(await this.allowed(task))) return;
     const chat = chatOf(task);
     const session = this.#options.conversations.current(chat);
     const last = await this.#options.transcripts.last(
@@ -451,21 +472,6 @@ export class Delegations {
     return task.opened === undefined && this.#options.conversations.worksIn(chatOf(task));
   }
 
-  /**
-   * Whether a task may go on by itself, or have the session that handed it
-   * over go on: what a scheduled run handed over does so only while the
-   * schedule's owner may use Wirebot, as the runs do. Otherwise it is left as
-   * it is, for a later start to look again.
-   */
-  private async allowed(task: Task): Promise<boolean> {
-    const { unattended, owner } = task.from;
-    if (!unattended || (await isAllowed(this.#options.channels, owner))) return true;
-    this.#options.logger.warn("Left a schedule's task alone: its owner is not allowed any more", {
-      task: task.id,
-    });
-    return false;
-  }
-
   /** Nobody is to be told how a task ended any more. */
   private async settled(id: string): Promise<void> {
     if (this.#tasks.find(id)?.reported === false) await this.#tasks.change(id, { reported: true });
@@ -493,9 +499,9 @@ export class Delegations {
    * Tell the session that handed the task over how it ended: the chat's, on
    * whatever agent the chat is by now, or the scheduled run's.
    */
-  private async report(task: Task, runsOn = false): Promise<void> {
-    if (!(await this.allowed(task))) return;
-    const text = endedText(task, this.nameOf(task), await this.lastMessage(task), runsOn);
+  private async report(task: Task, runsOn = false, restored = false): Promise<void> {
+    const ended = endedText(task, this.nameOf(task), await this.lastMessage(task), runsOn);
+    const text = restored ? `${ended}\n\n${toldAgain}` : ended;
     const { chat } = task.from;
     const giver = this.#tasks.at(chat);
     try {
@@ -539,7 +545,10 @@ export class Delegations {
     // Its turn and the posting of its answer are one work, which a stop of its chat ends.
     return await this.giving(from.chat, async (signal) => {
       const told = await conversations.tellRun(run, request, said, invocation, signal);
-      if (!told.taken || told.answer === undefined || from.target === undefined) return told.taken;
+      // Stopped by its chat before it read this: a run apart from the chat is not reported, and
+      // the chat's own session, which did not hand the task over, is not told either.
+      if (!told.taken) return run.apart === true && !this.#stopping;
+      if (told.answer === undefined || from.target === undefined) return true;
       const place = { runId: run.id, name: run.name, target: from.target, chat: from.chat };
       return await this.posted(place, told.answer, signal);
     });
@@ -552,15 +561,12 @@ export class Delegations {
    * short, for the next start to tell the run again.
    */
   private async posted(place: RunPlace, answer: RunAnswer, signal: AbortSignal): Promise<boolean> {
-    const { runMessages, logger } = this.#options;
+    const { runMessages } = this.#options;
     try {
       await runMessages.answer(place, answer, signal);
     } catch (error) {
       if (this.#stopping) return false;
-      // A run its chat stopped was stopped by its people, who need not hear of it.
-      if (signal.aborted) return true;
-      logger.error("Scheduled run failed", error, { runId: place.runId });
-      await runMessages.failure(place, errorMessage(error));
+      await runMessages.failed(place, error, signal);
     }
     return true;
   }

@@ -108,7 +108,7 @@ function promptHint(schedule: ManagedSchedule | undefined): string {
     schedule === undefined
       ? "your chat with the bot"
       : (schedule.chat.title ?? "the chat it was made in");
-  return `The full prompt Wirebot receives. ${session}. Its last message is posted in ${chat}; for it to write to another chat, give that chat's ids in the messenger.`;
+  return `The full prompt Wirebot receives. ${session}. Its last message is posted in ${chat}; for it to write to another chat, give that chat's ids in the messenger; say so if this chat should hear nothing.`;
 }
 
 type TimeFieldsProps = Pick<ScheduleFieldsProps, "draft" | "disabled" | "onChange">;

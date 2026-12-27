@@ -26,6 +26,10 @@ export function continued(unread: readonly string[]): string {
   return `[Wirebot] Wirebot restarted. Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.${more}`;
 }
 
+/** After a restart, for a session told again how a task ended: it may have been told in a turn cut short. */
+export const toldAgain =
+  "[Wirebot] Wirebot restarted. You may have been told this before, in a turn that was cut short: a step it took may have taken effect. Before you repeat one that changes state, confirm it did not.";
+
 export const lostReason = "Wirebot restarted before the task began.";
 export const interruptedReason = "Wirebot restarted while it worked, too many times in a row.";
 

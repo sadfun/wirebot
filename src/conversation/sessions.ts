@@ -73,7 +73,7 @@ export interface SessionsOptions {
   readonly transcripts: Transcripts;
   readonly records: SessionRecords;
   readonly settings: () => WirebotSettings;
-  /** The ids of a session's chat in its messenger's API, which its system prompt names; undefined where it has none. */
+  /** As `MessagingChannel.idsOf` says of the session's chat, which its system prompt names. */
   readonly chatIds: (origin: SessionOrigin) => string | undefined;
   readonly workspace: string;
   readonly outboundDirectory: string;
@@ -600,7 +600,7 @@ export class Sessions {
   private async instructions(agent: AcpAgent, origin: SessionOrigin): Promise<string> {
     return sessionInstructions({
       connector: origin.connector,
-      chat: this.#options.chatIds(origin),
+      chatIds: this.#options.chatIds(origin),
       agentName: agent.name,
       remoteClient: this.#options.settings().remoteClientContext,
       container: this.#options.container,

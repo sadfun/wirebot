@@ -2,8 +2,8 @@
 
 export interface SessionContext {
   readonly connector: string;
-  /** The ids of the chat the session began in, in its messenger's API; undefined for a key of no chat, as a hidden task's or a guest's. */
-  readonly chat: string | undefined;
+  /** Undefined where the session began in no chat: a hidden task's or a guest's. */
+  readonly chatIds: string | undefined;
   readonly agentName: string;
   /** Explain the chat bridge (the user can turn this off in settings). */
   readonly remoteClient: boolean;
@@ -16,7 +16,7 @@ export function sessionInstructions(context: SessionContext): string {
   return [
     context.remoteClient ? remoteClientContext(context.connector, context.agentName) : "",
     // Whatever the person turned off of the above: these are the chat's ids and each message's, and its tools.
-    messengerContext(connectorDisplayName(context.connector), context.connector, context.chat),
+    messengerContext(connectorDisplayName(context.connector), context.connector, context.chatIds),
     context.container ? containerEnvironmentContext : "",
     context.shared.length === 0 ? "" : `${sharedHeading}\n\n${context.shared}`,
   ]
@@ -49,7 +49,7 @@ Host-local UI is not visible or accessible to the user:
 
 Files:
 - To give the person a file (a report, an archive, an image, any deliverable), save it in the workspace and put a line of its own in your last message for each file: \`<attach path="artifacts/report.pdf"/>\`, with the path from the workspace. Wirebot takes the line out and sends the file with your message, in ${connectorName}'s own way. Nothing else attaches a file, a link least of all.
-- Images you generate go with your last message by themselves.
+- Images you generate go with your last message by themselves; a scheduled run's go only when saved and attached.
 - Attach only what the person should have: never secrets, credentials, environment files or unrelated workspace files.
 
 When referencing code or files in replies:
@@ -71,16 +71,16 @@ All normal ${harnessName} filesystem, shell, network, approval, and project beha
 function messengerContext(
   connectorName: string,
   connector: string,
-  chat: string | undefined,
+  chatIds: string | undefined,
 ): string {
   const variable = `WIREBOT_${connector.toUpperCase()}`;
   const began =
-    chat === undefined
+    chatIds === undefined
       ? ""
-      : `This session began in the ${connectorName} chat whose ids in its API are ${chat}. `;
+      : `This session began in the ${connectorName} chat whose ids in its API are ${chatIds}. `;
   return `${began}You get only the messages people address to you in this ${connectorName} chat. Each comes with its ids in ${connectorName}'s API. When more of the conversation would clearly help you understand a message, look it up yourself; otherwise just answer.
 
-${connectorName}'s own Bot API is yours, with the bot's rights, at $${variable}_API with the token $${variable}_TOKEN, and so are those of the other messengers Wirebot is connected to: read chats, send messages and files anywhere the bot can, react to a message. A reaction can be the whole response, or come with a reply; don't announce it. Wirebot alone holds the bot's stream of updates: never take it (getUpdates, a webhook, a Socket Mode or Gateway connection); every event is copied, as it comes, to a file in $WIREBOT_EVENTS that any number of scripts can follow. The wirebot-messengers skill has the details.`;
+${connectorName}'s own Bot API is yours, with the bot's rights, at $${variable}_API with the token $${variable}_TOKEN when they are set, and so are those of the other messengers Wirebot is connected to: read chats, send messages and files anywhere the bot can, react to a message. A reaction can be the whole response, or come with a reply; don't announce it. Wirebot alone holds the bot's stream of updates: never take it (getUpdates, a webhook, a Socket Mode or Gateway connection); every event is copied, as it comes, to a file in $WIREBOT_EVENTS that any number of scripts can follow. The wirebot-messengers skill has the details.`;
 }
 
 /** Identifies the official Wirebot container; detailed guidance lives in its bundled skill. */

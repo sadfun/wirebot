@@ -36,12 +36,14 @@ export function startProcess(command: AgentCommand, log: (line: string) => void)
 /**
  * End an adapter and everything in its group, and resolve once they are all
  * gone: a harness the adapter started can hold sessions open, and a new
- * adapter could not resume them until it exits.
+ * adapter could not resume them until it exits. `asked`: the group was told
+ * to end its own way already; it is only waited for, and killed at the
+ * deadline.
  */
-export async function endProcess(child: ChildProcess): Promise<void> {
+export async function endProcess(child: ChildProcess, asked = false): Promise<void> {
   const group = child.pid;
   if (group === undefined) return;
-  signal(group, "SIGTERM");
+  if (!asked) signal(group, "SIGTERM");
   const killAt = Date.now() + stopTimeoutMs;
   // A process that outlives SIGKILL is a zombie whose parent does not reap it; stop waiting.
   const giveUpAt = killAt + stopTimeoutMs;

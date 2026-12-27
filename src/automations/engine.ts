@@ -190,27 +190,11 @@ export class ScheduledRunsEngine {
     } catch (error) {
       if (this.#stopping) return;
       // A claim that did not reach the disk ends here too: the store holds it all the same.
-      await this.record(run, await this.failed(automation, run, lane.signal, error));
+      const reason = await this.#messages.failed(placeOf(automation, run), error, lane.signal);
+      await this.record(run, { status: "failed", error: reason });
     } finally {
       lane.release();
     }
-  }
-
-  /** What becomes of a run that did not get to its end, told to its chat where that is news. */
-  private async failed(
-    automation: AutomationDefinition,
-    run: AutomationRun,
-    signal: AbortSignal,
-    error: unknown,
-  ): Promise<AutomationRunOutcome> {
-    this.#logger.error("Scheduled run failed", error, {
-      automationId: automation.id,
-      runId: run.id,
-    });
-    const reason = errorMessage(error);
-    // A run the chat stopped was stopped by its people, who need not hear of it.
-    if (!signal.aborted) await this.#messages.failure(placeOf(automation, run), reason);
-    return { status: "failed", error: reason };
   }
 
   private async record(run: AutomationRun, outcome: AutomationRunOutcome): Promise<void> {

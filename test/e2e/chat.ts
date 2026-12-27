@@ -112,6 +112,11 @@ export class TestChannel implements MessagingChannel {
     return { key: id, target: { provider: channelName, resource: "destination", id } };
   }
 
+  /** As `named`: a chat's key is its id here; a hidden task's chat is none of the messenger's. */
+  public idsOf(key: string): string | undefined {
+    return key.startsWith("task:") ? undefined : `chat_id=${key}`;
+  }
+
   public async openChat(
     beside: ProviderReference,
     _owner: ProviderReference,

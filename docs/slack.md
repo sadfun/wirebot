@@ -47,7 +47,7 @@ The full web app works without Telegram. In a bot DM, `/wirebot config` or
 1. Open <https://api.slack.com/apps> and click **Create New App**.
 2. Choose **From a manifest**, pick your workspace, and paste the manifest
    below (YAML tab). Rename the app if you like — the name is what you will
-   @mention.
+   @mention — but keep its command `/wirebot`: Wirebot answers only that one.
 3. Click **Create**.
 
 ```yaml

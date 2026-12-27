@@ -121,7 +121,14 @@ export interface RunTold {
 
 /** A scheduled run that a stop of its chat, or the shutdown, ended before it was done. */
 export function runStopped(): BridgeError {
-  return new BridgeError("The scheduled run was stopped.", "INTERRUPTED");
+  return new BridgeError("The scheduled run was stopped.", runStoppedCode);
+}
+
+const runStoppedCode = "RUN_STOPPED";
+
+/** Whether a run's error is that it was stopped, not that it failed. */
+export function wasStopped(error: unknown): boolean {
+  return error instanceof BridgeError && error.code === runStoppedCode;
 }
 
 /** Taken as the turn ends: a heartbeat's session gets its own model back after. */

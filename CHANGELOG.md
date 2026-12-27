@@ -6,8 +6,8 @@ All notable changes to Wirebot are documented in this file.
 
 What to do yourself after this update:
 
-- **Slack**: put the manifest from [docs/slack.md](docs/slack.md) into your app and reinstall the app. Its new permissions let the agents use Slack's own API as the bot (`reactions:read`), and its new events (`reaction_added`, `reaction_removed`) reach the agents' scripts.
-- **Schedules**: a run's last message is now posted in the schedule's chat, so a prompt that says to post there with `send_message` should just say what to tell. One that writes to another chat names it by Wirebot's own id, from `chats`: put that chat's ids in the messenger in its place, say that the run writes there through the messenger's API, and say to end with `NO_REPLY` if the schedule's own chat should hear nothing. `telegram:-100123:7` is `chat_id` -100123 with `message_thread_id` 7 (`:0` is the chat itself, `:direct:5` is `direct_messages_topic_id` 5); `slack:C123:1700000000.000100` is `channel` C123 with `thread_ts` 1700000000.000100 (`:main` is the channel itself); `discord:<id>` is the `channel_id`, a thread's too. Ask an agent to change the prompt, or change it in the web app's **Schedules** tab: `/schedules` only lists them.
+- **Slack**: put the manifest from [docs/slack.md](docs/slack.md) into your app and reinstall the app. Its new permissions let the agents use Slack's own API as the bot (`reactions:read`), and its new events (`reaction_added`, `reaction_removed`) reach the agents' scripts. Wirebot now answers only its own command, `/wirebot`: the app's other slash commands are left to scripts, in the copy of events. If you renamed it, name it `/wirebot` again.
+- **Schedules**: a run's last message is now posted in the schedule's chat, so a prompt that says to post there with `send_message` should just say what to tell. One that writes to another chat names it by Wirebot's own id, from `chats`: put that chat's ids in the messenger in its place, say that the run writes there through the messenger's API, and, if the schedule's own chat should hear nothing, say so. `telegram:-100123:7` is `chat_id` -100123 with `message_thread_id` 7 (`:0` is the chat itself, `:direct:5` is `direct_messages_topic_id` 5); `slack:C123:1700000000.000100` is `channel` C123 with `thread_ts` 1700000000.000100 (`slack:C123`, as `chats` named a channel, and `slack:D123:main`, a direct chat, are the channel itself); `discord:<id>` is the `channel_id`, a thread's too. Ask an agent to change the prompt, or change it in the web app's **Schedules** tab: `/schedules` only lists them.
 
 ### Added
 
@@ -28,11 +28,11 @@ What to do yourself after this update:
 ### Fixed
 
 - When Wirebot stops while a scheduled run goes on with what a task it handed over found, the run is told again after the restart, and its answer comes. It used to be lost.
-- A task a scheduled run handed over goes on, after a restart too, only while the schedule's owner may still use Wirebot, as the runs themselves do.
+- After a restart, a task a scheduled run handed over goes on only while the schedule's owner may still use Wirebot, as the runs themselves do.
 
 ### Removed
 
-- Wirebot's own tools for chats: `chats`, `send_message`, `react_to_last_message`, `conversation_history` and `conversation_search`. The messengers' APIs do all of it. Wirebot still marks with 👀 a message taken into work under way.
+- Wirebot's own tools for chats: `chats`, `send_message`, `react_to_last_message`, `conversation_history` and `conversation_search`. The messengers' APIs do it; on Telegram, whose API keeps no history, the copy of events does, from this version on and without the bot's own messages. Wirebot still marks with 👀 a message taken into work under way.
 
 ## [0.6.0-beta15] - 2026-12-27
 

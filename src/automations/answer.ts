@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { takeAttachments } from "../conversation/attachments.js";
 import { delivered, stageFiles, unattachedText } from "../conversation/output-files.js";
 import { cutShort } from "../conversation/reply.js";
-import { type RunAnswer, runStopped } from "../conversation/service.js";
+import { type RunAnswer, runStopped, wasStopped } from "../conversation/service.js";
 import type { Transcripts } from "../conversation/transcript.js";
 import type {
   LostFile,
@@ -18,6 +18,7 @@ import type {
   OutboundMessage,
   ProviderReference,
 } from "../core/channel.js";
+import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { truncate } from "../shared/text.js";
 import { nothingToSay } from "./prompt.js";
@@ -83,6 +84,19 @@ export class RunMessages {
     } finally {
       await rm(staging, { recursive: true, force: true }).catch(() => undefined);
     }
+  }
+
+  /**
+   * A run that did not get to its end: its chat is told why, unless someone
+   * stopped it (`signal`, or a stop that cancelled its turn), whose people need
+   * not hear of it. Returns the reason, for the run's record.
+   */
+  public async failed(place: RunPlace, error: unknown, signal: AbortSignal): Promise<string> {
+    const reason = errorMessage(error);
+    if (signal.aborted || wasStopped(error)) return reason;
+    this.#options.logger.error("Scheduled run failed", error, { runId: place.runId });
+    await this.failure(place, reason);
+    return reason;
   }
 
   /** Tell the schedule's chat that a run failed: the run itself may have said nothing. */
