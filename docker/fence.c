@@ -67,7 +67,7 @@ static const char *const secrets[] = {
 static const char *const certificates[] = {"SSL_CERT_FILE", "SSL_CERT_DIR", NULL};
 #define NONE "/wirebot/none"
 
-static void die(const char *what) {
+static _Noreturn void die(const char *what) {
   fprintf(stderr, "fence: %s: %s\n", what, strerror(errno));
   exit(125);
 }
@@ -177,7 +177,6 @@ static void become_agent(void) {
 
 static void run_requested(const struct request *request, const int *files, char **arguments,
                           char **environment) {
-  signal(SIGCHLD, SIG_DFL);
   allow_signals();
   umask(request->umask);
   /* A terminal its owner has let go of (see `ask`) becomes the command's; any other stays as it is. */
@@ -197,12 +196,8 @@ static void run_requested(const struct request *request, const int *files, char 
  * running in its process group ends with it, and all of it at once when the one who asked is gone:
  * Wirebot ends an agent so. What `sudo` started may go on, as it does without the fence.
  */
-static void follow(int client, pid_t command, int as_root) {
-  sigset_t child;
-  sigemptyset(&child);
-  sigaddset(&child, SIGCHLD);
-  int children = signalfd(-1, &child, SFD_CLOEXEC);
-  int status = 0, running = 1, signalled = 0;
+static void follow(int client, int children, pid_t command, int as_root) {
+  int status = 0, running = 1, stopping = 0;
   int64_t kill_at = 0;
   for (;;) {
     struct pollfd ready[] = {{.fd = client, .events = POLLIN}, {.fd = children, .events = POLLIN}};
@@ -217,14 +212,14 @@ static void follow(int client, pid_t command, int as_root) {
         kill(-command, as_root ? SIGTERM : SIGKILL);
         _exit(0);
       }
-      signalled = 1;
+      if (number == SIGHUP || number == SIGTERM) stopping = 1;
       kill(running && number != SIGTERM ? command : -command, number);
     }
     if (running && waitpid(command, &status, WNOHANG) == command) {
       if (as_root) break;
       running = 0;
       kill_at = now_ms() + END_MS;
-      if (!signalled) kill(-command, SIGTERM);
+      if (!stopping) kill(-command, SIGTERM);
     }
     if (!running) {
       if (kill(-command, 0)) break;
@@ -274,8 +269,10 @@ static void answer(int client) {
   sigset_t child;
   sigemptyset(&child);
   sigaddset(&child, SIGCHLD);
-  sigprocmask(SIG_BLOCK, &child, NULL);
+  if (sigprocmask(SIG_BLOCK, &child, NULL)) die("sigprocmask");
   signal(SIGCHLD, SIG_DFL);
+  int children = signalfd(-1, &child, SFD_CLOEXEC);
+  if (children < 0) die("signalfd");
   pid_t command = fork();
   if (command < 0) die("fork");
   if (command == 0) run_requested(&request, files, words, environment);
@@ -283,7 +280,7 @@ static void answer(int client) {
   for (int i = 0; i < FILES; i++) close(files[i]);
   free(text);
   free(words);
-  follow(client, command, request.as_root);
+  follow(client, children, command, request.as_root);
 }
 
 /* Fence this process, and run from here what is asked for: all of it is behind the fence with it. */
@@ -381,21 +378,31 @@ static int run(char **command) {
   if (geteuid() == 0) become_agent();
   execvp(command[0], command);
   die(command[0]);
-  return 127;
 }
 
 static int sudo(const char *name, char **arguments, int count) {
-  char **command = calloc(count + 3, sizeof *command);
+  char **command = calloc(count + 5, sizeof *command);
   if (command == NULL) die("sudo");
-  int used = 0;
+  int used = 0, edits = strcmp(name, "sudoedit") == 0;
   command[used++] = REAL_SUDO;
-  if (strcmp(name, "sudoedit") == 0) command[used++] = "-e";
+  if (edits) command[used++] = "-e";
+  for (int i = 0; i < count; i++) {
+    edits |= strcmp(arguments[i], "-e") == 0 || strcmp(arguments[i], "--edit") == 0;
+  }
+  /* The real one is run by root and would name it; scripts give files back to who is named here. */
+  struct passwd *agent = getpwuid(AGENT_UID);
+  if (!edits && agent != NULL && getuid() == AGENT_UID) {
+    if (asprintf(&command[used++], "SUDO_USER=%s", agent->pw_name) < 0 ||
+        asprintf(&command[used++], "SUDO_UID=%d", getuid()) < 0 ||
+        asprintf(&command[used++], "SUDO_GID=%d", getgid()) < 0) {
+      die("sudo");
+    }
+  }
   memcpy(command + used, arguments, count * sizeof *command);
   int code = ask(command, 1);
   if (code >= 0) return code;
   execv(REAL_SUDO, command);
   die(REAL_SUDO);
-  return 127;
 }
 
 /* ── The container's first process ────────────────────────────────────────── */
@@ -403,26 +410,35 @@ static int sudo(const char *name, char **arguments, int count) {
 /* The server starts from an empty environment: what it runs can read its memory. */
 static pid_t start_server(int listener) {
   pid_t server = fork();
+  if (server < 0) die("fork server");
   if (server != 0) return server;
   allow_signals();
   if (fcntl(listener, F_SETFD, 0) || dup2(listener, LISTENER) < 0) die("the fence");
   execve(FENCE, (char *[]){"fence", "serve", NULL}, (char *[]){NULL});
   die(FENCE);
-  return -1;
 }
 
-static void prepare_data(int fenced) {
+static void prepare_data(pid_t server) {
   char *command[] = {"/wirebot/bin/prepare.sh", NULL};
   pid_t child = fork();
   if (child == 0) {
     allow_signals();
     for (const char *const *name = secrets; *name != NULL; name++) unsetenv(*name);
-    if (fenced) _exit(ask(command, 1));
+    if (server) _exit(ask(command, 1));
     execv(command[0], command);
     die(command[0]);
   }
   int status;
-  if (child < 0 || waitpid(child, &status, 0) != child) die("preparing /data");
+  if (child < 0) die("preparing /data");
+  for (;;) {
+    pid_t ended = waitpid(-1, &status, 0);
+    if (ended < 0) die("preparing /data");
+    if (ended == child) break;
+    if (ended == server) {
+      fprintf(stderr, "fence: server ended preparing /data (%d)\n", exit_status(status));
+      exit(1);
+    }
+  }
   if (exit_status(status) != 0) {
     fprintf(stderr, "fence: preparing /data failed (%d)\n", exit_status(status));
     exit(1);
@@ -431,6 +447,7 @@ static void prepare_data(int fenced) {
 
 static pid_t start_wirebot(char **arguments, int count, int fenced) {
   pid_t wirebot = fork();
+  if (wirebot < 0) die("fork Wirebot");
   if (wirebot != 0) return wirebot;
   allow_signals();
   /* A Ctrl-C reaches Wirebot from the first process alone. */
@@ -451,7 +468,6 @@ static pid_t start_wirebot(char **arguments, int count, int fenced) {
   memcpy(command + 4, arguments, count * sizeof *command);
   execv(command[0], command);
   die(command[0]);
-  return -1;
 }
 
 static int init(char **arguments, int count) {
@@ -474,7 +490,7 @@ static int init(char **arguments, int count) {
             geteuid() == 0 ? "Landlock (Linux 5.19 and Docker 23, or newer)"
                            : "a container that starts as root");
   }
-  prepare_data(fenced);
+  prepare_data(server);
   pid_t wirebot = start_wirebot(arguments, count, fenced);
 
   for (;;) {
@@ -501,8 +517,8 @@ static int init(char **arguments, int count) {
 int main(int count, char **arguments) {
   /* Closes /proc/<pid>/environ and the memory, where the tokens may be, to all but this process. */
   prctl(PR_SET_DUMPABLE, 0);
-  while (fcntl(2, F_GETFD) < 0) {
-    if (open("/dev/null", O_RDWR) < 0) return 125;
+  for (int fd = 0; fd < 3; fd++) {
+    if (fcntl(fd, F_GETFD) < 0 && open("/dev/null", O_RDWR) != fd) return 125;
   }
   const char *slash = strrchr(arguments[0], '/');
   const char *name = slash == NULL ? arguments[0] : slash + 1;

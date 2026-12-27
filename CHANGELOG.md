@@ -2,6 +2,14 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.6.0-beta20] - Unreleased
+
+### Fixed
+
+- **Docker**: scripts an agent runs with `sudo` see who ran them: `SUDO_USER`, `SUDO_UID` and `SUDO_GID` named root, so what such a script gives back to its user stayed root's.
+- **Docker**: a command run through `sudo` or `fence run` with its input or output closed (`<&-`) returns its own exit code, not 137.
+- **Docker**: when the fence around the agents cannot be put up, the container ends and says why; it used to hang.
+
 ## [0.6.0-beta19] - 2026-12-27
 
 ### Changed
