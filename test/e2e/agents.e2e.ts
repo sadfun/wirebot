@@ -584,7 +584,8 @@ describe("Wirebot with the real agents", () => {
         "In two minutes, send me the word SCHEDULED-OK. Schedule it with the automation_update tool.",
       );
       console.log(report(exchange));
-      const missing = join(data, "never-there.txt");
+      // In the workspace: an unattended run is refused what is outside it, and says it could not look.
+      const missing = join(data, "workspace", "never-there.txt");
       const silent = await quiet.say(
         `In two minutes, check whether the file ${missing} exists, and tell me only if it does. Schedule it with the automation_update tool.`,
       );
