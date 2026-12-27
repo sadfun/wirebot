@@ -421,13 +421,15 @@ export class Delegations {
     } catch (error) {
       if (this.#stopping || !this.goesOn(task)) return;
       const reason = errorMessage(error);
-      // What it was at already goes on, and ends the task.
-      if (conversations.worksIn(chatOf(task))) {
-        await this.notTaken(task, said.text, reason);
-        return;
+      const chat = chatOf(task);
+      const works = conversations.worksIn(chat);
+      // What was to go on is given up, unless the same agent works on newer words of theirs.
+      if (agent !== undefined && !(works && conversations.current(chat)?.agent === agent)) {
+        await turns.end(turnOf(task.from.owner, chat, agent));
       }
-      if (agent !== undefined) await turns.end(turnOf(task.from.owner, chatOf(task), agent));
-      await this.failed(task, reason);
+      // What it was at already goes on, and ends the task.
+      if (works) await this.notTaken(task, said.text, reason);
+      else await this.failed(task, reason);
     }
   }
 
