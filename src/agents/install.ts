@@ -69,7 +69,9 @@ export async function agentCommand(
     if (value === undefined) delete env[key];
     else env[key] = value;
   }
-  return { command: process.execPath, args: [join(packageDirectory, bin)], env, cwd: workspace };
+  // The container's Wirebot is started by a loader of its own, which is then its execPath.
+  const bun = container ? "wirebot" : process.execPath;
+  return { command: bun, args: [join(packageDirectory, bin)], env, cwd: workspace };
 }
 
 /** A compiled Wirebot acts as the Bun runtime when `BUN_BE_BUN` is set; plain Bun ignores it. */

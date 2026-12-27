@@ -40,6 +40,7 @@ import { deferred } from "./shared/async.js";
 import { errorMessage } from "./shared/errors.js";
 import { ensureDirectory } from "./shared/fs.js";
 import { Logger } from "./shared/logger.js";
+import { closeOwnMemory } from "./shared/own-memory.js";
 import { wirebotVersion } from "./shared/version.js";
 
 interface Stoppable {
@@ -67,6 +68,7 @@ export async function runWirebot(): Promise<void> {
       "Configure at least one connector: Telegram (TELEGRAM_BOT_TOKEN + TELEGRAM_ALLOWED_USER_IDS), Slack (SLACK_BOT_TOKEN + SLACK_APP_TOKEN + SLACK_ALLOWED_USER_IDS), or Discord (DISCORD_BOT_TOKEN + DISCORD_ALLOWED_USER_IDS)",
     );
   }
+  if (config.container) closeOwnMemory();
   const logger = new Logger(config.logLevel, { service: "wirebot" });
   const shutdown = shutdownSignal(logger);
   try {

@@ -25,16 +25,23 @@ RUN bun build --compile --minify --bytecode --sourcemap \
       --target="bun-linux-$([ "$TARGETARCH" = "arm64" ] && echo arm64 || echo x64)" \
       src/cli/main.ts --outfile dist/wirebot
 
+# The fence between the agents and Wirebot, static: docker/fence.c says why.
+FROM alpine:3.22 AS fence
+RUN apk add --no-cache gcc musl-dev linux-headers
+COPY docker/fence.c ./
+RUN gcc -static -O2 -Wall -Wextra -Werror -o /fence fence.c
+
 # Runtime stage: an Ubuntu machine for the agents. Wirebot, the agents'
-# adapters and Wirebot's skills live in the image under /opt/wirebot; everything the user should
-# keep across image updates lives in the /data volume, with /usr/local and
-# /home/linuxbrew symlinked into it. runit supervises the agents' scripts in /data/services.
+# adapters and Wirebot's skills live in the image under /wirebot, which the agents can read and
+# not change; everything the user should keep across image updates lives in the /data volume, with
+# /usr/local and /home/linuxbrew symlinked into it. runit supervises the agents' scripts in
+# /data/services.
 FROM ubuntu:24.04
 ARG TARGETARCH
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      tini runit ca-certificates curl wget git git-lfs openssh-client gnupg \
+      runit ca-certificates curl wget git git-lfs openssh-client gnupg \
       sudo locales tzdata file less procps psmisc htop \
       nano vim-tiny \
       unzip zip tar gzip bzip2 xz-utils zstd \
@@ -62,53 +69,66 @@ RUN set -eu; \
         CURL_ASSET=curl-impersonate-v2.0.0.x86_64-linux-musl.tar.gz; \
         CURL_SHA=0f3723efb8b5a8712104bcc9b6f617826f646b8efdcafa22b39ca6bc9820f2d0;; \
     esac; \
-    mkdir -p /opt/wirebot/bin; \
+    mkdir -p /wirebot/bin; \
     curl -fsSL "https://github.com/cloudflare/cloudflared/releases/download/2026.7.2/cloudflared-linux-${TARGETARCH}" \
-      -o /opt/wirebot/bin/cloudflared; \
-    echo "$CLOUDFLARED_SHA  /opt/wirebot/bin/cloudflared" | sha256sum -c -; \
+      -o /wirebot/bin/cloudflared; \
+    echo "$CLOUDFLARED_SHA  /wirebot/bin/cloudflared" | sha256sum -c -; \
     curl -fsSL "https://github.com/lexiforest/curl-impersonate/releases/download/v2.0.0/${CURL_ASSET}" \
       -o /tmp/curl-impersonate.tgz; \
     echo "$CURL_SHA  /tmp/curl-impersonate.tgz" | sha256sum -c -; \
-    tar -xzf /tmp/curl-impersonate.tgz --no-same-owner -C /opt/wirebot/bin curl-impersonate; \
+    tar -xzf /tmp/curl-impersonate.tgz --no-same-owner -C /wirebot/bin curl-impersonate; \
     rm /tmp/curl-impersonate.tgz; \
-    chmod 0755 /opt/wirebot/bin/cloudflared /opt/wirebot/bin/curl-impersonate
+    chmod 0755 /wirebot/bin/cloudflared /wirebot/bin/curl-impersonate
 
-# The agent user owns /data and has passwordless sudo; the Wirebot install
-# under /opt/wirebot stays root-owned so the agent cannot corrupt it.
+# The agents' user owns /data and has passwordless sudo. Behind the fence no program becomes root
+# by itself, so `sudo` is the fence, which has the real one run there. Nor can a folder be made in
+# the root there: these are what people and installers make.
 RUN userdel -r ubuntu \
     && useradd --uid 1000 --no-create-home --home-dir /data/home --shell /bin/bash wirebot \
     && echo "wirebot ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/wirebot \
-    && chmod 0440 /etc/sudoers.d/wirebot
+    && chmod 0440 /etc/sudoers.d/wirebot \
+    && dpkg-divert --local --rename --divert /usr/bin/sudo.real --add /usr/bin/sudo \
+    && ln -s /wirebot/bin/fence /usr/bin/sudo \
+    && mkdir -p /data /app /code /nix /src /workspace
 
 # Persistable system surfaces: /usr/local's image content becomes a seed that
 # the entrypoint copies into the volume on first boot.
-RUN mkdir -p /opt/wirebot/seed \
-    && mv /usr/local /opt/wirebot/seed/usr-local \
+RUN mkdir -p /wirebot/seed \
+    && mv /usr/local /wirebot/seed/usr-local \
     && ln -s /data/usr-local /usr/local \
     && ln -s /data/linuxbrew /home/linuxbrew
 
-COPY --from=build /app/dist/wirebot /opt/wirebot/bin/wirebot
-COPY --from=build /app/dist/miniapp/public /opt/wirebot/miniapp
-COPY --from=build /app/agents /opt/wirebot/agents
-COPY capabilities/skills /opt/wirebot/skills
-COPY docker/entrypoint.sh /opt/wirebot/bin/entrypoint.sh
-RUN chmod 0755 /opt/wirebot/bin/wirebot /opt/wirebot/bin/entrypoint.sh \
-    # The build runs as root; the agent user only needs to read and execute.
-    && chmod -R a+rX /opt/wirebot/agents /opt/wirebot/skills /opt/wirebot/miniapp /opt/wirebot/seed
+COPY --from=build /app/dist/wirebot /wirebot/bin/wirebot
+COPY --from=build /app/dist/miniapp/public /wirebot/miniapp
+COPY --from=build /app/agents /wirebot/agents
+COPY capabilities/skills /wirebot/skills
+COPY --from=fence /fence /wirebot/bin/fence
+COPY docker/prepare.sh /wirebot/bin/prepare.sh
+RUN chmod 0755 /wirebot/bin/wirebot /wirebot/bin/prepare.sh \
+    # The build runs as root; the agents' user only needs to read and execute.
+    && chmod -R a+rX /wirebot/agents /wirebot/skills /wirebot/miniapp /wirebot/seed \
+    && mkdir /wirebot/run
+# Wirebot's own loader and libraries: the agents may change the system's. Where these would look
+# for more code in the system, they have a folder that does not exist, and that no agent can make:
+# files left out of Wirebot's reach would not do, since an agent may put links in their place.
+RUN mkdir /wirebot/lib \
+    && ldd /wirebot/bin/wirebot | grep -o '/[^ ]*' | xargs cp -Lt /wirebot/lib \
+    && mv /wirebot/lib/ld-linux-* /wirebot/lib/ld.so \
+    && LC_ALL=C sed -i -E 's#/(usr|lib|var)/#/non/#g; s#/etc/(ld\.so|nss)#/non/\1#g' /wirebot/lib/*
 
 # The workspace keeps its old variable here, so a deployment that set CODEX_WORKSPACE
 # keeps its directory and WIREBOT_WORKSPACE still wins over both.
 ENV WIREBOT_CONTAINER=1 \
     WIREBOT_DATA_DIR=/data \
     CODEX_WORKSPACE=/data/workspace/default \
-    WIREBOT_AGENTS_DIR=/opt/wirebot/agents \
-    WIREBOT_SKILLS_DIR=/opt/wirebot/skills \
-    WIREBOT_ASSETS_DIR=/opt/wirebot/miniapp \
+    WIREBOT_AGENTS_DIR=/wirebot/agents \
+    WIREBOT_SKILLS_DIR=/wirebot/skills \
+    WIREBOT_ASSETS_DIR=/wirebot/miniapp \
     HOME=/data/home \
     HOST=0.0.0.0 \
     LANG=en_US.UTF-8 \
-    PATH=/opt/wirebot/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    PATH=/wirebot/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 EXPOSE 8787
-ENTRYPOINT ["tini", "--", "/opt/wirebot/bin/entrypoint.sh"]
+ENTRYPOINT ["/wirebot/bin/fence", "init"]
 CMD ["start"]

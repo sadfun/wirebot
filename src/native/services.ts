@@ -17,6 +17,7 @@ import { deferred } from "../shared/async.js";
 import { externalProcessEnvironment } from "../shared/environment.js";
 import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
+import { behindFence } from "../shared/process.js";
 
 const runsvdir = "runsvdir";
 const restartPauseMs = 2_000;
@@ -94,7 +95,7 @@ export class Services {
    * a crash the group is TERMed, and each runsv stops its service and exits.
    */
   private async supervise(): Promise<string> {
-    const child = spawn(runsvdir, [this.directory], {
+    const child = spawn(...behindFence(runsvdir, [this.directory]), {
       env: this.#environment,
       stdio: "ignore",
       // A group of its own: a Ctrl-C in Wirebot's terminal reaches the services only through Wirebot.

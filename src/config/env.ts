@@ -44,7 +44,8 @@ const envSchema = z.object({
  * Wirebot: its credentials and channel wiring, and what it tells agents
  * itself. Kept next to the schema so a new secret variable is scrubbed in
  * the same edit that adds it; `externalProcessEnvironment` in
- * shared/environment.ts consumes this set.
+ * shared/environment.ts consumes this set. The tokens are named in
+ * docker/fence.c too, for what starts there before Wirebot.
  */
 export const bridgeOnlyEnvironmentKeys: ReadonlySet<string> = new Set([
   // No longer read, but an older installation's .env may still hold them.
@@ -67,6 +68,7 @@ export const bridgeOnlyEnvironmentKeys: ReadonlySet<string> = new Set([
   "WIREBOT_DISCORD_API",
   "WIREBOT_DISCORD_TOKEN",
   "WIREBOT_EVENTS",
+  "WIREBOT_FENCE",
   "WIREBOT_SLACK_API",
   "WIREBOT_SLACK_TOKEN",
   "WIREBOT_TELEGRAM_API",

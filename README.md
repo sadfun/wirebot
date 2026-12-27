@@ -113,6 +113,16 @@ Each agent's configuration is its own file, `/data/codex-home/config.toml` and `
 
 Anything with access to the container has access to everything in it, including the agents' credentials: treat the container and its volume like a personal machine.
 
+### What the agents cannot reach
+
+An agent has root in the container and may do there what it likes, except for two things: it cannot read the messengers' tokens, and it cannot change Wirebot itself, which is in `/wirebot`. All that the agents run is behind a fence made with the kernel's [Landlock](https://landlock.io), with `sudo` too. Wirebot itself runs nothing of the system, which the agents can change: it has its own libraries, and trusts only the certificate authorities built into it. Everything in `/data` is open to the agents: the providers' sign-ins, the transcripts, and Wirebot's settings and schedules. So is the bot, through [its API](#the-messengers-own-apis).
+
+- **It needs** Linux 5.19 and Docker 23, or newer. Without them, as on Ubuntu 22.04 with its original kernel or in Docker Desktop, Wirebot works all the same and says on the first line of its log that there is no fence.
+- **To enter the container**, run `docker compose exec wirebot fence run bash`: it puts you behind the fence, as the agents' user. A plain `docker compose exec wirebot bash` stays outside, with the tokens in its environment, and runs programs an agent may have changed.
+- **Do not** mount Docker's socket into the container or run it `privileged`: either leads around the fence. So does a Telegram Bot API server of your own at an `http://` address: an agent can take its place and be sent the token.
+- **A certificate authority of your own**, as a company's proxy has, goes to Wirebot by `NODE_EXTRA_CA_CERTS`, a file you mount read-only; one added to the system reaches only the agents.
+- **For the agents** two things differ from an ordinary machine. A new folder cannot be made directly in `/`, where `/app`, `/code`, `/nix`, `/src` and `/workspace` are ready; `/opt`, `/srv` and the rest are as usual. And only `sudo` makes a program root: `crontab` or `su` needs it in front.
+
 ### Updates
 
 ```sh
@@ -205,7 +215,7 @@ The agents' own subagents (Claude's Task tool, Codex's subagents) work as before
 
 ### The messengers' own APIs
 
-An agent works with a messenger through the messenger's own Bot API, which models know well, with the bot's rights: it reads a thread or a channel when more of the conversation would help, writes to other chats and people, sends files and reacts. Wirebot gives every agent a local address for each connected messenger that puts the bot's token in, `WIREBOT_TELEGRAM_API`, `WIREBOT_SLACK_API` and `WIREBOT_DISCORD_API`, each with a token of its own for that address (`WIREBOT_TELEGRAM_TOKEN`…), on ports 8788, 8789 and 8790 of `127.0.0.1` (`WIREBOT_API_PORT` moves them; a second Wirebot on the same host's network needs ports of its own here too). The agents' environment holds these, not the bot's real tokens. That keeps the real ones out of the agents' environment, not out of their reach: an agent runs as the same user as Wirebot, and a `--local` Telegram server names the token in its file paths (see Telegram). Each message comes to the agent with its ids in that API, the chat's, the message's and its author's, and a session is told those of the chat it began in, so that a scheduled run knows its own. The bundled `wirebot-messengers` skill says the rest.
+An agent works with a messenger through the messenger's own Bot API, which models know well, with the bot's rights: it reads a thread or a channel when more of the conversation would help, writes to other chats and people, sends files and reacts. Wirebot gives every agent a local address for each connected messenger that puts the bot's token in, `WIREBOT_TELEGRAM_API`, `WIREBOT_SLACK_API` and `WIREBOT_DISCORD_API`, each with a token of its own for that address (`WIREBOT_TELEGRAM_TOKEN`…), on ports 8788, 8789 and 8790 of `127.0.0.1` (`WIREBOT_API_PORT` moves them; a second Wirebot on the same host's network needs ports of its own here too). The agents' environment holds these, not the bot's real tokens. In the container the real ones are [out of their reach](#what-the-agents-cannot-reach) too, unless you use a `--local` Telegram server, which names the token in its file paths (see Telegram). Each message comes to the agent with its ids in that API, the chat's, the message's and its author's, and a session is told those of the chat it began in, so that a scheduled run knows its own. The bundled `wirebot-messengers` skill says the rest.
 
 What an agent may do there is all the bot may do: the address passes every call on.
 
@@ -351,6 +361,8 @@ docker build .     # the release image
 ```
 
 Source runs keep the agents' own sandboxes on — Codex's `workspace-write` and Claude's `acceptEdits` mode — and store state under `./.wirebot`. There a command that reaches a messenger's API may need an approval (Claude asks for one; Codex's Auto review grants most itself), and nobody answers a scheduled run's, so such a run may be unable to use the API, to read as to write; Wirebot still posts its last message. They install the pinned agents on first start (`agents/bun.lock`, run by Wirebot itself as Bun). cloudflared and curl-impersonate come from PATH: without cloudflared or `PUBLIC_URL` there is no web address, and without curl-impersonate voice messages are not transcribed. `wirebot check` starts every agent and says whether it is signed in.
+
+In the image, `docker/fence.c` is the container's first process and the fence around the agents; everything Wirebot starts goes through it (`behindFence` in `src/shared/process.ts`).
 
 Messaging transports depend only on `src/core/channel.ts`; Telegram, Slack, and Discord implement the same contract. Agents depend only on ACP: `src/acp` is the client, and `src/agents/profiles.ts` says what ACP does not — which adapter runs an agent, where it keeps its home, and its defaults. Adding an ACP agent is one entry there and one line in `agents/package.json`. Every session gets Wirebot's own MCP server, on localhost, with a bearer token of its own, so a tool knows which chat and session it acts for.
 

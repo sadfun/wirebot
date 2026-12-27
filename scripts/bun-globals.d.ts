@@ -56,3 +56,13 @@ declare const Bun: {
     };
   };
 };
+
+declare module "bun:ffi" {
+  /** A C library's functions, called with numbers. */
+  export function dlopen<Name extends string>(
+    library: string,
+    functions: Readonly<
+      Record<Name, { readonly args: readonly string[]; readonly returns: string }>
+    >,
+  ): { readonly symbols: Readonly<Record<Name, (...args: readonly number[]) => number>> };
+}

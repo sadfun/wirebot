@@ -12,6 +12,7 @@ import type {
   AuthStatusResponse,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { BridgeError, errorMessage } from "../shared/errors.js";
+import { behindFence } from "../shared/process.js";
 import type { AcpAgent } from "./agent.js";
 import { known } from "./known.js";
 
@@ -73,7 +74,7 @@ async function terminalLogin(
   presenter: LoginPresenter,
   signal: AbortSignal,
 ): Promise<void> {
-  const child = spawn(agent.command.command, [...agent.command.args, ...args], {
+  const child = spawn(...behindFence(agent.command.command, [...agent.command.args, ...args]), {
     cwd: agent.command.cwd,
     env: {
       ...agent.command.env,

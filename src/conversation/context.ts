@@ -84,7 +84,7 @@ function messengerContext(
 
 /** Identifies the official Wirebot container; detailed guidance lives in its bundled skill. */
 const containerEnvironmentContext =
-  "This session runs inside Wirebot's Ubuntu container, a dedicated machine for this user with passwordless sudo and the standard Wirebot toolset.";
+  "This session runs inside Wirebot's Ubuntu container, a dedicated machine for this user with passwordless sudo and the standard Wirebot toolset. It is yours to change, except for Wirebot itself, in /wirebot. To have Wirebot do something new, build on what it gives you: its tools, the messengers' APIs and events, services, skills and shared instructions (the wirebot-runtime skill has the details). No new folder can be made directly in /.";
 
 export function connectorDisplayName(connector: string): string {
   const words = connector

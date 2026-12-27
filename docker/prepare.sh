@@ -1,6 +1,7 @@
 #!/bin/sh
-# Prepares the /data volume and drops to the agent user. Everything under
-# /data survives image updates; the rest of the filesystem is the image.
+# Prepares the /data volume at each start of the container, behind the fence.
+# Everything under /data survives image updates; the rest of the filesystem is
+# the image.
 set -eu
 
 mkdir -p /data/home /data/workspace /data/usr-local /data/linuxbrew
@@ -18,15 +19,16 @@ if [ "${WIREBOT_WORKSPACE:-$CODEX_WORKSPACE}" = "$default" ] && [ ! -e "$moved" 
   touch "$moved"
 fi
 
+# Links to the skills of an image that kept them in /opt/wirebot; Wirebot makes new ones.
+find /data/codex-home/skills /data/claude-home/skills -maxdepth 1 -lname '/opt/wirebot/*' \
+  -delete 2>/dev/null || true
+
 if [ "$(id -u)" = "0" ]; then
   if [ ! -e /data/.wirebot-initialized ]; then
-    cp -a /opt/wirebot/seed/usr-local/. /data/usr-local/
+    cp -a /wirebot/seed/usr-local/. /data/usr-local/
     cp -a /etc/skel/. /data/home/
     date -u +"%Y-%m-%dT%H:%M:%SZ" > /data/.wirebot-initialized
     chown -R wirebot:wirebot /data
   fi
   chown wirebot:wirebot /data /data/home /data/workspace /data/usr-local /data/linuxbrew
-  exec setpriv --reuid wirebot --regid wirebot --init-groups /opt/wirebot/bin/wirebot "$@"
 fi
-
-exec /opt/wirebot/bin/wirebot "$@"

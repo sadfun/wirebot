@@ -2,6 +2,23 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [Unreleased]
+
+What to do yourself after this update:
+
+- **Enter the container** with `docker compose exec wirebot fence run bash`, not with a plain `bash`: that one is outside the fence described below, and has the tokens in its environment.
+- **Quick install**: run the installer once more. It keeps your settings and writes a new updater, which asks Wirebot for its state from behind the fence.
+- **Your own scripts**: what was in `/opt/wirebot` in the image is in `/wirebot`.
+
+### Added
+
+- **Docker**: an agent, who has root in the container, can no longer read the messengers' tokens or change Wirebot itself, which is now in `/wirebot`. The rest of the machine is the agents' to change, as before, and `sudo` works as before. The kernel's Landlock does it, in the same container: it needs Linux 5.19 and Docker 23, or newer; without them (Ubuntu 22.04's original kernel, Docker Desktop) Wirebot works as before and says so in its log. Two small things differ for the agents: a new folder cannot be made directly in `/` (`/app`, `/code`, `/nix`, `/src` and `/workspace` are there), and `crontab` needs `sudo` in front.
+- The agents are told to build what Wirebot does not do on what it gives them, such as schedules, services, the messengers' APIs and skills, and not on a change of Wirebot.
+
+### Changed
+
+- **Docker**: Wirebot runs on libraries of its own and trusts only the certificate authorities built into it, so nothing an agent changes in the system reaches it. If your network needs an authority of your own, mount its file read-only and name it in `NODE_EXTRA_CA_CERTS`.
+
 ## [0.6.0-beta17] - 2026-12-27
 
 ### Changed

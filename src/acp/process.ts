@@ -5,6 +5,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
+import { behindFence } from "../shared/process.js";
 
 /** How to start an agent's ACP adapter. */
 export interface AgentCommand {
@@ -19,7 +20,7 @@ const pollMs = 50;
 
 /** Start an adapter; each line it writes to stderr goes to `log`. */
 export function startProcess(command: AgentCommand, log: (line: string) => void): ChildProcess {
-  const child = spawn(command.command, command.args, {
+  const child = spawn(...behindFence(command.command, command.args), {
     cwd: command.cwd,
     env: command.env,
     stdio: ["pipe", "pipe", "pipe"],

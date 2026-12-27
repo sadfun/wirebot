@@ -876,7 +876,7 @@ setup_public_url() {
 # ── Launch ───────────────────────────────────────────────────────────────────
 
 health() {
-  docker compose exec -T wirebot sh -c 'curl -fsS --max-time 5 "http://127.0.0.1:${PORT:-8787}/healthz"' 2>/dev/null
+  docker compose exec -T wirebot fence run sh -c 'curl -fsS --max-time 5 "http://127.0.0.1:${PORT:-8787}/healthz"' 2>/dev/null
 }
 wait_until() { # wait_until TRIES CMD…, two seconds apart
   wait_left=$1
@@ -942,7 +942,7 @@ update_pending() {
 
 # An unreachable Wirebot counts as idle: an update may be what fixes it.
 busy() {
-  docker compose exec -T wirebot sh -c 'curl -fsS --max-time 10 "http://127.0.0.1:${PORT:-8787}/healthz"' 2>/dev/null |
+  docker compose exec -T wirebot fence run sh -c 'curl -fsS --max-time 10 "http://127.0.0.1:${PORT:-8787}/healthz"' 2>/dev/null |
     grep -q '"busy" *: *true'
 }
 
