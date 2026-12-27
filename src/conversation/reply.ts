@@ -17,7 +17,7 @@ import type {
 import { known } from "../acp/known.js";
 import type { OutboundStream, ProgressPlanStep, ProgressSnapshot } from "../core/channel.js";
 import { deferred } from "../shared/async.js";
-import { errorMessage } from "../shared/errors.js";
+import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { previewText, takeAttachments } from "./attachments.js";
 import { type ImageBlock, imageExtension, planSteps, textOf } from "./content.js";
@@ -196,7 +196,7 @@ export class ReplyView {
   public fail(error: Error): FinishedReply | undefined {
     if (this.#ended) return undefined;
     this.#ended = true;
-    void this.#stream.fail(this.errorText(error.message)).catch(() => undefined);
+    void this.#stream.fail(this.failureText(error)).catch(() => undefined);
     void this.dispose();
     const text = this.unattended ? this.lastText() : this.answerText();
     return this.settled({ ended: "failed", failure: error.message, text });
@@ -380,6 +380,14 @@ export class ReplyView {
         return path;
       }),
     );
+  }
+
+  private failureText(error: Error): string {
+    const isStopping = error instanceof BridgeError && error.code === "STOPPED";
+    if (!isStopping) return this.errorText(error.message);
+    // A guest's work goes on nowhere.
+    const goesOn = this.invocation.deliveryTarget !== undefined;
+    return goesOn ? `${error.message} This goes on once it runs again.` : error.message;
   }
 
   private errorText(message: string): string {

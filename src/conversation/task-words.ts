@@ -9,7 +9,7 @@ import {
 } from "../acp/options.js";
 import { compactTruncate } from "../shared/text.js";
 import type { UsableModes } from "./task-modes.js";
-import { interruptedReason, type Task } from "./tasks.js";
+import type { Task } from "./tasks.js";
 
 /** What a task's agent knows beside the task. */
 export function taskFraming(from: string, task: Task): string {
@@ -22,14 +22,6 @@ export function taskFraming(from: string, task: Task): string {
       : `Nobody sees this session: ${asked}. What you write reaches ${from} alone. Leave a file the person should get in the workspace, and give its path in your last message.`;
   return `${from} handed you a task: it is this session's first message, and ${from} may write to you again. Do it yourself (your own subagents are fine), without handing it on with delegate_task. When you end your turn, your last message goes back to ${from}, so end with what you did or found, complete enough to act on. ${seen}`;
 }
-
-/** After a restart, for a session told again how a task ended: it may have been told in a turn cut short. */
-export const toldAgain =
-  "[Wirebot] Wirebot restarted. You may have been told this before, in a turn that was cut short: a step it took may have taken effect. Before you repeat one that changes state, confirm it did not.";
-
-/** For whoever handed over a task that a restart cut short. */
-const goOnWithIt =
-  "Unless it is not needed any more, have it go on: write to it with delegate_task and its task_id. It still knows all it did, but perhaps not what you wrote to it last. A command or other action it had started may have finished or may still be running: have it check that before it repeats one that changes state.";
 
 /** For whoever wrote to a task whose agent did not take the words, and goes on without them. */
 export function notTakenText(task: Task, words: string, reason: string): string {
@@ -51,7 +43,6 @@ export function endedText(
     task.opened === undefined
       ? "The person has not seen it: they hear of it from you."
       : `It ran in “${task.opened.title}”, where the person sees it and can go on with it.`,
-    task.reason === interruptedReason ? goOnWithIt : "",
   ];
   const words = message === undefined ? "It left no message." : `Its last message:\n\n${message}`;
   return `${facts.filter(Boolean).join(" ")} ${words}`;

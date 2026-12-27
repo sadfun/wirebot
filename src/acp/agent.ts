@@ -306,7 +306,8 @@ export class AcpAgent {
   public async restart(): Promise<void> {
     const live = this.#live;
     if (live === undefined) return;
-    this.dropConnection(new Error(`${this.name} was stopped.`));
+    const { aborted, reason } = this.stopped;
+    this.dropConnection(aborted ? reason : new Error(`${this.name} was stopped.`));
     this.#ended = live.then(
       async ({ child }) => await endProcess(child),
       () => undefined,

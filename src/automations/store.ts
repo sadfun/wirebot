@@ -229,17 +229,25 @@ export class AutomationStore extends JsonStore<StoredState> {
     });
   }
 
-  /** End the runs that Wirebot left under way as it stopped; answers with them, and their schedules as they were. */
-  public async recoverInterruptedRuns(): Promise<readonly RunOfSchedule[]> {
+  /** The runs that Wirebot left under way as it stopped, with their schedules. */
+  public runsUnderWay(): readonly RunOfSchedule[] {
+    const { runs, automations } = this.state;
+    return clone(
+      Object.values(runs).flatMap((run) => {
+        const automation = automations[run.automationId];
+        return run.status !== "running" || automation === undefined ? [] : [{ run, automation }];
+      }),
+    );
+  }
+
+  /** End those of them that do not go on; answers with them, and their schedules as they were. */
+  public async recoverInterruptedRuns(
+    goOn: ReadonlySet<string>,
+  ): Promise<readonly RunOfSchedule[]> {
+    const left = this.runsUnderWay().filter(({ run }) => !goOn.has(run.id));
     return await this.mutate((draft) => {
-      const interrupted = Object.values(draft.runs).filter((run) => run.status === "running");
-      const left = clone(
-        interrupted.flatMap((run) => {
-          const automation = draft.automations[run.automationId];
-          return automation === undefined ? [] : [{ run, automation }];
-        }),
-      );
-      for (const run of interrupted) {
+      for (const run of Object.values(draft.runs)) {
+        if (run.status !== "running" || goOn.has(run.id)) continue;
         finish(draft, run.id, { status: "interrupted", error: interruptedReason });
       }
       return left;

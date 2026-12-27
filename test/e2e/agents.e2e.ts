@@ -427,7 +427,7 @@ describe("Wirebot with the real agents", () => {
   );
 
   test(
-    "a hidden task that a restart cut short is sent on by its giver, and /stop ends one, which its giver is told",
+    "a chat's turn and a hidden task that a restart cut short go on by themselves, and /stop ends a task, which its giver is told",
     async () => {
       const workspace = join(data, "workspace");
       await writeFile(join(workspace, "wait.sh"), waitScript);
@@ -444,12 +444,29 @@ describe("Wirebot with the real agents", () => {
         await moveTo(chat, key, agent);
         await handOver(chat, other, `first-${agent}`);
       });
+      const cutShort = new Map<string, Exchange>();
+      await withEach(async (agent) => {
+        const key = `works-${agent}`;
+        const chat = talkBeside(key);
+        await moveTo(chat, key, agent);
+        const { exchange } = chat.send(
+          `Run the shell command \`sh wait.sh own-${agent}\` in the workspace, wait for it to end however long it takes, and reply with the word it printed.`,
+        );
+        cutShort.set(agent, exchange);
+        await until(() => existsSync(join(workspace, `own-${agent}.running`)), 2 * minute);
+      });
       await wirebot.stop();
-      await withEach(
-        async (agent) => await writeFile(join(workspace, `first-${agent}.word`), "KINGFISHER\n"),
-      );
+      await withEach(async (agent) => {
+        expect(cutShort.get(agent)?.failures.join()).toContain("goes on once it runs again");
+        await writeFile(join(workspace, `first-${agent}.word`), "KINGFISHER\n");
+        await writeFile(join(workspace, `own-${agent}.word`), "NIGHTJAR\n");
+      });
       await start();
       await withEach(async (agent, other) => {
+        const own = channel.exchangeIn(`works-${agent}`);
+        await until(() => own.replies.some((reply) => reply.includes("NIGHTJAR")), 3 * minute);
+        console.log(report(own));
+
         const key = `gives-${agent}`;
         const { replies } = channel.exchangeIn(key);
         await until(() => replies.some((reply) => reply.includes("KINGFISHER")), 3 * minute);

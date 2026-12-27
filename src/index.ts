@@ -5,7 +5,7 @@ import { AgentSettings } from "./agents/settings.js";
 import type { SharedResources } from "./agents/shared.js";
 import { RunMessages } from "./automations/answer.js";
 import { ScheduledRunsEngine } from "./automations/engine.js";
-import { Schedules } from "./automations/schedules.js";
+import { isAllowed, Schedules } from "./automations/schedules.js";
 import { AutomationStore } from "./automations/store.js";
 import { automationTool } from "./automations/tool.js";
 import { DiscordChannel } from "./channels/discord/channel.js";
@@ -20,6 +20,7 @@ import { SessionRecords } from "./conversation/session-records.js";
 import { Sessions } from "./conversation/sessions.js";
 import { Tasks } from "./conversation/tasks.js";
 import { Transcripts } from "./conversation/transcript.js";
+import { Turns } from "./conversation/turns.js";
 import { Bridge } from "./core/bridge.js";
 import type { MessagingChannel } from "./core/channel.js";
 import { Chats } from "./core/chats.js";
@@ -113,8 +114,11 @@ export async function startWirebot(
       logger.child({ component: "session-records" }),
     );
     const tasks = new Tasks(join(data, "tasks.json"), logger.child({ component: "task-store" }));
+    const turns = new Turns(join(data, "turns.json"), logger.child({ component: "turn-store" }));
     await Promise.all(
-      [store, settings, automations, records, tasks].map(async (stored) => await stored.load()),
+      [store, settings, automations, records, tasks, turns].map(
+        async (stored) => await stored.load(),
+      ),
     );
 
     const mcp = new WirebotMcpServer(logger.child({ component: "mcp" }));
@@ -139,6 +143,7 @@ export async function startWirebot(
       sessions,
       store,
       transcripts,
+      turns,
       settings: () => settings.read(),
       transcriber: agents.transcriber(),
       logger: logger.child({ component: "conversations" }),
@@ -194,6 +199,7 @@ export async function startWirebot(
     const scheduledRuns = new ScheduledRunsEngine({
       store: automations,
       conversations,
+      turns,
       channels,
       messages: runMessages,
       workspace: config.workspace,
@@ -208,6 +214,7 @@ export async function startWirebot(
       conversations,
       transcripts,
       tasks,
+      turns,
       chats,
       channels,
       questions,
@@ -246,6 +253,8 @@ export async function startWirebot(
       if (url !== undefined) void announce(url);
     });
     await announce(publicUrl());
+    // What the last stop cut short goes on: scheduled runs first, and then all the rest.
+    await turns.leaveUnless(async (person) => await isAllowed(channels, person));
     resources.push(scheduledRuns);
     await scheduledRuns.start();
     // Stopped first: a task that a shutdown cuts short goes on after it.

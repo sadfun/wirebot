@@ -18,8 +18,7 @@ const runSchema = z.strictObject({
   apart: z.boolean(),
 });
 
-/** Not strict: beta15 kept more of a task, which nothing reads any more. */
-const taskSchema = z.object({
+const taskSchema = z.strictObject({
   id: z.string().min(1),
   title: z.string(),
   agent: z.string().min(1),
@@ -55,9 +54,6 @@ export type Task = Readonly<z.infer<typeof taskSchema>>;
 const storedSchema = z.strictObject({ version: z.literal(1), tasks: z.array(taskSchema) });
 type Stored = z.infer<typeof storedSchema>;
 
-/** Why a task failed that was at work when Wirebot stopped. */
-export const interruptedReason = "Wirebot restarted while it worked.";
-
 /** How many ended tasks are kept, the latest: past that, one is only read in its chat's record. */
 const keptEnded = 1_000;
 
@@ -69,25 +65,6 @@ export function chatOf(task: Pick<Task, "id" | "opened">): string {
 export class Tasks extends JsonStore<Stored> {
   public constructor(path: string, logger: Logger) {
     super(path, storedSchema, { version: 1, tasks: [] }, logger, "Ignoring invalid task list");
-  }
-
-  /**
-   * A task at work when Wirebot stopped was cut short, however Wirebot
-   * stopped. That is its end from here on, before anything can write to it:
-   * whoever handed it over is told, and has it go on.
-   */
-  public override async load(): Promise<void> {
-    await super.load();
-    if (!this.state.tasks.some(({ state }) => state === "working")) return;
-    const cutShort: Partial<Task> = {
-      state: "failed",
-      reason: interruptedReason,
-      endedAt: new Date().toISOString(),
-      reported: false,
-    };
-    await this.put(
-      this.state.tasks.map((task) => (task.state === "working" ? { ...task, ...cutShort } : task)),
-    );
   }
 
   public all(): readonly Task[] {

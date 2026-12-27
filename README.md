@@ -183,7 +183,11 @@ A chat works with one provider at a time. `/model` lists every provider's models
 
 A chat belongs to no provider. The one you move it to gets, with your next message, what was said in the chat and it has not seen, and what the other provider did for it. The whole of it, that is, up to 300,000 bytes, some 100,000 tokens: past that, the oldest of the work goes first and the oldest messages after it, and the provider is told which. When you come back to a provider, it goes on with the session the chat had there and gets what was said meanwhile. `/new` starts the chat afresh with the same provider and model.
 
-A session is closed after ten minutes with nothing sent and nothing running, so it holds no provider process, and the provider opens it again where it was on its next use. After a restart each chat resumes its session the same way, with its model, effort and mode. If a provider has lost a session, the chat gets a new one with what was said in it. Wirebot keeps a transcript of each chat, which the agents can read and search, for what is older than they were given.
+A session is closed after ten minutes with nothing sent and nothing running, so it holds no provider process, and the provider opens it again where it was on its next use. After a restart each chat resumes its session the same way, with its model, effort and mode. If a provider has lost a session, the chat gets a new one with what was said in it.
+
+What a restart, an update or a crash of Wirebot cuts short goes on by itself: a chat's turn, a scheduled run, a handed-over task. The provider is told to go on where it left off, and to check what may have taken effect before it repeats it. What you stopped with `/stop` stays stopped, and work that three restarts in a row have cut short is left until you write again. Commands the provider had left running in the background are not started again.
+
+Wirebot keeps a transcript of each chat, which the agents can read and search, for what is older than they were given.
 
 **Settings → New chats** chooses the provider new chats start with, and each provider's starting values for the options it reports: model, reasoning effort, mode and so on.
 
@@ -191,7 +195,7 @@ A session is closed after ten minutes with nothing sent and nothing running, so 
 
 An agent can hand a task to another agent, or to itself on another model or effort. A task is an ordinary session of that agent, with every tool it has — files, commands, MCP servers — in your settings for that agent, or with the model, options and mode the task names. A task's mode is never wider than the mode of the agent that hands it over, or that writes to it again. `agents` lists the agents, whether each is signed in, and the models, options and modes a task can choose.
 
-`delegate_task` returns at once, and the agent goes on with its own work. When the task ends, its last message comes back to that agent whole, as a new message in the chat, and the agent tells you what matters. It can write to the same task again (`task_id`), while it works or after: the task goes on with all it knows. `task_cancel` stops one. Tasks are kept in the volume, so a restart of Wirebot does not lose one: the agent that handed over a task that was cut short is told, and has it go on where it was. If you moved the chat to another provider meanwhile, that one gets the result.
+`delegate_task` returns at once, and the agent goes on with its own work. When the task ends, its last message comes back to that agent whole, as a new message in the chat, and the agent tells you what matters. It can write to the same task again (`task_id`), while it works or after: the task goes on with all it knows. `task_cancel` stops one. Tasks are kept in the volume, and one that a restart of Wirebot cuts short goes on after it. If you moved the chat to another provider meanwhile, that one gets the result.
 
 The task works out of sight: you asked one agent, and it comes back to you with what the other did or found. Only the task's questions and permission requests reach your chat, saying whose they are, and `/stop` there stops it too, with whatever it handed on.
 

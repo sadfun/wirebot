@@ -5,8 +5,14 @@
  */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Conversations, RunAnswer } from "../conversation/service.js";
+import {
+  type BackgroundLease,
+  type Conversations,
+  type RunAnswer,
+  runStopped,
+} from "../conversation/service.js";
 import { parseSessionKey, sessionKey } from "../conversation/session.js";
+import { goOnText, type Turn, type Turns } from "../conversation/turns.js";
 import type { MessagingChannel } from "../core/channel.js";
 import { errorMessage } from "../shared/errors.js";
 import { ensureDirectory } from "../shared/fs.js";
@@ -15,7 +21,12 @@ import type { RunMessages, RunPlace } from "./answer.js";
 import { scheduledPrompt } from "./prompt.js";
 import { nextRun } from "./recurrence.js";
 import { isAllowed } from "./schedules.js";
-import { type AutomationRunOutcome, type AutomationStore, interruptedReason } from "./store.js";
+import {
+  type AutomationRunOutcome,
+  type AutomationStore,
+  interruptedReason,
+  type RunOfSchedule,
+} from "./store.js";
 import type { AutomationDefinition, AutomationRun, AutomationSchedule } from "./types.js";
 
 const pollIntervalMs = 30_000;
@@ -26,6 +37,7 @@ const maximumAtOnce = 3;
 export interface ScheduledRunsEngineOptions {
   readonly store: AutomationStore;
   readonly conversations: Conversations;
+  readonly turns: Turns;
   /** The messengers: whether a schedule's owner may still use Wirebot. */
   readonly channels: readonly MessagingChannel[];
   /** What a run says in its chat. */
@@ -40,15 +52,23 @@ interface Lane {
   readonly signal: AbortSignal;
 }
 
+/** A run a restart cut short, and its turn, which goes on. */
+interface CutShort extends RunOfSchedule {
+  readonly turn: Turn;
+}
+
 export class ScheduledRunsEngine {
   readonly #store: AutomationStore;
   readonly #conversations: Conversations;
+  readonly #turns: Turns;
   readonly #channels: readonly MessagingChannel[];
   readonly #messages: RunMessages;
   readonly #workspace: string;
   readonly #logger: Logger;
   /** The runs under way, by their schedule: one at a time of each. */
   readonly #inFlight = new Map<string, Promise<void>>();
+  /** The runs a restart cut short, which go on before others start. */
+  #cutShort: readonly CutShort[] = [];
   #timer: NodeJS.Timeout | undefined;
   #tick: Promise<void> | undefined;
   #stopping = false;
@@ -56,6 +76,7 @@ export class ScheduledRunsEngine {
   public constructor(options: ScheduledRunsEngineOptions) {
     this.#store = options.store;
     this.#conversations = options.conversations;
+    this.#turns = options.turns;
     this.#channels = options.channels;
     this.#messages = options.messages;
     this.#workspace = options.workspace;
@@ -63,7 +84,12 @@ export class ScheduledRunsEngine {
   }
 
   public async start(): Promise<void> {
-    const interrupted = await this.#store.recoverInterruptedRuns();
+    this.#cutShort = this.#store.runsUnderWay().flatMap((one) => {
+      const turn = this.#turns.take(one.run.id);
+      return turn === undefined ? [] : [{ ...one, turn }];
+    });
+    const goOn = new Set(this.#cutShort.map(({ run }) => run.id));
+    const interrupted = await this.#store.recoverInterruptedRuns(goOn);
     if (interrupted.length > 0) {
       this.#logger.warn("Recovered interrupted scheduled runs", { count: interrupted.length });
     }
@@ -98,6 +124,10 @@ export class ScheduledRunsEngine {
   }
 
   private async startDue(): Promise<void> {
+    for (const one of this.#cutShort) {
+      if (this.#stopping || this.#inFlight.size >= maximumAtOnce) return;
+      await this.goOn(one);
+    }
     for (const automation of this.#store.listDueAutomations(new Date())) {
       if (this.#stopping || this.#inFlight.size >= maximumAtOnce) return;
       if (!this.#inFlight.has(automation.id)) await this.startRun(automation);
@@ -121,10 +151,22 @@ export class ScheduledRunsEngine {
       threadId: null,
       error: null,
     };
-    const work = this.work(automation, run, lane).finally(() => {
-      this.#inFlight.delete(automation.id);
-    });
-    this.#inFlight.set(automation.id, work);
+    this.setGoing(automation, this.work(automation, run, lane));
+  }
+
+  private setGoing({ id }: AutomationDefinition, work: Promise<void>): void {
+    this.#inFlight.set(
+      id,
+      work.finally(() => this.#inFlight.delete(id)),
+    );
+  }
+
+  /** Go on with a run a restart cut short, in its session, or let it wait for its lane. */
+  private async goOn({ automation, run, turn }: CutShort): Promise<void> {
+    const lane = this.lease(automation);
+    if (!lane.acquired) return;
+    this.#cutShort = this.#cutShort.filter((one) => one.run.id !== run.id);
+    this.setGoing(automation, this.work(automation, run, lane, turn));
   }
 
   /** A schedule acts for its owner, so it stops when they may no longer use Wirebot. */
@@ -155,14 +197,18 @@ export class ScheduledRunsEngine {
    * A heartbeat continues one of the chat's sessions, so it starts once the
    * chat is quiet; a cron run has a session and a lane of its own.
    */
+  private lease(automation: AutomationDefinition): BackgroundLease {
+    return this.#conversations.tryAcquireBackground(
+      automation.conversation.id,
+      automation.threadId === null ? `schedule:${automation.id}` : undefined,
+    );
+  }
+
   private async acquireLane(
     automation: AutomationDefinition,
     due: string,
   ): Promise<Lane | undefined> {
-    const lease = this.#conversations.tryAcquireBackground(
-      automation.conversation.id,
-      automation.threadId === null ? `schedule:${automation.id}` : undefined,
-    );
+    const lease = this.lease(automation);
     if (lease.acquired) return lease;
     await this.#store.deferDue(automation.id, due, lease.retryAt, lease.reason);
     return undefined;
@@ -171,24 +217,29 @@ export class ScheduledRunsEngine {
   /**
    * A run from its claim to its record. It never fails: its failure is the
    * record's. One that a shutdown cuts short stays under way on record, as
-   * after a crash, for the next start to find.
+   * after a crash, for the next start to go on with (`turn`).
    */
   private async work(
     automation: AutomationDefinition,
     run: AutomationRun,
     lane: Lane,
+    turn?: Turn,
   ): Promise<void> {
     try {
       const next = following(automation.schedule, new Date(run.startedAt));
-      const claimed = await this.#store.claimRun({ run, ...next });
+      const claimed =
+        turn === undefined ? await this.#store.claimRun({ run, ...next }) : automation;
       // Changed, paused or deleted since it was found due.
       if (claimed === undefined) return;
-      const answer = await this.runAgent(claimed, run, lane.signal);
+      // Stopped by a person while it waited to go on.
+      if (turn !== undefined && !this.#turns.has(run.id)) throw runStopped();
+      const answer = await this.runAgent(claimed, run, lane.signal, turn);
       // An answer that could not be posted is a run that failed: nobody heard of it.
       await this.#messages.answer(placeOf(claimed, run), answer, lane.signal);
       await this.record(run, { status: "succeeded" });
     } catch (error) {
-      if (this.#stopping) return;
+      // Unless a person had stopped it before.
+      if (this.#stopping && this.#turns.has(run.id)) return;
       // A claim that did not reach the disk ends here too: the store holds it all the same.
       const reason = await this.#messages.failed(placeOf(automation, run), error, lane.signal);
       await this.record(run, { status: "failed", error: reason });
@@ -199,6 +250,7 @@ export class ScheduledRunsEngine {
 
   private async record(run: AutomationRun, outcome: AutomationRunOutcome): Promise<void> {
     try {
+      await this.#turns.end(run.id);
       await this.#store.completeRun(run.id, outcome);
     } catch (error) {
       this.#logger.error("Could not record how a scheduled run ended", error, {
@@ -208,19 +260,24 @@ export class ScheduledRunsEngine {
     }
   }
 
-  /** Give the schedule's prompt to the chat's agent, and wait until it is done. */
+  /** Give the schedule's prompt to the chat's agent, or have it go on, and wait until it is done. */
   private async runAgent(
     automation: AutomationDefinition,
     run: AutomationRun,
     signal: AbortSignal,
+    turn: Turn | undefined,
   ): Promise<RunAnswer> {
     const memoryPath = await this.ensureMemoryFile(automation.id);
+    const { threadId } = automation;
     return await this.#conversations.runScheduled({
       conversationKey: automation.conversation.id,
       connector: automation.conversation.provider,
-      prompt: scheduledPrompt(automation, run, memoryPath, new Date()),
+      prompt:
+        turn === undefined
+          ? scheduledPrompt(automation, run, memoryPath, new Date())
+          : goOnText(turn),
       title: `Scheduled: ${automation.name}`,
-      session: automation.threadId === null ? undefined : parseSessionKey(automation.threadId),
+      session: turn?.run ?? (threadId === null ? undefined : parseSessionKey(threadId)),
       invocation: {
         owner: automation.owner,
         deliveryTarget: automation.deliveryTarget,
