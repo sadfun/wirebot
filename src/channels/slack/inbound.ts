@@ -71,7 +71,6 @@ export class SlackInbound {
     const place = conversationOf(event);
     const ids = this.ids(event.channel, userId, event.thread_ts, event.ts);
     return {
-      id: event.ts,
       ...(await this.chatWith(userId, place, isDirect)),
       ...content,
       context: { ...content.context, ...ids },
@@ -94,7 +93,6 @@ export class SlackInbound {
     responder: MessageResponder,
   ): Promise<InboundMessage> {
     return {
-      id: `command:${crypto.randomUUID()}`,
       ...(await this.chatWith(userId, place, isDirectChat(place.channel))),
       text: [`/${command.name}`, command.args].filter(Boolean).join(" "),
       command,

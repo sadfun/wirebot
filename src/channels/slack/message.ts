@@ -47,15 +47,11 @@ export interface SlackMessage {
   readonly subtype?: string;
   readonly user?: string;
   readonly bot_id?: string;
-  readonly bot_profile?: { readonly name?: string };
-  /** The name an app gave itself for this message. */
-  readonly username?: string;
   readonly text?: string;
   readonly ts: string;
   readonly thread_ts?: string;
   readonly files?: readonly SlackFile[];
   readonly attachments?: readonly SlackAttachment[];
-  readonly blocks?: readonly unknown[];
   readonly edited?: unknown;
 }
 

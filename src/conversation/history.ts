@@ -4,7 +4,7 @@
  * as T3 Code builds its handover: whole entries within a bound, what matters
  * most first, the rest named where the agent can read it: the chat's file.
  */
-import type { IndexedEntry } from "./transcript.js";
+import { type IndexedEntry, recordFormat } from "./transcript.js";
 
 /**
  * How much of a chat one message brings, in UTF-8 bytes: some 100,000 tokens of
@@ -152,6 +152,6 @@ function leftOut(items: readonly Item[], file: string): readonly string[] {
     .join(", ");
   const more = runs.length > namedGaps ? " and earlier ones" : "";
   return [
-    `Too long to fit here, in whole or in part: ${named}${more}. The chat's whole record is ${file}: a JSON object per line, #0 the first, with \`text\` and, for an agent's answer, what it did before it (\`did\`); a line that does not parse is no entry.`,
+    `Too long to fit here, in whole or in part: ${named}${more}. The chat's whole record is ${file}: ${recordFormat}.`,
   ];
 }

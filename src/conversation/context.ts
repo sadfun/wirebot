@@ -74,13 +74,12 @@ function messengerContext(
   chatIds: string | undefined,
 ): string {
   const variable = `WIREBOT_${connector.toUpperCase()}`;
-  const began =
+  // A session that began in no chat, such as a hidden task's, has none to look around in.
+  const chat =
     chatIds === undefined
       ? ""
-      : `This session began in the ${connectorName} chat whose ids in its API are ${chatIds}. `;
-  return `${began}You get only the messages people address to you in this ${connectorName} chat. Each comes with its ids in ${connectorName}'s API. When more of the conversation would clearly help you understand a message, look it up yourself; otherwise just answer.
-
-${connectorName}'s own Bot API is yours, with the bot's rights, at $${variable}_API with the token $${variable}_TOKEN when they are set, and so are those of the other messengers Wirebot is connected to: read chats, send messages and files anywhere the bot can, react to a message. A reaction can be the whole response, or come with a reply; don't announce it. Wirebot alone holds the bot's stream of updates: never take it (getUpdates, a webhook, a Socket Mode or Gateway connection); every event is copied, as it comes, to a file in $WIREBOT_EVENTS that any number of scripts can follow. The wirebot-messengers skill has the details.`;
+      : `This session began in the ${connectorName} chat whose ids in its API are ${chatIds}. You get only the messages people address to you in this ${connectorName} chat. Each comes with its ids in ${connectorName}'s API. When more of the conversation would clearly help you understand a message, look it up yourself; otherwise just answer.\n\n`;
+  return `${chat}${connectorName}'s own Bot API is yours, with the bot's rights, at $${variable}_API with the token $${variable}_TOKEN when they are set, and so are those of the other messengers Wirebot is connected to: read chats, send messages and files anywhere the bot can, react to a message. A reaction can be the whole response, or come with a reply; don't announce it. Wirebot alone holds the bot's stream of updates: never take it (getUpdates, a webhook, a Socket Mode or Gateway connection); every event is copied, as it comes, to a file in $WIREBOT_EVENTS that any number of scripts can follow. The wirebot-messengers skill has the details.`;
 }
 
 /** Identifies the official Wirebot container; detailed guidance lives in its bundled skill. */

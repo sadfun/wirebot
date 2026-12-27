@@ -31,7 +31,7 @@ import { SlackAuthorization } from "./authorization.js";
 import { mentionedCommandRefusal, parseSlashCommand, slashCommandRefusal } from "./commands.js";
 import { type SettingsAccess, SlackConfigUi, slackConfigActionPrefix } from "./config-ui.js";
 import { SlackDirectory } from "./directory.js";
-import { SlackEnvelopes, type SlackSlashCommandPayload } from "./envelopes.js";
+import { rememberedEvents, SlackEnvelopes, type SlackSlashCommandPayload } from "./envelopes.js";
 import { escapeSlackEntities } from "./format.js";
 import { conversationKey, SlackInbound, slackPlaceOf } from "./inbound.js";
 import { commandActionPrefix, type SlackPress } from "./interaction.js";
@@ -54,7 +54,6 @@ import {
   SlackResponder,
 } from "./reply.js";
 
-const recentMessageLimit = 500;
 /**
  * A mention in a channel the bot is in comes as two events. The one named
  * `message` says more, so the other waits this long for it.
@@ -74,8 +73,11 @@ export class SlackChannel implements MessagingChannel {
   readonly #journal: Journal;
   readonly #logger: Logger;
   readonly #arrivals = new ArrivalQueue(async (message) => await this.deliver(message));
-  /** Whether each recent message was Wirebot's, by channel and ts: its twin is given the same. */
-  readonly #verdicts = new Map<string, PromiseWithResolvers<boolean>>();
+  /**
+   * Whether each recent message was Wirebot's, by channel and ts: its twin is
+   * given the same. A twin can come as late as Slack repeats an event.
+   */
+  readonly #verdicts = new Map<string, Promise<boolean>>();
   #inbox: Inbox | undefined;
   #bot: BotIdentity | undefined;
 
@@ -241,12 +243,12 @@ export class SlackChannel implements MessagingChannel {
     const key = `${event.channel}:${event.ts}`;
     const twin = this.#verdicts.get(key);
     if (twin !== undefined) {
-      void twin.promise.then(decide);
+      void twin.then(decide);
       return;
     }
     const verdict = Promise.withResolvers<boolean>();
-    this.#verdicts.set(key, verdict);
-    trimInsertionOrderedMap(this.#verdicts, recentMessageLimit);
+    this.#verdicts.set(key, verdict.promise);
+    trimInsertionOrderedMap(this.#verdicts, rememberedEvents);
     void verdict.promise.then(decide);
     try {
       await this.takeMessage(event, bot, () => verdict.resolve(true));
@@ -400,7 +402,7 @@ export class SlackChannel implements MessagingChannel {
         await responder.sendText(privateChatOnlyText);
       } else await configUi.open(parseSlackDeliveryTarget(address.deliveryTarget).channel);
     } catch (error) {
-      this.#logger.error("Slack message handler failed", error, { messageId: message.id });
+      this.#logger.error("Slack message handler failed", error, { conversation: address.key });
       await responder.sendText(`Bridge error: ${errorMessage(error)}`).catch(() => undefined);
     }
   }

@@ -43,7 +43,7 @@ interface TelegramReception {
 
 type Said = Pick<
   InboundMessage,
-  "id" | "text" | "syntheticText" | "context" | "command" | "attachments" | "acknowledge"
+  "text" | "syntheticText" | "context" | "command" | "attachments" | "acknowledge"
 >;
 
 /** A message the bot takes: who said it, and where it is answered. */
@@ -132,7 +132,6 @@ export class TelegramReceiver {
         ...content.context,
         ...telegramIds(place, from.id, message.message_id),
       },
-      id: `guest:${queryId}`,
       address: {
         channel: "telegram",
         key: `telegram:guest:${queryId}`,
@@ -243,7 +242,9 @@ export class TelegramReceiver {
     try {
       await this.#reception.inbox.received(inbound);
     } catch (error) {
-      this.#logger.error("Telegram message handler failed", error, { messageId: inbound.id });
+      this.#logger.error("Telegram message handler failed", error, {
+        conversation: inbound.address.key,
+      });
       await inbound.responder
         .sendText(`Bridge error: ${errorMessage(error)}`)
         .catch(() => undefined);
@@ -323,11 +324,7 @@ export class TelegramReceiver {
   }
 
   /** A person's message in a chat, answered and marked where it stands. */
-  private said(
-    message: Message,
-    sent: Sent,
-    content: Omit<Said, "id" | "acknowledge">,
-  ): InboundMessage {
+  private said(message: Message, sent: Sent, content: Omit<Said, "acknowledge">): InboundMessage {
     const { api } = this.#reception.answering;
     const acknowledge = async (): Promise<void> => {
       await api.setMessageReaction(message.chat.id, message.message_id, [
@@ -335,7 +332,7 @@ export class TelegramReceiver {
       ]);
     };
     return this.inbound(
-      { ...content, id: String(message.message_id), acknowledge },
+      { ...content, acknowledge },
       addressOf(message, sent.place),
       sent,
       message.message_id,

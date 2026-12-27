@@ -149,7 +149,7 @@ export class DiscordInteractions {
     }
     const holding = this.acknowledge(interaction, command);
     const chat = holding.then((answer) => ({ channelId, userId: user.id, answer }));
-    await this.run(interaction, `command:${interaction.id}`, command, chat);
+    await this.run(interaction, command, chat);
     await (await holding)?.dismiss();
   }
 
@@ -188,7 +188,7 @@ export class DiscordInteractions {
     const chat = interaction
       .update({ components: [] })
       .then(() => ({ channelId, userId: user.id, replyToMessageId: message.id }));
-    await this.run(interaction, `action:${interaction.id}`, command, chat);
+    await this.run(interaction, command, chat);
   }
 
   private async pressSettings(
@@ -225,7 +225,6 @@ export class DiscordInteractions {
    */
   private async run(
     interaction: RunCommand,
-    id: string,
     command: InboundCommand,
     chat: Promise<ReplyChat>,
   ): Promise<void> {
@@ -233,7 +232,6 @@ export class DiscordInteractions {
     // It may fail before the command's turn, which is where the failure counts.
     chat.catch(() => undefined);
     await this.#host.receive(channelId, command, async () => ({
-      id,
       responder: this.#host.responder(await chat, personName(interaction)),
       address: this.address(interaction, channelId),
       sender: { id: user.id, displayName: personName(interaction) },

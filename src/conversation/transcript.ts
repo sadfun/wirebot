@@ -65,6 +65,15 @@ interface Place {
 
 const start: Place = { index: 0, offset: 0 };
 
+/**
+ * How an agent reads a chat's file where Wirebot names it: `write` puts a
+ * blank line before each entry, and a line that a crash or a full disk cut
+ * short stays, so the entries are the lines that parse, numbered as
+ * `entries` numbers them.
+ */
+export const recordFormat =
+  "a JSON object per line, #0 the first, with `text` and, for an agent's answer, what it did before it (`did`); a line that does not parse is no entry";
+
 export class Transcripts {
   readonly #directory: string;
   /** Appends to one chat's file, one at a time. */

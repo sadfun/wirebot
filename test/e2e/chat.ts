@@ -208,7 +208,6 @@ export class Chat {
   ): InboundMessage {
     const command = /^\/(\w+)\s*(.*)$/su.exec(text);
     return {
-      id: `m${++nextMessage}`,
       address: this.address(),
       sender: { id: this.#person.toLowerCase(), displayName: this.#person },
       text,
@@ -217,7 +216,7 @@ export class Chat {
         : { command: { name: command[1] as string, args: (command[2] as string).trim() } }),
       attachments,
       context: {
-        "e2e.ids": `E2E ids of this message: chat=${this.#key}, message_id=m${nextMessage}.`,
+        "e2e.ids": `E2E ids of this message: chat=${this.#key}, message_id=m${++nextMessage}.`,
       },
       isAdmin: true,
       acknowledge: async () => {

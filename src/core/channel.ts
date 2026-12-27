@@ -194,7 +194,6 @@ export async function askChoice(
 export type MessageContext = Readonly<Record<string, string>>;
 
 export interface InboundMessage {
-  readonly id: string;
   readonly address: ConversationAddress;
   readonly sender: SenderIdentity;
   readonly text: string;

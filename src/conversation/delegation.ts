@@ -132,10 +132,8 @@ export class Delegations {
       });
       return;
     }
-    // Shutting down meanwhile: the next start looks at it again.
-    if (this.#stopping) return;
     if (task.state === "working") await this.takeUp(task);
-    else await this.report(task, false, true);
+    else await this.onGiversWay(task.from.chat, this.report(task, false, true));
   }
 
   /** Before the agents stop: what they cut short is not the tasks' end. */
@@ -230,12 +228,13 @@ export class Delegations {
       await this.show(task, `🤝 ${from.agent.name} wrote to this task:\n\n${text}`);
     }
     refuseStopped(signal);
-    const { unread = [] } = this.#tasks.find(task.id) ?? task;
+    // As the list has it now: it may have ended or been stopped while the above was awaited.
+    const now = this.#tasks.find(task.id) ?? task;
     const given: Task = {
-      ...task,
+      ...now,
       from: this.givenBy(from, owner),
       state: "working",
-      unread: [...unread, text],
+      unread: [...(now.unread ?? []), text],
       reason: undefined,
       reported: false,
       restarts: 0,
@@ -247,8 +246,8 @@ export class Delegations {
       task.id,
       noted.then(async () => {
         // Stopped while the list was written: a stop ends what is on its way only from the
-        // sending on.
-        if (this.#tasks.find(task.id)?.state !== "working") return;
+        // sending on. Or shutting down: the next start brings it.
+        if (this.#stopping || !this.goesOn(given)) return;
         await this.send(given, said, [text]);
       }),
     );
@@ -367,42 +366,61 @@ export class Delegations {
       chat,
       (entry) => session !== undefined && entry.session === session.sessionId,
     );
-    // Stopped meanwhile, or ended by what took it up. Words written to it meanwhile do not
-    // stand in for this: they bring neither the caution nor what it had not read before.
-    if (!this.goesOn(task)) return;
+    // Stopped meanwhile, or ended by what took it up; or shutting down, and the next start looks
+    // at it again. Words written to it meanwhile do not stand in for this: they bring neither the
+    // caution nor what it had not read before.
+    if (this.#stopping || !this.goesOn(task)) return;
     if (last === undefined) return await this.failed(task.id, lostReason);
     const { unread = [] } = task;
     // It had ended its turn, to go on when the tasks it handed on end.
     const waits = last.role === "agent" && last.ended === undefined && unread.length === 0;
     if (waits && this.#tasks.unheardFrom(chat).length > 0) return;
     if (task.restarts >= restartLimit) return await this.failed(task.id, interruptedReason);
-    await this.#tasks.change(task.id, { restarts: task.restarts + 1 });
-    // Nor while that was kept: a stop ends what is on its way only from the sending on.
-    if (!this.goesOn(task)) return;
-    await this.send(task, { role: "wirebot", text: continued(unread) }, unread);
-  }
-
-  /** A task a restart left is still to be taken up: nobody stopped or ended it, and Wirebot is not shutting down. */
-  private goesOn(task: Task): boolean {
-    return !this.#stopping && this.#tasks.find(task.id)?.state === "working";
+    const said: Incoming = { role: "wirebot", text: continued(unread) };
+    // On its way like all else sent to it, so that a reply there waits for it. It is a try once
+    // its agent has the words: one that a stop or the shutdown cuts short before is none.
+    const sending = this.send(task, said, unread, { restarts: task.restarts + 1 });
+    this.onItsWay(task.id, sending);
+    await sending;
   }
 
   /**
-   * Send words to a task's session, with those `unread` in them. Should they
-   * not get there, that is the task's end.
+   * Whether a task goes on as `task`, which the list held, had it: nobody
+   * stopped or ended it since, nor set it working again after that. A stop
+   * and an end write its `endedAt`, which nothing writes back, and working
+   * again its `state`; more words for the same work, or what its agent has
+   * read, are no change of its course.
    */
-  private async send(task: Task, said: Incoming, unread: readonly string[]): Promise<void> {
+  private goesOn(task: Task): boolean {
+    const now = this.#tasks.find(task.id);
+    return now?.state === task.state && now.endedAt === task.endedAt;
+  }
+
+  /**
+   * Send words to a task's session, with those `unread` in them, and note
+   * `counted` too once its agent has them. Should they not get there, that
+   * is the task's end.
+   */
+  private async send(
+    task: Task,
+    said: Incoming,
+    unread: readonly string[],
+    counted: Partial<Task> = {},
+  ): Promise<void> {
     const { conversations } = this.#options;
     try {
       const read = await conversations.tell(requestOf(task), said, this.invocationOf(task));
-      if (this.#stopping && !read) return;
-      await this.#tasks.change(task.id, { unread: this.leftUnread(task, unread) });
-      if (read || conversations.worksIn(chatOf(task))) return;
-      // Stopped before there was a reply to end, which would have said so.
-      if (this.#tasks.find(task.id)?.state !== "working") return;
-      await this.ended(task.id, { state: "stopped", reason: undefined });
+      // Cut short by the shutdown, they come again after it. Stopped or ended meanwhile, they
+      // ended with it: whatever it does now is not theirs to note or to end.
+      if ((this.#stopping && !read) || !this.goesOn(task)) return;
+      if (!read && !conversations.worksIn(chatOf(task))) {
+        // Stopped before there was a reply to end, which would have said so.
+        return await this.ended(task.id, { state: "stopped", reason: undefined });
+      }
+      const left = this.leftUnread(task, unread);
+      await this.#tasks.change(task.id, { ...(read ? counted : {}), unread: left });
     } catch (error) {
-      if (this.#stopping) return;
+      if (this.#stopping || !this.goesOn(task)) return;
       const reason = errorMessage(error);
       // What it was at already goes on, and ends the task.
       if (unread.length > 0 && conversations.worksIn(chatOf(task))) {
@@ -474,10 +492,14 @@ export class Delegations {
   ): Promise<void> {
     const noted = this.#tasks.change(id, { ...end, endedAt, unread: undefined, reported: false });
     const reporting = noted.then(async (task) => {
-      if (task !== undefined && !this.#stopping) await this.report(task, runsOn);
+      if (task !== undefined) await this.report(task, runsOn);
     });
-    // Its giver may be a task too, which goes on with this.
-    const giver = this.#tasks.at(this.#tasks.find(id)?.from.chat ?? "");
+    await this.onGiversWay(this.#tasks.find(id)?.from.chat ?? "", reporting);
+  }
+
+  /** A report to a giver that is a task too, which goes on with it, is on its way to that one. */
+  private async onGiversWay(chat: string, reporting: Promise<void>): Promise<void> {
+    const giver = this.#tasks.at(chat);
     if (giver !== undefined) this.onItsWay(giver.id, reporting);
     await reporting;
   }
@@ -498,9 +520,11 @@ export class Delegations {
 
   /** Stop a task and what it handed on, for whoever knows of it already. */
   private async halt(task: Task): Promise<void> {
+    // What it had not read is stopped with it: no later work brings it.
     await this.#tasks.change(task.id, {
       state: "stopped",
       endedAt: new Date().toISOString(),
+      unread: undefined,
       reported: true,
     });
     const { conversations } = this.#options;
@@ -520,8 +544,9 @@ export class Delegations {
    */
   private async report(task: Task, runsOn = false, restored = false): Promise<void> {
     const ended = endedText(task, this.nameOf(task), await this.lastMessage(task), runsOn);
-    // Changed since this end: stopped, left behind by a chat that started over, or gone on.
-    if (this.#tasks.find(task.id) !== task) return;
+    // Shutting down: the next start tells it. Or since this end it was stopped, went on, or was
+    // left behind by a chat that started over.
+    if (this.#stopping || !this.goesOn(task) || this.#tasks.find(task.id)?.reported) return;
     const text = restored ? `${ended}\n\n${toldAgain}` : ended;
     const { chat } = task.from;
     const giver = this.#tasks.at(chat);
@@ -544,8 +569,8 @@ export class Delegations {
       // A task that waited for this one cannot go on: whoever handed that one over hears of it.
       else if (giver.state === "working") await this.failed(giver.id, errorMessage(error));
     }
-    // It may have gone on and ended again meanwhile, which is told by itself.
-    if (this.#tasks.find(task.id)?.endedAt !== task.endedAt) return;
+    // It may have gone on, or ended again, meanwhile, which is told by itself.
+    if (!this.goesOn(task)) return;
     await this.#tasks.change(task.id, { reported: true });
   }
 

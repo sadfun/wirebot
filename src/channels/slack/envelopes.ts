@@ -50,7 +50,11 @@ export interface SlackHandlers {
   readonly press: (press: SlackPress) => Promise<void>;
 }
 
-const rememberedEnvelopes = 500;
+/**
+ * Slack delivers at most 30,000 events an hour and repeats one within about 6
+ * minutes, so the last 30,000 hold every event it can repeat.
+ */
+export const rememberedEvents = 30_000;
 
 export class SlackEnvelopes {
   readonly #journal: Journal;
@@ -106,7 +110,7 @@ export class SlackEnvelopes {
     if (key === undefined) return false;
     if (this.#seen.has(key)) return true;
     this.#seen.add(key);
-    trimInsertionOrdered(this.#seen, rememberedEnvelopes);
+    trimInsertionOrdered(this.#seen, rememberedEvents);
     return false;
   }
 

@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { type WirebotTool, wirebotTool } from "../mcp/server.js";
 import type { Delegations } from "./delegation.js";
+import { recordFormat } from "./transcript.js";
 
 const taskId = z.string().trim().min(1).max(64).describe("A task's id from delegate_task.");
 
@@ -88,8 +89,7 @@ export function delegationTools(
     }),
     wirebotTool({
       name: "task_status",
-      description:
-        "A task handed over in this chat: whether it is working, done, stopped or failed, and its whole last message once it has ended. Its end comes to you by itself: read this to see what a stopped task had said. All that was said in the task is in its `record`, a file with a JSON object per line: what each side wrote (`text`) and what the task's agent did before each answer (`did`).",
+      description: `A task handed over in this chat: whether it is working, done, stopped or failed, and its whole last message once it has ended. Its end comes to you by itself: read this to see what a stopped task had said. All that was said in the task is in the file its \`record\` names: ${recordFormat}.`,
       inputSchema: z.strictObject({ task_id: taskId }),
       execute: async (input, session) => await delegations.status(session, input.task_id),
     }),

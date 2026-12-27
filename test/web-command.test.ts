@@ -30,7 +30,6 @@ function setup(provider: string, command: string, admin = true, isPrivate = true
   } as unknown as AcpAgent;
   const agents = { list: () => [agent], get: () => agent } as unknown as Agents;
   const conversations = {
-    addressed: () => undefined,
     arriving: () => ({ signal: new AbortController().signal, done: () => undefined }),
     agentOf: () => "claude",
     modelChoice: async () => ({ agentName: "Claude", model: "Opus" }),
@@ -48,7 +47,6 @@ function setup(provider: string, command: string, admin = true, isPrivate = true
     logger,
   });
   const message: InboundMessage = {
-    id: "msg",
     address: {
       channel: provider,
       key: `${provider}:dm`,

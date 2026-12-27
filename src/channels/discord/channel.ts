@@ -315,7 +315,6 @@ export class DiscordChannel implements MessagingChannel {
         })
       : { text: written, attachments: [], context: {} };
     return {
-      id: message.id,
       address: discordAddress(this.#client, chat.channelId, isPrivate, displayName),
       sender: { id: userId, displayName },
       acknowledge: async () => {
@@ -361,7 +360,9 @@ export class DiscordChannel implements MessagingChannel {
         await inbox.received(inbound);
       }
     } catch (error) {
-      this.#logger.error("Discord message handler failed", error, { messageId: inbound.id });
+      this.#logger.error("Discord message handler failed", error, {
+        conversation: inbound.address.key,
+      });
       await inbound.responder
         .sendText(`Bridge error: ${errorMessage(error)}`)
         .catch(() => undefined);
