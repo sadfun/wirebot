@@ -8,6 +8,7 @@ import { join } from "node:path";
 import {
   type BackgroundLease,
   type Conversations,
+  endedByShutdown,
   type RunAnswer,
   runStopped,
 } from "../conversation/service.js";
@@ -163,7 +164,8 @@ export class ScheduledRunsEngine {
 
   /** Go on with a run a restart cut short, in its session, or let it wait for its lane. */
   private async goOn({ automation, run, turn }: CutShort): Promise<void> {
-    const lane = this.lease(automation);
+    // What a task it handed over found waits for the same lane.
+    const lane = this.lease(automation, turn.run && sessionKey(turn.run));
     if (!lane.acquired) return;
     this.#cutShort = this.#cutShort.filter((one) => one.run.id !== run.id);
     this.setGoing(automation, this.work(automation, run, lane, turn));
@@ -197,10 +199,13 @@ export class ScheduledRunsEngine {
    * A heartbeat continues one of the chat's sessions, so it starts once the
    * chat is quiet; a cron run has a session and a lane of its own.
    */
-  private lease(automation: AutomationDefinition): BackgroundLease {
+  private lease(
+    automation: AutomationDefinition,
+    ownLane = `schedule:${automation.id}`,
+  ): BackgroundLease {
     return this.#conversations.tryAcquireBackground(
       automation.conversation.id,
-      automation.threadId === null ? `schedule:${automation.id}` : undefined,
+      automation.threadId === null ? ownLane : undefined,
     );
   }
 
@@ -238,8 +243,7 @@ export class ScheduledRunsEngine {
       await this.#messages.answer(placeOf(claimed, run), answer, lane.signal);
       await this.record(run, { status: "succeeded" });
     } catch (error) {
-      // Unless a person had stopped it before.
-      if (this.#stopping && this.#turns.has(run.id)) return;
+      if (endedByShutdown(lane.signal)) return;
       // A claim that did not reach the disk ends here too: the store holds it all the same.
       const reason = await this.#messages.failed(placeOf(automation, run), error, lane.signal);
       await this.record(run, { status: "failed", error: reason });

@@ -52,7 +52,7 @@ type Lease = Readonly<{ release: () => void }>;
 
 /** Work Wirebot starts for a chat, or a message on its way there: a stop ends it before it reaches the agent. */
 interface SideWork extends Arrival {
-  abort(): void;
+  abort(reason?: BridgeError): void;
   /**
    * `arriving`, while a connector reads the message; `queued`, while it waits
    * for someone else's work to end, which a stop of that work lets it do.
@@ -131,6 +131,14 @@ const runStoppedCode = "RUN_STOPPED";
 /** Whether a run's error is that it was stopped, not that it failed. */
 export function wasStopped(error: unknown): boolean {
   return error instanceof BridgeError && error.code === runStoppedCode;
+}
+
+/** Why the shutdown ends what is on its way. */
+const shutdown = new BridgeError("Wirebot is stopping.", "STOPPED");
+
+/** Whether the shutdown ended the work with this signal, which goes on after it, and nobody had stopped it before. */
+export function endedByShutdown(signal: AbortSignal): boolean {
+  return signal.reason === shutdown;
 }
 
 function turnKey(session: LiveSession, { turn, run }: Invocation): string {
@@ -564,8 +572,8 @@ export class Conversations {
     this.#stopping = true;
     await Promise.all(
       [...this.#sideWork.keys()].map(async (key) => {
-        this.abort(key, undefined, ({ state }) => state === "going");
-        await this.cancel(key);
+        this.abort(key, undefined, ({ state }) => state === "going", shutdown);
+        await this.cancelSessions(key);
       }),
     );
   }
@@ -717,16 +725,19 @@ export class Conversations {
     return answerOf(session, await this.promptAlone(session, prompt, turn.invocation));
   }
 
-  /**
-   * Stop what the chat's sessions do, and withdraw what they ask; false when
-   * there was nothing. Stopped by a person, and not by the shutdown, none of
-   * it goes on after a restart, from this moment on.
-   */
+  /** Stop what the chat's sessions do, for someone: from now on none of it goes on after a restart. */
   private async cancel(conversationKey: string): Promise<boolean> {
     const stopped = await Promise.all([
-      this.#stopping ? false : this.#turns.endIn(conversationKey),
-      ...this.#sessions.of(conversationKey).map(async (session) => await session.cancel()),
+      this.#turns.endIn(conversationKey),
+      this.cancelSessions(conversationKey),
     ]);
+    return stopped.includes(true);
+  }
+
+  /** Stop what the chat's sessions do, and withdraw what they ask; false when there was nothing. */
+  private async cancelSessions(conversationKey: string): Promise<boolean> {
+    const sessions = this.#sessions.of(conversationKey);
+    const stopped = await Promise.all(sessions.map(async (session) => await session.cancel()));
     return stopped.includes(true);
   }
 
@@ -779,7 +790,7 @@ export class Conversations {
     const work: SideWork = {
       signal: controller.signal,
       state,
-      abort: () => controller.abort(),
+      abort: (reason) => controller.abort(reason),
       done: () => {
         all.delete(work);
         if (all.size === 0 && this.#sideWork.get(conversationKey) === all) {
@@ -799,13 +810,14 @@ export class Conversations {
     conversationKey: string,
     by?: Arrival,
     ends: (work: SideWork) => boolean = () => true,
+    reason?: BridgeError,
   ): boolean {
     const ended: SideWork[] = [];
     for (const work of this.#sideWork.get(conversationKey) ?? []) {
       if (work === by) break;
       if (ends(work)) ended.push(work);
     }
-    for (const work of ended) work.abort();
+    for (const work of ended) work.abort(reason);
     return ended.length > 0;
   }
 

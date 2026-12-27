@@ -86,7 +86,9 @@ export class Turns extends JsonStore<Stored> {
           this.#logger.warn("Could not check whose turn was cut short", { error });
           return false;
         });
-        if (!allowed) await this.end(key);
+        if (allowed) return;
+        this.#cutShort.delete(key);
+        await this.end(key);
       }),
     );
   }
@@ -127,18 +129,18 @@ export class Turns extends JsonStore<Stored> {
     ]);
   }
 
-  /** A turn has ended. */
+  /** A turn has ended. One that was cut short and has not gone on yet still does: a message came before it. */
   public async end(key: string): Promise<void> {
     await this.drop((turn) => turn.key === key);
   }
 
-  /** A stop ended all turns of a chat; false when there were none. */
+  /** Someone stopped all turns of a chat; false when there were none. */
   public async endIn(chat: string): Promise<boolean> {
+    for (const [key, turn] of this.#cutShort) if (turn.chat === chat) this.#cutShort.delete(key);
     return await this.drop((turn) => turn.chat === chat);
   }
 
   private async drop(isOver: (turn: Turn) => boolean): Promise<boolean> {
-    for (const [key, turn] of this.#cutShort) if (isOver(turn)) this.#cutShort.delete(key);
     const left = this.state.turns.filter((turn) => !isOver(turn));
     if (left.length === this.state.turns.length) return false;
     await this.put(left);
