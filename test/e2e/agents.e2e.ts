@@ -116,6 +116,11 @@ async function untilAsync(condition: () => Promise<boolean>, timeoutMs: number):
   }
 }
 
+/** Whether a command runs on this computer, by its whole command line. */
+function runs(command: string): boolean {
+  return Bun.spawnSync(["pgrep", "-fx", command]).exitCode === 0;
+}
+
 /** Move a chat to an agent, unless it is there. */
 async function moveTo(chat: Chat, key: string, agent: string): Promise<void> {
   if (wirebot.conversations.current(key)?.agent === agent) return;
@@ -474,7 +479,7 @@ describe("Wirebot with the real agents", () => {
 
         const chat = talkBeside(key);
         await handOver(chat, other, `second-${agent}`);
-        expect(seen(await chat.say("/stop"))).toBe("Stopping the current turn.");
+        expect(seen(await chat.say("/stop"))).toBe("Stopping everything that runs here.");
         const asked = await chat.say(
           "How does the second task stand, by what you were given? Answer with one word: RUNNING, FINISHED or STOPPED.",
         );
@@ -541,19 +546,30 @@ describe("Wirebot with the real agents", () => {
   );
 
   test(
-    "/stop ends a running turn",
+    "/stop ends a running turn with every command it started, and the chat goes on in the same session",
     async () => {
-      const chat = talk("stop");
-      const running = chat.send(
-        "Run the shell command `sleep 120`, then reply with the word DONE.",
-      );
-      await until(() => running.exchange.progress.some((p) => p.actions.length > 0), 2 * minute);
-      const stopped = await chat.say("/stop");
-      expect(seen(stopped)).toBe("Stopping the current turn.");
-      const started = Date.now();
-      await running.done;
-      expect(Date.now() - started).toBeLessThan(30_000);
-      expect(running.exchange.replies.join("\n")).not.toContain("DONE");
+      await withEach(async (agent) => {
+        const key = `stop-${agent}`;
+        const chat = talkBeside(key);
+        await moveTo(chat, key, agent);
+        // Told apart from any other `sleep` on this computer.
+        const [behind, before] = agent === "claude" ? [98_761, 98_762] : [98_763, 98_764];
+        const running = chat.send(
+          `Remember the word HERON. Start \`sleep ${behind}\` in the background with your shell tool and leave it running. Then run \`sleep ${before}\` in the foreground, wait for it however long it takes, and reply with the word DONE.`,
+        );
+        await until(() => runs(`sleep ${behind}`) && runs(`sleep ${before}`), 2 * minute);
+        const stopped = await chat.say("/stop");
+        expect(seen(stopped)).toBe("Stopping everything that runs here.");
+        const started = Date.now();
+        await running.done;
+        await until(() => !runs(`sleep ${behind}`) && !runs(`sleep ${before}`), 15_000);
+        expect(Date.now() - started).toBeLessThan(30_000);
+        expect(running.exchange.replies.join("\n")).not.toContain("DONE");
+        const asked = await chat.say("Which word were you to remember? Answer with it only.");
+        console.log(report(running.exchange), report(asked));
+        expect(asked.replies.join("\n")).toContain("HERON");
+        expect(seen(await chat.say("/stop"))).toBe("Nothing is running.");
+      });
     },
     4 * minute,
   );

@@ -245,11 +245,12 @@ export class LiveSession implements SessionListener {
 
   /**
    * Stop the agent's current work and withdraw its questions; messages it
-   * holds fail as cancelled. What it left running in the background runs on.
+   * holds fail as cancelled. What it runs in the background ends only as the
+   * session closes. False when there is nothing of all that.
    */
   public async cancel(): Promise<boolean> {
     const asking = this.withdraw();
-    if (!this.busy) return asking;
+    if (!this.busy) return asking || this.runsOn;
     await (await this.agent.context()).notify("session/cancel", { sessionId: this.ref.sessionId });
     return true;
   }

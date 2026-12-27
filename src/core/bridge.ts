@@ -45,9 +45,6 @@ const introText =
 const noWebAppText =
   "The web app has no public address right now. A quick tunnel that went down is opened again within minutes: try again then. Otherwise set PUBLIC_URL to its HTTPS origin, or WIREBOT_TUNNEL=auto on a host that reaches Cloudflare, and restart Wirebot.";
 
-const onlyBackgroundText =
-  "No turn is running, but something the provider started in the background still is. Starting a new session ends it.";
-
 export interface BridgeOptions {
   readonly conversations: Conversations;
   readonly agents: Agents;
@@ -274,8 +271,8 @@ export class Bridge implements Inbox {
           delegations.stopAll(key),
         ]);
         message.arrival?.done();
-        if ((await stopping).includes(true)) await reply("Stopping the current turn.");
-        else await reply(conversations.runsOnIn(key) ? onlyBackgroundText : "Nothing is running.");
+        const stops = (await stopping).includes(true);
+        await reply(stops ? "Stopping everything that runs here." : "Nothing is running.");
         return;
       }
       case "model":

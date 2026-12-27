@@ -255,7 +255,7 @@ An agent sends files as part of its reply: it names each on a line of its own, `
 |----------------------|------------------------------------------------------------------------------------------|
 | `/start`             | Show setup guidance and each provider's sign-in.                                         |
 | `/new [message]`     | Close the session, with what it left running in the background, and start a fresh one with the same provider and model. Words after it, and files with it, are its first message: `/new fix the login bug`. |
-| `/stop`              | Stop the chat's work: the agent's, its tasks', a scheduled run's, and a message still on its way. When only work in the background is left, it says so: `/new` ends that. |
+| `/stop`              | Stop everything that runs in the chat: the agent's work with every command it started, also in the background, its tasks, a scheduled run, and a message still on its way. The next message goes on in the same session. |
 | `/model [choice]`    | Choose the chat's provider and model (see [Providers and models](#providers-and-models)). |
 | `/schedules`         | List the scheduled runs of every chat: when each runs, its next run, its state, its chat and its id. |
 | `/status`            | Show the chat's provider and model, and whether each provider is signed in.              |

@@ -357,18 +357,23 @@ export class Conversations {
    * Stop all of the chat's work: its own session's, a scheduled run's, and
    * what is on its way to them and came before the command `by`. What waits
    * for that work stays: it is next.
+   *
+   * The sessions close too, to be resumed when used, since only that ends all
+   * they run: an agent told to cancel goes on with what it counts as
+   * background work, as Codex does any command it has begun to poll.
    */
   public async stop(conversationKey: string, by?: Arrival): Promise<boolean> {
     const onItsWay = this.abort(conversationKey, by, ({ state }) => state !== "queued");
-    return (await this.cancel(conversationKey)) || onItsWay;
+    const stopping = this.cancel(conversationKey);
+    // Its place in the lane is taken at once: whatever comes next finds them closed.
+    void this.#lanes.run(conversationKey, async () => await this.closeStopped(conversationKey));
+    return (await stopping) || onItsWay;
   }
 
-  /** Stop all of a chat's work and what it left running in the background: its sessions close, to be resumed when used. */
+  /** Stop all of the chat's work, and what waits for it too: nobody goes on in the chat. */
   public async end(conversationKey: string): Promise<boolean> {
-    const onItsWay = this.abort(conversationKey);
-    const stopped = await this.cancel(conversationKey);
-    await this.closeStopped(conversationKey);
-    return stopped || onItsWay;
+    const waiting = this.abort(conversationKey);
+    return (await this.stop(conversationKey)) || waiting;
   }
 
   /** Let go of a chat nobody goes on in. */
@@ -388,11 +393,6 @@ export class Conversations {
     await Promise.all(
       this.#sessions.of(conversationKey).map(async (session) => await session.idle()),
     );
-  }
-
-  /** Whether something the chat's agents left behind, a command or a subagent, still runs. */
-  public runsOnIn(conversationKey: string): boolean {
-    return this.#sessions.of(conversationKey).some((session) => session.runsOn);
   }
 
   /**

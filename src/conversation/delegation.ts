@@ -321,11 +321,7 @@ export class Delegations {
     // An ended one may still ask the person something, which would take their next message.
     const hidden = tasks.filter((task) => task.opened === undefined && !working.includes(task));
     const [asked] = await Promise.all([
-      Promise.all(
-        hidden.map(async (task) =>
-          forGood ? await conversations.end(chatOf(task)) : await conversations.stop(chatOf(task)),
-        ),
-      ),
+      Promise.all(hidden.map(async (task) => await conversations.end(chatOf(task)))),
       ...working.map(async (task) => await this.halt(task)),
       // What those that ended handed on may still tell them of the background it left.
       ...(forGood ? hidden : []).map(async (task) => await this.stopAll(chatOf(task), true)),
@@ -533,7 +529,7 @@ export class Delegations {
     const chat = chatOf(task);
     const handedOn = this.#tasks.workingFrom(chat);
     await Promise.all([
-      // What a hidden one left in the background would have it go on, with nobody to see it.
+      // What waits for a hidden one would have it go on, with nobody to see it.
       task.opened === undefined ? conversations.end(chat) : conversations.stop(chat),
       ...handedOn.map(async (nested) => await this.halt(nested)),
     ]);

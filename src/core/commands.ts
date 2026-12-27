@@ -41,8 +41,8 @@ export const botCommands: readonly BotCommand[] = [
   },
   {
     command: "stop",
-    menuDescription: "Stop the running turn",
-    help: "stop the current turn",
+    menuDescription: "Stop everything running in this chat",
+    help: "stop everything running in this chat",
     where: "anywhere",
   },
   {

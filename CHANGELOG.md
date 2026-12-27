@@ -2,6 +2,16 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.6.0-beta19] - 2026-12-27
+
+### Changed
+
+- `/stop` ends everything that runs in the chat, the commands an agent left in the background included, and your next message goes on in the same session. `/new` is no longer needed to end those. A program that should outlive `/stop` is a service in `/data/services`, which it does not touch.
+
+### Fixed
+
+- With Codex, `/stop` left a running command at work: Codex counts any command that takes long as background work, and a cancelled turn does not end that.
+
 ## [0.6.0-beta18] - 2026-12-27
 
 What to do yourself after this update:
