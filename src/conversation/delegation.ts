@@ -92,31 +92,45 @@ export class Delegations {
   readonly #sending = new Map<string, Promise<unknown>>();
   /** The latest reply in the chat of each task whose session goes on with more it was sent. */
   readonly #latest = new Map<string, FinishedReply>();
-  /** What a restart left, as the list was loaded: before any chat or schedule could change it. */
-  readonly #left: readonly Task[];
+  /** Let go by start(): what a restart left waits for it. */
+  readonly #started = Promise.withResolvers<void>();
   /** Wirebot is shutting down: work that ends now was cut short, and goes on after. */
   #stopping = false;
 
   public constructor(options: DelegationsOptions) {
     this.#options = options;
     this.#tasks = options.tasks;
-    this.#left = options.tasks.all().filter((task) => task.state === "working" || !task.reported);
     options.sessions.onReply((session, reply, invocation) => {
       void this.replied(session, reply, invocation).catch((error: unknown) => {
         options.logger.error("Could not take in how a task ended", error);
       });
     });
+    this.leftByRestart();
   }
 
-  /** Go on with what a restart cut short: tasks that were working, and ends nobody was told of. */
-  public start(): void {
-    for (const task of this.#left) {
-      void this.restore(task).catch((error: unknown) => {
-        this.#options.logger.error("Could not go on with a task after a restart", error, {
-          task: task.id,
+  /**
+   * Take what a restart left as the list was loaded, before any chat or
+   * schedule could change it: tasks that were working, and ends nobody was
+   * told of. A working one's restore is on its way to it from now on, so that
+   * a reply there, even before start(), waits for what the restore sends it.
+   */
+  private leftByRestart(): void {
+    for (const task of this.#tasks.all()) {
+      if (task.state !== "working" && task.reported) continue;
+      const restoring = this.#started.promise
+        .then(async () => await this.restore(task))
+        .catch((error: unknown) => {
+          this.#options.logger.error("Could not go on with a task after a restart", error, {
+            task: task.id,
+          });
         });
-      });
+      if (task.state === "working") this.onItsWay(task.id, restoring);
     }
+  }
+
+  /** Go on with what a restart cut short. */
+  public start(): void {
+    this.#started.resolve();
   }
 
   /**
@@ -479,9 +493,9 @@ export class Delegations {
     const end = endOf(reply);
     // Cut short by the shutdown, it goes on after it.
     if (this.#stopping && end.state !== "done") return;
-    // Words it has not read yet are its work as much as those on their way, and only a stop ends
-    // them: a start brings them, this one, or the next when the shutdown kept them.
-    if (end.state !== "stopped" && (now.unread ?? []).length > 0) return;
+    // Words the shutdown kept from it are its work as much as those on their way: the next start
+    // brings them.
+    if (this.#stopping && (now.unread ?? []).length > 0) return;
     // It has handed on some of its work, and goes on when that ends.
     if (end.state === "done" && this.#tasks.workingFrom(chat).length > 0) return;
     await this.ended(task, end, reply.at, session.runsOn);
