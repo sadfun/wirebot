@@ -132,6 +132,8 @@ export class Delegations {
       });
       return;
     }
+    // Shutting down meanwhile: the next start looks at it again.
+    if (this.#stopping) return;
     if (task.state === "working") await this.takeUp(task);
     else await this.report(task, false, true);
   }
@@ -367,7 +369,7 @@ export class Delegations {
     );
     // Stopped meanwhile, or ended by what took it up. Words written to it meanwhile do not
     // stand in for this: they bring neither the caution nor what it had not read before.
-    if (this.#tasks.find(task.id)?.state !== "working") return;
+    if (!this.goesOn(task)) return;
     if (last === undefined) return await this.failed(task.id, lostReason);
     const { unread = [] } = task;
     // It had ended its turn, to go on when the tasks it handed on end.
@@ -376,8 +378,13 @@ export class Delegations {
     if (task.restarts >= restartLimit) return await this.failed(task.id, interruptedReason);
     await this.#tasks.change(task.id, { restarts: task.restarts + 1 });
     // Nor while that was kept: a stop ends what is on its way only from the sending on.
-    if (this.#tasks.find(task.id)?.state !== "working") return;
+    if (!this.goesOn(task)) return;
     await this.send(task, { role: "wirebot", text: continued(unread) }, unread);
+  }
+
+  /** A task a restart left is still to be taken up: nobody stopped or ended it, and Wirebot is not shutting down. */
+  private goesOn(task: Task): boolean {
+    return !this.#stopping && this.#tasks.find(task.id)?.state === "working";
   }
 
   /**
