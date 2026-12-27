@@ -259,7 +259,7 @@ export class Delegations {
     text: string,
     signal: AbortSignal,
   ): Promise<object> {
-    this.requireSession(chatOf(task));
+    this.#options.conversations.requireSession(chatOf(task));
     await this.refuseWider(from, task);
     if (task.opened !== undefined) {
       await this.show(task, `🤝 ${from.agent.name} wrote to this task:\n\n${text}`);
@@ -405,26 +405,13 @@ export class Delegations {
     return now?.state === task.state && now.endedAt === task.endedAt;
   }
 
-  /**
-   * What nobody writes in a chat goes only to the session there, and what a
-   * restart cut short only to the agent it was with: a new session, or
-   * another agent, may be allowed more.
-   */
-  private requireSession(chat: string, agent?: string): void {
-    const current = this.#options.conversations.current(chat);
-    if (current !== undefined && (agent === undefined || agent === current.agent)) return;
-    throw new BridgeError(
-      "The session to go on in is gone: its agent had not begun, or is no longer run here. Begin the work anew.",
-      "NO_SESSION",
-    );
-  }
-
   /** Send words to a task's session. Should they not get there, that is the task's end. */
   private async send(task: Task, said: Incoming, agent?: string): Promise<void> {
     const { conversations, turns } = this.#options;
     try {
-      this.requireSession(chatOf(task), agent);
-      const read = await conversations.tell(requestOf(task), said, this.invocationOf(task));
+      const read = await conversations.tell(requestOf(task), said, this.invocationOf(task), {
+        agent,
+      });
       // Stopped or ended meanwhile, they ended with it: whatever it does now is not theirs to end.
       if (read || this.#stopping || !this.goesOn(task)) return;
       // Stopped before there was a reply to end, which would have said so.
@@ -439,7 +426,7 @@ export class Delegations {
         await this.notTaken(task, said.text, reason);
         return;
       }
-      await turns.end(turnOf(task.from.owner, chatOf(task)));
+      if (agent !== undefined) await turns.end(turnOf(task.from.owner, chatOf(task), agent));
       await this.failed(task, reason);
     }
   }
@@ -607,8 +594,10 @@ export class Delegations {
     // The person has gone on in the run's session since. A turn of the run's own still ends as one.
     const isContinued = run?.apart === true && conversations.holds(at.chat, run);
     if (run === undefined || (isContinued && at.key === undefined)) {
-      this.requireSession(at.chat, at.agent);
-      return await conversations.tell(chat, said, this.invocationAt(at, task), kept);
+      return await conversations.tell(chat, said, this.invocationAt(at, task), {
+        kept,
+        agent: at.agent,
+      });
     }
     const request = { ...chat, unattended: true };
     // Not the run's own turn, whose answer may still be on its way to the chat.

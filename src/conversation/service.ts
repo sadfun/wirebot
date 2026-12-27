@@ -147,8 +147,12 @@ export function endedByShutdown(signal: AbortSignal): boolean {
 }
 
 /** What a turn for the owner is known by among those under way. */
-function turnKey(owner: ProviderReference, chat: string, { turn, run }: Invocation): string {
-  return turn ?? run?.id ?? turnOf(owner, chat);
+function turnKey(
+  owner: ProviderReference,
+  { origin, ref }: LiveSession,
+  { turn, run }: Invocation,
+): string {
+  return turn ?? run?.id ?? turnOf(owner, origin.conversationKey, ref.agent);
 }
 
 /** Taken as the turn ends: a heartbeat's session gets its own model back after. */
@@ -631,20 +635,24 @@ export class Conversations {
    * Send the chat's agent words that no person wrote there, such as how a task
    * it handed over ended: into its work for the same person, or as a turn of
    * its own. False when a stop came before the agent took them in. `kept` is
-   * called once a restart would bring them again.
+   * called once a restart would bring them again; `agent` is the one they are
+   * for alone.
    */
   public async tell(
     request: ChatRequest,
     said: Incoming,
     invocation: Invocation,
-    kept?: () => Promise<void>,
+    { kept, agent }: { kept?: Prompt["kept"]; agent?: string | undefined } = {},
   ): Promise<boolean> {
-    const work = this.sideWork(request.conversationKey);
+    const key = request.conversationKey;
+    const work = this.sideWork(key);
     try {
-      const compose = async (session: LiveSession) => ({
-        ...(await this.promptOf(session, said)),
-        kept,
-      });
+      this.requireSession(key, agent);
+      const compose = async (session: LiveSession): Promise<Prompt> => {
+        // The chat may have moved to another agent while the words waited.
+        this.requireSession(key, agent);
+        return { ...(await this.promptOf(session, said)), kept };
+      };
       return await (await this.deliver(request, invocation, work, compose)).taken;
     } catch (error) {
       if (work.signal.aborted) return false;
@@ -749,6 +757,20 @@ export class Conversations {
     const sessions = this.#sessions.of(conversationKey);
     const stopped = await Promise.all(sessions.map(async (session) => await session.cancel()));
     return stopped.includes(true);
+  }
+
+  /**
+   * What no person writes in a chat goes only to the session there, and what
+   * a restart cut short only to the agent it was with: a new session, or
+   * another agent, may be allowed more.
+   */
+  public requireSession(conversationKey: string, agent?: string): void {
+    const current = this.current(conversationKey);
+    if (current !== undefined && (agent === undefined || agent === current.agent)) return;
+    throw new BridgeError(
+      "There is no session to go on in: the agent had not begun, is no longer run, or the chat has moved to another. Begin the work anew.",
+      "NO_SESSION",
+    );
   }
 
   /** Whether the chat is being left for a new session. */
@@ -952,7 +974,7 @@ export class Conversations {
     const { conversationKey: chat, connector } = session.origin;
     const { agent } = session.ref;
     const turn = {
-      key: turnKey(owner, chat, invocation),
+      key: turnKey(owner, session, invocation),
       agent,
       chat,
       connector,
@@ -971,7 +993,7 @@ export class Conversations {
     const { owner } = invocation;
     if (owner === undefined) return;
     this.#turns
-      .end(turnKey(owner, session.origin.conversationKey, invocation))
+      .end(turnKey(owner, session, invocation))
       .catch((error: unknown) => this.#logger.error("Could not note that a turn ended", error));
   }
 

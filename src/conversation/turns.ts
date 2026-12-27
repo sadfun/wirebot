@@ -10,7 +10,7 @@ import { JsonStore } from "../shared/json-store.js";
 import type { Logger } from "../shared/logger.js";
 
 const turnSchema = z.strictObject({
-  /** `turnOf` the person in the chat, the run's id, or one of its own. */
+  /** `turnOf` the person, the run's id, or one of its own. */
   key: z.string().min(1),
   chat: z.string().min(1),
   connector: z.string().min(1),
@@ -49,9 +49,12 @@ const restartLimit = 3;
 const goOn =
   "[Wirebot] Wirebot restarted and cut your turn short: go on where you left off. A command or other action you had started may have finished or may still be running, so before you repeat one that changes state, confirm that it did not. If you were done already, only give your last message again. This is what you were sent for that turn, some of which may not have reached you:";
 
-/** A person has one turn at a time in a chat. Another's there, before this one goes on, is a turn beside it. */
-export function turnOf(owner: ProviderReference, chat: string): string {
-  return `${chat} ${owner.id}`;
+/**
+ * A person has one turn at a time with an agent in a chat. Another's there, or
+ * one with another agent, before this one goes on, is a turn beside it.
+ */
+export function turnOf(owner: ProviderReference, chat: string, agent: string): string {
+  return `${chat} ${owner.id} ${agent}`;
 }
 
 /** What a turn that a restart cut short is sent, to go on. */
