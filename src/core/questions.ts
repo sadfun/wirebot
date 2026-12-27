@@ -13,8 +13,8 @@ import {
 
 export type Answer =
   | { readonly picked: readonly string[] }
-  /** The person's words, and their message's id. */
-  | { readonly written: string; readonly id: string };
+  /** The person's words. */
+  | { readonly written: string };
 
 /** A person an agent's work can ask. */
 export interface Asking extends Pick<MessageResponder, "sendText"> {
@@ -31,10 +31,7 @@ export interface OpenQuestion {
    * `words` are what it says, once a voice message is turned into them. False
    * when it was answered or withdrawn meanwhile.
    */
-  answer(
-    message: { readonly id: string; readonly text: string },
-    words?: () => Promise<string>,
-  ): boolean;
+  answer(message: { readonly text: string }, words?: () => Promise<string>): boolean;
 }
 
 export class Questions {
@@ -76,9 +73,9 @@ export class Questions {
     let written: Promise<Answer> | undefined;
     const open: OpenQuestion = {
       takes,
-      answer: ({ id, text }, words = () => Promise.resolve(text)) => {
+      answer: ({ text }, words = () => Promise.resolve(text)) => {
         if (!this.close(key, open) || signal.aborted) return false;
-        written = words().then((said) => ({ written: said, id }));
+        written = words().then((said) => ({ written: said }));
         written.catch(() => undefined);
         closing.abort(new WrittenAnswer(question.secret === true ? "(a secret)" : text));
         return true;

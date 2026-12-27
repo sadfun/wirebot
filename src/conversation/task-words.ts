@@ -12,10 +12,14 @@ import type { UsableModes } from "./task-modes.js";
 import type { Task } from "./tasks.js";
 
 /** What a task's agent knows beside the task. */
-export function taskFraming(from: string, shown: boolean): string {
-  const seen = shown
-    ? "This chat is the task's own: the person sees it, and may write to you here."
-    : `Nobody sees this session: the person gets your questions and permission requests, and nothing else of it. What you write reaches ${from} alone. Leave a file they should get in the workspace, and give its path in your last message.`;
+export function taskFraming(from: string, task: Task): string {
+  const asked = task.from.unattended
+    ? `you cannot ask anyone a question or wait for approval, so leave what needs a decision to ${from}`
+    : "the person gets your questions and permission requests, and nothing else of it";
+  const seen =
+    task.opened !== undefined
+      ? "This chat is the task's own: the person sees it, and may write to you here."
+      : `Nobody sees this session: ${asked}. What you write reaches ${from} alone. Leave a file the person should get in the workspace, and give its path in your last message.`;
   return `${from} handed you a task: it is this session's first message, and ${from} may write to you again. Do it yourself (your own subagents are fine), without handing it on with delegate_task. When you end your turn, your last message goes back to ${from}, so end with what you did or found, complete enough to act on. ${seen}`;
 }
 

@@ -179,7 +179,8 @@ run's session without changing where the runs write.
   for a verified large app, not approved.
 - If Wirebot can read a channel but cannot answer, check **Send Messages** and **Send Messages in
   Threads** on the channel and its category.
-- If the agent says it could not read the channel or the thread, grant **Read Message History** there.
+- If the agent says it could not read the channel or the thread, or found no messages there, grant
+  **Read Message History** there: without it Discord gives the bot an empty list, not an error.
 - If an answer says a file could not be attached for lack of a permission, grant **Attach Files**
   there.
 - If a mention gets a warning about threads, grant **Create Public Threads** and **Send Messages in

@@ -185,7 +185,6 @@ export class Bridge implements Inbox {
     return {
       conversationKey: address.key,
       connector: address.channel,
-      id: message.id,
       sender: sender.displayName,
       text: messageText(message),
       isCommand: message.command !== undefined,

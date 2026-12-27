@@ -10,17 +10,17 @@ import { appendFile, open, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { KeyedSerialQueue } from "../shared/async.js";
 import { ensureDirectory } from "../shared/fs.js";
+import { jsonLine } from "../shared/text.js";
 
 export interface TranscriptEntry {
   readonly at: string;
   /**
    * Whose words they are: `user`, a person's to Wirebot; `chat`, a person's in
-   * the chat, though not to Wirebot, as beta15 and before kept them; `agent`, an
-   * agent's; `wirebot`, Wirebot's own, such as how a task ended.
+   * the chat, though not to Wirebot, as beta15 and before kept them, which no
+   * session is given; `agent`, an agent's; `wirebot`, Wirebot's own, such as how
+   * a task ended.
    */
   readonly role: "user" | "agent" | "chat" | "wirebot";
-  /** The messenger's id of a person's message. */
-  readonly id?: string;
   /** Who said it, as people there know them. */
   readonly name?: string;
   /** The agent and model that took in or wrote the message, and their session. */
@@ -41,7 +41,7 @@ export interface TranscriptEntry {
 }
 
 /** Words on their way to an agent, as the chat's record keeps them. */
-export type Incoming = Pick<TranscriptEntry, "id" | "name" | "text"> & {
+export type Incoming = Pick<TranscriptEntry, "name" | "text"> & {
   readonly role: "user" | "wirebot";
 };
 
@@ -93,7 +93,8 @@ export class Transcripts {
 
   /**
    * What the chat holds that a session was not given: from position `seen` on,
-   * without what the session itself was told and said.
+   * without what the session itself was told and said, or what people said in
+   * the chat though not to Wirebot.
    */
   public async unseen(conversation: string, session: string, seen: number): Promise<Unseen> {
     return await this.#writes.run(
@@ -126,7 +127,10 @@ export class Transcripts {
     let length = from.index;
     for await (const entry of this.entries(conversation, from)) {
       length = entry.index + 1;
-      if (entry.session !== session && entry.index >= seen) entries.push(entry);
+      // A `chat` entry is given to none, but it counts: indexes and `seen` count every entry.
+      if (entry.role !== "chat" && entry.session !== session && entry.index >= seen) {
+        entries.push(entry);
+      }
     }
     this.#read.set(path, { index: length, offset });
     return { entries, length };
@@ -136,7 +140,7 @@ export class Transcripts {
     this.#directoryReady ??= ensureDirectory(this.#directory);
     await this.#directoryReady;
     // On a line of its own also after one that a crash or a full disk cut short.
-    await appendFile(path, `\n${lineOf(entry)}`, { mode: 0o600 });
+    await appendFile(path, `\n${jsonLine(JSON.stringify(entry))}\n`, { mode: 0o600 });
   }
 
   /** The chat's entries, from its start or a known place, read a line at a time: a chat's history only grows. */
@@ -164,12 +168,6 @@ export class Transcripts {
     const name = createHash("sha256").update(conversation).digest("hex").slice(0, 32);
     return join(this.#directory, `${name}.jsonl`);
   }
-}
-
-/** Readers of lines end one at these two as well, which JSON leaves as they are. */
-function lineOf(entry: TranscriptEntry): string {
-  const json = JSON.stringify(entry);
-  return `${json.replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029")}\n`;
 }
 
 async function sizeOf(path: string): Promise<number> {

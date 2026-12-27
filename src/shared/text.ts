@@ -21,6 +21,19 @@ export function encodeBase64UrlJson(value: unknown): string {
   return Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
 }
 
+/**
+ * JSON text as one line of a JSON-lines file. JSON leaves U+0085, U+2028 and
+ * U+2029 as they are, and readers of lines end one at them: Python's
+ * splitlines at all three, Node's readline at the last two. Escaped, they
+ * read back the same.
+ */
+export function jsonLine(json: string): string {
+  return json
+    .replaceAll("\u0085", "\\u0085")
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029");
+}
+
 /** Human-readable size for attachment descriptions. */
 export function formatBytes(bytes: number): string {
   if (bytes < 1_024) return `${bytes} B`;

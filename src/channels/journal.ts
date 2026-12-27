@@ -9,6 +9,7 @@ import { appendFile, mkdir, open, rename, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
+import { jsonLine } from "../shared/text.js";
 
 /** Past this a file is renamed to `.1` and a new one begun: a messenger keeps about twice it. */
 const rotationBytes = 50 * 1024 * 1024;
@@ -59,7 +60,7 @@ export class Journal {
   private serialise(event: unknown): string | undefined {
     try {
       const json = JSON.stringify(event);
-      if (json !== undefined) return json;
+      if (json !== undefined) return jsonLine(json);
       this.#logger.warn("An event was left out of the journal: it has no JSON form");
     } catch (error) {
       this.#logger.warn("An event was left out of the journal", { error: errorMessage(error) });

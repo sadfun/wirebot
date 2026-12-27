@@ -62,8 +62,7 @@ interface SideWork extends Arrival {
 export interface ChatMessage {
   readonly conversationKey: string;
   readonly connector: string;
-  /** The messenger's id of the message, and who wrote it. */
-  readonly id: string;
+  /** Who wrote the message. */
   readonly sender: string;
   readonly text: string;
   /** It is a command of the agent's own, which goes alone: agents read one only as a prompt's one block. */
@@ -906,7 +905,6 @@ export class Conversations {
     await this.#sessions.title(session, text);
     const incoming: Incoming = {
       role: "user",
-      id: message.id,
       name: message.sender,
       // On record also what the agent sees at once: another one that joins the chat later does not.
       text: messageText(said.text, message.connector, said.attachments),

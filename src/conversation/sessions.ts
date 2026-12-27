@@ -479,10 +479,9 @@ export class Sessions {
         accepted: (said, invocation) => record(invocation, said),
         answered: (exchanges, invocation) => {
           const { ownerName: name } = invocation;
-          for (const { question, answer, id } of exchanges) {
+          for (const { question, answer } of exchanges) {
             record(invocation, {
               role: "user",
-              ...(id === undefined ? {} : { id }),
               ...(name === undefined ? {} : { name }),
               text: `Asked: ${question}\nAnswered: ${answer}`,
             });

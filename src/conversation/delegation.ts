@@ -92,12 +92,15 @@ export class Delegations {
   readonly #sending = new Map<string, Promise<unknown>>();
   /** The latest reply in the chat of each task whose session goes on with more it was sent. */
   readonly #latest = new Map<string, FinishedReply>();
+  /** What a restart left, as the list was loaded: before any chat or schedule could change it. */
+  readonly #left: readonly Task[];
   /** Wirebot is shutting down: work that ends now was cut short, and goes on after. */
   #stopping = false;
 
   public constructor(options: DelegationsOptions) {
     this.#options = options;
     this.#tasks = options.tasks;
+    this.#left = options.tasks.all().filter((task) => task.state === "working" || !task.reported);
     options.sessions.onReply((session, reply, invocation) => {
       void this.replied(session, reply, invocation).catch((error: unknown) => {
         options.logger.error("Could not take in how a task ended", error);
@@ -107,8 +110,7 @@ export class Delegations {
 
   /** Go on with what a restart cut short: tasks that were working, and ends nobody was told of. */
   public start(): void {
-    for (const task of this.#tasks.all()) {
-      if (task.state !== "working" && task.reported) continue;
+    for (const task of this.#left) {
       void this.restore(task).catch((error: unknown) => {
         this.#options.logger.error("Could not go on with a task after a restart", error, {
           task: task.id,
@@ -241,7 +243,12 @@ export class Delegations {
     // On its way from the moment the task counts as working again.
     this.onItsWay(
       task.id,
-      noted.then(async () => await this.send(given, said, [text])),
+      noted.then(async () => {
+        // Stopped while the list was written: a stop ends what is on its way only from the
+        // sending on.
+        if (this.#tasks.find(task.id)?.state !== "working") return;
+        await this.send(given, said, [text]);
+      }),
     );
     await noted;
     return await this.told(given);
@@ -337,7 +344,7 @@ export class Delegations {
         options,
         title: task.title,
         said: { role: "user", name: giverName(from), text },
-        context: { "wirebot.task": taskFraming(from.agent.name, task.opened !== undefined) },
+        context: { "wirebot.task": taskFraming(from.agent.name, task) },
         invocation: this.invocationOf(task),
       });
       const { model } = modelOf(session.configOptions);
@@ -358,6 +365,9 @@ export class Delegations {
       chat,
       (entry) => session !== undefined && entry.session === session.sessionId,
     );
+    // Stopped meanwhile, or ended by what took it up. Words written to it meanwhile do not
+    // stand in for this: they bring neither the caution nor what it had not read before.
+    if (this.#tasks.find(task.id)?.state !== "working") return;
     if (last === undefined) return await this.failed(task.id, lostReason);
     const { unread = [] } = task;
     // It had ended its turn, to go on when the tasks it handed on end.
@@ -365,6 +375,8 @@ export class Delegations {
     if (waits && this.#tasks.unheardFrom(chat).length > 0) return;
     if (task.restarts >= restartLimit) return await this.failed(task.id, interruptedReason);
     await this.#tasks.change(task.id, { restarts: task.restarts + 1 });
+    // Nor while that was kept: a stop ends what is on its way only from the sending on.
+    if (this.#tasks.find(task.id)?.state !== "working") return;
     await this.send(task, { role: "wirebot", text: continued(unread) }, unread);
   }
 
@@ -501,6 +513,8 @@ export class Delegations {
    */
   private async report(task: Task, runsOn = false, restored = false): Promise<void> {
     const ended = endedText(task, this.nameOf(task), await this.lastMessage(task), runsOn);
+    // Changed since this end: stopped, left behind by a chat that started over, or gone on.
+    if (this.#tasks.find(task.id) !== task) return;
     const text = restored ? `${ended}\n\n${toldAgain}` : ended;
     const { chat } = task.from;
     const giver = this.#tasks.at(chat);
@@ -545,9 +559,10 @@ export class Delegations {
     // Its turn and the posting of its answer are one work, which a stop of its chat ends.
     return await this.giving(from.chat, async (signal) => {
       const told = await conversations.tellRun(run, request, said, invocation, signal);
-      // Stopped by its chat before it read this: a run apart from the chat is not reported, and
-      // the chat's own session, which did not hand the task over, is not told either.
-      if (!told.taken) return run.apart === true && !this.#stopping;
+      // Stopped by its chat before it read this: a run in a session of the chat's hears of it
+      // with the chat's next message. One in another is not reported, and the chat's own
+      // session, which did not hand the task over, is not told either.
+      if (!told.taken) return !conversations.holds(from.chat, run) && !this.#stopping;
       if (told.answer === undefined || from.target === undefined) return true;
       const place = { runId: run.id, name: run.name, target: from.target, chat: from.chat };
       return await this.posted(place, told.answer, signal);

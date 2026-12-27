@@ -24,8 +24,6 @@ const withdrawn: CreateElicitationResponse = { action: "cancel" };
 export interface Exchange {
   readonly question: string;
   readonly answer: string;
-  /** The message that answered, when one did. */
-  readonly id: string | undefined;
 }
 
 export async function answerPermission(
@@ -110,7 +108,6 @@ async function fill(
     exchanges.push({
       question: question.text,
       answer: question.secret ? "(a secret)" : wordsOf(filled.answer, question),
-      id: "written" in filled.answer ? filled.answer.id : undefined,
     });
   }
   if (exchanges.length === 0) return declined;
