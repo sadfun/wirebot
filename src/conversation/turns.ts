@@ -5,18 +5,20 @@
  * on in its own session.
  */
 import { z } from "zod";
-import { type ProviderReference, providerReferenceSchema, sameReference } from "../core/channel.js";
+import { type ProviderReference, providerReferenceSchema } from "../core/channel.js";
 import { JsonStore } from "../shared/json-store.js";
 import type { Logger } from "../shared/logger.js";
 
 const turnSchema = z.strictObject({
-  /** The chat's key, which has one turn at a time, the run's id, or one of its own. */
+  /** `turnOf` the person in the chat, the run's id, or one of its own. */
   key: z.string().min(1),
   chat: z.string().min(1),
   connector: z.string().min(1),
   owner: providerReferenceSchema,
   /** Where in the chat the bot writes. */
   target: providerReferenceSchema,
+  /** Whom it was with, and alone goes on with it. */
+  agent: z.string().min(1),
   /** The scheduled run whose turn it is, and its session, which may not be the chat's. */
   run: z
     .strictObject({
@@ -46,6 +48,11 @@ const restartLimit = 3;
 
 const goOn =
   "[Wirebot] Wirebot restarted and cut your turn short: go on where you left off. A command or other action you had started may have finished or may still be running, so before you repeat one that changes state, confirm that it did not. If you were done already, only give your last message again. This is what you were sent for that turn, some of which may not have reached you:";
+
+/** A person has one turn at a time in a chat. Another's there, before this one goes on, is a turn beside it. */
+export function turnOf(owner: ProviderReference, chat: string): string {
+  return `${chat} ${owner.id}`;
+}
 
 /** What a turn that a restart cut short is sent, to go on. */
 export function goOnText({ words }: Turn): string {
@@ -114,9 +121,7 @@ export class Turns extends JsonStore<Stored> {
   /** Words are on their way to a turn, which begins with them or takes them in; resolves once that is on disk. */
   public async sent(turn: Omit<Turn, "words" | "restarts">, words: string): Promise<void> {
     const others = this.state.turns.filter(({ key }) => key !== turn.key);
-    const before = this.state.turns.find(
-      ({ key, owner }) => key === turn.key && sameReference(owner, turn.owner),
-    );
+    const before = this.state.turns.find(({ key }) => key === turn.key);
     // Told to go on, it is told all it had been sent.
     const isTold = before !== undefined && words.startsWith(goOn);
     await this.put([

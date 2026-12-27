@@ -18,7 +18,12 @@ import {
   valueName,
 } from "../acp/options.js";
 import type { Agents } from "../agents/registry.js";
-import { type Arrival, type InboundAttachment, sameReference } from "../core/channel.js";
+import {
+  type Arrival,
+  type InboundAttachment,
+  type ProviderReference,
+  sameReference,
+} from "../core/channel.js";
 import type { ConversationStore } from "../core/conversation-store.js";
 import type { WirebotSettings } from "../core/settings-store.js";
 import { KeyedSerialQueue, sleep, withTimeout } from "../shared/async.js";
@@ -39,7 +44,7 @@ import {
 } from "./session.js";
 import { modelOf, type OpenRequest, type Sessions } from "./sessions.js";
 import type { Incoming, Transcripts, Unseen } from "./transcript.js";
-import type { Turns } from "./turns.js";
+import { type Turns, turnOf } from "./turns.js";
 import {
   answerNote,
   queuedNote,
@@ -141,8 +146,9 @@ export function endedByShutdown(signal: AbortSignal): boolean {
   return signal.reason === shutdown;
 }
 
-function turnKey(session: LiveSession, { turn, run }: Invocation): string {
-  return turn ?? run?.id ?? session.origin.conversationKey;
+/** What a turn for the owner is known by among those under way. */
+function turnKey(owner: ProviderReference, chat: string, { turn, run }: Invocation): string {
+  return turn ?? run?.id ?? turnOf(owner, chat);
 }
 
 /** Taken as the turn ends: a heartbeat's session gets its own model back after. */
@@ -366,9 +372,11 @@ export class Conversations {
     await this.#store.forget(conversationKey);
   }
 
-  /** Whether the chat's agents are working. */
+  /** Whether the chat's session is working. A scheduled run of the chat's may be beside it, in its own. */
   public worksIn(conversationKey: string): boolean {
-    return this.#sessions.of(conversationKey).some((session) => session.busy);
+    return this.#sessions
+      .of(conversationKey)
+      .some(({ busy, ref }) => busy && this.isCurrent(conversationKey, ref));
   }
 
   /** Once what the chat's agents do now has ended. */
@@ -612,7 +620,7 @@ export class Conversations {
       return session;
     } catch (error) {
       if (session !== undefined) await this.#sessions.discard(session);
-      await Promise.all([this.#store.forget(key), this.#turns.end(key)]);
+      await Promise.all([this.#store.forget(key), this.#turns.endIn(key)]);
       throw error;
     } finally {
       opening.done();
@@ -647,7 +655,7 @@ export class Conversations {
   }
 
   /**
-   * The same for a session that may not be its chat's: a scheduled run's. It
+   * The same for a session that may not be the chat's: a scheduled run's. It
    * gets the words once it is idle, in a turn that holds its lane to the end,
    * so that nothing joins work nobody watches, and whose end is the run's to
    * post. `signal` is that of the caller's `sideWork`, kept until it has
@@ -664,7 +672,9 @@ export class Conversations {
     const key = request.conversationKey;
     for (;;) {
       if (this.#restart !== undefined) await this.#restart;
-      const lane = this.isCurrent(key, ref) ? key : sessionKey(ref);
+      // A heartbeat holds its chat's lane, whichever session the chat is in by now.
+      const isChats = invocation.run?.apart === false || this.isCurrent(key, ref);
+      const lane = isChats ? key : sessionKey(ref);
       const { told, behind } = await this.#lanes.run(lane, async () => {
         const session = await this.#sessions.resume(ref, request);
         const prompt = await this.promptOf(session, said);
@@ -826,10 +836,7 @@ export class Conversations {
    * not work. A cron run may, in one of its own.
    */
   private tryIdle(conversationKey: string): Lease | undefined {
-    const isAtWork = this.#sessions
-      .of(conversationKey)
-      .some(({ busy, ref }) => busy && this.isCurrent(conversationKey, ref));
-    return isAtWork ? undefined : this.#lanes.tryAcquire(conversationKey);
+    return this.worksIn(conversationKey) ? undefined : this.#lanes.tryAcquire(conversationKey);
   }
 
   /** Change the chat while holding its lane; refused when the lane could not be had. */
@@ -943,8 +950,10 @@ export class Conversations {
     const { owner, deliveryTarget: target, run } = invocation;
     if (owner === undefined || target === undefined) return;
     const { conversationKey: chat, connector } = session.origin;
+    const { agent } = session.ref;
     const turn = {
-      key: turnKey(session, invocation),
+      key: turnKey(owner, chat, invocation),
+      agent,
       chat,
       connector,
       owner,
@@ -959,8 +968,10 @@ export class Conversations {
 
   /** A session's turn has ended: nothing of it is left to go on with. */
   private over(session: LiveSession, invocation: Invocation): void {
+    const { owner } = invocation;
+    if (owner === undefined) return;
     this.#turns
-      .end(turnKey(session, invocation))
+      .end(turnKey(owner, session.origin.conversationKey, invocation))
       .catch((error: unknown) => this.#logger.error("Could not note that a turn ended", error));
   }
 
