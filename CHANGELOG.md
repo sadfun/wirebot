@@ -2,11 +2,11 @@
 
 All notable changes to Wirebot are documented in this file.
 
-## [Unreleased]
+## [0.6.0-beta21] - 2026-12-28
 
 ### Changed
 
-- In full access Claude no longer asks you about an `rm` that Claude Code's own check stops, such as one of the folder its shell stands in. Wirebot tells Claude why the command did not run, and Claude leaves the folder and deletes it from outside, or tells you what it could not delete. The workspace itself stays guarded.
+- In full access Claude no longer asks you about an `rm` that Claude Code's own check stops, such as one of the folder its shell stands in or of the whole workspace: Wirebot refuses it at once.
 
 ### Fixed
 

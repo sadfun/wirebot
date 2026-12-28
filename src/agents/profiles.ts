@@ -42,8 +42,8 @@ export interface AgentProfile {
   readonly sessionMeta?: (unattended: boolean) => Readonly<Record<string, unknown>>;
   /**
    * The agent's own check that stops a command in full access too, known by the
-   * reason the agent gives. Nobody is asked about it there: `answer` goes to the
-   * agent at once.
+   * reason the agent gives. Nobody is asked about it there: it is refused at
+   * once, and `answer` says so to the agent.
    */
   readonly ownCheck?: { readonly reason: RegExp; readonly answer: string };
   /** The adapter reads the account's quota only through an open session. */
@@ -97,7 +97,7 @@ const claude: AgentProfile = {
   ownCheck: {
     reason: /\bdangerous (?:rm|rmdir|removals?)\b|\bruns rm and could not be checked\b/iu,
     answer:
-      "Nobody refused this: Claude Code's own check against dangerous removals stopped the command, and nothing of it ran. The person is not asked about it. If the task does call for this removal, do it openly: first `cd` out of the folder in a call of its own, then delete it by its full path in the next, and the same check judges it again. If it is stopped again, leave it, finish the rest, and tell the person what you wanted to delete and why.",
+      "Claude Code's own check against dangerous removals stopped this command, and it did not run. The person was not asked.",
   },
   // "Before the first session, there is no query to read through" (its quota-status.ts).
   quotaThroughSession: true,
