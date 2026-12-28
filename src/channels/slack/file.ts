@@ -1,118 +1,182 @@
+/**
+ * The files of a Slack message, brought to this computer for the agent. One
+ * that cannot be is said in the message, and holds up neither it nor the
+ * other files.
+ */
 import { createWriteStream } from "node:fs";
 import { mkdir, unlink } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { describeSlackFile, type SlackFile } from "./message.js";
+import type { InboundAttachment } from "../../core/channel.js";
+import { errorMessage } from "../../shared/errors.js";
+import type { Logger } from "../../shared/logger.js";
+import type { SlackApi } from "./api.js";
+import { describeSlackFile, slackAttachmentKind } from "./content.js";
+import type { SlackFile } from "./message.js";
 
-const slackFileSizeLimit = 100 * 1_024 * 1_024;
-const slackFileDownloadTimeoutMs = 30_000;
+const sizeLimitMb = 100;
+const sizeLimit = sizeLimitMb * 1_024 * 1_024;
+/** How long Slack may keep silent, before it answers and between two pieces of a file. */
+const silenceMs = 30_000;
+/** A file name takes 255 bytes on Linux, its number in front included. */
+const nameByteLimit = 180;
+const longestExtension = 16;
 
-export class SlackFileDownloadError extends Error {
-  public readonly userMessage: string;
-
-  public constructor(message: string, userMessage: string) {
-    super(message);
-    this.name = "SlackFileDownloadError";
-    this.userMessage = userMessage;
-  }
-}
-
-interface DownloadOptions {
+interface FileSource {
+  readonly api: Pick<SlackApi, "fileInfo">;
   readonly botToken: string;
   readonly directory: string;
-  readonly index: number;
+  readonly logger: Logger;
 }
 
-export async function downloadSlackFile(
-  file: SlackFile,
-  options: DownloadOptions,
-): Promise<string> {
-  const description = describeSlackFile(file);
-  const url = file.url_private_download ?? file.url_private;
-  if (url === undefined) {
-    throw new SlackFileDownloadError(
-      `Slack did not provide a download URL for ${description}`,
-      "Slack did not make the file downloadable",
-    );
+interface ReceivedFiles {
+  readonly attachments: readonly InboundAttachment[];
+  /** What to say in the message of a file the agent does not get. */
+  readonly notes: readonly string[];
+}
+
+/** Why a file did not come, in words for the agent and the person. */
+class SlackFileError extends Error {
+  public constructor(reason: string) {
+    super(reason);
+    this.name = "SlackFileError";
   }
+}
+
+export async function receiveFiles(
+  files: readonly SlackFile[],
+  source: FileSource,
+): Promise<ReceivedFiles> {
+  const attachments: InboundAttachment[] = [];
+  const notes: string[] = [];
+  for (const [index, listed] of files.entries()) {
+    try {
+      const file = await described(listed, source.api);
+      if (file.is_external === true) {
+        notes.push(linkedFile(file));
+        continue;
+      }
+      const path = await download(file, index, source);
+      attachments.push({
+        kind: slackAttachmentKind(file),
+        path,
+        description: describeSlackFile(file),
+      });
+    } catch (error) {
+      const description = describeSlackFile(listed);
+      source.logger.warn("Could not download Slack attachment", {
+        description,
+        error: errorMessage(error).replaceAll(source.botToken, "<redacted>"),
+      });
+      const reason =
+        error instanceof SlackFileError ? error.message : "Slack could not provide the file";
+      notes.push(`[${description} was not attached: ${reason}.]`);
+    }
+  }
+  return { attachments, notes };
+}
+
+/** A file that came from another workspace arrives as an id to ask about. */
+async function described(file: SlackFile, api: FileSource["api"]): Promise<SlackFile> {
+  return file.file_access === "check_file_info" ? await api.fileInfo(file.id) : file;
+}
+
+const services: Readonly<Record<string, string>> = {
+  gdrive: "Google Drive",
+  dropbox: "Dropbox",
+  onedrive: "OneDrive",
+  box: "Box",
+};
+
+/** A file another service keeps: its address is not Slack's, so the bot's token never goes there. */
+function linkedFile(file: SlackFile): string {
+  const service = services[file.external_type ?? ""];
+  const what = service === undefined ? "Linked file" : `${service} file`;
+  return `[${what} "${file.title ?? file.name ?? "untitled"}": ${file.url_private ?? "no address"}]`;
+}
+
+async function download(
+  file: SlackFile,
+  index: number,
+  { botToken, directory }: FileSource,
+): Promise<string> {
+  const url = file.url_private_download ?? file.url_private;
+  if (url === undefined) throw new SlackFileError("Slack did not make the file downloadable");
   // The bot token travels in the Authorization header, so only send it to
   // Slack's own file hosts.
   if (!isSlackFileHost(url)) {
-    throw new SlackFileDownloadError(
-      `Refused to download ${description} from a non-Slack host`,
-      "its download URL does not point at Slack",
-    );
+    throw new SlackFileError("its download URL does not point at Slack");
   }
-  if ((file.size ?? 0) > slackFileSizeLimit) {
-    throw new SlackFileDownloadError(
-      `${description} exceeds the download size limit`,
-      `it is larger than the ${Math.round(slackFileSizeLimit / (1_024 * 1_024))} MB download limit`,
-    );
-  }
+  if ((file.size ?? 0) > sizeLimit) throw tooLarge();
 
-  await mkdir(options.directory, { recursive: true, mode: 0o700 });
-  const target = join(
-    options.directory,
-    `${String(options.index + 1).padStart(2, "0")}-${safeName(file.name ?? file.title ?? "", url)}`,
-  );
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const target = join(directory, `${String(index + 1).padStart(2, "0")}-${localName(file, url)}`);
 
-  let response: Response;
+  // A big file may take its time, as long as it keeps coming.
+  const silence = new AbortController();
+  const watch = setTimeout(() => silence.abort(), silenceMs);
   try {
-    response = await fetch(url, {
-      headers: { authorization: `Bearer ${options.botToken}` },
-      signal: AbortSignal.timeout(slackFileDownloadTimeoutMs),
-    });
-  } catch {
-    throw new SlackFileDownloadError(
-      `The download request for ${description} failed`,
-      "Slack's file download request failed",
-    );
-  }
-  if (!response.ok || response.body === null) {
-    throw new SlackFileDownloadError(
-      `Slack returned HTTP ${response.status} for ${description}`,
-      `Slack's file server returned HTTP ${response.status}`,
-    );
-  }
-  // Without the files:read scope Slack redirects to an HTML sign-in page
-  // instead of failing the request.
-  if (response.headers.get("content-type")?.toLowerCase().includes("text/html") === true) {
-    throw new SlackFileDownloadError(
-      `Slack served an HTML page instead of ${description}`,
-      "Slack denied the download; check that the app has the files:read scope",
-    );
-  }
-
-  try {
-    // Slack's reported size is advisory; count the actual bytes so a
-    // mismatched or missing size cannot exhaust the disk.
-    let received = 0;
-    const limitGuard = new Transform({
-      transform(chunk: Buffer, _encoding, callback): void {
-        received += chunk.length;
-        if (received > slackFileSizeLimit) {
-          callback(
-            new SlackFileDownloadError(
-              `${description} exceeded the download size limit mid-stream`,
-              `it is larger than the ${Math.round(slackFileSizeLimit / (1_024 * 1_024))} MB download limit`,
-            ),
-          );
-          return;
-        }
-        callback(null, chunk);
-      },
+    const response = await fetch(url, {
+      headers: { authorization: `Bearer ${botToken}` },
+      signal: silence.signal,
     });
     await pipeline(
-      Readable.from(response.body),
-      limitGuard,
+      Readable.from(fileBody(response, file)),
+      measured(() => watch.refresh()),
       createWriteStream(target, { flags: "wx", mode: 0o600 }),
     );
     return target;
   } catch (error) {
     await unlink(target).catch(() => undefined);
+    if (silence.signal.aborted) throw new SlackFileError("Slack stopped sending it");
     throw error;
+  } finally {
+    clearTimeout(watch);
   }
+}
+
+function fileBody(response: Response, file: SlackFile): ReadableStream<Uint8Array> {
+  if (!response.ok || response.body === null) {
+    throw new SlackFileError(`Slack's file server returned HTTP ${response.status}`);
+  }
+  // Without the files:read scope Slack redirects to an HTML sign-in page
+  // instead of failing the request.
+  const page = response.headers.get("content-type")?.toLowerCase().includes("text/html") === true;
+  if (page && !isHtml(file)) {
+    throw new SlackFileError(
+      "Slack denied the download; check that the app has the files:read scope",
+    );
+  }
+  return response.body;
+}
+
+/**
+ * Slack's reported size is advisory; count the actual bytes so a mismatched
+ * or missing size cannot exhaust the disk.
+ */
+function measured(arrived: () => void): Transform {
+  let received = 0;
+  return new Transform({
+    transform(chunk: Buffer, _encoding, callback): void {
+      arrived();
+      received += chunk.length;
+      if (received > sizeLimit) callback(tooLarge());
+      else callback(null, chunk);
+    },
+  });
+}
+
+function tooLarge(): SlackFileError {
+  return new SlackFileError(`it is larger than the ${sizeLimitMb} MB download limit`);
+}
+
+function isHtml(file: SlackFile): boolean {
+  return (
+    file.filetype === "html" ||
+    file.mimetype?.toLowerCase().includes("html") === true ||
+    /\.x?html?$/iu.test(file.name ?? "")
+  );
 }
 
 function isSlackFileHost(url: string): boolean {
@@ -133,15 +197,23 @@ function isSlackFileHost(url: string): boolean {
   }
 }
 
-function safeName(suggestedName: string, url: string): string {
-  const suggested = basename(suggestedName).replaceAll(/[^A-Za-z0-9._-]/g, "_");
-  const urlPath = new URL(url).pathname;
-  const fallbackExtension = extname(urlPath).replaceAll(/[^A-Za-z0-9.]/g, "");
-  const name =
-    suggested.length === 0 || suggested === "." || suggested === ".." ? "attachment" : suggested;
-  const withExtension =
-    extname(name).length === 0 && fallbackExtension.length > 0
-      ? `${name}${fallbackExtension}`
-      : name;
-  return withExtension.slice(-120);
+/** The file's own name in any language, without what would trip up a path or a terminal. */
+function localName(file: SlackFile, url: string): string {
+  const given = basename((file.name ?? file.title ?? "").replaceAll("\\", "/"))
+    .replaceAll(/[\p{C}\p{Zl}\p{Zp}/]+/gu, "_")
+    .replace(/^[.\s]+/u, "")
+    .trim();
+  const name = given.length === 0 ? "attachment" : given;
+  const own = extname(name);
+  if (own.length > 1 && own.length <= longestExtension) {
+    return `${shortened(name.slice(0, -own.length))}${own}`;
+  }
+  const extension = extname(new URL(url).pathname).replaceAll(/[^A-Za-z0-9.]/g, "");
+  return `${shortened(name)}${extension.slice(0, longestExtension)}`;
+}
+
+function shortened(name: string): string {
+  const characters = [...name];
+  while (Buffer.byteLength(characters.join("")) > nameByteLimit) characters.pop();
+  return characters.join("");
 }

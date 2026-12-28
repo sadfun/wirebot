@@ -1,14 +1,15 @@
 /**
- * The Skills tab: a searchable list, and a skill's SKILL.md instructions with
+ * The Skills tab: the skills every agent shares (Wirebot's built-in ones and
+ * the user's), a searchable list, and a skill's SKILL.md instructions with
  * its bundled files. Phones use Instructions/Files tabs; desktop shows the
  * instructions beside an expandable file tree.
  */
-import { ChevronRight, File, FileText, Folder } from "lucide-react";
+import { BookOpen, ChevronRight, File, FileText, Folder, Sparkles } from "lucide-react";
 import { type ReactElement, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { AvailableSkill } from "../codex/runtime-service.js";
-import type { SkillDirectory, SkillDirectoryEntry, SkillFile } from "../codex/skill-browser.js";
+import type { SharedSkill } from "../agents/shared.js";
+import type { SkillDirectory, SkillDirectoryEntry, SkillFile } from "../agents/skill-browser.js";
 import { requestSkillResource } from "./api.js";
 import { cn } from "./cn.js";
 import { useAppData } from "./data.js";
@@ -28,9 +29,11 @@ import { navigate, type Route, routeLink, useRoute } from "./route.js";
 import { type AsyncState, messageOf, useAsync } from "./shared.js";
 import { useTelegramBackButton } from "./telegram.js";
 import {
+  Badge,
   Banner,
   Group,
   Hint,
+  IconTile,
   LoadingState,
   Placeholder,
   RowButton,
@@ -52,8 +55,8 @@ export function SkillsTab(): ReactElement {
   if (skills === undefined) {
     const loading = (
       <LoadingState
-        header={data.skillsError === undefined ? "Loading Codex skills" : "Couldn’t load skills"}
-        description="Reading the skills currently available to this workspace…"
+        header={data.skillsError === undefined ? "Loading skills" : "Couldn’t load skills"}
+        description="Reading the shared skills…"
         error={data.skillsError}
         onRetry={data.reloadSkills}
       />
@@ -85,23 +88,32 @@ export function SkillsTab(): ReactElement {
             </ListColHeader>
             <div className="listCol-body">
               {skills.length === 0 ? (
-                <Hint>No skills are available. Reload Codex after installing or enabling one.</Hint>
+                <Hint>No skills yet.</Hint>
               ) : filtered.length === 0 ? (
                 <Hint>No skills match “{query}”.</Hint>
               ) : (
                 filtered.map((skill) => (
                   <a
                     key={skill.name}
-                    className={cn("skillItem", active?.name === skill.name && "skillItem-selected")}
+                    className={cn("listItem", active?.name === skill.name && "listItem-selected")}
                     aria-current={active?.name === skill.name ? "page" : undefined}
                     {...routeLink({ tab: "skills", detail: skill.name })}
                   >
-                    <span className="skillItem-name">{skill.name}</span>
-                    <span className="skillItem-desc">{skill.description}</span>
+                    <SkillIcon skill={skill} />
+                    <span className="listItem-copy">
+                      <span className="listItem-name">
+                        {skill.name}
+                        {skill.builtIn ? <Badge tone="accent">Built-in</Badge> : undefined}
+                      </span>
+                      <span className="listItem-detail">{skill.description}</span>
+                    </span>
                   </a>
                 ))
               )}
             </div>
+            <Hint className="listCol-footer">
+              <SkillsFolderNote />
+            </Hint>
           </>
         }
       >
@@ -112,8 +124,9 @@ export function SkillsTab(): ReactElement {
         ) : (
           <div className="paneBody">
             <Placeholder
-              header="No skills available"
-              description="Reload Codex after installing or enabling a skill."
+              icon={Sparkles}
+              header="No skills yet"
+              description={<SkillsFolderNote />}
             />
           </div>
         )}
@@ -132,11 +145,8 @@ export function SkillsTab(): ReactElement {
   }
   return (
     <Screen>
-      <PageTitle
-        title="Skills"
-        subtitle={`${skills.length} available to Codex in this workspace`}
-      />
-      <ScreenBody className="stack-sm">
+      <PageTitle title="Skills" subtitle={`${skills.length} shared by every provider`} />
+      <ScreenBody className="stack">
         <SearchField
           placeholder="Search skills"
           aria-label="Search skills"
@@ -144,10 +154,7 @@ export function SkillsTab(): ReactElement {
           onChange={(event) => setQuery(event.currentTarget.value)}
         />
         {skills.length === 0 ? (
-          <Placeholder
-            header="No skills available"
-            description="Reload Codex after installing or enabling a skill."
-          />
+          <Placeholder icon={Sparkles} header="No skills yet" />
         ) : filtered.length === 0 ? (
           <Hint>No skills match “{query}”.</Hint>
         ) : (
@@ -155,7 +162,14 @@ export function SkillsTab(): ReactElement {
             {filtered.map((skill) => (
               <RowLink
                 key={skill.name}
-                label={skill.name}
+                className="row-skill"
+                before={<SkillIcon skill={skill} />}
+                label={
+                  <>
+                    {skill.name}
+                    {skill.builtIn ? <Badge tone="accent">Built-in</Badge> : undefined}
+                  </>
+                }
                 detail={skill.description}
                 chevron
                 {...routeLink({ tab: "skills", detail: skill.name })}
@@ -163,10 +177,31 @@ export function SkillsTab(): ReactElement {
             ))}
           </Group>
         )}
-        <Hint>Reload Codex after installing or enabling a skill.</Hint>
+        <Hint>
+          <SkillsFolderNote />
+        </Hint>
       </ScreenBody>
       <TabBar route={route} />
     </Screen>
+  );
+}
+
+function SkillIcon({ skill }: { readonly skill: SharedSkill }): ReactElement {
+  return skill.builtIn ? (
+    <IconTile icon={Sparkles} tone="violet" />
+  ) : (
+    <IconTile icon={BookOpen} tone="blue" />
+  );
+}
+
+/** Where the user's skills and the shared instructions live, and who sees them. */
+export function SkillsFolderNote(): ReactElement {
+  return (
+    <>
+      Your skills live in <code>&lt;data dir&gt;/shared/skills</code> (
+      <code>/data/shared/skills</code> in Docker), which Wirebot uses with every provider. Its
+      instructions are in <code>&lt;data dir&gt;/shared/AGENTS.md</code>.
+    </>
   );
 }
 
@@ -174,14 +209,15 @@ function SkillMissing({ name }: { readonly name: string }): ReactElement {
   return (
     <div className="paneBody">
       <Placeholder
+        icon={Sparkles}
         header="Skill not found"
-        description={`“${name}” is not available to Codex right now. Reload Codex after installing or enabling it.`}
+        description={`“${name}” is not among the shared skills.`}
       />
     </div>
   );
 }
 
-function filterSkills(skills: readonly AvailableSkill[], query: string): readonly AvailableSkill[] {
+function filterSkills(skills: readonly SharedSkill[], query: string): readonly SharedSkill[] {
   const needle = query.trim().toLowerCase();
   if (needle.length === 0) return skills;
   return skills.filter(
@@ -243,7 +279,7 @@ function useSkillFile(skill: string, path: string | undefined): AsyncState<Skill
   );
 }
 
-function SkillDetailMobile({ skill }: { readonly skill: AvailableSkill }): ReactElement {
+function SkillDetailMobile({ skill }: { readonly skill: SharedSkill }): ReactElement {
   const [tab, setTab] = useState<"instructions" | "files">("instructions");
   const [directoryPath, setDirectoryPath] = useState("");
   const [previewPath, setPreviewPath] = useState<string>();
@@ -267,7 +303,11 @@ function SkillDetailMobile({ skill }: { readonly skill: AvailableSkill }): React
   const crumbParts = directoryPath.split("/").filter((part) => part.length > 0);
   return (
     <Screen className="screen-subpage">
-      <SubpageHeader back={{ label: "Skills", route: skillsRoute }} title={skill.name} />
+      <SubpageHeader
+        back={{ label: "Skills", route: skillsRoute }}
+        title={skill.name}
+        subtitle={skill.builtIn ? "Built into Wirebot" : "Yours"}
+      />
       <div className="skillIntro">
         <p className="skillIntro-description">{skill.description}</p>
         <Segmented
@@ -280,50 +320,50 @@ function SkillDetailMobile({ skill }: { readonly skill: AvailableSkill }): React
           onChange={setTab}
         />
       </div>
-      <ScreenBody className={tab === "instructions" ? "skillBody" : "stack-sm"}>
+      <ScreenBody className="stack">
         {tab === "instructions" ? (
           <>
-            <Instructions document={document} />
-            <Hint className="skillFootnote">
-              These are the instructions Codex reads when the skill is selected.
-            </Hint>
+            <div className="card card-prose">
+              <Instructions document={document} />
+            </div>
+            <Hint>These are the instructions Wirebot reads when it uses the skill.</Hint>
           </>
         ) : (
           <>
-            <div className="crumbsSmall">
-              {directoryPath.length === 0 ? (
-                <span className="crumbsSmall-current">{skill.name}</span>
-              ) : (
-                <button type="button" className="linkButton" onClick={() => setDirectoryPath("")}>
-                  {skill.name}
-                </button>
+            <section className="section">
+              {crumbParts.length === 0 ? undefined : (
+                <div className="crumbsSmall">
+                  <button type="button" className="linkButton" onClick={() => setDirectoryPath("")}>
+                    {skill.name}
+                  </button>
+                  {crumbParts.map((part, index) => {
+                    const path = crumbParts.slice(0, index + 1).join("/");
+                    const last = index === crumbParts.length - 1;
+                    return (
+                      <span key={path} className="crumbsSmall-part">
+                        <ChevronRight aria-hidden="true" />
+                        {last ? (
+                          <span className="crumbsSmall-current">{part}</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="linkButton"
+                            onClick={() => setDirectoryPath(path)}
+                          >
+                            {part}
+                          </button>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
               )}
-              {crumbParts.map((part, index) => {
-                const path = crumbParts.slice(0, index + 1).join("/");
-                const last = index === crumbParts.length - 1;
-                return (
-                  <span key={path} className="crumbsSmall-part">
-                    <ChevronRight aria-hidden="true" />
-                    {last ? (
-                      <span className="crumbsSmall-current">{part}</span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="linkButton"
-                        onClick={() => setDirectoryPath(path)}
-                      >
-                        {part}
-                      </button>
-                    )}
-                  </span>
-                );
-              })}
-            </div>
-            <DirectoryList
-              listing={listing}
-              onDirectory={setDirectoryPath}
-              onFile={setPreviewPath}
-            />
+              <DirectoryList
+                listing={listing}
+                onDirectory={setDirectoryPath}
+                onFile={setPreviewPath}
+              />
+            </section>
             <Hint>
               Tap a file to preview it. Text and images open in a sheet; other files show their size
               and type.
@@ -370,7 +410,7 @@ function DirectoryList({
   }
   if (listing.value.entries.length === 0) return <Hint>This folder is empty.</Hint>;
   return (
-    <Group inset="icon">
+    <Group>
       {listing.value.entries.map((entry) => (
         <RowButton
           key={entry.path}
@@ -388,16 +428,15 @@ function DirectoryList({
 }
 
 function EntryIcon({ entry }: { readonly entry: SkillDirectoryEntry }): ReactElement {
-  const Icon =
-    entry.type === "directory"
-      ? Folder
-      : entry.name.toLowerCase().endsWith(".md")
-        ? FileText
-        : File;
-  return <Icon className="entryIcon" aria-hidden="true" />;
+  if (entry.type === "directory") return <IconTile icon={Folder} tone="amber" />;
+  return entry.name.toLowerCase().endsWith(".md") ? (
+    <IconTile icon={FileText} tone="blue" />
+  ) : (
+    <IconTile icon={File} tone="gray" />
+  );
 }
 
-function SkillDetailDesktop({ skill }: { readonly skill: AvailableSkill }): ReactElement {
+function SkillDetailDesktop({ skill }: { readonly skill: SharedSkill }): ReactElement {
   const [selectedPath, setSelectedPath] = useState<string>();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const document = useSkillDocument(skill.name);
@@ -427,9 +466,14 @@ function SkillDetailDesktop({ skill }: { readonly skill: AvailableSkill }): Reac
           </span>,
         ]}
       >
-        {count === undefined ? undefined : (
-          <span className="contentHeader-status">{`${count} ${count === 1 ? "file" : "files"}`}</span>
-        )}
+        <span className="contentHeader-status">
+          {[
+            skill.builtIn ? "Built-in" : "Yours",
+            count === undefined ? undefined : fileCount(count),
+          ]
+            .filter((part) => part !== undefined)
+            .join(" · ")}
+        </span>
       </ContentHeader>
       <div className="skillDesk">
         <main className="skillDesk-main">
@@ -509,8 +553,17 @@ function TreeLevel(props: TreeLevelProps): ReactElement {
               }
             >
               <span className="tree-glyph" aria-hidden="true">
-                {isDirectory ? (open ? "▾" : "▸") : ""}
+                {isDirectory ? (
+                  <ChevronRight className={cn("tree-chevron", open && "tree-chevronOpen")} />
+                ) : undefined}
               </span>
+              {isDirectory ? (
+                <Folder className="tree-icon tree-iconFolder" aria-hidden="true" />
+              ) : entry.name.toLowerCase().endsWith(".md") ? (
+                <FileText className="tree-icon" aria-hidden="true" />
+              ) : (
+                <File className="tree-icon" aria-hidden="true" />
+              )}
               <span className="tree-name">{entry.name}</span>
               {entry.type === "file" && entry.size !== null ? (
                 <span className="tree-size">{formatBytes(entry.size)}</span>
@@ -598,6 +651,10 @@ function parentDirectory(path: string): string {
   const parts = path.split("/").filter((part) => part.length > 0);
   parts.pop();
   return parts.join("/");
+}
+
+function fileCount(count: number): string {
+  return `${count} ${count === 1 ? "file" : "files"}`;
 }
 
 function formatBytes(bytes: number): string {

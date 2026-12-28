@@ -1,0 +1,46 @@
+#!/wirebot/boot/sh
+# Prepares the /data volume and becomes Wirebot, at each start of the container, as the agents' user
+# (docker/as-agent). Everything under /data survives image updates; the rest of the filesystem is
+# the image. The tokens are in this process's environment, open to what runs beside it, so until
+# Wirebot closes its own nothing of the system runs, which an agent may have changed.
+set -eu
+path=$PATH
+PATH=/wirebot/boot
+
+mkdir -p /data/home /data/workspace /data/usr-local /data/linuxbrew
+
+# Each workspace is a folder in /data/workspace. Up to 0.5 it was the one
+# workspace itself: what it holds moves to `default`, once. A mount cannot be
+# moved and stays where it is. The mark is written last, so that a move cut
+# short goes on at the next start.
+default=/data/workspace/default
+moved=/data/.wirebot-workspaces
+if [ "${WIREBOT_WORKSPACE:-$CODEX_WORKSPACE}" = "$default" ] && [ ! -e "$moved" ]; then
+  mkdir -p "$default"
+  chown "$(stat -c %u:%g /data/workspace)" "$default"
+  find /data/workspace -mindepth 1 -maxdepth 1 ! -name default -exec mv -n -t "$default" {} + || true
+  touch "$moved"
+fi
+
+# Links to the skills of an image that kept them in /opt/wirebot; Wirebot makes new ones.
+for link in /data/codex-home/skills/* /data/claude-home/skills/*; do
+  case $(readlink "$link") in /opt/wirebot/*) rm "$link" ;; esac
+done
+
+# In a container that does not start as root, /data is as its owner prepared it.
+if chown 1000:1000 /data 2>/dev/null; then
+  if [ ! -e /data/.wirebot-initialized ]; then
+    cp -a /wirebot/seed/usr-local/. /data/usr-local/
+    cp -a /etc/skel/. /data/home/
+    date -u +"%Y-%m-%dT%H:%M:%SZ" >/data/.wirebot-initialized
+    chown -R 1000:1000 /data
+  fi
+  chown 1000:1000 /data/home /data/workspace /data/usr-local /data/linuxbrew
+fi
+
+# Wirebot has a loader and libraries of its own, and trusts only the certificate authorities built
+# into it: Bun looks for more in the system, unless it is given a place, here one with none.
+export SSL_CERT_FILE="${SSL_CERT_FILE-/wirebot/none}" SSL_CERT_DIR="${SSL_CERT_DIR-/wirebot/none}"
+cd /wirebot
+PATH=$path
+exec /wirebot/lib/ld.so --library-path /wirebot/lib /wirebot/bin/wirebot "$@"

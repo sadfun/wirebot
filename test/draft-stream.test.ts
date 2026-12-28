@@ -8,12 +8,15 @@ class RecordingDraftStream extends DraftReplyStream {
   public readonly posts: string[] = [];
   public readonly updates: string[] = [];
   public readonly deletions: string[] = [];
-  public readonly attachments: OutboundAttachment[] = [];
+  /** The files each message carried, by its text. */
+  public readonly files: [string, string[]][] = [];
+  /** Names of files the messenger refuses. */
+  public refused: readonly string[] = [];
   public initialPost = Promise.resolve("message-1");
   public failDeletion = false;
 
   public constructor(limit = 100) {
-    super(new Logger("error"), "Test", limit);
+    super(new Logger("error"), "Test", { text: limit, filesPerMessage: 2, editIntervalMs: 1_500 });
   }
 
   protected async postInitial(content: string): Promise<string> {
@@ -21,8 +24,11 @@ class RecordingDraftStream extends DraftReplyStream {
     return await this.initialPost;
   }
 
-  protected async post(content: string): Promise<void> {
+  protected async post(content: string, files: readonly OutboundAttachment[]): Promise<[]> {
+    if (files.some((file) => this.refused.includes(file.filename))) throw new Error("refused");
     this.posts.push(content);
+    if (files.length > 0) this.files.push([content, files.map((file) => file.filename)]);
+    return [];
   }
 
   protected async update(_messageId: string, content: string): Promise<void> {
@@ -34,10 +40,6 @@ class RecordingDraftStream extends DraftReplyStream {
     if (this.failDeletion) throw new Error("delete failed");
   }
 
-  protected override async finishExtras(attachments: readonly OutboundAttachment[]): Promise<void> {
-    this.attachments.push(...attachments);
-  }
-
   protected renderProgress(block: string): string {
     return block;
   }
@@ -45,6 +47,10 @@ class RecordingDraftStream extends DraftReplyStream {
   protected renderFinal(text: string): string {
     return text;
   }
+}
+
+function attachments(...names: readonly string[]): readonly OutboundAttachment[] {
+  return names.map((filename) => ({ path: `/tmp/${filename}`, filename }));
 }
 
 describe("DraftReplyStream", () => {
@@ -113,18 +119,39 @@ describe("DraftReplyStream", () => {
     const initialPost = deferred<string>();
     stream.initialPost = initialPost.promise;
     stream.failDeletion = true;
-    const attachments = [{ path: "/tmp/report.pdf", filename: "report.pdf" }];
 
     const starting = stream.start();
-    const completing = stream.complete("", attachments);
+    const completing = stream.complete("", attachments("report.pdf"));
     expect(stream.deletions).toEqual([]);
     initialPost.resolve("late-message");
     await Promise.all([starting, completing]);
 
     expect(stream.deletions).toEqual(["late-message"]);
-    expect(stream.attachments).toEqual(attachments);
+    expect(stream.files).toEqual([["", ["report.pdf"]]]);
     expect(stream.updates).toEqual([]);
-    expect(stream.posts).toEqual(["▌ Thinking…"]);
+    expect(stream.posts).toEqual(["▌ Thinking…", ""]);
+  });
+
+  it("sends the files with the end of the text, and those that do not fit after it", async () => {
+    const stream = new RecordingDraftStream(10);
+
+    await stream.complete("1234567890abc", attachments("a.png", "b.png", "c.png"));
+
+    expect(stream.posts).toEqual(["1234567890", "abc", ""]);
+    expect(stream.files).toEqual([
+      ["abc", ["a.png", "b.png"]],
+      ["", ["c.png"]],
+    ]);
+  });
+
+  it("loses neither the text nor the other files to one that cannot go", async () => {
+    const stream = new RecordingDraftStream();
+    stream.refused = ["huge.zip"];
+
+    await stream.complete("Done", attachments("a.png", "huge.zip"));
+
+    expect(stream.posts).toEqual(["Done", "", "⚠️ Could not attach huge.zip."]);
+    expect(stream.files).toEqual([["", ["a.png"]]]);
   });
 
   it("sends nothing for an empty answer without a progress message", async () => {

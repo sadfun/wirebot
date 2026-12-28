@@ -1,5 +1,5 @@
-/** Bun text imports (`with { type: "text" }`) used to embed the Codex pin. */
-declare module "*codex.version" {
+/** Bun text imports (`with { type: "text" }`) used to embed the agents' lockfile. */
+declare module "*bun.lock" {
   const contents: string;
   export default contents;
 }

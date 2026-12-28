@@ -1,13 +1,19 @@
 import type { ProgressSnapshot } from "../core/channel.js";
 import { compactTruncate, truncate } from "../shared/text.js";
 
-export function formatThinkingBlock(progress: ProgressSnapshot, limit = 800): string {
+/**
+ * The work so far, as a reply shows it while it works. `marked` starts it with a bar, for a
+ * place that does not draw it as a quote itself.
+ */
+export function formatThinkingBlock(progress: ProgressSnapshot, marked = true): string {
   const text =
-    progress.plan.length > 1 ? formatPlanProgress(progress) : formatActionProgress(progress);
-  return truncate(text, limit);
+    progress.plan.length > 1
+      ? formatPlanProgress(progress)
+      : formatActionProgress(progress, marked);
+  return truncate(text, 800);
 }
 
-function formatActionProgress(progress: ProgressSnapshot): string {
+function formatActionProgress(progress: ProgressSnapshot, marked: boolean): string {
   const heading = firstLine(progress.summary) || firstLine(progress.message) || "Thinking…";
   const maximumVisibleActions = 4;
   const hiddenActions = Math.max(0, progress.actions.length - maximumVisibleActions);
@@ -17,7 +23,7 @@ function formatActionProgress(progress: ProgressSnapshot): string {
     ...visibleActions.map((action) => action.label),
   ];
   return [
-    `▌ ${compactTruncate(heading, 180)}`,
+    `${marked ? "▌ " : ""}${compactTruncate(heading, 180)}`,
     ...rows.map(
       (row, index) => `${index === rows.length - 1 ? "└" : "├"} ${compactTruncate(row, 180)}`,
     ),

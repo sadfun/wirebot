@@ -2,7 +2,375 @@
 
 All notable changes to Wirebot are documented in this file.
 
-## [Unreleased]
+## [0.6.0] - 2026-12-28
+
+Claude joins Codex, every chat can move between the two, and the agents get the messengers' own APIs. This section says what changed since 0.5.1; the sections of the betas below have every detail.
+
+What to do yourself after this update:
+
+- **There is no way back to 0.5.1** on the same volume: it does not start on what 0.6.0 writes. Chats, schedules, files and Codex's sign-in are carried over. If you want a way back, copy the volume before you update; a quick install updates by itself, unless you turn `wirebot-updater` off first.
+- **Slack**: put the manifest from [docs/slack.md](docs/slack.md) into your app and reinstall the app. Its new permissions and events let the bot answer the message that invites it to a channel, react, and use Slack's API for the agents. Inside a thread, commands are `@Wirebot /new`. If you renamed the command `/wirebot`, name it so again.
+- **Discord**: open the bot's invite link again with the **Attach Files** and **Add Reactions** permissions ([docs/discord.md](docs/discord.md)), or its files cannot reach you. Each command is now one of its own: `/new`, not `/wirebot new`.
+- **`CODEX_CHATGPT_TOKEN`** is no longer read: sign Codex in with `/login codex`.
+- **Paths**: the first start moves what is in `/data/workspace` to `/data/workspace/default`. Full paths written down before, as in a script or a schedule's prompt, need `/default` added. Nothing moves if you set `CODEX_WORKSPACE` yourself.
+- **Enter the container** with `docker compose exec wirebot as-agent bash`.
+
+### Added
+
+- **Claude**, on your Claude plan or an API key, with Opus 5.6 and Sonnet 5.6. Both providers run in their own harnesses, through their [Agent Client Protocol](https://agentclientprotocol.com) adapters.
+- `/model` moves a chat to another provider or model, and the next one gets what was said, up to 300,000 bytes; in a longer chat the oldest is left out.
+- Agents hand tasks to each other, on any model, and follow them: how far a task is, a list of tasks, a word to one that works or has ended.
+- `/readonly` keeps the agents of a chat from changing files, for Codex and Claude alike (Docker).
+- Agents use the bot's own API in Telegram, Slack and Discord: they write to other chats, read around a message, send files and react. Every event of the bot is copied to `/data/events`, about 100 MB per messenger, for scripts to follow.
+- Files both ways in Discord. In every messenger, a reply and its files come together.
+- Agents' questions reach you as buttons and wait as long as you need; a reply being written has a **Stop** button in Slack and in private Telegram chats.
+- Schedules run once, monthly, yearly or a number of times. Long-running scripts are services in `/data/services`.
+- The skills, instructions and MCP servers you set up once are there for both providers.
+
+### Changed
+
+- **Docker**: the agents can no longer read the messengers' tokens or change Wirebot itself, and keep `sudo` for the rest. It needs Linux 5.19 and Docker 23, or newer; without them Wirebot works as before and says so in its log.
+- What a restart, an update or a crash cuts short goes on by itself.
+- `/stop` ends all that runs in the chat, commands left in the background included.
+- In a Telegram group the bot answers when it is called: by a tag, a reply to it, or a command.
+- A scheduled run's last message is posted in its chat, unless it has nothing to tell. Schedules are one list for everyone who may use the bot: anyone allowed may change or delete any of them.
+- The web app is redrawn, with the limits of each provider in a tab of their own.
+
+### Removed
+
+- `/back` (choose with `/model`), `/reload`, and the settings pages for Codex's model, providers, access, features and environment. What you set there still applies, and is changed in `/data/codex-home/config.toml`.
+
+## [0.6.0-beta22] - 2026-12-28
+
+### Added
+
+- **Docker: read-only chats, the same for Codex and Claude.** `/readonly` keeps the agents of a chat from changing files, with `sudo` too, while they still read, run commands and search the web; sent again, it ends that. They can write only in `/tmp`, `/var/tmp` and the provider's own folder, so a build or a test that writes into the project fails. The network, databases and the messengers stay open to them. The read-only session is another one, told what was said in the chat; while it is open, the provider runs a second process. An agent can hand over a read-only task too (`read_only`), and what a read-only agent hands over always is one.
+- `task_status` says what a working task does: how many steps it has taken and the ten latest, each cut to 1,000 characters, with the time of each. Without a task's id it lists the chat's tasks: all that work, and the ten that ended last.
+- An agent can attach files from `/tmp` too, not only from the workspace.
+
+### Changed
+
+- **Docker**: the settings no longer offer Codex's modes other than full access. Docker keeps their sandbox from starting, so Codex asked before every command in them.
+
+### Fixed
+
+- A task that is written to after it ended shows the time it started again, not the time of its first start.
+
+## [0.6.0-beta21] - 2026-12-28
+
+### Changed
+
+- In full access Claude no longer asks you about an `rm` that Claude Code's own check stops, such as one of the folder its shell stands in or of the whole workspace: Wirebot refuses it at once.
+
+### Fixed
+
+- When an agent asks before it runs a command, the question shows the command as code, whole and with its lines as they are, and the reason under it. The chat read the command as Markdown: its lines ran together, and parts of it turned bold or into links.
+
+## [0.6.0-beta20] - 2026-12-28
+
+What to do yourself after this update:
+
+- **Enter the container** with `docker compose exec wirebot as-agent bash`; `fence` is gone.
+- **Quick install**: run the installer once more. It keeps your settings and writes a new updater. The old one cannot ask this version whether it is working, and would update in the middle of a task.
+
+### Changed
+
+- **Docker**: what keeps the agents from the messengers' tokens and from Wirebot itself is much simpler: three short scripts in place of a program of our own that stood between the agents and everything they ran. The agents are the same ordinary user with `sudo`, and what they cannot reach is the same. For the agents:
+  - `sudo` no longer works in the shell of another user, over SSH into the container, or in a `cron` job.
+  - `crontab` no longer needs `sudo`, and files of root can be read and changed without it.
+  - An agent can end Wirebot's process, as with `pkill -f wirebot`; the container then starts again, and the work goes on.
+
+### Fixed
+
+- **Docker**: programs under `sudo` in a terminal that a person opened in the container can use that terminal (`/dev/tty`), as to ask for a password.
+- **Docker**: scripts an agent runs with `sudo` see who ran them: `SUDO_USER`, `SUDO_UID` and `SUDO_GID` named root, so what such a script gives back to its user stayed root's.
+- **Docker**: a command run through `sudo` with its input or output closed (`<&-`) returns its own exit code, not 137.
+
+## [0.6.0-beta19] - 2026-12-27
+
+### Changed
+
+- `/stop` ends everything that runs in the chat, the commands an agent left in the background included, and your next message goes on in the same session. `/new` is no longer needed to end those. A program that should outlive `/stop` is a service in `/data/services`, which it does not touch.
+
+### Fixed
+
+- With Codex, `/stop` left a running command at work: Codex counts any command that takes long as background work, and a cancelled turn does not end that.
+
+## [0.6.0-beta18] - 2026-12-27
+
+What to do yourself after this update:
+
+- **Enter the container** with `docker compose exec wirebot fence run bash`, not with a plain `bash`: that one is outside the fence described below, and has the tokens in its environment.
+- **Quick install**: run the installer once more. It keeps your settings and writes a new updater, which asks Wirebot for its state from behind the fence.
+- **Your own scripts**: what was in `/opt/wirebot` in the image is in `/wirebot`.
+
+### Added
+
+- **Docker**: an agent, who has root in the container, can no longer read the messengers' tokens or change Wirebot itself, which is now in `/wirebot`. The rest of the machine is the agents' to change, as before, and `sudo` works as before. The kernel's Landlock does it, in the same container: it needs Linux 5.19 and Docker 23, or newer; without them (Ubuntu 22.04's original kernel, Docker Desktop) Wirebot works as before and says so in its log. Two small things differ for the agents: a new folder cannot be made directly in `/` (`/app`, `/code`, `/nix`, `/src` and `/workspace` are there), and `crontab` needs `sudo` in front.
+- The agents are told to build what Wirebot does not do on what it gives them, such as schedules, services, the messengers' APIs and skills, and not on a change of Wirebot.
+
+### Changed
+
+- **Docker**: Wirebot runs on libraries of its own and trusts only the certificate authorities built into it, so nothing an agent changes in the system reaches it. If your network needs an authority of your own, mount its file read-only and name it in `NODE_EXTRA_CA_CERTS`.
+
+## [0.6.0-beta17] - 2026-12-27
+
+### Changed
+
+- In a Telegram group the bot answers when it is called, as in Slack: by a tag, a reply to one of its messages, or a command; the answer to its own question needs none of them. With privacy mode off, or as the group's admin, it used to answer every message of the people allowed.
+
+## [0.6.0-beta16] - 2026-12-27
+
+What to do yourself after this update:
+
+- **Slack**: put the manifest from [docs/slack.md](docs/slack.md) into your app and reinstall the app. Its new permissions let the agents use Slack's own API as the bot (`reactions:read`), and its new events (`reaction_added`, `reaction_removed`) reach the agents' scripts. Wirebot now answers only its own command, `/wirebot`: the app's other slash commands are left to scripts, in the copy of events. If you renamed it, name it `/wirebot` again.
+- **Schedules**: a run's last message is now posted in the schedule's chat, so a prompt that says to post there with `send_message` should just say what to tell. One that writes to another chat names it by Wirebot's own id, from `chats`: put that chat's ids in the messenger in its place, say that the run writes there through the messenger's API, and, if the schedule's own chat should hear nothing, say so. `telegram:-100123:7` is `chat_id` -100123 with `message_thread_id` 7 (`:0` is the chat itself, `:direct:5` is `direct_messages_topic_id` 5); `slack:C123:1700000000.000100` is `channel` C123 with `thread_ts` 1700000000.000100 (`slack:C123`, as `chats` named a channel, and `slack:D123:main`, a direct chat, are the channel itself); `discord:<id>` is the `channel_id`, a thread's too. Ask an agent to change the prompt, or change it in the web app's **Schedules** tab: `/schedules` only lists them.
+
+### Added
+
+- Agents use each messenger's own Bot API, which they know well, with the bot's rights: they read a thread or a channel when more of the conversation would help, write to other chats and people, send files and react. Wirebot gives them a local address per messenger that puts the bot's token in (`WIREBOT_TELEGRAM_API`, `WIREBOT_SLACK_API`, `WIREBOT_DISCORD_API`, on ports 8788–8790 of `127.0.0.1`; `WIREBOT_API_PORT` moves them); their environment still holds none of the real tokens. The bundled `wirebot-messengers` skill says how.
+- Each message reaches the agent with its ids in the messenger's API: the chat's, the thread's, the message's and its author's. A session's system prompt names the chat it began in by the same ids, so a scheduled run knows its chat.
+- Every event the bot receives is copied, as it comes, to `/data/events/<messenger>.jsonl`, one JSON line each, marked when Wirebot took it as its own. Any number of scripts can follow it at once without taking anything from Wirebot, which alone holds the bot's stream: “watch #alerts and DM me when someone mentions me” works. A file is renamed `.1` at 50 MB, so about 100 MB are kept per messenger.
+- **Docker**: long-running scripts are services of runit: a directory `/data/services/<name>/` with an executable `run`, in any language, runs while Wirebot does, again after a restart or an update, and again when it exits.
+
+### Changed
+
+- A scheduled run's last message is posted in its chat, with **Continue this run**. A run with nothing to tell says `NO_REPLY`, and nothing is posted. It used to have to send its message itself.
+- In a group, a channel or a thread the agent gets only the messages addressed to the bot (in Telegram, those of the people allowed), and reads what was said around them itself when that helps. Wirebot used to add the latest messages (50 of a Slack thread, 20 of a channel; 100 of a Discord thread, 30 of a channel; in Telegram what the bot overheard).
+- `start_in_chat` takes the chat's id as the messenger's API gives it.
+- A task's whole record, and what a handover left out, are files the agent reads itself, named to it.
+- Wirebot keeps running when another program reads the bot's Telegram updates or sets a webhook, or when Slack limits its connections: it says so in its log and listens again. It used to stop.
+- What a restart, an update or a crash of Wirebot cuts short goes on by itself, in the session it was in: a chat's turn, a scheduled run, a handed-over task. Only handed-over tasks used to. `/stop` keeps anything from going on, also when Wirebot restarts right after it, and work that three restarts in a row have cut short is left until someone writes again.
+- A reply that Wirebot's stop cuts short says so, and no longer that the provider failed.
+- Telegram buttons that Wirebot did not post are left to whoever posted them: Wirebot no longer answers their presses or takes them off.
+
+### Fixed
+
+- When Wirebot stops while a scheduled run goes on with what a task it handed over found, the run goes on after the restart, and its answer comes. It used to be lost.
+- After a restart, work goes on only for someone who may still use Wirebot.
+
+### Removed
+
+- Wirebot's own tools for chats: `chats`, `send_message`, `react_to_last_message`, `conversation_history` and `conversation_search`. The messengers' APIs do it; on Telegram, whose API keeps no history, the copy of events does, from this version on and without the bot's own messages. Wirebot still marks with 👀 a message taken into work under way.
+
+## [0.6.0-beta15] - 2026-12-27
+
+### Changed
+
+- A chat you move to another provider comes with its whole history, up to 300,000 bytes, some 100,000 tokens. It was cut at 64,000 bytes. In a longer chat the oldest of what was done is left out first, and messages last.
+- What a handed-over task found always comes back whole. Past 16,000 bytes the agent had to look it up.
+- **Docker**: an update from 0.5 moves what is in `/data/workspace` to `/data/workspace/default` and leaves no links behind. Full paths written down before, as in a script or a schedule's prompt, need `/default` added. A folder of the host's mounted inside `/data/workspace` stays where it is.
+
+### Removed
+
+- What carried chats, schedules and files over from the earlier 0.6.0 betas. What 0.5 kept is carried over as before.
+
+## [0.6.0-beta14] - 2026-12-25
+
+What to do yourself after this update:
+
+- **Slack**: put the manifest from [docs/slack.md](docs/slack.md) into your app and reinstall the app. Its new permission (`app_mentions:read`) and event (`app_mention`) let the bot answer the message that invites it to a channel. An app made through the quick install also gets the permissions it lacked: `reactions:write` for the bot's emoji reactions, `channels:read` and `groups:read` for the names of channels. Everything else works without them.
+- **Discord**: give the bot the **Attach Files** permission, or its files cannot reach you: open its invite link again with that permission added.
+- **Docker**: nothing, as a rule. All chats now work in `/data/workspace/default`: the first start moves what is in `/data/workspace` there and leaves links at the old places. A folder of the host's mounted inside `/data/workspace` stays where it is, with a link to it in `default`. If you set `WIREBOT_WORKSPACE` yourself, nothing moves. MCP servers added with `claude mcp add` were kept for the old folder alone: add them again, best in the web app, where every provider gets them.
+
+### Added
+
+- A chat belongs to no provider. When you move it with `/model`, the next provider gets what was said in the chat and it has not seen, with your next message: nobody has to look anything up or be told again. Coming back to a provider goes on with the session the chat had there, and with what was said meanwhile.
+- Files are part of a reply in Telegram, Slack and Discord alike: the agent attaches them, and they arrive with the text in one message wherever the messenger can show them so. A path or a link in a reply no longer sends anything by accident.
+- When a file could not be attached, or the messenger refused it, you are told why, and so is the agent.
+- Discord takes files both ways: photos, documents and voice messages reach the agent, and its files reach you.
+- In groups, channels and threads the agent knows who wrote each message, and gets what was said there since it last answered. Slack gives it a thread's first message and latest 50, or a channel's latest 20 of the past day; Discord a thread's last 100, or a channel's last 30 of the past day. In a Telegram group the bot sees what people say to each other only with privacy mode off, or as an admin there.
+- `/new` takes words and files: `/new fix the login bug` starts afresh with them as the first message.
+- An agent can write to a task it handed over, while it works or after: the task goes on with all it knows. It can also choose how much the task may do on its own, never more than itself.
+- A reply being written has a **Stop** button in Slack and in a private Telegram chat. It does what `/stop` does.
+- In Telegram a picture stands where the reply's text shows it.
+- Slack: forwarded messages, HTML files and files from channels shared with other workspaces reach the agent, and so do links to files kept in Google Drive and alike.
+- Discord: you can mention the bot without a word, after a discussion or in reply to a message.
+- A schedule can run just once: ask for “in two hours”, or pick **Once** in the web app. It leaves the list after it has run. If it failed, it stays, paused, with the reason, and runs again when you give it a new time.
+- Schedules can be monthly and yearly, stop after a number of runs, and name a day such as “the last Friday of the month”. The web app says what is wrong in a custom rule while you type it.
+
+### Changed
+
+- An agent's question waits for as long as you need; it used to give up after 5 minutes. Answer with a button or simply write. Written under a permission request, your message refuses every request open in the chat and tells the agent what to do instead.
+- `/stop`, `/new` and moving the chat to another provider withdraw a question the agent asked.
+- `/stop` and `/new` also take back a message still on its way to the agent, such as one whose file is being downloaded. When only work in the background is left, it says so: `/new` ends that.
+- `/new` closes the old session, with what it left running in the background.
+- `/restart` ends the turns that only wait for a person's answer, and waits for the rest. An automatic update does not wait for them either.
+- When someone else's question holds your message up in a group, the bot says so.
+- Handed-over tasks are ordinary sessions, kept in the volume: a restart of Wirebot does not lose one, a long result is not cut at 20,000 characters, and `/stop` stops whatever a task handed on too. If you moved the chat to another provider meanwhile, that one gets the result.
+- The shared instructions (`/data/shared/AGENTS.md`) go into every session's system prompt. Wirebot no longer links them into the agents' homes, so an agent's own `CLAUDE.md` or `AGENTS.md` does not switch them off, and a change reaches open chats with your next message.
+- A new or changed MCP server reaches open chats at once, and a working one as soon as it is done. It used to need `/new`.
+- Several photos or files sent together are one message to the agent.
+- Schedules are one list for all chats and for everyone who may use this Wirebot: `/schedules`, the agents and the web app show every schedule with its chat, and anyone allowed may change, pause or delete it. Each person used to see only their own.
+- Schedules are told in words everywhere: “Every weekday at 09:00 (Europe/Berlin)”.
+- A schedule set to every two or more hours counts real hours, so the time of day it runs at moves by an hour when the clocks change.
+- A reply in a Telegram group without topics is part of the group's one chat. Each thread of replies used to be a chat of its own.
+- Telegram's questions show what each option means, let you pick several where that makes sense, and keep your answer under them. In a group the command menu lists only the commands that work there.
+- Slack's commands are `/wirebot new` in a direct message and `@Wirebot /new` inside a thread. The bare word `new` is an ordinary message.
+- Slack's answers keep their headings, lists and tables. Questions with several answers have checkboxes, and long lists have a menu.
+- Discord lists each command in its own menu: `/new`, `/stop`, `/model` and the rest, instead of `/wirebot new`. `/agent` runs the provider's own commands, such as `compact`. Values are suggested as you type.
+
+### Fixed
+
+- Agents' questions (Claude's, and Codex's in its question form) reach you: they were lost, and the agent went on without an answer.
+- After a restart of Wirebot, a chat's session keeps the model, effort and mode it had.
+- The web app's quick tunnel is opened again when it falls, or when Cloudflare drops it after some time offline, and the bot's links follow its new address. When Cloudflare gave no tunnel, Wirebot could take `api.trycloudflare.com` for the web app's address.
+- Renaming a schedule or changing its prompt no longer loses a run that is waiting.
+- When a restart cuts short a schedule's only or last run, its chat is told. The run used to be dropped without a word.
+- **Continue this run** works while the run is still going, and `/model` no longer waits for a scheduled run.
+- A schedule whose rule has ended is shown as paused, with the reason.
+- A scheduled run that could not start because the disk was full is told to its chat as failed.
+- Telegram: a picture link in a reply no longer turns the whole message into plain text, a long reply keeps its live preview, a message Telegram makes wait is sent once the wait is over, and files keep a `;` or `%` in their names.
+- Slack: `/wirebot new` starts afresh. It used to hand the old conversation to the new session.
+- Slack: a large file is no longer cut off after 30 seconds, messages of one chat reach the agent in the order you wrote them, and pasted code keeps its indentation.
+- A Discord reply quotes the message it answers again, once the work is done.
+
+### Removed
+
+- `/back`: choose the provider again with `/model`.
+
+## [0.6.0-beta13] - 2026-12-25
+
+### Changed
+
+- A task one agent hands to another (`delegate_task`) works out of sight, and the agent you asked answers you with its result. It used to open a Telegram topic, or a Slack or Discord thread, of its own every time, which was too much for what is mostly a second opinion. Only the task's permission requests reach your chat, saying whose they are. Say that you want to watch the task or talk to its agent yourself, and it runs in a topic or thread as before: `delegate_task` takes `start_in_chat`, the chat to open it in.
+
+## [0.6.0-beta12] - 2026-12-22
+
+### Added
+
+- Claude Opus 5.6 and Sonnet 5.6. Claude's "Opus" and "Sonnet" now mean these, in new chats too where one of them is chosen in Settings; Opus 5.5 and Sonnet 5.5 are choices of their own. A chat already begun on Opus 5.5 stays on it until you pick another with `/model`.
+
+### Changed
+
+- Claude runs on claude-agent-acp 0.119.0 (was 0.117.1) and Claude Code 2.1.355 (was 2.1.341).
+
+### Fixed
+
+- A reply's progress shows every note Claude writes between commands. Some stayed hidden behind an earlier one.
+
+## [0.6.0-beta11] - 2026-12-21
+
+### Fixed
+
+- A voice message is no longer transcribed twice. When a message was nothing but a voice message, the agent got its transcript as the message's words, with the recording listed beside them and nothing to tie the two together. Claude took them for two messages and ran the recording through a speech-to-text tool of its own. The recording is now listed as already transcribed.
+
+## [0.6.0-beta10] - 2026-12-21
+
+### Fixed
+
+- A reply's "Thinking…" shows as soon as your message arrives. In a new chat, or one quiet for 10 minutes, it waited until Claude's session had opened: two to three seconds with nothing on screen.
+
+### Changed
+
+- Claude's reasoning shows as it did before beta9: only its short notes between commands.
+
+## [0.6.0-beta9] - 2026-12-21
+
+### Fixed
+
+- Claude's replies show its reasoning while it thinks, from its first seconds, as Codex's do. Claude Code asked only for Claude's short notes between tool calls, so a reply stood at "Thinking…" with nothing under it until the first command, up to a minute at high effort, and looked as if Claude had not started.
+
+## [0.6.0-beta8] - 2026-12-15
+
+### Fixed
+
+- A reply to someone who mentions the bot in another chat (guest mode) shows its progress line by line, in a quote: Telegram's Markdown joined the lines into one paragraph, with the cursor as a block, and linked a command's file names such as `CHANGELOG.md`.
+- Text Wirebot adds to such a reply after it is done, such as an error, now follows the reply instead of replacing it with the first progress.
+
+## [0.6.0-beta7] - 2026-12-15
+
+### Fixed
+
+- Codex in the container starts in its Full access mode again, as `config.toml` says. Its adapter started every session in Auto review whatever the file said, and that mode runs each command in Codex's sandbox, which cannot start in the container, so every command went to Codex's reviewer first.
+- A read-only task no longer goes to Codex in the container: Codex's read-only mode is its sandbox too, so it asked you before every command, even `sleep 5`. `delegate_task` now refuses `read_only` for Codex there, and the agent hands the task to Claude, whose read-only mode works anywhere, or to Codex without it. `agents` says which providers can take a read-only task.
+- Where a task runs, its first message says when it is read-only.
+
+## [0.6.0-beta6] - 2026-12-15
+
+### Fixed
+
+- **Usage** shows Claude's limits again. Claude's adapter reads them only through an open session, and Wirebot closes a chat's session once the chat is quiet, so the tab mostly had nothing to show. While the tab is open, Wirebot now holds one empty Claude session to read through, and ends it a few minutes after the tab closes.
+
+## [0.6.0-beta5] - 2026-12-15
+
+### Changed
+
+- The web app and Telegram Mini App are redrawn: a palette of Wirebot's own in light and dark instead of Telegram's theme colors, icons beside each page, setting and schedule, cards to pick the provider new chats use, pickers that open as a sheet on a phone and as a menu on a desktop, chips for how often a schedule repeats, and a floating tab bar. Inside Telegram the app follows the client's light or dark mode and paints its header and background to match.
+- **Usage** is a tab of its own, at `/app/usage`: each provider's limits as bars, with when each resets, checked every minute while the tab is open. The Settings page and the desktop rail no longer show them.
+- Codex and Claude are **providers**: Wirebot is the agent, and works through them. The Mini App, the bot's messages and commands, and the README say so; **Settings → Agents** is **Settings → Providers**, at `/app/settings/providers`. `WIREBOT_AGENTS` keeps its name.
+- **Settings → Providers** shows each provider with its own mark, its account beside a signed-in badge, and the command that signs in one that is not, with a copy button. The other pages show the marks too.
+
+### Fixed
+
+- A schedule's summary no longer lowercases a day: "Runs on Mon at 09:00".
+
+## [0.6.0-beta4] - 2026-12-14
+
+### Added
+
+- An agent hands a task to another agent, or to itself on another model or effort, with `delegate_task`: a session of its own with every tool that agent has, in your settings for it or read-only. The task's last message comes back to the agent that handed it over, which answers in the chat. `agents` lists the agents with their models and options, as the agents report them; `task_status` and `task_cancel` follow and stop a task.
+- A task runs in a chat of its own beside yours where the messenger has room: a new Telegram topic, a new Slack or Discord thread. You follow it there, answer its requests, and can go on with that agent afterwards.
+
+### Removed
+
+- `ask_model`, the read-only second opinion: `delegate_task` with `read_only` does the same, as a full session you can see. The agents' own subagents are untouched.
+
+## [0.6.0-beta3] - 2026-12-14
+
+### Changed
+
+- **Settings → New chats** shows the agent new chats start with and its own options right under the choice of agent; the other agents' options fold away below. Picking Claude shows Claude's models at once.
+- A setting shows the value that applies, from the agent's own choices, with no second "default" beside the agent's. Picking the agent's default value lets the setting follow the agent's default again. Slack's and Discord's settings pickers likewise.
+
+### Fixed
+
+- `bun test` again passes: a test still built the sign-in with its old arguments.
+
+## [0.6.0-beta2] - 2026-12-14
+
+### Changed
+
+- A first start greets you and asks which agent you use, then signs it in; that agent becomes the one new chats use. Later, a message to an agent that is not signed in offers its sign-in or a switch to an agent that is.
+- A message sent while a sign-in waits is no longer held in silence: Wirebot says where the sign-in waits, sends the message once it is done, and says so if it does not go through.
+
+## [0.6.0-beta1] - 2026-12-14
+
+### Added
+
+- Claude, beside Codex. Wirebot now runs every agent through its official [Agent Client Protocol](https://agentclientprotocol.com) adapter (pinned in `agents/`), so each agent's own harness handles turns, tools, skills, approvals and sign-in. Adding another ACP agent is one entry in `src/agents/profiles.ts`.
+- `/model` chooses the chat's agent and model from every agent's list. Another agent's model moves the chat to a new session there, which is told what came before.
+- Every session can read and search the chat's history with any agent, and ask another agent for a second opinion (`ask_model`), which answers without changing anything.
+- Skills and instructions in `/data/shared` and the MCP servers in Settings are shared by every agent, each loading them its own way.
+- **Settings → New chats** chooses the agent new chats start with and each agent's starting options (model, effort, mode…), as the agents report them. **Settings → Agents** shows each agent's sign-in; usage shows each agent's limits.
+- `/login` and `/logout` take an agent: `/login claude`. An admin's first message in a private chat signs in the chat's agent.
+- `wirebot check` starts every agent and says whether it is signed in.
+- `bun run e2e` runs Wirebot end to end with the real agents and your own subscriptions.
+- Agents write to other chats: `chats` lists the direct chats, groups, channels and threads Wirebot is in, with who wrote there, and `send_message` posts to one as the bot, with workspace files the text links. The history tools read another chat by its id. Slack lists the bot's channels with `channels:read` and `groups:read`, now in the app manifest.
+- A schedule can start later or run once: `start_at` sets its first run.
+- Each chat message tells the agent when it came and the time zone schedules use, so “in two hours” works.
+
+### Changed
+
+- Any command Wirebot does not handle goes to the chat's agent as written, so `/compact`, `/review` and skill commands (`/review-branch`, `/prompts:draft`) are the agent's own; `/help` lists them. In Slack, `/wirebot <command>` runs any of them.
+- `/stop` and `/new` also stop a scheduled run or a second opinion under way in the chat, so a message waiting behind it goes ahead.
+- A scheduled run says what it has to with `send_message`, to its chat or to the chats its prompt names, and sends nothing when it has nothing to tell; Wirebot reports a failed run. The notification policy, the JSON a run ended with, and the stored notifications are gone; existing schedules carry over. A cron run no longer holds its chat up.
+- A reply to a scheduled run's message no longer adds the run's stored result: the run's message is in the chat's transcript, which the agent reads.
+- A Telegram guest-mode mention goes to the agent as written: Wirebot's commands act on the bot's own chats.
+- `/new` starts a fresh session with the chat's agent and model. `/restart` restarts every agent once its running work finishes; messages sent meanwhile wait for it, and each chat then resumes its own session.
+- A session is closed after ten quiet minutes, so it holds no agent process; the agent opens it again where it was on its next use.
+- Files sent in Slack stay under `.wirebot/attachments` in the workspace, as Telegram's do, since the agent may open them after it has taken the message in.
+- Voice transcription is Codex's own feature: it needs Codex signed in with ChatGPT, whichever agent the chat is on.
+- `CODEX_WORKSPACE` is now `WIREBOT_WORKSPACE`; the old name still works.
+- The installer no longer signs Codex in; the bot does, for every agent. `--anthropic-api-key` joins `--codex-api-key`.
+
+### Fixed
+
+- Telegram no longer shows "typing…" after a reply whose last draft update failed as it finished.
+
+### Removed
+
+- The Codex-specific settings pages (Model, Providers, Access & approvals, Features, Environment), `/reload`, and `CODEX_CHATGPT_TOKEN`. An agent's own configuration lives in its home (`/data/codex-home/config.toml`, `/data/claude-home/settings.json`), and API keys are the agents' own variables (`CODEX_API_KEY`, `ANTHROPIC_API_KEY`).
 
 ## [0.5.1] - 2026-12-11
 

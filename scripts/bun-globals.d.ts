@@ -8,6 +8,8 @@ declare const Bun: {
     hostname: string;
     port: number;
     maxRequestBodySize: number;
+    /** Seconds a connection may stay silent; 0 never times it out. */
+    idleTimeout?: number;
     fetch(request: Request): Response | Promise<Response>;
   }): {
     readonly port: number;
@@ -26,6 +28,8 @@ declare const Bun: {
     success: boolean;
     logs: readonly { message: string }[];
   }>;
+  /** An executable's path, found on the PATH that Bun started with; null when there is none. */
+  which(command: string): string | null;
   markdown: {
     render(
       input: string,
@@ -52,3 +56,17 @@ declare const Bun: {
     };
   };
 };
+
+declare module "bun:ffi" {
+  /** A C library's functions, called with numbers, pointers among them, and with bytes in memory. */
+  export function dlopen<Name extends string>(
+    library: string,
+    functions: Readonly<
+      Record<Name, { readonly args: readonly string[]; readonly returns: string }>
+    >,
+  ): {
+    readonly symbols: Readonly<
+      Record<Name, (...args: readonly (number | Uint8Array)[]) => number | null>
+    >;
+  };
+}

@@ -1,14 +1,18 @@
 /**
  * Presentational primitives shared by every screen: buttons, grouped lists
- * and rows, form fields, the segmented control, switches, and small text
- * elements. Layout density (phone vs. desktop) comes from the stylesheet.
+ * and rows, icon tiles and avatars, form fields, the segmented control,
+ * chips, switches, and small status elements. Layout density (phone vs.
+ * desktop) comes from the stylesheet.
  */
 import * as SwitchPrimitive from "@radix-ui/react-switch";
 import {
+  Check,
   ChevronRight,
   CircleAlert,
   CircleCheck,
+  Copy,
   LoaderCircle,
+  type LucideIcon,
   Search,
   TriangleAlert,
 } from "lucide-react";
@@ -20,11 +24,13 @@ import {
   type InputHTMLAttributes,
   type ReactElement,
   type ReactNode,
+  useState,
 } from "react";
 import { cn } from "./cn.js";
+import { providerMarks } from "./provider-marks.js";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  readonly variant?: "primary" | "secondary" | "plain" | "destructive";
+  readonly variant?: "primary" | "secondary" | "plain" | "destructive" | "danger";
   readonly size?: "s" | "m" | "l";
   readonly stretched?: boolean;
   readonly loading?: boolean;
@@ -55,18 +61,96 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   );
 });
 
+/** A link styled as a button, for actions that navigate. */
+export function ButtonLink({
+  className,
+  variant,
+  size,
+  children,
+  ...props
+}: AnchorHTMLAttributes<HTMLAnchorElement> & {
+  readonly variant?: "primary" | "secondary";
+  readonly size?: "s" | "m" | "l";
+}): ReactElement {
+  return (
+    <a
+      className={cn("btn", `btn-${variant ?? "primary"}`, `btn-${size ?? "m"}`, className)}
+      {...props}
+    >
+      {children}
+    </a>
+  );
+}
+
 /** A grouped list card; rows separate themselves with inset rules. */
 export function Group({
   className,
-  inset,
   children,
   ...props
-}: HTMLAttributes<HTMLDivElement> & { readonly inset?: "icon" }): ReactElement {
+}: HTMLAttributes<HTMLDivElement>): ReactElement {
   return (
-    <div className={cn("group", inset === "icon" && "group-insetIcon", className)} {...props}>
+    <div className={cn("group", className)} {...props}>
       {children}
     </div>
   );
+}
+
+export type Tone = "blue" | "violet" | "amber" | "green" | "coral" | "teal" | "gray";
+
+/** A small rounded square with a tinted icon, leading a row. */
+export function IconTile({
+  icon: Icon,
+  tone,
+  className,
+}: {
+  readonly icon: LucideIcon;
+  readonly tone: Tone;
+  readonly className?: string;
+}): ReactElement {
+  return (
+    <span className={cn("tile", `tone-${tone}`, className)} aria-hidden="true">
+      <Icon />
+    </span>
+  );
+}
+
+const avatarTones: readonly Tone[] = ["blue", "violet", "amber", "green", "coral", "teal"];
+
+/**
+ * A provider's mark, or its monogram for one without: the monogram's tint follows
+ * the provider's id, so it is the same on every page.
+ */
+export function Avatar({
+  id,
+  name,
+  size,
+}: {
+  readonly id: string;
+  readonly name: string;
+  readonly size?: "m" | "l";
+}): ReactElement {
+  const Mark = providerMarks[id];
+  if (Mark !== undefined) {
+    return (
+      <span className={cn("avatar", "avatar-mark", size === "l" && "avatar-l")} aria-hidden="true">
+        <Mark />
+      </span>
+    );
+  }
+  let sum = 0;
+  for (const character of id) sum += character.charCodeAt(0);
+  const tone = avatarTones[sum % avatarTones.length] ?? "blue";
+  return (
+    <span className={cn("avatar", `tone-${tone}`, size === "l" && "avatar-l")} aria-hidden="true">
+      {monogram(name)}
+    </span>
+  );
+}
+
+/** Two letters, since providers' names often share the first one. */
+function monogram(name: string): string {
+  const letters = [...name.replace(/[^\p{L}\p{N}]/gu, "")];
+  return `${(letters[0] ?? "?").toUpperCase()}${(letters[1] ?? "").toLowerCase()}`;
 }
 
 interface RowContentProps {
@@ -76,7 +160,7 @@ interface RowContentProps {
   readonly before?: ReactNode | undefined;
   readonly after?: ReactNode | undefined;
   readonly chevron?: boolean | undefined;
-  readonly tone?: "default" | "primary" | "muted" | undefined;
+  readonly tone?: "default" | "primary" | "muted" | "danger" | undefined;
 }
 
 function RowContent(props: RowContentProps): ReactElement {
@@ -98,6 +182,16 @@ function RowContent(props: RowContentProps): ReactElement {
   );
 }
 
+function rowClass(props: RowContentProps, interactive: boolean, className?: string): string {
+  return cn(
+    "row",
+    interactive && "row-interactive",
+    props.before !== undefined && "row-withIcon",
+    props.tone && `row-${props.tone}`,
+    className,
+  );
+}
+
 type RowLinkProps = RowContentProps &
   Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "children" | "value"> & { readonly href: string };
 
@@ -113,16 +207,10 @@ export function RowLink({
   className,
   ...props
 }: RowLinkProps): ReactElement {
+  const content = { label, detail, value, before, after, chevron, tone };
   return (
-    <a className={cn("row row-interactive", tone && `row-${tone}`, className)} {...props}>
-      <RowContent
-        label={label}
-        detail={detail}
-        value={value}
-        before={before}
-        after={after}
-        chevron={chevron}
-      />
+    <a className={rowClass(content, true, className)} {...props}>
+      <RowContent {...content} />
     </a>
   );
 }
@@ -131,37 +219,24 @@ type RowButtonProps = RowContentProps &
   Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "value">;
 
 /** A tappable list row that performs an action. */
-export function RowButton({
-  label,
-  detail,
-  value,
-  before,
-  after,
-  chevron,
-  tone,
-  className,
-  type,
-  ...props
-}: RowButtonProps): ReactElement {
+export const RowButton = forwardRef<HTMLButtonElement, RowButtonProps>(function RowButton(
+  { label, detail, value, before, after, chevron, tone, className, type, ...props },
+  ref,
+) {
+  const content = { label, detail, value, before, after, chevron, tone };
   return (
     <button
+      ref={ref}
       type={type ?? "button"}
-      className={cn("row row-interactive", tone && `row-${tone}`, className)}
+      className={rowClass(content, true, className)}
       {...props}
     >
-      <RowContent
-        label={label}
-        detail={detail}
-        value={value}
-        before={before}
-        after={after}
-        chevron={chevron}
-      />
+      <RowContent {...content} />
     </button>
   );
-}
+});
 
-/** A static list row (for example a toggle or a status line). */
+/** A static list row (for example a status line). */
 export function Row({
   label,
   detail,
@@ -173,9 +248,10 @@ export function Row({
   className,
   ...props
 }: RowContentProps & Omit<HTMLAttributes<HTMLDivElement>, "children">): ReactElement {
+  const content = { label, detail, value, before, after, tone };
   return (
-    <div className={cn("row", tone && `row-${tone}`, className)} {...props}>
-      <RowContent label={label} detail={detail} value={value} before={before} after={after} />
+    <div className={rowClass(content, false, className)} {...props}>
+      <RowContent {...content} />
     </div>
   );
 }
@@ -208,10 +284,10 @@ interface ToggleRowProps {
   readonly id: string;
   readonly label: ReactNode;
   readonly detail?: ReactNode;
-  readonly badge?: ReactNode;
+  readonly before?: ReactNode;
+  readonly error?: boolean;
   readonly checked: boolean;
   readonly disabled?: boolean;
-  readonly locked?: boolean;
   readonly busy?: boolean;
   readonly onChange: (checked: boolean) => void;
 }
@@ -219,14 +295,12 @@ interface ToggleRowProps {
 /** A list row whose action is a switch; the label is the switch's label. */
 export function ToggleRow(props: ToggleRowProps): ReactElement {
   return (
-    <div className={cn("row row-toggle", props.locked && "row-locked")}>
+    <div className={cn("row row-toggle", props.before !== undefined && "row-withIcon")}>
+      {props.before === undefined ? undefined : <span className="row-before">{props.before}</span>}
       <label className="row-copy" htmlFor={props.id}>
-        <span className="row-label">
-          {props.label}
-          {props.badge}
-        </span>
+        <span className="row-label">{props.label}</span>
         {props.detail === undefined ? undefined : (
-          <span className="row-detail">{props.detail}</span>
+          <span className={cn("row-detail", props.error && "text-danger")}>{props.detail}</span>
         )}
       </label>
       {props.busy ? <Spinner /> : undefined}
@@ -240,8 +314,57 @@ export function ToggleRow(props: ToggleRowProps): ReactElement {
   );
 }
 
-export function Badge({ children }: { readonly children: ReactNode }): ReactElement {
-  return <span className="badge">{children}</span>;
+export function Badge({
+  tone,
+  children,
+}: {
+  readonly tone?: "neutral" | "accent" | "success" | "warning" | "danger";
+  readonly children: ReactNode;
+}): ReactElement {
+  return <span className={cn("badge", `badge-${tone ?? "neutral"}`)}>{children}</span>;
+}
+
+/** A short state with a colored dot: "Signed in", "Paused"… */
+export function StatusPill({
+  tone,
+  children,
+}: {
+  readonly tone: "success" | "warning" | "danger" | "neutral";
+  readonly children: ReactNode;
+}): ReactElement {
+  return (
+    <span className={cn("statusPill", `statusPill-${tone}`)}>
+      <span className="statusPill-dot" aria-hidden="true" />
+      {children}
+    </span>
+  );
+}
+
+/** A command to send the bot, which a tap copies. */
+export function CommandChip({ command }: { readonly command: string }): ReactElement {
+  const [copied, setCopied] = useState(false);
+  const copy = (): void => {
+    void navigator.clipboard
+      ?.writeText(command)
+      .then(() => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1_600);
+      })
+      .catch(() => undefined);
+  };
+  const Icon = copied ? Check : Copy;
+  return (
+    <button
+      type="button"
+      className="commandChip"
+      aria-label={`Copy ${command}`}
+      title="Copy"
+      onClick={copy}
+    >
+      <code>{command}</code>
+      <Icon aria-hidden="true" />
+    </button>
+  );
 }
 
 interface FieldProps {
@@ -251,63 +374,91 @@ interface FieldProps {
   readonly as?: "label" | "span";
   readonly hint?: ReactNode;
   readonly issue?: string | undefined;
-  readonly changed?: boolean | undefined;
   readonly className?: string;
   readonly children: ReactNode;
 }
 
-/** A labelled control with a hint; stacked on phones, label-left on desktop. */
+/** A labelled control with a hint below it. */
 export function Field(props: FieldProps): ReactElement {
-  const labelBody = (
-    <>
-      {props.label}
-      {props.changed === true ? (
-        <span className="field-changed" title="Changed" role="img" aria-label="Changed" />
-      ) : undefined}
-    </>
-  );
   return (
     <div className={cn("field", props.className)}>
       {props.as === "span" || props.htmlFor === undefined ? (
-        <span className="field-label">{labelBody}</span>
+        <span className="field-label">{props.label}</span>
       ) : (
         <label className="field-label" htmlFor={props.htmlFor}>
-          {labelBody}
+          {props.label}
         </label>
       )}
-      <div className="field-control">
-        {props.children}
-        {props.issue !== undefined ? (
-          <div className="field-hint field-issue" role="alert">
-            {props.issue}
-          </div>
-        ) : props.hint === undefined ? undefined : (
-          <div className="field-hint">{props.hint}</div>
-        )}
-      </div>
+      {props.children}
+      {props.issue !== undefined ? (
+        <div className="field-hint field-issue" role="alert">
+          {props.issue}
+        </div>
+      ) : props.hint === undefined ? undefined : (
+        <div className="field-hint">{props.hint}</div>
+      )}
     </div>
   );
 }
 
-interface SegmentedOption<Value extends string> {
+interface ChoiceOption<Value extends string> {
   readonly value: Value;
   readonly label: string;
 }
 
 interface SegmentedProps<Value extends string> {
-  readonly options: readonly SegmentedOption<Value>[];
+  readonly options: readonly ChoiceOption<Value>[];
   readonly value: Value;
   readonly disabled?: boolean;
   readonly "aria-label"?: string;
   readonly onChange: (value: Value) => void;
 }
 
+/** Equal segments with a thumb that slides to the chosen one. */
 export function Segmented<Value extends string>(props: SegmentedProps<Value>): ReactElement {
+  const count = props.options.length;
+  const index = props.options.findIndex((option) => option.value === props.value);
   return (
     <fieldset
       className="segmented"
-      style={{ gridTemplateColumns: `repeat(${props.options.length}, minmax(0, 1fr))` }}
+      style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}
     >
+      {props["aria-label"] === undefined ? undefined : (
+        <legend className="srOnly">{props["aria-label"]}</legend>
+      )}
+      {index < 0 ? undefined : (
+        <span
+          className="segmented-thumb"
+          aria-hidden="true"
+          style={{
+            width: `calc((100% - 6px) / ${count})`,
+            transform: `translateX(${index * 100}%)`,
+          }}
+        />
+      )}
+      {props.options.map((option) => {
+        const selected = option.value === props.value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            className={cn("segmented-item", selected && "segmented-selected")}
+            aria-pressed={selected}
+            disabled={props.disabled}
+            onClick={() => props.onChange(option.value)}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+/** Wrapping pills, one of which is chosen. */
+export function Chips<Value extends string>(props: SegmentedProps<Value>): ReactElement {
+  return (
+    <fieldset className="chips">
       {props["aria-label"] === undefined ? undefined : (
         <legend className="srOnly">{props["aria-label"]}</legend>
       )}
@@ -317,7 +468,7 @@ export function Segmented<Value extends string>(props: SegmentedProps<Value>): R
           <button
             key={option.value}
             type="button"
-            className={cn("segmented-item", selected && "segmented-selected")}
+            className={cn("chip", selected && "chip-selected")}
             aria-pressed={selected}
             disabled={props.disabled}
             onClick={() => props.onChange(option.value)}
@@ -345,7 +496,7 @@ interface SectionLabelProps {
   readonly action?: ReactNode;
 }
 
-/** An uppercase caption above a group, optionally with a trailing action. */
+/** A small caption above a group, optionally with a trailing action. */
 export function SectionLabel({ children, action }: SectionLabelProps): ReactElement {
   return (
     <div className="sectionLabel">
@@ -365,10 +516,6 @@ export function Hint({
       {children}
     </div>
   );
-}
-
-export function Rule(): ReactElement {
-  return <hr className="rule" />;
 }
 
 interface NoticeProps {
@@ -401,21 +548,27 @@ export function Banner({
 }: BannerProps): ReactElement {
   return (
     <div className={cn("banner", className)} role="alert" {...props}>
-      <div className="banner-header">{header}</div>
-      {subheader === undefined ? undefined : <div className="banner-body">{subheader}</div>}
-      {children === undefined ? undefined : <div className="banner-actions">{children}</div>}
+      <CircleAlert className="banner-icon" aria-hidden="true" />
+      <div className="banner-copy">
+        <div className="banner-header">{header}</div>
+        {subheader === undefined ? undefined : <div className="banner-body">{subheader}</div>}
+        {children === undefined ? undefined : <div className="banner-actions">{children}</div>}
+      </div>
     </div>
   );
 }
 
 interface PlaceholderProps extends HTMLAttributes<HTMLDivElement> {
   readonly header: ReactNode;
+  readonly icon?: LucideIcon;
   readonly description?: ReactNode;
   readonly action?: ReactNode;
 }
 
+/** A centered empty or waiting state: an icon, a line, a sentence, an action. */
 export function Placeholder({
   header,
+  icon: Icon,
   description,
   action,
   className,
@@ -424,6 +577,11 @@ export function Placeholder({
 }: PlaceholderProps): ReactElement {
   return (
     <div className={cn("placeholder", className)} {...props}>
+      {Icon === undefined ? undefined : (
+        <span className="placeholder-icon" aria-hidden="true">
+          <Icon />
+        </span>
+      )}
       {children}
       <div className="placeholder-header">{header}</div>
       {description === undefined ? undefined : (
@@ -464,9 +622,17 @@ export function LoadingState({
     <div className="loadingState">
       {error !== undefined ? (
         <Placeholder
+          icon={CircleAlert}
+          className="placeholder-error"
           header={header}
           description={error}
-          action={onRetry === undefined ? undefined : <Button onClick={onRetry}>Try again</Button>}
+          action={
+            onRetry === undefined ? undefined : (
+              <Button variant="secondary" onClick={onRetry}>
+                Try again
+              </Button>
+            )
+          }
         />
       ) : (
         <Placeholder header={header} description={description}>

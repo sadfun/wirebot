@@ -23,11 +23,3 @@ export function parseDiscordDeliveryTarget(reference: ProviderReference): string
   }
   return destinationSchema.parse(decodeBase64UrlJson(reference.id)).channelId;
 }
-
-export function discordMessageReference(channelId: string, messageId: string): ProviderReference {
-  return {
-    provider: "discord",
-    resource: "message",
-    id: encodeBase64UrlJson({ version: 1, channelId, messageId }),
-  };
-}

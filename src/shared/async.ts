@@ -38,11 +38,26 @@ export async function withTimeout<T>(
   }
 }
 
+export async function sleep(ms: number): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
 export class KeyedSerialQueue {
   readonly #tails = new Map<string, Promise<void>>();
 
+  /** How many keys have work queued or a lease held. */
+  public get size(): number {
+    return this.#tails.size;
+  }
+
+  /** Whether the key has work queued or a lease held. */
   public isBusy(key: string): boolean {
     return this.#tails.has(key);
+  }
+
+  /** Settles once the work queued now, and the leases held now, have ended. */
+  public async settled(): Promise<void> {
+    await Promise.all(this.#tails.values());
   }
 
   /**
@@ -83,8 +98,4 @@ export class KeyedSerialQueue {
       if (this.#tails.get(key) === current) this.#tails.delete(key);
     }
   }
-}
-
-export async function delay(milliseconds: number): Promise<void> {
-  await new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 }
