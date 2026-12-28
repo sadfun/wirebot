@@ -32,6 +32,7 @@ function setup(provider: string, command: string, admin = true, isPrivate = true
   const conversations = {
     arriving: () => ({ signal: new AbortController().signal, done: () => undefined }),
     agentOf: () => "claude",
+    isReadOnly: () => false,
     modelChoice: async () => ({ agentName: "Claude", model: "Opus" }),
   } as unknown as Conversations;
   const bridge = new Bridge({

@@ -25,6 +25,7 @@ import { answerElicitation, answerPermission, type Exchange } from "./interactio
 import type { Invocation } from "./invocation.js";
 import { type FinishedReply, type RenderContext, ReplyView, silentStream } from "./reply.js";
 import type { Incoming } from "./transcript.js";
+import type { WorkSoFar } from "./work-log.js";
 
 export interface SessionRef {
   readonly agent: string;
@@ -183,6 +184,11 @@ export class LiveSession implements SessionListener {
   /** Whether work it left behind, a command or a subagent, may yet have the agent go on by itself. */
   public get runsOn(): boolean {
     return this.#background;
+  }
+
+  /** What the agent has done so far in the work it is at; undefined when it is at none. */
+  public get soFar(): WorkSoFar | undefined {
+    return this.#view?.soFar;
   }
 
   /** Who the agent is working for now. */

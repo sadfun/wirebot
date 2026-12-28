@@ -2,7 +2,8 @@
  * What an agent did on the way to its answer, for the chat's record: a step
  * per tool call with the files it touched, the end of a command's output, and
  * what the agent wrote in between. It tells an agent that joins the chat later
- * what was done here, not only what was said.
+ * what was done here, not only what was said, and one that handed work over how
+ * far that is.
  */
 import { stripVTControlCharacters } from "node:util";
 import type {
@@ -17,8 +18,25 @@ import { handedBytes } from "./history.js";
 
 const keptOutput = 2_000;
 const keptTitle = 500;
+/** What is told of work that goes on: its latest steps, and this many characters of each. */
+const latestSteps = 10;
+const latestStepLength = 1_000;
+
+/** How far work that goes on is. */
+export interface WorkSoFar {
+  /** How many steps it has taken. */
+  readonly steps: number;
+  /** The latest of them, oldest first, each with when it began. */
+  readonly latest: readonly { readonly at: string; readonly step: string }[];
+}
+
+interface SaidStep {
+  readonly at: string;
+  readonly said: string;
+}
 
 interface ToolStep {
+  readonly at: string;
   title: string;
   /** A command: what it printed tells what came of it. */
   command: boolean;
@@ -29,13 +47,13 @@ interface ToolStep {
 
 export class WorkLog {
   /** What the agent wrote, and its tool calls by id, in order. */
-  readonly #steps: (string | ToolStep)[] = [];
+  readonly #steps: (SaidStep | ToolStep)[] = [];
   readonly #tools = new Map<string, ToolStep>();
   readonly #terminals = new Map<string, Terminal>();
 
   /** The agent wrote this, and then went on working. */
   public said(text: string): void {
-    if (text.length > 0) this.#steps.push(text);
+    if (text.length > 0) this.#steps.push({ at: new Date().toISOString(), said: text });
   }
 
   public apply(update: SessionUpdate): void {
@@ -61,7 +79,7 @@ export class WorkLog {
    * once; undefined when the agent answered without doing anything first.
    */
   public steps(): readonly string[] | undefined {
-    const steps = this.#steps.map((step) => (typeof step === "string" ? step : this.line(step)));
+    const steps = this.#steps.map((step) => this.text(step));
     const kept: string[] = [];
     let left = handedBytes;
     for (const step of steps.toReversed()) {
@@ -75,9 +93,21 @@ export class WorkLog {
     return kept.length === 0 ? undefined : kept;
   }
 
+  /** How far the work is now. */
+  public get soFar(): WorkSoFar {
+    return {
+      steps: this.#steps.length,
+      latest: this.#steps.slice(-latestSteps).map((step) => ({
+        at: step.at,
+        step: middleCut(this.text(step), latestStepLength),
+      })),
+    };
+  }
+
   private toolCall(update: ToolCallUpdate): void {
     const known = this.#tools.get(update.toolCallId);
     const step = known ?? {
+      at: new Date().toISOString(),
       title: "",
       command: false,
       paths: new Set<string>(),
@@ -112,6 +142,10 @@ export class WorkLog {
     }
   }
 
+  private text(step: SaidStep | ToolStep): string {
+    return "said" in step ? step.said : this.line(step);
+  }
+
   private line(step: ToolStep): string {
     const title = truncate(step.title.trim() || "Used a tool", keptTitle);
     const paths = [...step.paths].filter((path) => !title.includes(path));
@@ -128,6 +162,13 @@ export class WorkLog {
     this.#terminals.set(id, terminal);
     return terminal;
   }
+}
+
+/** The start of a step says what it was, and its end what came of it. */
+function middleCut(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  const half = Math.floor(limit / 2);
+  return `${text.slice(0, half)}\n…\n${text.slice(-half)}`;
 }
 
 /** The end of what a command printed, from its bytes in base64. */

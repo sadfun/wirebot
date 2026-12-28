@@ -9,20 +9,21 @@ import type { Agents } from "../agents/registry.js";
 import { listingText } from "../automations/listing.js";
 import type { Schedules } from "../automations/schedules.js";
 import type { Delegations } from "../conversation/delegation.js";
-import type { ChatMessage, Conversations } from "../conversation/service.js";
+import { type ChatMessage, type Conversations, chatBusy } from "../conversation/service.js";
 import type { BrowserAuth } from "../miniapp/browser-auth.js";
 import { withTimeout } from "../shared/async.js";
 import { localTimeZone } from "../shared/environment.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
-import type {
-  Arrival,
-  ConversationAddress,
-  InboundCommand,
-  InboundMessage,
-  Inbox,
-  ProviderReference,
-  Suggestion,
+import {
+  type Arrival,
+  type ConversationAddress,
+  commandText,
+  type InboundCommand,
+  type InboundMessage,
+  type Inbox,
+  type ProviderReference,
+  type Suggestion,
 } from "./channel.js";
 import type { Chats } from "./chats.js";
 import {
@@ -112,6 +113,10 @@ export class Bridge implements Inbox {
       switch (command) {
         case "model":
           return await modelSuggestions(conversations, agents, address.key, wanted);
+        case "readonly":
+          return ["on", "off"]
+            .filter((state) => state.startsWith(wanted))
+            .map((state) => ({ label: state, value: state }));
         case "login":
         case "logout":
           return agents
@@ -247,7 +252,8 @@ export class Bridge implements Inbox {
         if (first === undefined) {
           message.arrival?.done();
           await startingOver;
-          await reply("Started a fresh session. What should we work on?");
+          const same = conversations.isReadOnly(key) ? ", read-only as before" : "";
+          await reply(`Started a fresh session${same}. What should we work on?`);
           return;
         }
         // Sent right behind the reset, so that whatever is written meanwhile comes after it.
@@ -278,6 +284,9 @@ export class Bridge implements Inbox {
       case "model":
         await modelCommand(conversations, agents, message, command.args);
         return;
+      case "readonly":
+        await this.setReadOnly(message, command.args.trim().toLowerCase());
+        return;
       case "status":
         await reply(await this.statusText(message));
         return;
@@ -303,6 +312,29 @@ export class Bridge implements Inbox {
         await reply("✅ The providers restarted.");
         return;
     }
+  }
+
+  /** `/readonly`: the other way than it is, unless told which. */
+  private async setReadOnly(message: InboundMessage, wanted: string): Promise<void> {
+    const { conversations, delegations, agents } = this.#options;
+    const { key, channel: connector } = message.address;
+    const command = commandText(message.address, "readonly");
+    if (!["", "on", "off"].includes(wanted)) {
+      await message.responder.sendText(
+        `Send ${command}, or say which: ${command} on, ${command} off.`,
+      );
+      return;
+    }
+    const on = wanted === "" ? !conversations.isReadOnly(key) : wanted === "on";
+    // A task handed over before may change files, and would go on doing so.
+    if (delegations.worksFor(key)) throw chatBusy();
+    await conversations.setReadOnly({ conversationKey: key, connector }, on);
+    const { name } = agents.get(conversations.agentOf(key));
+    await message.responder.sendText(
+      on
+        ? `🔒 Read-only: ${name} can read files, run commands and search the web, but it can change no file here, not even with sudo, except temporary ones. Send ${command} again to turn it off.`
+        : `Read-only is off: ${name} can change files again.`,
+    );
   }
 
   private async signInCommand(message: InboundMessage, command: InboundCommand): Promise<void> {
@@ -331,9 +363,12 @@ export class Bridge implements Inbox {
     // The model is the agent's to tell; the rest of the status shows without it.
     const choice = await conversations.modelChoice(key, agent.id).catch(() => undefined);
     const model = choice?.model === undefined ? "" : ` · ${choice.model}`;
-    return [`This chat: ${agent.name}${model}.`, "", ...(await signIn.statusLines(message))].join(
-      "\n",
-    );
+    const readOnly = conversations.isReadOnly(key) ? " · read-only" : "";
+    return [
+      `This chat: ${agent.name}${model}${readOnly}.`,
+      "",
+      ...(await signIn.statusLines(message)),
+    ].join("\n");
   }
 
   private async listSchedules(message: InboundMessage): Promise<void> {
@@ -349,14 +384,19 @@ export class Bridge implements Inbox {
       );
       return;
     }
+    const { conversations } = this.#options;
+    const { key } = message.address;
+    const before = conversations.isReadOnly(key);
     const result = await this.#options.schedules.continueRun(
       messageOwner(message),
       messageConversation(message),
       runId,
     );
+    const now = conversations.isReadOnly(key);
+    const rights = now ? " It is read-only." : " It is not read-only: it can change files.";
     await message.responder.sendText(
       result.changed
-        ? `Continuing “${result.automationName}”: your next messages go to its session, which knows what was said here too.`
+        ? `Continuing “${result.automationName}”: your next messages go to its session, which knows what was said here too.${now === before ? "" : rights}`
         : `“${result.automationName}” is already this chat's session.`,
     );
   }

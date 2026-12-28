@@ -53,6 +53,13 @@ export const botCommands: readonly BotCommand[] = [
     argument: { name: "model", description: "A provider, a model, or both" },
   },
   {
+    command: "readonly",
+    menuDescription: "Let the agent look but change no file",
+    help: "let this chat's agent look but change no file, or change files again",
+    where: "anywhere",
+    argument: { name: "state", description: "on or off" },
+  },
+  {
     command: "schedules",
     menuDescription: "List scheduled runs",
     help: "list the scheduled runs of every chat",

@@ -14,7 +14,7 @@ afterEach(async () => {
 });
 
 describe("a reply's files", () => {
-  it("are the ones its attach lines name, and only from the workspace", async () => {
+  it("are the ones its attach lines name, and only from the workspace and the temporary folder", async () => {
     const root = await mkdtemp(join(tmpdir(), "wirebot-output-files-"));
     temporaryDirectories.push(root);
     const workspace = join(root, "workspace");
@@ -23,7 +23,7 @@ describe("a reply's files", () => {
       writeFile(join(workspace, "report.pdf"), "report"),
       writeFile(join(workspace, "out", "chart (1).png"), "chart"),
       writeFile(join(workspace, "main.ts"), "code"),
-      writeFile(join(root, "secret.txt"), "secret"),
+      writeFile(join(root, "draft.txt"), "draft"),
     ]);
 
     const { text, paths } = takeAttachments(
@@ -32,7 +32,8 @@ describe("a reply's files", () => {
         "",
         '<attach path="report.pdf"/>',
         '<attach path="out/chart (1).png"/>',
-        '<attach path="../secret.txt"/>',
+        `<attach path="${join(root, "draft.txt")}"/>`,
+        '<attach path="/etc/hosts"/>',
         "",
         'Attach a file with `<attach path="main.ts"/>`.',
       ].join("\n"),
@@ -42,7 +43,11 @@ describe("a reply's files", () => {
     expect(text).toBe(
       'The report is done, see [main.ts](main.ts).\n\nAttach a file with `<attach path="main.ts"/>`.',
     );
-    expect(staged.files.map(({ filename }) => filename)).toEqual(["report.pdf", "chart (1).png"]);
-    expect(staged.unavailable).toEqual(["secret.txt"]);
+    expect(staged.files.map(({ filename }) => filename)).toEqual([
+      "report.pdf",
+      "chart (1).png",
+      "draft.txt",
+    ]);
+    expect(staged.unavailable).toEqual(["hosts"]);
   });
 });

@@ -52,6 +52,7 @@ import {
   transcribingNote,
   WaitingNote,
 } from "./waiting.js";
+import type { WorkSoFar } from "./work-log.js";
 
 type Lease = Readonly<{ release: () => void }>;
 
@@ -120,6 +121,11 @@ export interface RunAnswer {
   readonly model?: string | undefined;
 }
 
+/** What the chat's session does now. */
+export interface WorkUnderWay extends WorkSoFar {
+  readonly waitsForPerson: boolean;
+}
+
 /** What became of words told to a scheduled run: whether its session took them, and how the turn they began ended. */
 export interface RunTold {
   readonly taken: boolean;
@@ -136,6 +142,14 @@ const runStoppedCode = "RUN_STOPPED";
 /** Whether a run's error is that it was stopped, not that it failed. */
 export function wasStopped(error: unknown): boolean {
   return error instanceof BridgeError && error.code === runStoppedCode;
+}
+
+/** The chat cannot be changed while something of it works. */
+export function chatBusy(): BridgeError {
+  return new BridgeError(
+    "Something still runs in this chat. Wait until it ends, or stop it, and try again.",
+    "CONVERSATION_BUSY",
+  );
 }
 
 /** Why the shutdown ends what is on its way. */
@@ -284,9 +298,14 @@ export class Conversations {
     return ref !== undefined && this.#agents.find(ref.agent) !== undefined ? ref : undefined;
   }
 
-  /** The agent the chat talks to: its session's, or the one a new session starts on. */
+  /** The provider the chat talks to: its session's, or the one a new session starts on. */
   public agentOf(conversationKey: string): string {
-    return this.current(conversationKey)?.agent ?? this.defaultAgent();
+    return this.#agents.providerOf(this.current(conversationKey)?.agent ?? this.defaultAgent());
+  }
+
+  /** Whether the chat's session is read-only. */
+  public isReadOnly(conversationKey: string): boolean {
+    return this.#agents.isReadOnly(this.current(conversationKey)?.agent ?? "");
   }
 
   public async send(message: ChatMessage): Promise<void> {
@@ -388,6 +407,16 @@ export class Conversations {
       .some(({ busy, ref }) => busy && this.isCurrent(conversationKey, ref));
   }
 
+  /** How far the work of the chat's session is; undefined when it is at none. */
+  public workUnderWay(conversationKey: string): WorkUnderWay | undefined {
+    const session = this.#sessions
+      .of(conversationKey)
+      .find(({ ref }) => this.isCurrent(conversationKey, ref));
+    const soFar = session?.soFar;
+    if (session === undefined || soFar === undefined) return undefined;
+    return { ...soFar, waitsForPerson: session.waitsForPerson };
+  }
+
   /** Once what the chat's agents do now has ended. */
   public async idle(conversationKey: string): Promise<void> {
     await Promise.all(
@@ -440,12 +469,12 @@ export class Conversations {
   }
 
   /**
-   * An agent's model option: that of the chat's session with the agent, when it
+   * A provider's model option: that of the chat's session with it, when it
    * has one, and otherwise what a new session there would start with.
    */
   public async modelChoice(conversationKey: string, agentId: string): Promise<ModelChoice> {
     const agent = this.#agents.get(agentId);
-    const ref = this.#store.session(conversationKey, agentId);
+    const ref = this.#store.session(conversationKey, this.agentHere(conversationKey, agentId));
     const own = ref === undefined ? undefined : await this.setupOf(ref);
     const option = findOption((own ?? (await agent.sessionSetup())).configOptions, "model");
     if (option === undefined) {
@@ -464,17 +493,18 @@ export class Conversations {
   }
 
   /**
-   * Use an agent and model. On the chat's own agent it changes the session's
-   * model; on another agent the chat goes on in its session there, or a new
-   * one. Without a model that session keeps its own, or the agent's default
-   * applies.
+   * Use a provider and model. On the chat's own provider it changes the
+   * session's model; on another the chat goes on in its session there, or a
+   * new one, read-only when the chat is. Without a model that session keeps
+   * its own, or the provider's default applies.
    */
   public async chooseModel(
     request: ChatRequest,
-    agentId: string,
+    providerId: string,
     model: string | undefined,
   ): Promise<ModelChange> {
     const key = request.conversationKey;
+    const agentId = this.agentHere(key, providerId);
     const agentName = this.#agents.get(agentId).name;
     const own = this.current(key)?.agent === agentId;
     // The chat's own agent takes the model for its next turn, even while it
@@ -496,6 +526,32 @@ export class Conversations {
         return { kind: own ? "changed" : "switched", agentName };
       },
     );
+  }
+
+  /**
+   * Go on read-only, or no longer: in the chat's other session with its
+   * provider, or a new one, on the same options. Refused while anything of the
+   * chat's works or runs in the background, which would go on as it began.
+   */
+  public async setReadOnly(request: ChatRequest, readOnly: boolean): Promise<void> {
+    const key = request.conversationKey;
+    const left = this.current(key);
+    const agentId = this.#agents.variant(left?.agent ?? this.defaultAgent(), readOnly);
+    if (agentId === left?.agent) return;
+    const works = this.#sessions.of(key).some((session) => session.busy || session.runsOn);
+    await this.holding(works ? undefined : this.tryIdle(key), async () => {
+      const known = this.#store.session(key, agentId);
+      const kept = known === undefined ? undefined : await this.opened(request, known);
+      const like = left === undefined ? {} : { like: left };
+      const session = kept ?? (await this.#sessions.create(agentId, { ...request, ...like }));
+      if (kept !== undefined && left !== undefined) await this.#sessions.takeOptions(kept, left);
+      await this.moveTo(key, session.ref);
+    });
+  }
+
+  /** The agent of a provider's that the chat talks to, or would: the read-only one when the chat is. */
+  private agentHere(conversationKey: string, providerId: string): string {
+    return this.#agents.variant(providerId, this.isReadOnly(conversationKey));
   }
 
   /**
@@ -546,7 +602,7 @@ export class Conversations {
     };
     const options = { model: turn.model, thought_level: turn.effort };
     if (turn.session === undefined) {
-      const agent = this.agentOf(turn.conversationKey);
+      const agent = this.current(turn.conversationKey)?.agent ?? this.defaultAgent();
       return await this.runIn(await this.#sessions.create(agent, { ...request, options }), turn);
     }
     const ref = turn.session;
@@ -727,7 +783,7 @@ export class Conversations {
       await Promise.all(waiting.map(async (session) => await session.cancel()));
       await sleep(drainingMs);
     }
-    await Promise.all(this.#agents.list().map(async (agent) => await agent.restart()));
+    await this.#agents.restart();
   }
 
   private async runIn(session: LiveSession, turn: ScheduledTurn): Promise<RunAnswer> {
@@ -864,10 +920,7 @@ export class Conversations {
   /** Change the chat while holding its lane; refused when the lane could not be had. */
   private async holding<T>(lease: Lease | undefined, change: () => Promise<T>): Promise<T> {
     if (lease === undefined) {
-      throw new BridgeError(
-        "The conversation is busy. Stop or wait for the current turn first.",
-        "CONVERSATION_BUSY",
-      );
+      throw chatBusy();
     }
     try {
       return await change();

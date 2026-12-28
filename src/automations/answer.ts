@@ -39,7 +39,7 @@ export interface RunPlace {
 export interface RunMessagesOptions {
   readonly channels: readonly MessagingChannel[];
   readonly transcripts: Transcripts;
-  /** The workspace, which attached files live in. */
+  /** The workspace, which paths of attached files start from. */
   readonly workspace: string;
   readonly outboundDirectory: string;
   readonly logger: Logger;

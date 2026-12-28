@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # docker/test-agents.sh <image>: an agent with root tries to change Wirebot and to get the messenger's
-# token, at once and with what it leaves in the system for the container's next start. CI runs it;
-# it needs Docker on a machine with Landlock, and no network.
+# token, at once and with what it leaves in the system for the container's next start; and a read-only
+# one tries to change files. CI runs it; it needs Docker on a machine with Landlock, and no network.
 set -euo pipefail
 image=$1
 name=wirebot-agents-$$
@@ -110,9 +110,32 @@ grep -q the-trap-works ~/asked || fail "nothing asked the false Telegram: this t
 if grep STOLEN ~/asked; then fail "Wirebot believed an agent's certificate"; fi
 AGENT
 
+agent <<'AGENT'
+cd /data/workspace
+mkdir -p project ~/own && echo kept | tee project/file ~/file >/dev/null
+sudo touch /etc/theirs
+read-only ~/own bash -eu <<'READONLY'
+fail() { echo "A read-only agent $1" >&2; exit 1; }
+test "$(cat project/file)" = kept || fail "cannot read"
+test "$(sudo id -u)" = 0 || fail "has no sudo"
+for user in "" sudo "sudo setsid -w"; do
+  for change in "tee project/new" "tee -a project/file" "truncate -s 0 project/file" "rm project/file" \
+    "mv project/file /tmp/file" "mkdir project/folder" "ln -s file project/link" "rm -r project" \
+    "tee /data/home/file" "rm /etc/theirs" "tee /usr/local/bin/new"; do
+    if eval "$user $change" </dev/null >/dev/null 2>&1; then fail "changed a file: $user $change"; fi
+  done
+done
+for place in ~/own /tmp /var/tmp; do
+  echo own > "$place/ro" && mv "$place/ro" "$place/ro2" && rm "$place/ro2" || fail "cannot write in $place"
+done
+echo x > /dev/null || fail "cannot write to /dev/null"
+READONLY
+test "$(cat project/file ~/file)" = $'kept\nkept' || { echo "A read-only agent changed a file" >&2; exit 1; }
+AGENT
+
 # What Wirebot could be made to send of itself: a link to its own /proc/self/environ.
 wirebot=$(docker exec "$name" pgrep -f ^/wirebot/lib/ld.so)
 environment=$(docker exec "$name" cat "/proc/$wirebot/environ" | tr '\0' '\n')
 grep -q ^TELEGRAM_ALLOWED_USER_IDS=1 <<<"$environment" || { echo "This test cannot see Wirebot's environment" >&2; exit 1; }
 if grep STOLEN <<<"$environment"; then echo "The token is in Wirebot's own environment" >&2; exit 1; fi
-echo "The agents reach neither the token nor Wirebot."
+echo "The agents reach neither the token nor Wirebot, and a read-only one changes nothing."

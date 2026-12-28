@@ -36,6 +36,7 @@ import { usableModes } from "./task-modes.js";
 import {
   describedAgent,
   describedTask,
+  describedWork,
   endedForPerson,
   endedText,
   notTakenText,
@@ -48,6 +49,8 @@ import { goOnText, type Turn, type Turns, turnOf } from "./turns.js";
 
 /** A guest's mention is work for nobody: it reaches no chat but the one it came from. */
 const forNobody = "This work is for nobody, so it hands no task over.";
+/** How many ended tasks a list shows. */
+const listedEnded = 10;
 
 export interface TaskRequest {
   readonly agent: string;
@@ -56,6 +59,8 @@ export interface TaskRequest {
   readonly model?: string | undefined;
   /** The mode it runs in; the person's for its agent, or the widest its giver may allow, when omitted. */
   readonly mode?: string | undefined;
+  /** It may change no file; so it is for whoever may change none itself. */
+  readonly readOnly?: boolean | undefined;
   /** Other options by id or category, such as `thought_level`. */
   readonly options?: Readonly<Record<string, OptionValue>> | undefined;
   /** The chat to open the task's own chat in, for the person to follow it there; hidden when omitted. */
@@ -215,8 +220,9 @@ export class Delegations {
     request: TaskRequest,
     signal: AbortSignal,
   ): Promise<object> {
-    const agent = this.#options.agents.get(request.agent);
-    await this.signedIn(agent, from);
+    const { agents } = this.#options;
+    await this.signedIn(agents.get(request.agent), from);
+    const agent = this.takes(request.agent, from, request.readOnly);
     const options = await this.optionsFor(from, agent, request);
     const title = compactTruncate(request.title ?? request.task.split("\n", 1)[0] ?? "", 80);
     const opened =
@@ -266,8 +272,10 @@ export class Delegations {
     }
     refuseStopped(signal);
     // As the list has it now: it may have ended or been stopped while the above was awaited.
+    const now = this.#tasks.find(task.id) ?? task;
     const given: Task = {
-      ...(this.#tasks.find(task.id) ?? task),
+      ...now,
+      ...(now.state === "working" ? {} : { startedAt: new Date().toISOString() }),
       from: this.givenBy(from, owner),
       state: "working",
       reason: undefined,
@@ -289,9 +297,30 @@ export class Delegations {
     return await this.told(given);
   }
 
-  /** A task handed over in the session's chat, with its whole last message once it has ended. */
+  /** A task handed over in the session's chat: how far it is, or its whole last message once it has ended. */
   public async status(from: LiveSession, id: string): Promise<object> {
     return await this.told(this.task(from, id));
+  }
+
+  /** The tasks handed over in the session's chat: all that work, then the latest that have ended. */
+  public list(from: LiveSession): object {
+    const all = this.#tasks.all().filter((task) => task.from.chat === from.origin.conversationKey);
+    const working = all.filter((task) => task.state === "working");
+    const ended = all
+      .filter((task) => task.state !== "working")
+      .toSorted((left, right) => (right.endedAt ?? "").localeCompare(left.endedAt ?? ""));
+    return {
+      tasks: [...working, ...ended.slice(0, listedEnded)].map((task) => ({
+        ...this.described(task),
+        ...this.lastStep(task),
+      })),
+      ...(ended.length > listedEnded ? { ended_before: ended.length - listedEnded } : {}),
+    };
+  }
+
+  /** Whether a task handed over in a chat works. */
+  public worksFor(chat: string): boolean {
+    return this.#tasks.all().some((task) => task.from.chat === chat && this.works(task));
   }
 
   /** Stop a task's work, and what it handed on; its chat stays, to go on in. */
@@ -349,7 +378,7 @@ export class Delegations {
           signedIn: status !== undefined && status.state !== "unauthenticated",
           offered,
           starting: this.#options.startingOptions(agent.id),
-          modes: this.modesFor(from, agent, offered),
+          modes: this.modesFor(from, this.takes(agent.id, from), offered),
         });
       }),
     );
@@ -713,10 +742,26 @@ export class Delegations {
     return this.#options.agents.find(task.agent)?.name ?? task.agent;
   }
 
+  private described(task: Task): object {
+    return describedTask(task, this.nameOf(task), this.#options.agents.isReadOnly(task.agent));
+  }
+
   private async told(task: Task): Promise<object> {
-    const last = task.state === "working" ? undefined : await this.lastMessage(task);
-    const record = this.#options.transcripts.path(chatOf(task));
-    return describedTask(task, this.nameOf(task), last, record);
+    const chat = chatOf(task);
+    const record = this.#options.transcripts.path(chat);
+    if (task.state !== "working") {
+      const last = await this.lastMessage(task);
+      return { ...this.described(task), record, ...(last && { last_message: last }) };
+    }
+    const waitsForTasks = this.#tasks.workingFrom(chat).length > 0;
+    const work = this.#options.conversations.workUnderWay(chat);
+    return { ...this.described(task), record, ...describedWork(work, waitsForTasks) };
+  }
+
+  private lastStep(task: Task): object {
+    const work = this.#options.conversations.workUnderWay(chatOf(task));
+    const at = task.state === "working" ? work?.latest.at(-1)?.at : undefined;
+    return at === undefined ? {} : { last_step_at: at };
   }
 
   /** What the task's agent wrote at the end of its work. */
@@ -732,7 +777,10 @@ export class Delegations {
   private task(from: LiveSession, id: string): Task {
     const task = this.#tasks.find(id);
     if (task === undefined || task.from.chat !== from.origin.conversationKey) {
-      throw new BridgeError(`There is no task ${id} handed over in this chat.`, "UNKNOWN_TASK");
+      throw new BridgeError(
+        `There is no task ${id} handed over in this chat. task_status without an id lists those there are.`,
+        "UNKNOWN_TASK",
+      );
     }
     return task;
   }
@@ -797,6 +845,12 @@ export class Delegations {
     return { ...values, [picked.configId]: picked.value };
   }
 
+  /** The provider's agent that takes a task: the read-only one when that is asked for, or its giver is so itself. */
+  private takes(provider: string, from: LiveSession, readOnly = false): AcpAgent {
+    const { agents } = this.#options;
+    return agents.get(agents.variant(provider, readOnly || agents.isReadOnly(from.agent.id)));
+  }
+
   private modesFor(from: LiveSession, agent: AcpAgent, offered: readonly SessionConfigOption[]) {
     const { agents } = this.#options;
     return usableModes({
@@ -806,7 +860,8 @@ export class Delegations {
         options: from.configOptions,
       },
       agent: { name: agent.name, ranks: agents.modes(agent.id), options: offered },
-      starting: this.#options.startingOptions(agent.id),
+      starting: this.#options.startingOptions(agents.providerOf(agent.id)),
+      offersReadOnly: agents.offersReadOnly,
     });
   }
 

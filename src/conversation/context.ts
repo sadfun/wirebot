@@ -8,6 +8,8 @@ export interface SessionContext {
   /** Explain the chat bridge (the user can turn this off in settings). */
   readonly remoteClient: boolean;
   readonly container: boolean;
+  /** The session can change no file (docker/read-only). */
+  readonly readOnly: boolean;
   /** The user's instructions for every agent. */
   readonly shared: string;
 }
@@ -18,6 +20,7 @@ export function sessionInstructions(context: SessionContext): string {
     // Whatever the person turned off of the above: these are the chat's ids and each message's, and its tools.
     messengerContext(connectorDisplayName(context.connector), context.connector, context.chatIds),
     context.container ? containerEnvironmentContext : "",
+    context.readOnly ? readOnlyContext(context.chatIds !== undefined) : "",
     context.shared.length === 0 ? "" : `${sharedHeading}\n\n${context.shared}`,
   ]
     .filter((part) => part.length > 0)
@@ -48,7 +51,7 @@ Host-local UI is not visible or accessible to the user:
 - Do not assume the user can see the host screen, clipboard, notifications, or spawned windows.
 
 Files:
-- To give the person a file (a report, an archive, an image, any deliverable), save it in the workspace and put a line of its own in your last message for each file: \`<attach path="artifacts/report.pdf"/>\`, with the path from the workspace. Wirebot takes the line out and sends the file with your message, in ${connectorName}'s own way. Nothing else attaches a file, a link least of all.
+- To give the person a file (a report, an archive, an image, any deliverable), save it in the workspace and put a line of its own in your last message for each file: \`<attach path="artifacts/report.pdf"/>\`, with the path from the workspace, or the full path of a file in /tmp. Wirebot takes the line out and sends the file with your message, in ${connectorName}'s own way. Nothing else attaches a file, a link least of all.
 - Images you generate go with your last message by themselves; a scheduled run's go only when saved and attached.
 - Attach only what the person should have: never secrets, credentials, environment files or unrelated workspace files.
 
@@ -85,6 +88,14 @@ function messengerContext(
 /** Identifies the official Wirebot container; detailed guidance lives in its bundled skill. */
 const containerEnvironmentContext =
   "This session runs inside Wirebot's Ubuntu container, a dedicated machine for this user with passwordless sudo and the standard Wirebot toolset. It is yours to change, except for Wirebot itself, in /wirebot. To have Wirebot do something new, build on what it gives you: its tools, the messengers' APIs and events, services, skills and shared instructions (the wirebot-runtime skill has the details). No new folder can be made directly in /.";
+
+/** Told, since an agent otherwise takes the refusals for a sandbox of its own, and tries to switch it off. */
+function readOnlyContext(isChat: boolean): string {
+  const way = isChat
+    ? " Only the person can turn this off, by sending /readonly."
+    : " It was handed over so.";
+  return `This session is read-only: the system refuses every change of a file here, with sudo too ("Permission denied"), except in /tmp. It is no sandbox of yours, and nothing you can do turns it off.${way} Read, search and run whatever helps you to answer; put your temporary files, the caches of tools that need one, and any file you make for the person in /tmp. Where the work needs a change, do not look for a way around: say what you would change. Other programs that run here, such as a database, and services elsewhere still take changes from you: make none there either, unless the person asks for it outright.`;
+}
 
 export function connectorDisplayName(connector: string): string {
   const words = connector

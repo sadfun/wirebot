@@ -212,7 +212,7 @@ export class Sessions {
         : Object.entries({
             // Named first too, since a model decides what the others can be.
             ...request.preferred,
-            ...this.#options.settings().agentOptions[agent.id],
+            ...this.#options.settings().agentOptions[this.#options.agents.providerOf(agent.id)],
             ...request.preferred,
           });
     for (;;) {
@@ -334,6 +334,17 @@ export class Sessions {
         });
       session.configOptions = response.configOptions;
     }
+  }
+
+  /** Give a session the options another of its provider's has. */
+  public async takeOptions(session: LiveSession, from: SessionRef): Promise<void> {
+    const own = new Map(
+      session.configOptions.filter(isKnown).map((option) => [option.configId, option.currentValue]),
+    );
+    const others = this.#options.records
+      .options(from)
+      .filter(([id, value]) => own.get(id) !== value);
+    await this.applyOptions(session, Object.fromEntries(others));
   }
 
   /** Whether the options a session last had are on record. */
@@ -604,6 +615,7 @@ export class Sessions {
       agentName: agent.name,
       remoteClient: this.#options.settings().remoteClientContext,
       container: this.#options.container,
+      readOnly: this.#options.agents.isReadOnly(agent.id),
       shared: await this.#options.agents.sharedInstructions(),
     });
   }

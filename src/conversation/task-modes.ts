@@ -24,6 +24,8 @@ export interface ModeRequest {
   readonly agent: Party;
   /** The person's options for that agent's new sessions. */
   readonly starting: Readonly<Record<string, OptionValue>>;
+  /** Whether it could take the task read-only, in any of its modes. */
+  readonly offersReadOnly: boolean;
 }
 
 export interface ModeChoice {
@@ -43,7 +45,8 @@ export interface UsableModes {
 }
 
 /** Undefined for an agent without modes. */
-export function usableModes({ giver, agent, starting }: ModeRequest): UsableModes | undefined {
+export function usableModes(request: ModeRequest): UsableModes | undefined {
+  const { giver, agent, starting, offersReadOnly } = request;
   const option = findOption(agent.options, "mode");
   if (option?.type !== "select") return undefined;
   const own = findOption(giver.options, "mode")?.currentValue;
@@ -72,7 +75,7 @@ export function usableModes({ giver, agent, starting }: ModeRequest): UsableMode
       }
       if (allowed.length === 0) {
         throw new BridgeError(
-          `${agent.name} has no mode here that allows no more than yours, ${String(own)}, so ${giver.name} cannot hand it a task.`,
+          `${agent.name} has no mode here that allows no more than yours, ${String(own)}, so ${giver.name} ${offersReadOnly ? "can hand it a task with read_only alone" : "cannot hand it a task"}.`,
           "MODE_TOO_WIDE",
         );
       }

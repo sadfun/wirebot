@@ -427,6 +427,12 @@ describe("Wirebot with the real agents", () => {
       console.log(report(next), report(later));
       const stored = JSON.parse(await readFile(join(data, "tasks.json"), "utf8"));
       expect(stored.tasks.length).toBe(2);
+
+      // The chat's tasks are the one, though another chat has handed over its own.
+      const listed = await chat.say(
+        "Call task_status without a task_id. Reply with the number of tasks it lists, in the form TASKS=<number>.",
+      );
+      expect(listed.replies.join("\n")).toContain("TASKS=1");
     },
     8 * minute,
   );

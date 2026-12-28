@@ -62,7 +62,8 @@ export class AgentSettings {
         try {
           return (await agent.sessionSetup()).configOptions
             .filter(isKnown)
-            .map((option) => this.optionField(agent.id, agent.name, option));
+            .map((option) => this.optionField(agent.id, agent.name, option))
+            .filter((field) => field.choices.length > 1);
         } catch (error) {
           problems.push(`${agent.name}: ${errorMessage(error)}`);
           return [];
@@ -118,6 +119,9 @@ export class AgentSettings {
   private optionField(agentId: string, agentName: string, option: KnownOption): SettingField {
     const chosen = this.#store.read().agentOptions[agentId]?.[option.configId];
     const applies = chosenValue(option, chosen) ?? option.currentValue;
+    // Nobody is offered a mode that does not work here, but one that applies shows.
+    const works = (value: string): boolean =>
+      option.category !== "mode" || value === applies || !this.#agents.isBroken(agentId, value);
     return {
       key: `${agentId}.${option.configId}`,
       agent: { id: agentId, name: agentName },
@@ -132,7 +136,9 @@ export class AgentSettings {
               value: String(value),
               label: valueName(option, value),
             }))
-          : selectValues(option).map((entry) => ({ value: entry.value, label: entry.name })),
+          : selectValues(option)
+              .filter((entry) => works(entry.value))
+              .map((entry) => ({ value: entry.value, label: entry.name })),
     };
   }
 }

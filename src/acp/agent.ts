@@ -28,6 +28,7 @@ import {
 import { withTimeout } from "../shared/async.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
+import { truncate } from "../shared/text.js";
 import { wirebotVersion } from "../shared/version.js";
 import { HeldSession } from "./held-session.js";
 import { known } from "./known.js";
@@ -85,6 +86,8 @@ const quotaSessionIdleMs = 3 * 60_000;
 export interface AcpAgentOptions {
   /** The agent reads its account's quota only through an open session (see `HeldSession`). */
   readonly quotaThroughSession?: boolean;
+  /** End the process once it has been without a session, and unasked, for this long. */
+  readonly endsUnusedMs?: number;
 }
 
 export class AcpAgent {
@@ -103,6 +106,8 @@ export class AcpAgent {
   #requestElicitation: RequestElicitationHandler | undefined;
   readonly #stopping = new AbortController();
   readonly #quotaSession: HeldSession | undefined;
+  readonly #endsUnusedMs: number | undefined;
+  #unused: NodeJS.Timeout | undefined;
 
   public constructor(
     id: string,
@@ -115,6 +120,7 @@ export class AcpAgent {
     this.name = name;
     this.command = command;
     this.#logger = logger;
+    this.#endsUnusedMs = options.endsUnusedMs;
     this.#quotaSession = options.quotaThroughSession
       ? new HeldSession(
           {
@@ -322,6 +328,7 @@ export class AcpAgent {
 
   private live(): Promise<Live> {
     if (this.stopped.aborted) return Promise.reject(this.stopped.reason);
+    this.endOnceUnused();
     if (this.#live !== undefined) return this.#live;
     const starting = this.start();
     this.#live = starting;
@@ -334,11 +341,24 @@ export class AcpAgent {
     return starting;
   }
 
+  /** Whatever is asked of the agent goes through `live`, which puts its end off. */
+  private endOnceUnused(): void {
+    if (this.#endsUnusedMs === undefined) return;
+    clearTimeout(this.#unused);
+    this.#unused = setTimeout(() => {
+      if (this.#listeners.size > 0) this.endOnceUnused();
+      else void this.restart();
+    }, this.#endsUnusedMs);
+    this.#unused.unref();
+  }
+
   private async start(): Promise<Live> {
     await this.#ended;
-    const child = startProcess(this.command, (line) =>
-      this.#logger.debug("Agent output", { agent: this.id, line }),
-    );
+    let lastLine = "";
+    const child = startProcess(this.command, (line) => {
+      lastLine = line;
+      this.#logger.debug("Agent output", { agent: this.id, line });
+    });
     const exited = new Promise<Error>((resolve) => {
       child.once("error", resolve);
       child.once("exit", (code, signal) => {
@@ -380,8 +400,10 @@ export class AcpAgent {
       return { connection, initialize, child, ended, learned };
     } catch (error) {
       await endProcess(child);
+      // One that ended by itself may have said why.
+      const said = child.exitCode === null ? "" : ` ${truncate(lastLine, 300)}`;
       throw new BridgeError(
-        `${this.name} did not start: ${errorMessage(error)}`,
+        `${this.name} did not start: ${errorMessage(error)}${said}`.trimEnd(),
         "AGENT_START_FAILED",
         {
           cause: error,

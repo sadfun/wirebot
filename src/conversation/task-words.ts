@@ -8,6 +8,7 @@ import {
   selectValues,
 } from "../acp/options.js";
 import { compactTruncate } from "../shared/text.js";
+import type { WorkUnderWay } from "./service.js";
 import type { UsableModes } from "./task-modes.js";
 import type { Task } from "./tasks.js";
 
@@ -73,30 +74,33 @@ function withModel(task: Task, agentName: string): string {
   return task.model === undefined ? agentName : `${agentName} (${task.model})`;
 }
 
-/** A task, as the tools show it, with the file that keeps all that was said in it. */
-export function describedTask(
-  task: Task,
-  agentName: string,
-  message: string | undefined,
-  record: string,
-): object {
+/** A task, as the tools show it. */
+export function describedTask(task: Task, agentName: string, readOnly: boolean): object {
   return {
     task_id: task.id,
     title: task.title,
     agent: agentName,
     ...(task.model === undefined ? {} : { model: task.model }),
+    ...(readOnly ? { read_only: true } : {}),
     state: task.state,
-    record,
     ...(task.opened === undefined ? {} : { chat_title: task.opened.title }),
     started_at: task.startedAt,
     ...(task.endedAt === undefined || task.state === "working" ? {} : { ended_at: task.endedAt }),
     ...(task.reason === undefined ? {} : { reason: task.reason }),
-    ...(message === undefined ? {} : { last_message: message }),
-    ...(task.state === "working"
-      ? {
-          next: "Its end comes to you as a message in this chat. Do not wait for it or poll it: go on with other work, and end your turn when none is left.",
-        }
-      : {}),
+  };
+}
+
+/** How far a working task is, and what it waits for. Its agent may not have begun: then nothing of it. */
+export function describedWork(work: WorkUnderWay | undefined, waitsForTasks: boolean): object {
+  const waitsFor = work?.waitsForPerson
+    ? "the person, who was asked something"
+    : work === undefined && waitsForTasks
+      ? "tasks it handed on"
+      : undefined;
+  return {
+    ...(waitsFor === undefined ? {} : { waits_for: waitsFor }),
+    ...(work === undefined ? {} : { steps: work.steps, latest_steps: work.latest }),
+    next: "Its end comes to you as a message in this chat. Do not wait for it or poll it: go on with other work, and end your turn when none is left.",
   };
 }
 

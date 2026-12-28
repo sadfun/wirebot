@@ -1,4 +1,10 @@
-/** The agents this Wirebot runs, ready to start on first use. */
+/**
+ * The agents this Wirebot runs, ready to start on first use. In the container
+ * each has a read-only twin: the same provider with the same home, in a process
+ * that can change no other file (docker/read-only). A session is of one of the
+ * two for good, so a chat goes read-only as it goes to another provider: to a
+ * session there, told what was said meanwhile.
+ */
 import { join, resolve } from "node:path";
 import type {
   RequestPermissionRequest,
@@ -28,6 +34,11 @@ export interface AgentsConfig {
   /** What every agent's process gets besides its own: the messengers' APIs and their events. */
   readonly environment: Readonly<Record<string, string>>;
 }
+
+/** The end of a read-only twin's id; the rest is its provider's. */
+const readOnlyMark = ":read-only";
+/** How long a twin's process stays without a session: it is a second one beside the provider's own. */
+const twinIdleMs = 5 * 60_000;
 
 interface Entry {
   readonly agent: AcpAgent;
@@ -81,11 +92,22 @@ export class Agents {
           logger.child({ agent: profile.id }),
           { quotaThroughSession: profile.quotaThroughSession === true },
         );
-        return { agent, profile, home };
+        const own: Entry = { agent, profile, home };
+        if (!config.container) return [own];
+        const id = `${profile.id}${readOnlyMark}`;
+        const locked = {
+          ...command,
+          command: "read-only",
+          args: [home, command.command, ...command.args],
+        };
+        const twin = new AcpAgent(id, profile.name, locked, logger.child({ agent: id }), {
+          endsUnusedMs: twinIdleMs,
+        });
+        return [own, { agent: twin, profile, home }];
       }),
     );
-    const created = new Agents(agents, config.shared, config.container, logger);
-    await Promise.all(agents.map(async ({ profile }) => await created.share(profile.id)));
+    const created = new Agents(agents.flat(), config.shared, config.container, logger);
+    await Promise.all(created.list().map(async ({ id }) => await created.share(id)));
     return created;
   }
 
@@ -97,9 +119,9 @@ export class Agents {
   /** Link the shared skills into an agent's home again, so a new session sees ones added since. */
   public async share(id: string): Promise<void> {
     const { profile, home } = this.entry(id);
-    // One at a time for an agent: sessions that open together would link the same skills.
+    // One at a time for a home: sessions that open together would link the same skills.
     await this.#sharing.run(
-      id,
+      home,
       async () => await shareWithAgent(this.#shared, profile, home, this.#logger),
     );
   }
@@ -114,8 +136,44 @@ export class Agents {
     }
   }
 
+  /** The providers' own agents, without the read-only twins. */
   public list(): readonly AcpAgent[] {
-    return [...this.#entries.values()].map((entry) => entry.agent);
+    return this.all().filter(({ id }) => !this.isReadOnly(id));
+  }
+
+  /** Whether sessions can be read-only here. */
+  public get offersReadOnly(): boolean {
+    return this.#container;
+  }
+
+  /** Whether an agent is a read-only twin. */
+  public isReadOnly(id: string): boolean {
+    return id.endsWith(readOnlyMark);
+  }
+
+  /** The id of an agent's provider: its own, unless it is a read-only twin. */
+  public providerOf(id: string): string {
+    return this.isReadOnly(id) ? id.slice(0, -readOnlyMark.length) : id;
+  }
+
+  /** The provider's agent whose sessions are read-only, or the one whose are not. */
+  public variant(id: string, readOnly: boolean): string {
+    const provider = this.providerOf(id);
+    if (!readOnly) return provider;
+    if (this.#container) return `${provider}${readOnlyMark}`;
+    throw new BridgeError(
+      "Read-only works in Wirebot's Docker image alone. Here, choose one of the provider's own modes.",
+      "NO_READ_ONLY",
+    );
+  }
+
+  /** An account was signed in or out: a twin that runs has the one it read as it started. */
+  public async accountChanged(id: string): Promise<void> {
+    await this.find(`${id}${readOnlyMark}`)?.restart();
+  }
+
+  public async restart(): Promise<void> {
+    await Promise.all(this.all().map(async (agent) => await agent.restart()));
   }
 
   public find(id: string): AcpAgent | undefined {
@@ -141,9 +199,20 @@ export class Agents {
     return this.entry(id).profile;
   }
 
-  /** The agent's modes that work here, by how much they let a session do (see `AgentProfile.modes`). */
+  /**
+   * The agent's modes that work here, by how much they let a session do (see
+   * `AgentProfile.modes`): a read-only one changes nothing in any of them.
+   */
   public modes(id: string): Readonly<Record<string, number>> {
-    return this.profile(id).modes(this.#container);
+    const modes = this.profile(id).modes(this.#container);
+    if (!this.isReadOnly(id)) return modes;
+    return Object.fromEntries(Object.keys(modes).map((mode) => [mode, 0]));
+  }
+
+  /** Whether a mode the agent offers is known not to work here. */
+  public isBroken(id: string, mode: string): boolean {
+    const { modes } = this.profile(id);
+    return mode in modes(false) && !(mode in modes(this.#container));
   }
 
   /** What to answer, without asking anybody, a request that comes of the agent's own check in full access. */
@@ -152,11 +221,12 @@ export class Agents {
     options: readonly SessionConfigOption[],
     request: RequestPermissionRequest,
   ): string | undefined {
-    const { ownCheck } = this.profile(id);
+    const { ownCheck, modes } = this.profile(id);
     const mode = findOption(options, "mode")?.currentValue;
     if (ownCheck === undefined || typeof mode !== "string") return undefined;
     const reason = request.description ?? "";
-    if (this.modes(id)[mode] !== fullAccess || !ownCheck.reason.test(reason)) return undefined;
+    if (modes(this.#container)[mode] !== fullAccess) return undefined;
+    if (!ownCheck.reason.test(reason)) return undefined;
     return `${ownCheck.answer} ${reason}`;
   }
 
@@ -170,7 +240,11 @@ export class Agents {
   }
 
   public async stop(): Promise<void> {
-    await Promise.all(this.list().map(async (agent) => await agent.stop()));
+    await Promise.all(this.all().map(async (agent) => await agent.stop()));
+  }
+
+  private all(): readonly AcpAgent[] {
+    return [...this.#entries.values()].map((entry) => entry.agent);
   }
 
   private entry(id: string): Entry {

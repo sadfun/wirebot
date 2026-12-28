@@ -2,6 +2,22 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.6.0-beta22] - 2026-12-28
+
+### Added
+
+- **Docker: read-only chats, the same for Codex and Claude.** `/readonly` keeps the agents of a chat from changing files, with `sudo` too, while they still read, run commands and search the web; sent again, it ends that. They can write only in `/tmp`, `/var/tmp` and the provider's own folder, so a build or a test that writes into the project fails. The network, databases and the messengers stay open to them. The read-only session is another one, told what was said in the chat; while it is open, the provider runs a second process. An agent can hand over a read-only task too (`read_only`), and what a read-only agent hands over always is one.
+- `task_status` says what a working task does: how many steps it has taken and the ten latest, each cut to 1,000 characters, with the time of each. Without a task's id it lists the chat's tasks: all that work, and the ten that ended last.
+- An agent can attach files from `/tmp` too, not only from the workspace.
+
+### Changed
+
+- **Docker**: the settings no longer offer Codex's modes other than full access. Docker keeps their sandbox from starting, so Codex asked before every command in them.
+
+### Fixed
+
+- A task that is written to after it ended shows the time it started again, not the time of its first start.
+
 ## [0.6.0-beta21] - 2026-12-28
 
 ### Changed

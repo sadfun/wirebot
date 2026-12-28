@@ -147,6 +147,7 @@ export class SignIn {
       return;
     }
     await agent.logout();
+    await this.#agents.accountChanged(agent.id);
     await message.responder.sendText(
       `Signed out of ${agent.name}. Send ${commandText(message.address, `login ${agent.id}`)} to sign in again.`,
     );
@@ -315,7 +316,10 @@ export class SignIn {
     const everywhere = this.#conversations.defaultAgent() === from.id;
     if (everywhere) await this.#settings.set(agentField, to.id);
     const key = message.address.key;
-    if (this.#conversations.current(key)?.agent === from.id) {
+    if (
+      this.#conversations.current(key) !== undefined &&
+      this.#conversations.agentOf(key) === from.id
+    ) {
       await this.#conversations.chooseModel(
         { conversationKey: key, connector: message.address.channel },
         to.id,
@@ -362,6 +366,7 @@ export class SignIn {
         .catch(() => undefined);
       return false;
     }
+    await this.#agents.accountChanged(agent.id);
     // Signed in, whether or not the chat hears of it.
     await responder
       .sendText(`✅ ${agent.name} is ${accountSummary(account)}.`)

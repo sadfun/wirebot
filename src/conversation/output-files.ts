@@ -4,13 +4,14 @@
  */
 import { createWriteStream } from "node:fs";
 import { mkdir, open, realpath, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { LostFile, OutboundAttachment } from "../core/channel.js";
 import { isPathWithin } from "../shared/fs.js";
 
 export interface OutgoingFiles {
-  /** The workspace, which attached files live in. */
+  /** The workspace, which attached files live in, unless they are temporary ones. */
   readonly workspace: string;
   /** Files the agent attached, as paths from the workspace. */
   readonly attached: readonly string[];
@@ -20,14 +21,14 @@ export interface OutgoingFiles {
 
 interface StagedFiles {
   readonly files: readonly OutboundAttachment[];
-  /** Names of the files that could not go: missing, not a file, or outside the workspace. */
+  /** Names of the files that could not go: missing, not a file, or neither in the workspace nor temporary. */
   readonly unavailable: readonly string[];
 }
 
 /** Which files could not go, and why; undefined when all could. */
 export function unattachedText(unavailable: readonly string[]): string | undefined {
   if (unavailable.length === 0) return undefined;
-  return `Could not attach ${unavailable.join(", ")}: there is no such file in the workspace, and only files there attach.`;
+  return `Could not attach ${unavailable.join(", ")}: there is no such file in the workspace or ${tmpdir()}, and only files there attach.`;
 }
 
 /** Which files the messenger did not take, as the agent is told; undefined when it took all. */
@@ -59,6 +60,8 @@ export async function stageFiles(outgoing: OutgoingFiles, directory: string): Pr
   }
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const workspace = await realpath(outgoing.workspace);
+  // A read-only session can write its files nowhere else.
+  const places = [workspace, await realpath(tmpdir())];
   const files: OutboundAttachment[] = [];
   const unavailable = new Set<string>();
   const seen = new Set<string>();
@@ -70,7 +73,7 @@ export async function stageFiles(outgoing: OutgoingFiles, directory: string): Pr
     const copy = join(directory, `${number}-${filename}`);
     if (
       source === undefined ||
-      (confined && !isPathWithin(workspace, source)) ||
+      (confined && !places.some((place) => isPathWithin(place, source))) ||
       !(await copied(source, copy))
     ) {
       unavailable.add(filename);

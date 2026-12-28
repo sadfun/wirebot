@@ -224,7 +224,7 @@ export async function startWirebot(
       startingOptions: (agent) => settings.read().agentOptions[agent] ?? {},
       logger: logger.child({ component: "delegation" }),
     });
-    mcp.start([...delegationTools(delegations, agents.list()), automationTool(schedules)]);
+    mcp.start([...delegationTools(delegations, agents), automationTool(schedules)]);
 
     const bridge = new Bridge({
       conversations,

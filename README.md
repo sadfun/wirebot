@@ -107,7 +107,7 @@ Everything personal lives in the **`/data` volume** and survives every update:
 
 The agents run as an ordinary user with passwordless sudo, so `apt-get install` works — but apt installs land outside `/data` and disappear on the next image update. A one-off need can use apt; software worth keeping belongs in `/usr/local`, the home directory, or Homebrew. The bundled `wirebot-runtime` skill tells the agents so. Popular missing tools are good candidates for the image itself; open an issue.
 
-Inside the container the agents' own command sandboxes are off: Codex starts in its Full access mode and Claude in `bypassPermissions`, because the container is the sandbox and the machine belongs to the agents. Codex's other modes run each command in a sandbox of its own, which Docker's default profiles keep from starting, so in them Codex asks before every command, and a task handed to Codex in the container runs in Full access or not at all.
+Inside the container the agents' own command sandboxes are off: Codex starts in its Full access mode and Claude in `bypassPermissions`, because the container is the sandbox and the machine belongs to the agents. Codex's other modes run each command in a sandbox of its own, which Docker's default profiles keep from starting, so Wirebot does not offer them in the container. To let an agent change nothing, make the chat [read-only](#read-only), which works for every provider.
 
 Each agent's configuration is its own file, `/data/codex-home/config.toml` and `/data/claude-home/settings.json`: Wirebot writes it on the first start, and you edit it as you would on your computer. Only two of Codex's keys stay Wirebot's: `project_root_markers`, and `cli_auth_credentials_store` when you have not set it.
 
@@ -206,11 +206,24 @@ Wirebot keeps a transcript of each chat, which the agents can read and search, f
 
 **Settings → New chats** chooses the provider new chats start with, and each provider's starting values for the options it reports: model, reasoning effort, mode and so on.
 
+### Read-only
+
+`/readonly` keeps the agents of a chat from changing files, for a question, a review or a plan; sent again, it ends that. It works the same for every provider, and stays through `/new` and `/model`. An agent can still read everything, run commands with `sudo` and search the web: the kernel refuses what would change a file, as it does for [what the agents cannot reach](#what-the-agents-cannot-reach). The agent is told so.
+
+- **Files can be written** in `/tmp`, `/var/tmp` and the provider's own folder (`/data/codex-home` or `/data/claude-home`), which holds its sessions and settings. A build or a test that writes into the project fails, and so does a tool that keeps a cache in the home directory: the agent has to run it on a copy in `/tmp`, with its cache there.
+- **Not kept from the agent**: a file's owner, permissions and dates; the network; what other programs change for it, such as a database or a service that runs; and the messengers' APIs.
+- **The session is another one**: a session is read-only or not for good, so the chat goes on in a second one, told what was said, as when it moves to another provider. Coming back, it is in the first one again. Neither can be switched to while something runs in the chat.
+- **Memory**: the read-only sessions of a provider run in a process of their own, some 300 MB for Codex. It ends five minutes after the last of them closes.
+- **Tasks** a read-only agent hands over are read-only too. Any agent can hand over a read-only one (`read_only`).
+- **Scheduled runs**: one that starts a new session is read-only when its chat is at the time. One that revisits a session of the chat has that session's rights, whatever the chat has now.
+
+It needs Wirebot's Docker image. Elsewhere, choose one of the provider's own modes.
+
 ### Handing a task to another agent
 
 An agent can hand a task to another agent, or to itself on another model or effort. A task is an ordinary session of that agent, with every tool it has — files, commands, MCP servers — in your settings for that agent, or with the model, options and mode the task names. A task's mode is never wider than the mode of the agent that hands it over, or that writes to it again. `agents` lists the agents, whether each is signed in, and the models, options and modes a task can choose.
 
-`delegate_task` returns at once, and the agent goes on with its own work. When the task ends, its last message comes back to that agent whole, as a new message in the chat, and the agent tells you what matters. It can write to the same task again (`task_id`), while it works or after: the task goes on with all it knows. `task_cancel` stops one. Tasks are kept in the volume, and one that a restart of Wirebot cuts short goes on after it. If you moved the chat to another provider meanwhile, that one gets the result.
+`delegate_task` returns at once, and the agent goes on with its own work. When the task ends, its last message comes back to that agent whole, as a new message in the chat, and the agent tells you what matters. It can write to the same task again (`task_id`), while it works or after: the task goes on with all it knows. `task_status` shows what a task is doing: when it started, how many steps it has taken, and the ten latest, each cut to 1,000 characters, with the time of each. Without a task's id it lists the chat's tasks: all that work, and the ten that ended last. `task_cancel` stops one. Tasks are kept in the volume, and one that a restart of Wirebot cuts short goes on after it. If you moved the chat to another provider meanwhile, that one gets the result.
 
 The task works out of sight: you asked one agent, and it comes back to you with what the other did or found. Only the task's questions and permission requests reach your chat, saying whose they are, and `/stop` there stops it too, with whatever it handed on.
 
@@ -254,7 +267,7 @@ A question waits for as long as you need. `/stop`, `/new` and moving the chat to
 
 Files you send are saved under `.wirebot/attachments` in the workspace and named to the agent; images go as images to an agent that takes them.
 
-An agent sends files as part of its reply: it names each on a line of its own, `<attach path="artifacts/report.pdf"/>`, which you do not see, and the reply arrives with its files, in one message wherever the messenger can show them so. A scheduled run's answer attaches files the same way. A path or a link in the text sends nothing. Only files in the workspace can be attached; images the agent generates come with a chat's reply by themselves, not with a scheduled run's answer. When a file could not be attached, you are told which and why; of a chat's reply, the agent is told too, with the next message.
+An agent sends files as part of its reply: it names each on a line of its own, `<attach path="artifacts/report.pdf"/>`, which you do not see, and the reply arrives with its files, in one message wherever the messenger can show them so. A scheduled run's answer attaches files the same way. A path or a link in the text sends nothing. Only files in the workspace and in `/tmp` can be attached; images the agent generates come with a chat's reply by themselves, not with a scheduled run's answer. When a file could not be attached, you are told which and why; of a chat's reply, the agent is told too, with the next message.
 
 ## Commands
 
@@ -264,8 +277,9 @@ An agent sends files as part of its reply: it names each on a line of its own, `
 | `/new [message]`     | Close the session, with what it left running in the background, and start a fresh one with the same provider and model. Words after it, and files with it, are its first message: `/new fix the login bug`. |
 | `/stop`              | Stop everything that runs in the chat: the agent's work with every command it started, also in the background, its tasks, a scheduled run, and a message still on its way. The next message goes on in the same session. |
 | `/model [choice]`    | Choose the chat's provider and model (see [Providers and models](#providers-and-models)). |
+| `/readonly [on\|off]` | Keep the chat's agents from changing files, or let them again (see [Read-only](#read-only)). |
 | `/schedules`         | List the scheduled runs of every chat: when each runs, its next run, its state, its chat and its id. |
-| `/status`            | Show the chat's provider and model, and whether each provider is signed in.              |
+| `/status`            | Show the chat's provider and model, whether it is read-only, and whether each provider is signed in.              |
 | `/help`              | Show the command list, with the chat's provider's own commands.                          |
 | `/login [provider]`  | Sign a provider in.                                                                      |
 | `/logout [provider]` | Sign a provider out.                                                                     |

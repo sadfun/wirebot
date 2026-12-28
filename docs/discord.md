@@ -104,6 +104,7 @@ Wirebot's commands are in Discord's own menu: type `/` and pick one.
 | `/new`       | Close the session with all it runs and start a fresh one        |
 | `/stop`      | Stop the work                                                   |
 | `/model`     | Choose the chat's provider and model; Discord lists them        |
+| `/readonly`  | Keep the chat's agents from changing files, or let them again   |
 | `/agent`     | Run one of the provider's own commands, such as `compact`       |
 | `/schedules` | List the scheduled runs of every chat                           |
 | `/status`    | Check the providers and their sign-in                           |

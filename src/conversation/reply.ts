@@ -23,7 +23,7 @@ import { previewText, takeAttachments } from "./attachments.js";
 import { type ImageBlock, imageExtension, planSteps, textOf } from "./content.js";
 import type { Invocation } from "./invocation.js";
 import { delivered, lostText, stageFiles, unattachedText } from "./output-files.js";
-import { WorkLog } from "./work-log.js";
+import { WorkLog, type WorkSoFar } from "./work-log.js";
 
 export interface RenderContext {
   readonly agentName: string;
@@ -106,6 +106,11 @@ export class ReplyView {
   /** Whether it holds an answer: words no tool call has followed. */
   public get answered(): boolean {
     return this.answerText().length > 0;
+  }
+
+  /** What the agent has done for it so far. */
+  public get soFar(): WorkSoFar {
+    return this.#work.soFar;
   }
 
   public async start(): Promise<void> {
