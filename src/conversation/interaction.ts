@@ -9,6 +9,7 @@ import type {
   RequestPermissionRequest,
   RequestPermissionResponse,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import { z } from "zod";
 import { known } from "../acp/known.js";
 import type { Question } from "../core/channel.js";
 import type { Answer, Asking } from "../core/questions.js";
@@ -36,7 +37,7 @@ export async function answerPermission(
   if (asks === undefined) return rejected;
   const answer = await asks.ask(
     {
-      prompt: [request.title, request.description].filter(Boolean).join("\n\n"),
+      prompt: permissionPrompt(request),
       options: request.options.map((option) => ({ id: option.optionId, label: option.name })),
       // What the person writes instead of deciding goes to the agent as their next message.
       ...(reject === undefined ? {} : { written: "instead" }),
@@ -47,6 +48,30 @@ export async function answerPermission(
   if ("written" in answer) return rejected;
   const option = request.options.find((candidate) => candidate.optionId === answer.picked[0]);
   return option === undefined ? cancelled : selected(option.optionId);
+}
+
+/** What is asked, a command in it as code: whole, and with its lines as they are. */
+function permissionPrompt({ title, description, subject }: RequestPermissionRequest): string {
+  const command = commandOf(subject);
+  // Claude gives the command itself as the title.
+  const heading = title === command ? "Run this command?" : title;
+  const code = command === undefined ? undefined : codeBlock(command);
+  return [heading, code, description].filter(Boolean).join("\n\n");
+}
+
+function commandOf(received: RequestPermissionRequest["subject"]): string | undefined {
+  if (received == null) return undefined;
+  const subject = known(received, "type");
+  if (subject.type === "command") return subject.command;
+  if (subject.type !== "tool_call") return undefined;
+  return z.object({ command: z.string() }).safeParse(subject.toolCall.rawInput).data?.command;
+}
+
+/** Its fence is longer than any in the text, which would end it otherwise. */
+function codeBlock(text: string): string {
+  const inside = text.match(/`+/gu)?.map(({ length }) => length) ?? [];
+  const fence = "`".repeat(Math.max(3, ...inside.map((length) => length + 1)));
+  return `${fence}\n${text}\n${fence}`;
 }
 
 /** Answer a form or a page to open; `answered` hears what the person said to a form. */

@@ -2,6 +2,12 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- When an agent asks before it runs a command, the question shows the command as code, whole and with its lines as they are, and the reason under it. The chat read the command as Markdown: its lines ran together, and parts of it turned bold or into links.
+
 ## [0.6.0-beta20] - 2026-12-28
 
 What to do yourself after this update:
