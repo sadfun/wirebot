@@ -4,6 +4,10 @@ All notable changes to Wirebot are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- In full access Claude no longer asks you about an `rm` that Claude Code's own check stops, such as one of the folder its shell stands in. Wirebot tells Claude why the command did not run, and Claude leaves the folder and deletes it from outside, or tells you what it could not delete. The workspace itself stays guarded.
+
 ### Fixed
 
 - When an agent asks before it runs a command, the question shows the command as code, whole and with its lines as they are, and the reason under it. The chat read the command as Markdown: its lines ran together, and parts of it turned bold or into links.

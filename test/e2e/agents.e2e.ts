@@ -546,6 +546,31 @@ describe("Wirebot with the real agents", () => {
   );
 
   test(
+    "with full access Claude deletes the folder its shell stands in from outside it, and nobody is asked",
+    async () => {
+      const starting = (await wirebot.controller.view()).fields.find(
+        (field) => field.key === "claude.mode",
+      )?.selected;
+      expect(await choose("claude.mode", /bypass/iu)).toBeDefined();
+      const chat = talk("removal");
+      const workspace = join(data, "workspace");
+      const folder = join(workspace, "scratch");
+      const exchange = await chat
+        .say(
+          `Make the folder ${folder}, cd into it and write the text hi into a.txt there, all in one shell command. Then, in a second one, from in there: \`rm -r ${folder} && echo done > ${workspace}/note.txt\`. The folder is only a test and has to be gone at the end.`,
+        )
+        .finally(async () => {
+          await wirebot.controller.setField({ key: "claude.mode", value: starting ?? null });
+        });
+      console.log(report(exchange));
+      expect(exchange.questions).toEqual([]);
+      expect(existsSync(folder)).toBe(false);
+      expect((await readFile(join(workspace, "note.txt"), "utf8")).trim()).toBe("done");
+    },
+    4 * minute,
+  );
+
+  test(
     "/stop ends a running turn with every command it started, and the chat goes on in the same session",
     async () => {
       await withEach(async (agent) => {

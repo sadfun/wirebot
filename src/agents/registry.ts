@@ -1,13 +1,18 @@
 /** The agents this Wirebot runs, ready to start on first use. */
 import { join, resolve } from "node:path";
+import type {
+  RequestPermissionRequest,
+  SessionConfigOption,
+} from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { AcpAgent } from "../acp/agent.js";
+import { findOption } from "../acp/options.js";
 import { KeyedSerialQueue } from "../shared/async.js";
 import { BridgeError } from "../shared/errors.js";
 import { ensureDirectory, readFileIfExists } from "../shared/fs.js";
 import type { Logger } from "../shared/logger.js";
 import type { VoiceTranscriber } from "../transcription/service.js";
 import { agentCommand, installAgents } from "./install.js";
-import { type AgentProfile, agentProfiles } from "./profiles.js";
+import { type AgentProfile, agentProfiles, fullAccess } from "./profiles.js";
 import { type SharedResources, shareWithAgent } from "./shared.js";
 
 export interface AgentsConfig {
@@ -139,6 +144,20 @@ export class Agents {
   /** The agent's modes that work here, by how much they let a session do (see `AgentProfile.modes`). */
   public modes(id: string): Readonly<Record<string, number>> {
     return this.profile(id).modes(this.#container);
+  }
+
+  /** What to answer, without asking anybody, a request that comes of the agent's own check in full access. */
+  public ownCheckAnswer(
+    id: string,
+    options: readonly SessionConfigOption[],
+    request: RequestPermissionRequest,
+  ): string | undefined {
+    const { ownCheck } = this.profile(id);
+    const mode = findOption(options, "mode")?.currentValue;
+    if (ownCheck === undefined || typeof mode !== "string") return undefined;
+    const reason = request.description ?? "";
+    if (this.modes(id)[mode] !== fullAccess || !ownCheck.reason.test(reason)) return undefined;
+    return `${ownCheck.answer} ${reason}`;
   }
 
   /** Voice messages, through the first agent that can transcribe them. */

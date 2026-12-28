@@ -12,6 +12,9 @@ import { atomicWriteFile, readFileIfExists } from "../shared/fs.js";
 import { ChatGptVoiceTranscriber, type VoiceTranscriber } from "../transcription/service.js";
 import { CurlImpersonateTransport } from "../transcription/transport.js";
 
+/** Of a mode that lets a session do anything. */
+export const fullAccess = 4;
+
 export interface AgentProfile {
   /** Stable id, stored with every session the agent holds. */
   readonly id: string;
@@ -26,7 +29,7 @@ export interface AgentProfile {
   /**
    * The values of the agent's `mode` option that work here, in the Wirebot
    * container or not, by how much they let a session do on its own: 0 changes
-   * nothing, 4 does anything. A task may not be let do more than the session
+   * nothing, `fullAccess` does anything. A task may not be let do more than the session
    * that hands it over.
    */
   readonly modes: (container: boolean) => Readonly<Record<string, number>>;
@@ -37,6 +40,12 @@ export interface AgentProfile {
    * (`_meta`), also for one where nobody can be asked.
    */
   readonly sessionMeta?: (unattended: boolean) => Readonly<Record<string, unknown>>;
+  /**
+   * The agent's own check that stops a command in full access too, known by the
+   * reason the agent gives. Nobody is asked about it there: `answer` goes to the
+   * agent at once.
+   */
+  readonly ownCheck?: { readonly reason: RegExp; readonly answer: string };
   /** The adapter reads the account's quota only through an open session. */
   readonly quotaThroughSession?: boolean;
   /** Seed the agent's own configuration in a fresh home. */
@@ -56,7 +65,7 @@ const codex: AgentProfile = {
   // Codex would ask before every command instead.
   modes: (container) => ({
     ...(container ? {} : { "read-only": 0, "workspace-write": 2, agent: 3 }),
-    "agent-full-access": 4,
+    "agent-full-access": fullAccess,
   }),
   env: (container) => ({
     // A browser sign-in cannot reach the user; the device code can.
@@ -81,7 +90,15 @@ const claude: AgentProfile = {
   home: { variable: "CLAUDE_CONFIG_DIR", directory: "claude-home" },
   skills: "skills",
   // Claude Code itself holds a session to its mode, container or not.
-  modes: () => ({ plan: 0, default: 1, acceptEdits: 2, auto: 3, bypassPermissions: 4 }),
+  modes: () => ({ plan: 0, default: 1, acceptEdits: 2, auto: 3, bypassPermissions: fullAccess }),
+  // No mode turns off its check of what `rm` deletes, and a request that comes of it
+  // has no mark but these words. It guards the workspace and what is above it wherever
+  // the shell stands, and any other folder only while the shell is inside.
+  ownCheck: {
+    reason: /\bdangerous (?:rm|rmdir|removals?)\b|\bruns rm and could not be checked\b/iu,
+    answer:
+      "Nobody refused this: Claude Code's own check against dangerous removals stopped the command, and nothing of it ran. The person is not asked about it. If the task does call for this removal, do it openly: first `cd` out of the folder in a call of its own, then delete it by its full path in the next, and the same check judges it again. If it is stopped again, leave it, finish the rest, and tell the person what you wanted to delete and why.",
+  },
   // "Before the first session, there is no query to read through" (its quota-status.ts).
   quotaThroughSession: true,
   // Remote markers switch the adapter to an interactive `/login` that a pipe cannot drive.

@@ -17,7 +17,7 @@ import type {
   StateUpdate,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { AcpAgent, SessionListener } from "../acp/agent.js";
-import { isRequestCancelled } from "../acp/errors.js";
+import { isRequestCancelled, notAsked } from "../acp/errors.js";
 import { known } from "../acp/known.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import { askedInPassing } from "./form.js";
@@ -70,6 +70,12 @@ export interface SessionEvents {
   ended(): void;
 }
 
+/** As `Agents.ownCheckAnswer`, for the session's agent. */
+type OwnCheckAnswer = (
+  request: RequestPermissionRequest,
+  options: readonly SessionConfigOption[],
+) => string | undefined;
+
 interface Pending {
   readonly invocation: Invocation;
   readonly said: Incoming;
@@ -109,6 +115,7 @@ export class LiveSession implements SessionListener {
   public briefed: Briefed | undefined;
   readonly #render: RenderContext;
   readonly #events: SessionEvents;
+  readonly #ownCheckAnswer: OwnCheckAnswer;
   #configOptions: readonly SessionConfigOption[] = [];
   /** Messages sent and not yet taken in: the agent may hold one until its work ends. */
   readonly #pending: Pending[] = [];
@@ -142,12 +149,14 @@ export class LiveSession implements SessionListener {
     origin: SessionOrigin,
     render: RenderContext,
     events: SessionEvents,
+    ownCheckAnswer: OwnCheckAnswer,
   ) {
     this.agent = agent;
     this.ref = { agent: agent.id, sessionId };
     this.origin = origin;
     this.#render = render;
     this.#events = events;
+    this.#ownCheckAnswer = ownCheckAnswer;
   }
 
   /** Whether the agent is working on something shown here, or its reply is still on its way. */
@@ -305,6 +314,8 @@ export class LiveSession implements SessionListener {
     request: RequestPermissionRequest,
     signal: AbortSignal,
   ): Promise<RequestPermissionResponse> {
+    const answer = this.#ownCheckAnswer(request, this.configOptions);
+    if (answer !== undefined) throw notAsked(answer);
     const { asks } = this.asker;
     return await this.asking(signal, async (open) => await answerPermission(asks, request, open));
   }

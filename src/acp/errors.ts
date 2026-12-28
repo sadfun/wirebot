@@ -20,3 +20,12 @@ export function isInvalidParams(error: unknown): boolean {
 export function isRequestCancelled(error: unknown): boolean {
   return error instanceof RequestError && error.code === -32800;
 }
+
+/**
+ * An answer to an agent's permission request that nobody was asked for. ACP's
+ * own answer only says which option the person picked, and the agent would take
+ * a refusal for theirs; an error's words reach it as they are.
+ */
+export function notAsked(words: string): RequestError {
+  return new RequestError(-32603, words);
+}

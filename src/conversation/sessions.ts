@@ -504,6 +504,7 @@ export class Sessions {
         // Let go now, as after a quiet while: its next use resumes it.
         ended: () => void this.close(entry),
       },
+      (asked, options) => this.#options.agents.ownCheckAnswer(agent.id, options, asked),
     );
     grant.bind(session);
     const entry: LiveEntry = {

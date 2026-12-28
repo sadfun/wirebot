@@ -246,6 +246,8 @@ In a group chat, a channel or a thread, the agent is told who wrote each message
 
 An agent that needs a word from you asks in the chat, with buttons: a permission request with the options it offers, or a question with its answers. Take one, or simply write: your next message is the answer to a question. Written under a permission request, it refuses every request open in the chat and tells the agent what to do instead. A request of a task that works out of sight takes its buttons only.
 
+In full access (`bypassPermissions`) Claude Code still stops some `rm` commands, such as one that deletes the folder its shell stands in. Wirebot does not ask you about those: it tells Claude why the command did not run, and Claude leaves the folder and deletes it from outside. The workspace itself, and what is above it, Claude cannot delete with `rm` even if you ask.
+
 A question waits for as long as you need. `/stop`, `/new` and moving the chat to another provider withdraw it.
 
 ### Files
