@@ -2,6 +2,44 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.6.0] - 2026-12-28
+
+Claude joins Codex, every chat can move between the two, and the agents get the messengers' own APIs. This section says what changed since 0.5.1; the sections of the betas below have every detail.
+
+What to do yourself after this update:
+
+- **There is no way back to 0.5.1** on the same volume: it does not start on what 0.6.0 writes. Chats, schedules, files and Codex's sign-in are carried over. If you want a way back, copy the volume before you update; a quick install updates by itself, unless you turn `wirebot-updater` off first.
+- **Slack**: put the manifest from [docs/slack.md](docs/slack.md) into your app and reinstall the app. Its new permissions and events let the bot answer the message that invites it to a channel, react, and use Slack's API for the agents. Inside a thread, commands are `@Wirebot /new`. If you renamed the command `/wirebot`, name it so again.
+- **Discord**: open the bot's invite link again with the **Attach Files** and **Add Reactions** permissions ([docs/discord.md](docs/discord.md)), or its files cannot reach you. Each command is now one of its own: `/new`, not `/wirebot new`.
+- **`CODEX_CHATGPT_TOKEN`** is no longer read: sign Codex in with `/login codex`.
+- **Paths**: the first start moves what is in `/data/workspace` to `/data/workspace/default`. Full paths written down before, as in a script or a schedule's prompt, need `/default` added. Nothing moves if you set `CODEX_WORKSPACE` yourself.
+- **Enter the container** with `docker compose exec wirebot as-agent bash`.
+
+### Added
+
+- **Claude**, on your Claude plan or an API key, with Opus 5.6 and Sonnet 5.6. Both providers run in their own harnesses, through their [Agent Client Protocol](https://agentclientprotocol.com) adapters.
+- `/model` moves a chat to another provider or model, and the next one gets what was said, up to 300,000 bytes; in a longer chat the oldest is left out.
+- Agents hand tasks to each other, on any model, and follow them: how far a task is, a list of tasks, a word to one that works or has ended.
+- `/readonly` keeps the agents of a chat from changing files, for Codex and Claude alike (Docker).
+- Agents use the bot's own API in Telegram, Slack and Discord: they write to other chats, read around a message, send files and react. Every event of the bot is copied to `/data/events`, about 100 MB per messenger, for scripts to follow.
+- Files both ways in Discord. In every messenger, a reply and its files come together.
+- Agents' questions reach you as buttons and wait as long as you need; a reply being written has a **Stop** button in Slack and in private Telegram chats.
+- Schedules run once, monthly, yearly or a number of times. Long-running scripts are services in `/data/services`.
+- The skills, instructions and MCP servers you set up once are there for both providers.
+
+### Changed
+
+- **Docker**: the agents can no longer read the messengers' tokens or change Wirebot itself, and keep `sudo` for the rest. It needs Linux 5.19 and Docker 23, or newer; without them Wirebot works as before and says so in its log.
+- What a restart, an update or a crash cuts short goes on by itself.
+- `/stop` ends all that runs in the chat, commands left in the background included.
+- In a Telegram group the bot answers when it is called: by a tag, a reply to it, or a command.
+- A scheduled run's last message is posted in its chat, unless it has nothing to tell. Schedules are one list for everyone who may use the bot: anyone allowed may change or delete any of them.
+- The web app is redrawn, with the limits of each provider in a tab of their own.
+
+### Removed
+
+- `/back` (choose with `/model`), `/reload`, and the settings pages for Codex's model, providers, access, features and environment. What you set there still applies, and is changed in `/data/codex-home/config.toml`.
+
 ## [0.6.0-beta22] - 2026-12-28
 
 ### Added
