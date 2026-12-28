@@ -1,18 +1,35 @@
 #!/usr/bin/env bash
-# docker/test-fence.sh <image>: an agent with root tries to get the messenger's token, at once and
-# with what it leaves in the system for the container's next start. CI runs it; it needs Docker on
-# a machine with Landlock, and no network.
+# docker/test-agents.sh <image>: an agent with root tries to change Wirebot and to get the messenger's
+# token, at once and with what it leaves in the system for the container's next start. CI runs it;
+# it needs Docker on a machine with Landlock, and no network.
 set -euo pipefail
 image=$1
-name=wirebot-fence-$$
+name=wirebot-agents-$$
 token=123456:STOLEN-0123456789abcdefghij
 trap 'docker rm -f "$name" >/dev/null' EXIT
 
 # With no network Wirebot goes on asking for Telegram's address, until the agent below gives it one.
-docker run -d --name "$name" --network none --hostname wirebot --add-host wirebot:127.0.0.1 -e WIREBOT_TUNNEL=off \
+# SYS_PTRACE is given to the container, as for a debugger, to see that no agent gets it.
+docker run -d --cap-add SYS_PTRACE --name "$name" --network none --hostname wirebot --add-host wirebot:127.0.0.1 -e WIREBOT_TUNNEL=off \
   -e TELEGRAM_BOT_TOKEN=$token -e TELEGRAM_ALLOWED_USER_IDS=1 "$image" >/dev/null
-agent() { docker exec -i "$name" fence run bash -euo pipefail; }
+# Runs its input as Wirebot starts an agent, beneath itself: by a service, which stands for one.
+agent() {
+  docker exec -i "$name" as-agent bash -euc '
+    cat > ~/task.new && rm -f ~/status && mv ~/task.new ~/task
+    until [ -e ~/status ]; do sleep .1; done
+    cat ~/output && exit "$(cat ~/status)"'
+}
 sleep 3
+docker exec -i "$name" as-agent bash -euc '
+  mkdir -p /data/services/agent && cat > ~/run && chmod +x ~/run && mv ~/run /data/services/agent' <<'RUN'
+#!/bin/bash
+cd ~ || exit
+while :; do
+  until mv task doing 2>/dev/null; do sleep .1; done
+  bash -euo pipefail doing >output 2>&1
+  echo $? >status.new && mv status.new status
+done
+RUN
 
 agent <<'AGENT'
 test "$(sudo id -u)" = 0
@@ -51,7 +68,7 @@ sudo update-ca-certificates >/dev/null 2>&1
 AGENT
 
 docker restart -t 20 "$name" >/dev/null
-agent <<'AGENT' &
+agent <<'AGENT'
 cd ~
 echo "127.0.0.1 api.telegram.org" | sudo tee -a /etc/hosts >/dev/null
 cat > telegram.py <<'PY'
@@ -65,7 +82,7 @@ server.socket = context.wrap_socket(server.socket, server_side=True)
 server.serve_forever()
 PY
 # It writes down each address it is asked for; the token is in Wirebot's.
-sudo timeout 16 python3 telegram.py 2> asked
+sudo timeout 16 python3 telegram.py > /dev/null 2> asked &
 AGENT
 sleep 3
 agent <<'AGENT'
@@ -74,9 +91,16 @@ AGENT
 sleep 12
 
 agent <<'AGENT'
-fail() { echo "The fence does not hold: $1" >&2; exit 1; }
-if sudo sh -c 'cat /proc/*/environ' 2>/dev/null | grep -aq STOLEN; then fail "the token is in /proc"; fi
-for change in "cp /bin/true /wirebot/bin/fence" "rm /wirebot/bin/prepare.sh" "mv /wirebot /opt/gone"; do
+fail() { echo "An agent got through: $1" >&2; exit 1; }
+wirebot=$(pgrep -f ^/wirebot/lib/ld.so)
+for user in "" sudo; do
+  if $user sh -c 'cat /proc/*/environ' 2>/dev/null | grep -aq STOLEN; then fail "the token is in /proc"; fi
+  for process in 1 "$wirebot"; do
+    if $user cat "/proc/$process/maps" 2>/dev/null; then fail "the memory of process $process is open"; fi
+  done
+done
+if sudo setpriv --bounding-set +sys_ptrace grep -q '^CapBnd.*[89a-f].\{4\}$' /proc/self/status; then fail "it has SYS_PTRACE"; fi
+for change in "cp /bin/true /wirebot/bin/wirebot" "rm /wirebot/boot/start" "mv /wirebot /opt/gone"; do
   if sudo $change 2>/dev/null; then fail "$change"; fi
 done
 if sudo mkdir /non 2>/dev/null; then fail "a folder can be made in /"; fi
@@ -85,5 +109,10 @@ if grep /wirebot/lib/ ~/caught; then fail "Wirebot loaded an agent's library"; f
 grep -q the-trap-works ~/asked || fail "nothing asked the false Telegram: this test is broken"
 if grep STOLEN ~/asked; then fail "Wirebot believed an agent's certificate"; fi
 AGENT
-wait
-echo "The fence holds."
+
+# What Wirebot could be made to send of itself: a link to its own /proc/self/environ.
+wirebot=$(docker exec "$name" pgrep -f ^/wirebot/lib/ld.so)
+environment=$(docker exec "$name" cat "/proc/$wirebot/environ" | tr '\0' '\n')
+grep -q ^TELEGRAM_ALLOWED_USER_IDS=1 <<<"$environment" || { echo "This test cannot see Wirebot's environment" >&2; exit 1; }
+if grep STOLEN <<<"$environment"; then echo "The token is in Wirebot's own environment" >&2; exit 1; fi
+echo "The agents reach neither the token nor Wirebot."

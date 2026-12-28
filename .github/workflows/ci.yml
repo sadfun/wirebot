@@ -45,5 +45,5 @@ jobs:
         run: |
           docker run --rm wirebot:ci version
           docker run --rm wirebot:ci check
-      - name: The fence keeps the tokens and Wirebot from the agents
-        run: docker/test-fence.sh wirebot:ci
+      - name: The agents reach neither the messengers' tokens nor Wirebot
+        run: docker/test-agents.sh wirebot:ci

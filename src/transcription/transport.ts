@@ -2,7 +2,6 @@ import { spawn } from "node:child_process";
 import { dirname } from "node:path";
 import { externalProcessEnvironment } from "../shared/environment.js";
 import { BridgeError } from "../shared/errors.js";
-import { behindFence } from "../shared/process.js";
 
 export interface TranscriptionRequest {
   readonly path: string;
@@ -103,7 +102,7 @@ async function runCurl(
   cwd: string,
 ): Promise<CurlResult> {
   return await new Promise<CurlResult>((resolve, reject) => {
-    const child = spawn(...behindFence(binary, args), {
+    const child = spawn(binary, args, {
       cwd,
       env: externalProcessEnvironment(),
       stdio: ["pipe", "pipe", "pipe"],

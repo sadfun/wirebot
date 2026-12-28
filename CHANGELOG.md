@@ -2,13 +2,25 @@
 
 All notable changes to Wirebot are documented in this file.
 
-## [0.6.0-beta20] - Unreleased
+## [0.6.0-beta20] - 2026-12-28
+
+What to do yourself after this update:
+
+- **Enter the container** with `docker compose exec wirebot as-agent bash`; `fence` is gone.
+- **Quick install**: run the installer once more. It keeps your settings and writes a new updater. The old one cannot ask this version whether it is working, and would update in the middle of a task.
+
+### Changed
+
+- **Docker**: what keeps the agents from the messengers' tokens and from Wirebot itself is much simpler: three short scripts in place of a program of our own that stood between the agents and everything they ran. The agents are the same ordinary user with `sudo`, and what they cannot reach is the same. For the agents:
+  - `sudo` no longer works in the shell of another user, over SSH into the container, or in a `cron` job.
+  - `crontab` no longer needs `sudo`, and files of root can be read and changed without it.
+  - An agent can end Wirebot's process, as with `pkill -f wirebot`; the container then starts again, and the work goes on.
 
 ### Fixed
 
+- **Docker**: programs under `sudo` in a terminal that a person opened in the container can use that terminal (`/dev/tty`), as to ask for a password.
 - **Docker**: scripts an agent runs with `sudo` see who ran them: `SUDO_USER`, `SUDO_UID` and `SUDO_GID` named root, so what such a script gives back to its user stayed root's.
-- **Docker**: a command run through `sudo` or `fence run` with its input or output closed (`<&-`) returns its own exit code, not 137.
-- **Docker**: when the fence around the agents cannot be put up, the container ends and says why; it used to hang.
+- **Docker**: a command run through `sudo` with its input or output closed (`<&-`) returns its own exit code, not 137.
 
 ## [0.6.0-beta19] - 2026-12-27
 

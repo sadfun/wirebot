@@ -39,36 +39,40 @@ const envSchema = z.object({
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
 });
 
+/** Secrets that nobody but Wirebot itself is given. docker/as-agent names them too. */
+export const messengerTokenKeys = [
+  "TELEGRAM_BOT_TOKEN",
+  "SLACK_BOT_TOKEN",
+  "SLACK_APP_TOKEN",
+  "DISCORD_BOT_TOKEN",
+  // No longer read, but an older installation's .env may still hold it.
+  "CODEX_CHATGPT_TOKEN",
+] as const;
+
 /**
  * Variables that agent, npm and cloudflared subprocesses never inherit from
  * Wirebot: its credentials and channel wiring, and what it tells agents
  * itself. Kept next to the schema so a new secret variable is scrubbed in
  * the same edit that adds it; `externalProcessEnvironment` in
- * shared/environment.ts consumes this set. The tokens are named in
- * docker/fence.c too, for what starts there before Wirebot.
+ * shared/environment.ts consumes this set.
  */
 export const bridgeOnlyEnvironmentKeys: ReadonlySet<string> = new Set([
-  // No longer read, but an older installation's .env may still hold them.
+  ...messengerTokenKeys,
+  // No longer read, but an older installation's .env may still hold it.
   "CODEX_CHATGPT_ACCOUNT_ID",
-  "CODEX_CHATGPT_TOKEN",
   "DISCORD_ADMIN_USER_IDS",
   "DISCORD_ALLOWED_USER_IDS",
-  "DISCORD_BOT_TOKEN",
   "PUBLIC_URL",
   "SLACK_ADMIN_USER_IDS",
   "SLACK_ALLOWED_USER_IDS",
-  "SLACK_APP_TOKEN",
-  "SLACK_BOT_TOKEN",
   "TELEGRAM_ALLOWED_USER_IDS",
   "TELEGRAM_API_BASE",
-  "TELEGRAM_BOT_TOKEN",
   "TELEGRAM_POLL_TIMEOUT",
   // What src/native tells agents: inherited, they are those of the Wirebot that started this one.
   "SVDIR",
   "WIREBOT_DISCORD_API",
   "WIREBOT_DISCORD_TOKEN",
   "WIREBOT_EVENTS",
-  "WIREBOT_FENCE",
   "WIREBOT_SLACK_API",
   "WIREBOT_SLACK_TOKEN",
   "WIREBOT_TELEGRAM_API",

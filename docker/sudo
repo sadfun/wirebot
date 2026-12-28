@@ -1,0 +1,15 @@
+#!/bin/bash
+# The agents' `sudo`. No program can make them root by its setuid bit (docker/as-agent), the real
+# sudo neither; but they have root's capabilities, so they become root here, and root runs the real
+# one. Another user, as after `su` or in a cron job, has none of these, and cannot.
+real=/usr/bin/sudo.real
+[ "${0##*/}" != sudoedit ] || set -- -e "$@"
+if [ $UID = 0 ] || ! grep -q '^NoNewPrivs:.1' /proc/self/status; then exec $real "$@"; fi
+
+# Scripts give files back to the user named here; run by root, the real one would name root. When it
+# edits a file, it takes no variables.
+case " $* " in
+  *" -e "* | *" --edit "*) ;;
+  *) set -- SUDO_USER=wirebot SUDO_UID=$UID SUDO_GID="$(id -g)" "$@" ;;
+esac
+exec setpriv --reuid=0 --regid=0 --init-groups $real "$@"

@@ -13,7 +13,7 @@ import { deferred } from "../shared/async.js";
 import { externalProcessEnvironment } from "../shared/environment.js";
 import { BridgeError } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
-import { behindFence, terminateChild } from "../shared/process.js";
+import { terminateChild } from "../shared/process.js";
 
 /** Cloudflare's own address for asking for a tunnel stands in cloudflared's errors. */
 const urlPattern = /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/u;
@@ -139,14 +139,8 @@ export class QuickTunnel {
     const { host, port } = this.#options;
     const origin = `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${port}`;
     return spawn(
-      ...behindFence(cloudflaredBinary, [
-        "tunnel",
-        "--protocol",
-        "http2",
-        "--no-autoupdate",
-        "--url",
-        origin,
-      ]),
+      cloudflaredBinary,
+      ["tunnel", "--protocol", "http2", "--no-autoupdate", "--url", origin],
       {
         env: externalProcessEnvironment(),
         stdio: ["ignore", "pipe", "pipe"],

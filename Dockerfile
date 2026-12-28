@@ -25,11 +25,18 @@ RUN bun build --compile --minify --bytecode --sourcemap \
       --target="bun-linux-$([ "$TARGETARCH" = "arm64" ] && echo arm64 || echo x64)" \
       src/cli/main.ts --outfile dist/wirebot
 
-# The fence between the agents and Wirebot, static: docker/fence.c says why.
-FROM alpine:3.22 AS fence
-RUN apk add --no-cache gcc musl-dev linux-headers
-COPY docker/fence.c ./
-RUN gcc -static -O2 -Wall -Wextra -Werror -o /fence fence.c
+# What runs in the container before the agents are kept from Wirebot (docker/as-agent), with nothing
+# of the system: Ubuntu's own setpriv is too old for Landlock.
+FROM alpine:3.22 AS boot
+RUN apk add --no-cache busybox-static tini-static setpriv libcap-ng \
+    && mkdir /boot \
+    && cp /sbin/tini-static /boot/tini \
+    && cp /bin/busybox.static /boot/busybox \
+    && for name in sh true mkdir chown stat find mv touch readlink rm cp date; do \
+         ln -s busybox /boot/$name; \
+       done \
+    && cp /lib/ld-musl-*.so.1 /boot/ld.so \
+    && cp -L "$(which setpriv)" /usr/lib/libcap-ng.so.0 /boot
 
 # Runtime stage: an Ubuntu machine for the agents. Wirebot, the agents'
 # adapters and Wirebot's skills live in the image under /wirebot, which the agents can read and
@@ -80,15 +87,15 @@ RUN set -eu; \
     rm /tmp/curl-impersonate.tgz; \
     chmod 0755 /wirebot/bin/cloudflared /wirebot/bin/curl-impersonate
 
-# The agents' user owns /data and has passwordless sudo. Behind the fence no program becomes root
-# by itself, so `sudo` is the fence, which has the real one run there. Nor can a folder be made in
-# the root there: these are what people and installers make.
+# The agents' user owns /data and has passwordless sudo, by a script in place of the real one
+# (docker/sudo). A folder cannot be made in the root later (docker/as-agent): these are what people
+# and installers make.
 RUN userdel -r ubuntu \
     && useradd --uid 1000 --no-create-home --home-dir /data/home --shell /bin/bash wirebot \
     && echo "wirebot ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/wirebot \
     && chmod 0440 /etc/sudoers.d/wirebot \
     && dpkg-divert --local --rename --divert /usr/bin/sudo.real --add /usr/bin/sudo \
-    && ln -s /wirebot/bin/fence /usr/bin/sudo \
+    && ln -s /wirebot/bin/sudo /usr/bin/sudo \
     && mkdir -p /data /app /code /nix /src /workspace
 
 # Persistable system surfaces: /usr/local's image content becomes a seed that
@@ -102,12 +109,12 @@ COPY --from=build /app/dist/wirebot /wirebot/bin/wirebot
 COPY --from=build /app/dist/miniapp/public /wirebot/miniapp
 COPY --from=build /app/agents /wirebot/agents
 COPY capabilities/skills /wirebot/skills
-COPY --from=fence /fence /wirebot/bin/fence
-COPY docker/prepare.sh /wirebot/bin/prepare.sh
-RUN chmod 0755 /wirebot/bin/wirebot /wirebot/bin/prepare.sh \
+COPY --from=boot /boot /wirebot/boot
+COPY docker/start /wirebot/boot/start
+COPY docker/as-agent docker/sudo /wirebot/bin/
+RUN chmod 0755 /wirebot/bin/wirebot /wirebot/bin/as-agent /wirebot/bin/sudo /wirebot/boot/start \
     # The build runs as root; the agents' user only needs to read and execute.
-    && chmod -R a+rX /wirebot/agents /wirebot/skills /wirebot/miniapp /wirebot/seed \
-    && mkdir /wirebot/run
+    && chmod -R a+rX /wirebot/agents /wirebot/skills /wirebot/miniapp /wirebot/seed
 # Wirebot's own loader and libraries: the agents may change the system's. Where these would look
 # for more code in the system, they have a folder that does not exist, and that no agent can make:
 # files left out of Wirebot's reach would not do, since an agent may put links in their place.
@@ -130,5 +137,5 @@ ENV WIREBOT_CONTAINER=1 \
     PATH=/wirebot/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 EXPOSE 8787
-ENTRYPOINT ["/wirebot/bin/fence", "init"]
+ENTRYPOINT ["/wirebot/boot/tini", "--", "/wirebot/bin/as-agent", "/wirebot/boot/start"]
 CMD ["start"]

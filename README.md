@@ -105,7 +105,7 @@ Everything personal lives in the **`/data` volume** and survives every update:
 | `/data/transcripts`  | What was said in each chat, with every agent, for the agents to read back         |
 | `/data/*.json`       | Wirebot conversations, settings, and scheduled runs                               |
 
-The agents run as an unprivileged user with passwordless sudo, so `apt-get install` works — but apt installs land outside `/data` and disappear on the next image update. A one-off need can use apt; software worth keeping belongs in `/usr/local`, the home directory, or Homebrew. The bundled `wirebot-runtime` skill tells the agents so. Popular missing tools are good candidates for the image itself; open an issue.
+The agents run as an ordinary user with passwordless sudo, so `apt-get install` works — but apt installs land outside `/data` and disappear on the next image update. A one-off need can use apt; software worth keeping belongs in `/usr/local`, the home directory, or Homebrew. The bundled `wirebot-runtime` skill tells the agents so. Popular missing tools are good candidates for the image itself; open an issue.
 
 Inside the container the agents' own command sandboxes are off: Codex starts in its Full access mode and Claude in `bypassPermissions`, because the container is the sandbox and the machine belongs to the agents. Codex's other modes run each command in a sandbox of its own, which Docker's default profiles keep from starting, so in them Codex asks before every command, and a task handed to Codex in the container runs in Full access or not at all.
 
@@ -115,13 +115,18 @@ Anything with access to the container has access to everything in it, including 
 
 ### What the agents cannot reach
 
-An agent has root in the container and may do there what it likes, except for two things: it cannot read the messengers' tokens, and it cannot change Wirebot itself, which is in `/wirebot`. All that the agents run is behind a fence made with the kernel's [Landlock](https://landlock.io), with `sudo` too. Wirebot itself runs nothing of the system, which the agents can change: it has its own libraries, and trusts only the certificate authorities built into it. Everything in `/data` is open to the agents: the providers' sign-ins, the transcripts, and Wirebot's settings and schedules. So is the bot, through [its API](#the-messengers-own-apis).
+An agent has root in the container and may do there what it likes, except for two things: it cannot read the messengers' tokens, and it cannot change Wirebot itself, which is in `/wirebot`. The kernel's [Landlock](https://landlock.io) sees to it, with `sudo` too. Wirebot itself runs on nothing of the system, which the agents can change: it has its own libraries, and trusts only the certificate authorities built into it. Everything in `/data` is open to the agents: the providers' sign-ins, the transcripts, and Wirebot's settings and schedules. So is the bot, through [its API](#the-messengers-own-apis).
 
-- **It needs** Linux 5.19 and Docker 23, or newer. Without them, as on Ubuntu 22.04 with its original kernel or in Docker Desktop, Wirebot works all the same and says on the first line of its log that there is no fence.
-- **To enter the container**, run `docker compose exec wirebot fence run bash`: it puts you behind the fence, as the agents' user. A plain `docker compose exec wirebot bash` stays outside, with the tokens in its environment, and runs programs an agent may have changed.
-- **Do not** mount Docker's socket into the container or run it `privileged`: either leads around the fence. So does a Telegram Bot API server of your own at an `http://` address: an agent can take its place and be sent the token.
+- **It needs** Linux 5.19 and Docker 23, or newer. Without them, as on Ubuntu 22.04 with its original kernel or in Docker Desktop, Wirebot works all the same and says on the first line of its log that nothing keeps the agents from either.
+- **To enter the container**, run `docker compose exec wirebot as-agent bash`: you are the agents' user there, with their rights. A plain `docker compose exec wirebot bash` has the tokens in its environment, and runs programs an agent may have changed.
+- **Do not** mount Docker's socket into the container or run it `privileged`: either leads around this. So does a Telegram Bot API server of your own at an `http://` address: an agent can take its place and be sent the token.
 - **A certificate authority of your own**, as a company's proxy has, goes to Wirebot by `NODE_EXTRA_CA_CERTS`, a file you mount read-only; one added to the system reaches only the agents.
-- **For the agents** two things differ from an ordinary machine. A new folder cannot be made directly in `/`, where `/app`, `/code`, `/nix`, `/src` and `/workspace` are ready; `/opt`, `/srv` and the rest are as usual. And only `sudo` makes a program root: `crontab` or `su` needs it in front.
+- **For the agents** a few things differ from an ordinary machine:
+  - A new folder cannot be made directly in `/`, where `/app`, `/code`, `/nix`, `/src` and `/workspace` are ready; `/opt`, `/srv` and the rest are as usual.
+  - `sudo` works for the agents and all they start, their services too, but not in the shell of another user, over SSH into the container or in a `cron` job. Nothing else makes a program root: `su` needs `sudo` in front.
+  - They can read and change files of root without `sudo`, which they could with it anyway.
+  - No program gets `SYS_PTRACE`, though you give it to the container: a debugger can start a program, but not attach to one that runs.
+  - An agent can end Wirebot's process, as with `pkill -f wirebot`. The container then starts again, and the work goes on.
 
 ### Updates
 
@@ -362,7 +367,7 @@ docker build .     # the release image
 
 Source runs keep the agents' own sandboxes on — Codex's `workspace-write` and Claude's `acceptEdits` mode — and store state under `./.wirebot`. There a command that reaches a messenger's API may need an approval (Claude asks for one; Codex's Auto review grants most itself), and nobody answers a scheduled run's, so such a run may be unable to use the API, to read as to write; Wirebot still posts its last message. They install the pinned agents on first start (`agents/bun.lock`, run by Wirebot itself as Bun). cloudflared and curl-impersonate come from PATH: without cloudflared or `PUBLIC_URL` there is no web address, and without curl-impersonate voice messages are not transcribed. `wirebot check` starts every agent and says whether it is signed in.
 
-In the image, `docker/fence.c` is the container's first process and the fence around the agents; everything Wirebot starts goes through it (`behindFence` in `src/shared/process.ts`).
+In the image, `docker/as-agent` keeps the agents from Wirebot: the container starts Wirebot with it, and so all that Wirebot starts. `docker/sudo` is the agents' `sudo`, and `docker/start` prepares `/data` at each start. `docker/test-agents.sh <image>` tries to get through.
 
 Messaging transports depend only on `src/core/channel.ts`; Telegram, Slack, and Discord implement the same contract. Agents depend only on ACP: `src/acp` is the client, and `src/agents/profiles.ts` says what ACP does not — which adapter runs an agent, where it keeps its home, and its defaults. Adding an ACP agent is one entry there and one line in `agents/package.json`. Every session gets Wirebot's own MCP server, on localhost, with a bearer token of its own, so a tool knows which chat and session it acts for.
 

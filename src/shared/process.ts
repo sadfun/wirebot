@@ -2,20 +2,6 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { BridgeError } from "./errors.js";
 
-/**
- * How to start a program that is not Wirebot itself. In the container it runs
- * behind the fence that keeps the messengers' tokens and Wirebot's own files
- * from the agents (docker/fence.c), which passes on its files, its signals and
- * its exit code; where there is no fence, as it is.
- */
-export function behindFence(
-  command: string,
-  args: readonly string[],
-): [command: string, args: readonly string[]] {
-  const fence = process.env.WIREBOT_FENCE;
-  return fence === undefined ? [command, args] : [fence, ["run", command, ...args]];
-}
-
 /** SIGTERM the child and wait for it to exit, escalating to SIGKILL after `graceMs`. */
 export async function terminateChild(child: ChildProcess, graceMs = 5_000): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
