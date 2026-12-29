@@ -15,13 +15,13 @@ import type { Agents } from "../agents/registry.js";
 import type { RunMessages, RunPlace } from "../automations/answer.js";
 import { isAllowed } from "../automations/schedules.js";
 import {
-  commandText,
   type MessagingChannel,
   type OpenedChat,
   type ProviderReference,
   sameReference,
 } from "../core/channel.js";
 import type { Chats } from "../core/chats.js";
+import { commandText } from "../core/command-text.js";
 import type { Asking, Questions } from "../core/questions.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";

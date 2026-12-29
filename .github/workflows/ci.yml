@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
       - run: bun install --frozen-lockfile
       - run: bun run check
       - run: bun test
@@ -24,9 +24,6 @@ jobs:
       - name: Compiled binary smoke test
         run: |
           test "$(./dist/wirebot version)" = "$(bun -p 'require("./package.json").version')"
-      # The binary installs the pinned adapters as Bun and starts each agent; none is signed in here.
-      - name: Agents start from the compiled binary
-        run: WIREBOT_DATA_DIR="$RUNNER_TEMP/wirebot" ./dist/wirebot check
   docker:
     strategy:
       matrix:

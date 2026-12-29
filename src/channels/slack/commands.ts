@@ -4,7 +4,8 @@
  * a channel each thread is a chat, so a command typed outside of them has
  * none to act on, and the person who typed it is told where to.
  */
-import { commandText, type InboundCommand } from "../../core/channel.js";
+import type { InboundCommand } from "../../core/channel.js";
+import { commandText } from "../../core/command-text.js";
 import {
   commandName,
   isConversationCommand,

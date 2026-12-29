@@ -10,43 +10,66 @@ permissions:
   contents: write
   packages: write
 
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
 jobs:
-  release:
-    runs-on: ubuntu-latest
+  # Bun compiles only for the platform it runs on, so each architecture has a machine of its own.
+  image:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    outputs:
+      amd64: ${{ steps.digest.outputs.amd64 }}
+      arm64: ${{ steps.digest.outputs.arm64 }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
       - name: Verify tag and package version
         run: |
           package_version=$(bun -p 'require("./package.json").version')
           test "$GITHUB_REF_NAME" = "v$package_version"
       - run: bun install --frozen-lockfile
       - run: bun run check
-      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Resolve image tags
-        id: tags
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          tags="ghcr.io/${{ github.repository }}:${version}"
-          if [[ "$version" != *-* ]]; then
-            tags="$tags,ghcr.io/${{ github.repository }}:latest"
-          fi
-          echo "tags=$tags" >> "$GITHUB_OUTPUT"
-      - name: Build and push the release image
+      - name: Build and push the image, without a tag yet
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.tags.outputs.tags }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+      - id: digest
+        run: echo "${{ matrix.arch }}=${{ steps.build.outputs.digest }}" >> "$GITHUB_OUTPUT"
+  release:
+    needs: image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Tag both images as one
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          tags=(--tag "$IMAGE:$version")
+          if [[ "$version" != *-* ]]; then tags+=(--tag "$IMAGE:latest"); fi
+          docker buildx imagetools create "${tags[@]}" \
+            "$IMAGE@${{ needs.image.outputs.amd64 }}" "$IMAGE@${{ needs.image.outputs.arm64 }}"
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -58,5 +81,5 @@ jobs:
             --verify-tag \
             --generate-notes \
             --title "Wirebot $version" \
-            --notes "Container image: \`ghcr.io/${{ github.repository }}:${version}\`" \
+            --notes "Container image: \`$IMAGE:${version}\`" \
             "${release_flags[@]}"

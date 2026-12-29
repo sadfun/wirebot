@@ -21,10 +21,7 @@ const envSchema = z.object({
   WIREBOT_TUNNEL: z.enum(["auto", "off"]).default("auto"),
   WIREBOT_CONTAINER: z.enum(["0", "1"]).default("0"),
   WIREBOT_DATA_DIR: z.string().min(1).default(".wirebot"),
-  WIREBOT_TOOLCHAINS_DIR: z.string().min(1).optional(),
   WIREBOT_ASSETS_DIR: z.string().min(1).optional(),
-  /** Adapters installed with the image; without it Wirebot installs its pinned ones. */
-  WIREBOT_AGENTS_DIR: z.string().min(1).optional(),
   /** Skills that come with Wirebot, shown to every agent. */
   WIREBOT_SKILLS_DIR: z.string().min(1).optional(),
   /** The agents to run, in order, such as `claude,codex`; all of them by default. */
@@ -112,9 +109,7 @@ export interface AppConfig {
   readonly tunnelMode: "auto" | "off";
   readonly container: boolean;
   readonly dataDirectory: string;
-  readonly toolchainsDirectory: string | undefined;
   readonly assetsDirectory: string | undefined;
-  readonly agentsDirectory: string | undefined;
   readonly skillsDirectory: string | undefined;
   readonly agents: readonly string[] | undefined;
   readonly workspace: string;
@@ -141,9 +136,7 @@ export function loadAppConfig(environment: NodeJS.ProcessEnv = process.env): App
     tunnelMode: parsed.WIREBOT_TUNNEL,
     container: parsed.WIREBOT_CONTAINER === "1",
     dataDirectory: resolve(parsed.WIREBOT_DATA_DIR),
-    toolchainsDirectory: optionalPath(parsed.WIREBOT_TOOLCHAINS_DIR),
     assetsDirectory: optionalPath(parsed.WIREBOT_ASSETS_DIR),
-    agentsDirectory: optionalPath(parsed.WIREBOT_AGENTS_DIR),
     skillsDirectory: optionalPath(parsed.WIREBOT_SKILLS_DIR),
     agents: parsed.WIREBOT_AGENTS?.split(",")
       .map((id) => id.trim().toLowerCase())

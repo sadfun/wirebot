@@ -22,10 +22,10 @@ import type { Logger } from "../shared/logger.js";
 import {
   askChoice,
   type ChoiceOption,
-  commandText,
   type InboundMessage,
   type MessageResponder,
 } from "./channel.js";
+import { commandText } from "./command-text.js";
 
 /**
  * How long a choice on the way to a sign-in stays open. It holds up everyone

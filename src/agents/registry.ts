@@ -17,16 +17,13 @@ import { BridgeError } from "../shared/errors.js";
 import { ensureDirectory, readFileIfExists } from "../shared/fs.js";
 import type { Logger } from "../shared/logger.js";
 import type { VoiceTranscriber } from "../transcription/service.js";
-import { agentCommand, installAgents } from "./install.js";
+import { adapterCommand } from "./adapter.js";
 import { type AgentProfile, agentProfiles, fullAccess } from "./profiles.js";
 import { type SharedResources, shareWithAgent } from "./shared.js";
 
 export interface AgentsConfig {
   readonly dataDirectory: string;
   readonly workspace: string;
-  readonly toolchainsDirectory: string;
-  /** Adapters installed with the image; otherwise Wirebot installs them. */
-  readonly agentsDirectory: string | undefined;
   /** Ids of the agents to run, in order; all of them when undefined. */
   readonly enabled: readonly string[] | undefined;
   readonly container: boolean;
@@ -67,8 +64,6 @@ export class Agents {
 
   public static async create(config: AgentsConfig, logger: Logger): Promise<Agents> {
     const profiles = selectProfiles(config.enabled);
-    const installed =
-      config.agentsDirectory ?? (await installAgents(config.toolchainsDirectory, logger));
     const agents = await Promise.all(
       profiles.map(async (profile) => {
         // Absolute: the adapter runs in the workspace, and a relative home would move with it.
@@ -77,8 +72,7 @@ export class Agents {
         );
         await ensureDirectory(home);
         await profile.prepare?.(home, config.container);
-        const command = await agentCommand(
-          installed,
+        const command = adapterCommand(
           profile,
           home,
           config.workspace,

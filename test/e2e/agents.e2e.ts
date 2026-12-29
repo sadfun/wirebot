@@ -62,10 +62,7 @@ function config(directory: string): AppConfig {
     tunnelMode: "off",
     container: false,
     dataDirectory: directory,
-    toolchainsDirectory: undefined,
     assetsDirectory: undefined,
-    // Installed as on a first start, from agents/bun.lock.
-    agentsDirectory: undefined,
     skillsDirectory: undefined,
     agents: undefined,
     workspace: join(directory, "workspace"),

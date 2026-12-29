@@ -10,6 +10,7 @@
 import { Check, ChevronDown } from "lucide-react";
 import { type ReactElement, useState } from "react";
 import type { SettingField } from "../agents/settings.js";
+import { commandText } from "../core/command-text.js";
 import { requestFieldUpdate } from "./api.js";
 import { cn } from "./cn.js";
 import type { SettingsView } from "./controller.js";
@@ -32,6 +33,7 @@ interface Saving {
 
 export function NewChatDefaults({ settings }: { readonly settings: SettingsView }): ReactElement {
   const data = useAppData();
+  const modelCommand = commandText({ channel: data.provider, isPrivate: true }, "model");
   const [saving, setSaving] = useState<Saving>();
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
   const [othersOpen, setOthersOpen] = useState(false);
@@ -99,7 +101,7 @@ export function NewChatDefaults({ settings }: { readonly settings: SettingsView 
             {starting === undefined
               ? "New chats start with this provider."
               : `New chats start with ${starting.name} and the options below.`}{" "}
-            Send /model in a chat to change that chat’s own.
+            Send {modelCommand} in a chat to change that chat’s own.
           </Hint>
         </section>
       )}
@@ -128,7 +130,9 @@ export function NewChatDefaults({ settings }: { readonly settings: SettingsView 
               <span className="disclosure-title">
                 {`${others.map((agent) => agent.name).join(", ")} options`}
               </span>
-              <span className="disclosure-detail">For chats you move there with /model</span>
+              <span className="disclosure-detail">
+                {`For chats you move there with ${modelCommand}`}
+              </span>
             </span>
             <ChevronDown className="disclosure-chevron" aria-hidden="true" />
           </button>

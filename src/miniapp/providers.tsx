@@ -6,8 +6,10 @@
  */
 import { RotateCw } from "lucide-react";
 import { type ReactElement, useState } from "react";
+import { commandText } from "../core/command-text.js";
 import { requestRestartAgents } from "./api.js";
 import type { AgentView } from "./controller.js";
+import { useAppData } from "./data.js";
 import { ConfirmDialog } from "./dialogs.js";
 import { messageOf } from "./shared.js";
 import { notifyHaptic } from "./telegram.js";
@@ -26,6 +28,7 @@ import {
 } from "./ui.js";
 
 export function ProvidersPage({ agents }: { readonly agents: readonly AgentView[] }): ReactElement {
+  const { provider } = useAppData();
   const waiting = agents.filter((agent) => !agent.signedIn);
   return (
     <>
@@ -52,7 +55,9 @@ export function ProvidersPage({ agents }: { readonly agents: readonly AgentView[
         {waiting.map((agent) => (
           <div key={agent.id} className="callout">
             <span>To sign in to {agent.name}, send this to the bot in a private chat:</span>
-            <CommandChip command={`/login ${agent.id}`} />
+            <CommandChip
+              command={commandText({ channel: provider, isPrivate: true }, `login ${agent.id}`)}
+            />
           </div>
         ))}
       </section>

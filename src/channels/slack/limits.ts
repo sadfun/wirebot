@@ -8,8 +8,11 @@
 export const textByteLimit = 3_800;
 /** A section block takes 3,000 characters; bytes are never fewer. */
 export const sectionByteLimit = 3_000;
-/** A markdown block takes 12,000 characters, and Slack counts them after it has rewritten some. */
-export const markdownLimit = 11_000;
+/**
+ * A markdown block takes 12,000 characters, which Slack counts after it has
+ * rewritten some, and a table in it 10,000: a longer one has the whole block refused.
+ */
+export const markdownLimit = 10_000;
 /** A button's or an option's label, and an option's description, in characters. */
 export const labelLimit = 75;
 export const filesPerMessage = 10;

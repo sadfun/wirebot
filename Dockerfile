@@ -1,29 +1,23 @@
 # syntax=docker/dockerfile:1
 
-# Build stage: compiles the Mini App assets and the wirebot executable, and
-# installs the agents' ACP adapters exactly as agents/bun.lock pins them, with
-# the agents' own binaries for the target architecture. Runs on the build
-# platform and cross-compiles, so no emulation is needed here.
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.4 AS build
-ARG TARGETARCH
+# Build stage: compiles the Mini App assets, the wirebot executable and the
+# agents' ACP adapters, and takes the agents' own programs from their packages.
+# Bun compiles only for the platform it runs on, so each architecture's image is
+# built on that architecture.
+FROM oven/bun:1.5.0 AS build
 WORKDIR /app
 
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
-
-COPY agents/package.json agents/bun.lock ./agents/
-RUN cd agents && bun install --frozen-lockfile --production --os=linux \
-      --cpu="$([ "$TARGETARCH" = "arm64" ] && echo arm64 || echo x64)"
+RUN mkdir agents \
+    && cp -r node_modules/@openai/codex-linux-*/vendor/* agents/codex \
+    && cp node_modules/@anthropic-ai/claude-agent-sdk-linux-*/claude agents/
 
 COPY tsconfig.json ./
 COPY scripts ./scripts
 COPY src ./src
 
-RUN bun run build
-RUN bun build --compile --minify --bytecode --sourcemap \
-      --define WIREBOT_COMPILED=true \
-      --target="bun-linux-$([ "$TARGETARCH" = "arm64" ] && echo arm64 || echo x64)" \
-      src/cli/main.ts --outfile dist/wirebot
+RUN bun run compile
 
 # What runs in the container before the agents are kept from Wirebot (docker/as-agent), with nothing
 # of the system: Ubuntu's own setpriv is too old for Landlock.
@@ -39,7 +33,7 @@ RUN apk add --no-cache busybox-static tini-static setpriv libcap-ng \
     && cp -L "$(which setpriv)" /usr/lib/libcap-ng.so.0 /boot
 
 # Runtime stage: an Ubuntu machine for the agents. Wirebot, the agents'
-# adapters and Wirebot's skills live in the image under /wirebot, which the agents can read and
+# programs and Wirebot's skills live in the image under /wirebot, which the agents can read and
 # not change; everything the user should keep across image updates lives in the /data volume, with
 # /usr/local and /home/linuxbrew symlinked into it. runit supervises the agents' scripts in
 # /data/services.
@@ -105,15 +99,14 @@ RUN mkdir -p /wirebot/seed \
     && ln -s /data/usr-local /usr/local \
     && ln -s /data/linuxbrew /home/linuxbrew
 
-COPY --from=build /app/dist/wirebot /wirebot/bin/wirebot
+COPY --from=build /app/dist/wirebot /app/dist/codex-acp /app/dist/claude-agent-acp /wirebot/bin/
 COPY --from=build /app/dist/miniapp/public /wirebot/miniapp
 COPY --from=build /app/agents /wirebot/agents
 COPY capabilities/skills /wirebot/skills
 COPY --from=boot /boot /wirebot/boot
 COPY docker/start /wirebot/boot/start
 COPY docker/as-agent docker/read-only docker/sudo /wirebot/bin/
-RUN chmod 0755 /wirebot/bin/wirebot /wirebot/bin/as-agent /wirebot/bin/read-only /wirebot/bin/sudo \
-      /wirebot/boot/start \
+RUN chmod 0755 /wirebot/bin/* /wirebot/boot/start \
     # The build runs as root; the agents' user only needs to read and execute.
     && chmod -R a+rX /wirebot/agents /wirebot/skills /wirebot/miniapp /wirebot/seed
 # Wirebot's own loader and libraries: the agents may change the system's. Where these would look
@@ -129,7 +122,8 @@ RUN mkdir /wirebot/lib \
 ENV WIREBOT_CONTAINER=1 \
     WIREBOT_DATA_DIR=/data \
     CODEX_WORKSPACE=/data/workspace/default \
-    WIREBOT_AGENTS_DIR=/wirebot/agents \
+    CODEX_PATH=/wirebot/agents/codex/bin/codex \
+    CLAUDE_CODE_EXECUTABLE=/wirebot/agents/claude \
     WIREBOT_SKILLS_DIR=/wirebot/skills \
     WIREBOT_ASSETS_DIR=/wirebot/miniapp \
     HOME=/data/home \

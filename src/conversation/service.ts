@@ -24,6 +24,7 @@ import {
   type ProviderReference,
   sameReference,
 } from "../core/channel.js";
+import { isCommandName } from "../core/commands.js";
 import type { ConversationStore } from "../core/conversation-store.js";
 import type { WirebotSettings } from "../core/settings-store.js";
 import { KeyedSerialQueue, sleep, withTimeout } from "../shared/async.js";
@@ -463,9 +464,10 @@ export class Conversations {
     return ref === undefined ? undefined : await this.setupOf(ref);
   }
 
-  /** The agent's commands (`/compact`, `/review`…) available in the chat's session. */
+  /** The agent's commands (`/compact`, `/review`…) that can be typed in the chat, from its session. */
   public async commands(conversationKey: string): Promise<readonly AvailableCommand[]> {
-    return (await this.setup(conversationKey))?.availableCommands ?? [];
+    const listed = (await this.setup(conversationKey))?.availableCommands ?? [];
+    return listed.filter(({ name }) => isCommandName(name));
   }
 
   /**

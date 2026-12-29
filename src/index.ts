@@ -316,8 +316,6 @@ export async function createAgents(
     {
       dataDirectory: data,
       workspace: config.workspace,
-      toolchainsDirectory: config.toolchainsDirectory ?? join(data, "toolchains"),
-      agentsDirectory: config.agentsDirectory,
       enabled: config.agents,
       container: config.container,
       shared: sharedResources(config),

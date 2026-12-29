@@ -2,6 +2,25 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.6.1] - 2026-12-29
+
+### Changed
+
+- Wirebot takes a third less memory at rest: 130 MB with both providers open instead of 199 MB, their own programs, `codex` and `claude`, not counted. It is built with Bun 1.5, whose new `bun compile` turns it into machine code ahead of time; Bun still calls that way of building experimental.
+- The adapters Wirebot speaks to Codex and Claude through are two programs beside it, `codex-acp` and `claude-agent-acp`, and the image no longer holds a folder of their packages. Each has its own copy of what Bun runs programs with, so the image is 0.1 GB larger.
+
+### Fixed
+
+- **Slack**: a large table no longer falls apart into a dozen messages of plain text. Slack takes at most 10,000 characters of one table, and Wirebot cut a long answer at 11,000; it now cuts at 10,000, and a longer table goes on in the next message under the same head.
+- **Slack**: the web app names commands as Slack takes them, `/wirebot login codex` and not `/login codex`.
+- `/help` lists the commands of Codex without its skills, which filled several messages and do not work as commands. To use one, name it in a message as Codex does: `$skill`.
+- The Slack guide names the buttons Slack's app page has today.
+
+### If you build Wirebot yourself
+
+- It needs Bun 1.5, and an image is built on the architecture it is for: `bun compile` does not build for another one.
+- `WIREBOT_AGENTS_DIR` and `WIREBOT_TOOLCHAINS_DIR` are gone. The adapters are ordinary dependencies, and `bun run agents:update` moves them to their latest versions. `CODEX_PATH` and `CLAUDE_CODE_EXECUTABLE` name the providers' own programs, if you want others than the ones that come with the adapters.
+
 ## [0.6.0] - 2026-12-28
 
 Claude joins Codex, every chat can move between the two, and the agents get the messengers' own APIs. This section says what changed since 0.5.1; the sections of the betas below have every detail.
