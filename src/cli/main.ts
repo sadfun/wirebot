@@ -36,7 +36,6 @@ async function main(args: readonly string[]): Promise<number> {
   }
 }
 
-// No top-level await: bytecode compilation requires a CommonJS-representable entry.
 main(process.argv.slice(2)).then(
   (code) => {
     process.exitCode = code;

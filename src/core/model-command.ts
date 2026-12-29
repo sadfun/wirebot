@@ -6,7 +6,8 @@
 import { selectValues } from "../acp/options.js";
 import type { Agents } from "../agents/registry.js";
 import type { Conversations } from "../conversation/service.js";
-import { askChoice, commandText, type InboundMessage, type Suggestion } from "./channel.js";
+import { askChoice, type InboundMessage, type Suggestion } from "./channel.js";
+import { commandText } from "./command-text.js";
 
 interface Model {
   readonly agent: string;

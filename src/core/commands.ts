@@ -4,15 +4,18 @@
  * goes to the agent as written, so the agent's own (`/compact`, `/review`…)
  * work in every chat.
  */
-import {
-  agentCommandText,
-  type CommandPlace,
-  commandText,
-  type InboundCommand,
-} from "./channel.js";
+import type { InboundCommand } from "./channel.js";
+import { agentCommandText, type CommandPlace, commandText } from "./command-text.js";
 
 /** A command's name, as agents name theirs too: `compact`, `review-branch`, `prompts:draft`. */
 export const commandName = "[a-z][a-z0-9_]*(?:[:-][a-z0-9_]+)*";
+
+const wholeCommandName = new RegExp(`^${commandName}$`, "iu");
+
+/** Codex lists its skills with its commands, as `$name`: they are named in a message, and no messenger takes them as a command. */
+export function isCommandName(name: string): boolean {
+  return wholeCommandName.test(name);
+}
 
 /** What `Inbox.suggest` takes for the provider's own commands, and the command a messenger that lists every command runs them with. */
 export const agentCommandName = "agent";

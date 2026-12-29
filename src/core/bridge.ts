@@ -15,17 +15,17 @@ import { withTimeout } from "../shared/async.js";
 import { localTimeZone } from "../shared/environment.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
-import {
-  type Arrival,
-  type ConversationAddress,
-  commandText,
-  type InboundCommand,
-  type InboundMessage,
-  type Inbox,
-  type ProviderReference,
-  type Suggestion,
+import type {
+  Arrival,
+  ConversationAddress,
+  InboundCommand,
+  InboundMessage,
+  Inbox,
+  ProviderReference,
+  Suggestion,
 } from "./channel.js";
 import type { Chats } from "./chats.js";
+import { commandText } from "./command-text.js";
 import {
   agentCommandName,
   helpText,

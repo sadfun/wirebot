@@ -20,7 +20,7 @@ export interface AgentProfile {
   readonly id: string;
   /** How Wirebot names the agent to users. */
   readonly name: string;
-  /** The npm package whose `bin` is the agent's ACP adapter; `agents/package.json` pins it. */
+  /** The agent's ACP adapter: a package of `@agentclientprotocol`, which `package.json` pins, and its program. */
   readonly adapter: string;
   /** The environment variable that points the agent at its home, and the home's name in Wirebot's data. */
   readonly home: { readonly variable: string; readonly directory: string };
@@ -57,7 +57,7 @@ export interface AgentProfile {
 const codex: AgentProfile = {
   id: "codex",
   name: "Codex",
-  adapter: "@agentclientprotocol/codex-acp",
+  adapter: "codex-acp",
   home: { variable: "CODEX_HOME", directory: "codex-home" },
   skills: "skills",
   // All but full access need its command sandbox (bubblewrap), which Docker's
@@ -86,7 +86,7 @@ const codex: AgentProfile = {
 const claude: AgentProfile = {
   id: "claude",
   name: "Claude",
-  adapter: "@agentclientprotocol/claude-agent-acp",
+  adapter: "claude-agent-acp",
   home: { variable: "CLAUDE_CONFIG_DIR", directory: "claude-home" },
   skills: "skills",
   // Claude Code itself holds a session to its mode, container or not.

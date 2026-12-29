@@ -1,9 +1,9 @@
 {
   "name": "wirebot",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "type": "module",
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.5.0",
   "description": "Wirebot — a Telegram, Slack, and Discord bridge to coding agents (Codex, Claude) over the Agent Client Protocol.",
   "license": "MIT",
   "homepage": "https://github.com/sadfun/wirebot#readme",
@@ -15,18 +15,22 @@
     "url": "git+https://github.com/sadfun/wirebot.git"
   },
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.5.0"
   },
   "scripts": {
     "build": "bun scripts/build-assets.ts && tailwindcss -i ./src/miniapp/styles.css -o ./dist/miniapp/public/app.css --minify",
-    "compile": "bun run build && bun build --compile --minify --bytecode --sourcemap --define WIREBOT_COMPILED=true src/cli/main.ts --outfile dist/wirebot",
+    "compile": "bun run build && bun build --compile --aot --define WIREBOT_COMPILED=true src/cli/main.ts --outfile dist/wirebot && bun run compile:codex && bun run compile:claude",
+    "compile:codex": "bun build --compile --aot node_modules/@agentclientprotocol/codex-acp/dist/index.js --outfile dist/codex-acp",
+    "compile:claude": "bun build --compile --aot node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js --outfile dist/claude-agent-acp",
     "check": "tsc -p tsconfig.json && biome check .",
     "e2e": "bun run build && bun test --timeout 600000 ./test/e2e/agents.e2e.ts",
     "dev": "bun run build && bun --watch src/cli/main.ts start",
     "start": "bun src/cli/main.ts start",
-    "agents:update": "cd agents && bun update --latest && bun install"
+    "agents:update": "bun update --latest @agentclientprotocol/claude-agent-acp @agentclientprotocol/codex-acp"
   },
   "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.119.0",
+    "@agentclientprotocol/codex-acp": "2.14.1",
     "@agentclientprotocol/sdk": "2.14.0",
     "@grammyjs/runner": "^2.0.3",
     "@modelcontextprotocol/server": "^2.0.0",
@@ -54,5 +58,8 @@
     "@types/react-dom": "^18.3.7",
     "tailwindcss": "^4.1.11",
     "typescript": "7.0.2"
+  },
+  "overrides": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.355"
   }
 }
