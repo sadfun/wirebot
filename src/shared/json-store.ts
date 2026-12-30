@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { z } from "zod";
+import { BridgeError } from "./errors.js";
 import { atomicWriteJson, ensureDirectory } from "./fs.js";
 import type { Logger } from "./logger.js";
 
@@ -17,6 +18,7 @@ export class JsonStore<T> {
   readonly #onInvalid: "warn" | "throw";
   #state: T;
   #writeTail: Promise<void> = Promise.resolve();
+  #stopped = false;
 
   public constructor(
     path: string,
@@ -49,6 +51,12 @@ export class JsonStore<T> {
     }
   }
 
+  /** From now on the file is that of the workspace's next start: nothing late may write it. */
+  public async stop(): Promise<void> {
+    this.#stopped = true;
+    await this.#writeTail.catch(() => undefined);
+  }
+
   protected get state(): T {
     return this.#state;
   }
@@ -59,6 +67,7 @@ export class JsonStore<T> {
   }
 
   protected async persist(state: T): Promise<void> {
+    if (this.#stopped) throw new BridgeError("Wirebot restarted meanwhile. Try again.", "STOPPED");
     this.#state = state;
     this.#writeTail = this.#writeTail
       .catch(() => undefined)

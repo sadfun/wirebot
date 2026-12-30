@@ -45,6 +45,9 @@ interface WithReferences {
 /** getUpdates' largest batch. */
 const rememberedUpdates = 100;
 
+/** How long the start of a bot waits for Telegram. */
+const startWaitMs = 5 * 60_000;
+
 export class TelegramChannel implements MessagingChannel {
   public readonly name = "telegram";
   readonly #bot: Bot;
@@ -55,7 +58,6 @@ export class TelegramChannel implements MessagingChannel {
   readonly #answering: TelegramAnswering;
   readonly #journal: Journal;
   readonly #seenUpdates = new Set<string>();
-  readonly #stopped = new AbortController();
   #receiver: TelegramReceiver | undefined;
   #polling: TelegramPolling | undefined;
   #botMade: ((bot: MadeBot) => Promise<string | undefined>) | undefined;
@@ -88,16 +90,18 @@ export class TelegramChannel implements MessagingChannel {
   }
 
   public async start(inbox: Inbox): Promise<void> {
-    // Without a network it asks again until there is one, or Wirebot stops the bot.
-    await this.#bot.init(this.#stopped.signal as Parameters<Bot["init"]>[0]);
+    // It asks again and again without a network.
+    const patience = AbortSignal.timeout(startWaitMs);
+    await this.#bot.init(patience as Parameters<Bot["init"]>[0]).catch((error: unknown) => {
+      throw patience.aborted ? new Error("Telegram does not answer.", { cause: error }) : error;
+    });
     const { username, supports_guest_queries: guestMode } = this.#bot.botInfo;
     if (username === undefined) throw new Error("Telegram did not say what the bot is called");
     this.#logger.info("Telegram bot connected through grammY", {
       username,
       guestMode: guestMode ?? false,
     });
-    await registerCommands(this.#bot.api, this.#logger);
-    this.#stopped.signal.throwIfAborted();
+    void registerCommands(this.#bot.api, this.#logger);
 
     this.#receiver = new TelegramReceiver({
       inbox,
@@ -163,7 +167,6 @@ export class TelegramChannel implements MessagingChannel {
   }
 
   public async stop(): Promise<void> {
-    this.#stopped.abort();
     await this.#polling?.stop();
     await this.#receiver?.finish();
     await this.#answering.questions.closeAll();

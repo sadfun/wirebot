@@ -55,9 +55,9 @@ export class KeyedSerialQueue {
     return this.#tails.has(key);
   }
 
-  /** Settles once the work queued now, and the leases held now, have ended: a key's, or all. */
-  public async settled(key?: string): Promise<void> {
-    await (key === undefined ? Promise.all(this.#tails.values()) : this.#tails.get(key));
+  /** Settles once the work queued now, and the leases held now, have ended. */
+  public async settled(): Promise<void> {
+    await Promise.all(this.#tails.values());
   }
 
   /**

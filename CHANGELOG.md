@@ -14,11 +14,12 @@ All notable changes to Wirebot are documented in this file.
 ### Changed
 
 - The list of chats a script can read is in `/data/events/chats.json`; it was `/data/chats.json`.
+- Wirebot gives up its start when a messenger has not answered for some minutes, and Docker starts it again. It used to wait without end.
 
 ### Fixed
 
-- A turn that a restart cut short is no longer given up because Wirebot could not reach a messenger as it started.
-- Stopping Wirebot waits for a provider that is still ending, and a Slack bot that was stopped as it connected stays stopped.
+- A turn that a restart cut short is no longer given up after a few starts that failed to reach a messenger.
+- Stopping Wirebot waits for a provider that is still ending.
 - `curl` and `cloudflared`, as Wirebot runs them, no longer read settings from the agents' home folder.
 
 ## [0.6.1] - 2026-12-29

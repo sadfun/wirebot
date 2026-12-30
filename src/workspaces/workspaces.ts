@@ -20,7 +20,7 @@ import type { McpServerSetting } from "../core/settings-store.js";
 import type { MiniAppBot } from "../miniapp/auth.js";
 import { BrowserAuth } from "../miniapp/browser-auth.js";
 import { botIds } from "../native/tokens.js";
-import { KeyedSerialQueue, withTimeout } from "../shared/async.js";
+import { withTimeout } from "../shared/async.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { capitalize, latinWords } from "../shared/text.js";
@@ -61,18 +61,16 @@ export interface IsolationView {
   readonly problem?: string | undefined;
 }
 
-/** A workspace that was told to run: it is starting until it has one or the other. */
+/** A workspace since its last start: it is starting until it has one or the other. */
 interface Run {
-  readonly slot: number;
-  readonly stopping: AbortController;
+  /** Settles once it has. */
+  readonly started: Promise<void>;
   workspace?: Workspace;
   problem?: string;
-  /** It failed, and is tried again. */
-  retry?: NodeJS.Timeout;
 }
 
-/** How long a failed workspace waits before it is tried again. */
-const retryMs = 10 * 60_000;
+/** How long a failed workspace waits before it is tried again: Discord lets a bot log in 1,000 times a day. */
+const retryMs = 2 * 60_000;
 /** How long a request of the web app waits for a workspace that is starting. */
 const patienceMs = 15_000;
 
@@ -86,7 +84,9 @@ export class Workspaces {
   readonly #channelsFor: ChannelFactory | undefined;
   readonly #store: WorkspaceStore;
   readonly #runs = new Map<string, Run>();
-  readonly #queue = new KeyedSerialQueue();
+  /** While all of them are to stop and start anew. */
+  #restart: Promise<void> | undefined;
+  #stopping: Promise<unknown> = Promise.resolve();
   #web: WebApp = { publicUrl: () => undefined, exists: false };
   #stopped = false;
 
@@ -123,26 +123,30 @@ export class Workspaces {
   /** Start all of them, and wait for the main one. */
   public async start(web: WebApp): Promise<Workspace> {
     this.#web = web;
-    for (const { id } of this.#store.list()) void this.run(id);
-    await this.#queue.settled(mainWorkspaceId);
+    this.startMissing();
     const main = this.#runs.get(mainWorkspaceId);
+    await main?.started;
     if (main?.workspace === undefined) {
-      throw new BridgeError(main?.problem ?? "Wirebot was stopped.", "NO_MAIN_WORKSPACE");
+      throw new BridgeError(main?.problem ?? "There is no main workspace.", "NO_MAIN_WORKSPACE");
     }
     return main.workspace;
   }
 
   public async stop(): Promise<void> {
     this.#stopped = true;
-    await Promise.all([...this.#runs.keys()].map(async (id) => await this.run(id)));
+    await this.stopAll();
   }
 
   /** A workspace that runs, once it has started if it is about to. */
   public async running(id: string): Promise<Workspace | undefined> {
-    await this.settled(id);
-    const run = this.#runs.get(id);
-    // One that takes long to stop is not to be used any more.
-    return run?.stopping.signal.aborted === true ? undefined : run?.workspace;
+    const started = async (): Promise<Workspace | undefined> => {
+      if (!this.#runs.has(id)) await this.#restart;
+      const run = this.#runs.get(id);
+      await run?.started;
+      return run?.workspace;
+    };
+    // No longer than a person waits for a page.
+    return await withTimeout(started(), patienceMs, "It is still starting.").catch(() => undefined);
   }
 
   /** Whether any of them would have its work cut short by a stop. */
@@ -184,8 +188,8 @@ export class Workspaces {
     const name = changes.name ?? "Workspace";
     const id = newId(name);
     await this.change({ id, name, skills: [], bots: null }, changes);
-    void this.run(id);
-    await this.settled(id);
+    this.startMissing();
+    await this.running(id);
     return id;
   }
 
@@ -199,32 +203,32 @@ export class Workspaces {
     }
     await this.change(stored, changes);
     // Whatever else changed, it reads as it goes.
-    if (changes.bots === undefined) return;
-    void this.run(id);
-    await this.settled(id);
+    if (changes.bots !== undefined) void this.restart();
   }
 
-  /** Stop a workspace and delete it with all its files. */
+  /** Delete a workspace with all its files, once it has stopped. */
   public async delete(id: string): Promise<void> {
     if (id === mainWorkspaceId) {
       throw new BridgeError("The main workspace stays.", "MAIN_WORKSPACE");
     }
     this.stored(id);
     await this.#store.remove(id);
-    await this.run(id);
-    for (const folder of [workspaceFolder(this.#config, id), ownTemporary(id)])
-      await rm(folder, { recursive: true, force: true, maxRetries: 3 });
+    const gone = this.restart().then(async () => {
+      for (const folder of [workspaceFolder(this.#config, id), ownTemporary(id)])
+        await rm(folder, { recursive: true, force: true, maxRetries: 3 });
+    });
+    const later = "It stops, and its files are deleted, once every other workspace has started.";
+    await withTimeout(gone, patienceMs, later);
   }
 
-  /** Keep the workspaces' agents to their own files, or stop doing so: all of them start anew. */
+  /** Keep the workspaces' agents to their own files, or stop doing so. */
   public async setIsolated(on: boolean): Promise<void> {
     const { fixed, problem } = this.isolation;
     if (fixed) throw new BridgeError("WIREBOT_ISOLATION decides on this.", "NO_ISOLATION");
     if (on && problem !== undefined) throw new BridgeError(problem, "NO_ISOLATION");
     if (on === this.isolated) return;
     await this.#store.setIsolated(on);
-    for (const { id } of this.#store.list()) void this.run(id);
-    await this.settled(mainWorkspaceId);
+    void this.restart();
   }
 
   /** A link by which a person makes a Telegram bot for the workspace of this name, or a new one. */
@@ -259,41 +263,63 @@ export class Workspaces {
     return stored;
   }
 
-  /** Until what is asked of a workspace is done, though no longer than a person waits for a page. */
-  private async settled(id: string): Promise<void> {
-    await withTimeout(this.#queue.settled(id), patienceMs, "It is still starting.").catch(
-      () => undefined,
-    );
+  /**
+   * Stop all workspaces and start them as they are stored by then. With one
+   * at a time a bot that moves would be in two of them for a while.
+   */
+  private async restart(): Promise<void> {
+    this.#restart ??= (async () => {
+      // A messenger may keep one that starts waiting, and the others go on meanwhile.
+      await Promise.all([...this.#runs.values()].map(async ({ started }) => await started));
+      await this.stopAll();
+      this.#restart = undefined;
+      this.startMissing();
+    })();
+    await this.#restart;
   }
 
-  /**
-   * Run a workspace as it is stored now, anew if it runs, or stop it if it is
-   * no more. It never rejects: what went wrong is the run's `problem`.
-   */
-  private async run(id: string): Promise<void> {
-    // One that is only starting is not waited for.
-    this.#runs.get(id)?.stopping.abort(new BridgeError("It was stopped.", "STOPPED"));
-    await this.#queue.run(id, async () => {
-      const before = this.#runs.get(id);
-      clearTimeout(before?.retry);
-      await before?.workspace?.stop();
-      this.#runs.delete(id);
-      if (this.#stopped || this.#store.get(id) === undefined) return;
-      const run: Run = { slot: this.freeSlot(id), stopping: new AbortController() };
-      this.#runs.set(id, run);
-      const logger = id === mainWorkspaceId ? this.#logger : this.#logger.child({ workspace: id });
+  private async stopAll(): Promise<void> {
+    const runs = [...this.#runs.values()];
+    this.#runs.clear();
+    const stop = async (run: Run): Promise<void> => {
+      await run.started;
+      await run.workspace?.stop();
+    };
+    // Those that a restart is stopping already are waited for too.
+    this.#stopping = Promise.all([this.#stopping, ...runs.map(stop)]);
+    await this.#stopping;
+  }
+
+  /** Start those that do not run. The place of each among all, which only a restart changes, gives it its ports. */
+  private startMissing(): void {
+    if (this.#stopped || this.#restart !== undefined) return;
+    for (const [slot, { id }] of this.#store.list().entries()) {
+      if (!this.#runs.has(id)) this.#runs.set(id, this.run(id, slot));
+    }
+  }
+
+  private run(id: string, slot: number): Run {
+    const logger = id === mainWorkspaceId ? this.#logger : this.#logger.child({ workspace: id });
+    const started = async (): Promise<void> => {
       try {
-        run.workspace = await this.started(id, run, logger);
+        run.workspace = await this.launch(id, slot, logger);
       } catch (error) {
         run.problem = errorMessage(error);
-        if (run.stopping.signal.aborted) return;
         logger.error("A workspace could not start", error);
-        run.retry = setTimeout(() => void this.run(id), retryMs).unref();
+        const again = (): void => {
+          // All may have started anew since.
+          if (this.#runs.get(id) !== run) return;
+          this.#runs.delete(id);
+          this.startMissing();
+        };
+        setTimeout(again, retryMs).unref();
       }
-    });
+    };
+    const run: Run = { started: Promise.resolve().then(started) };
+    return run;
   }
 
-  private async started(id: string, { slot, stopping }: Run, logger: Logger): Promise<Workspace> {
+  private async launch(id: string, slot: number, logger: Logger): Promise<Workspace> {
     const isMain = id === mainWorkspaceId;
     const stored = (): StoredWorkspace => this.stored(id);
     const messengers = this.messengers(stored());
@@ -318,7 +344,6 @@ export class Workspaces {
         ...(isMain ? { botMade: async (bot) => await this.botMade(bot) } : {}),
       },
       logger,
-      stopping.signal,
       this.#channelsFor,
     );
   }
@@ -328,15 +353,6 @@ export class Workspaces {
     if (stored.id === mainWorkspaceId) return this.#config;
     const bots = this.#store.bots(stored);
     return bots === undefined ? undefined : messengersFrom(bots);
-  }
-
-  /** The smallest number that no other workspace has; the main one's is 0. */
-  private freeSlot(id: string): number {
-    if (id === mainWorkspaceId) return 0;
-    const taken = new Set([...this.#runs.values()].map(({ slot }) => slot));
-    let slot = 1;
-    while (taken.has(slot)) slot += 1;
-    return slot;
   }
 
   private async change(stored: StoredWorkspace, changes: WorkspaceChanges): Promise<void> {
@@ -368,8 +384,7 @@ export class Workspaces {
 
   private view(stored: StoredWorkspace): WorkspaceView {
     const { id, name, skills } = stored;
-    const run = this.#runs.get(id);
-    const { workspace, problem } = run ?? {};
+    const { workspace, problem }: Partial<Run> = this.#runs.get(id) ?? {};
     const names = new Map(workspace?.channels.map((channel) => [channel.name, channel.botName]));
     const { telegram, slack, discord } = this.messengers(stored) ?? {};
     return {
@@ -389,8 +404,11 @@ export class Workspaces {
   }
 
   private async isAdmin(person: ProviderReference, id: string): Promise<boolean> {
-    const channels = (await this.running(id))?.channels ?? [];
-    const channel = channels.find(({ name }) => name === person.provider);
+    const workspace = await this.running(id);
+    // That is no reason to sign them out.
+    if (workspace === undefined && this.#store.get(id) !== undefined)
+      throw new BridgeError("Your workspace does not run yet. Try again soon.", "NOT_RUNNING");
+    const channel = workspace?.channels.find(({ name }) => name === person.provider);
     return (await channel?.isAuthorizedAdmin?.(person)) ?? false;
   }
 
@@ -439,9 +457,10 @@ export class Workspaces {
       : await this.create({ name: known === undefined ? name : `@${username}`, bots });
     if (isFree) await this.update(id, { bots });
     const { name: called, state, problem } = this.get(id);
-    if (state === "failed")
+    // One that was there starts anew, whatever it did before.
+    if (state === "failed" && !isFree)
       return `“${called}” has the bot @${username} now, but does not run: ${problem}`;
-    const isReady = state === "running" ? "is ready" : "is starting";
+    const isReady = state === "running" && !isFree ? "is ready" : "is starting";
     return `“${called}” ${isReady}: open @${username} and press Start. It has files, accounts and settings of its own, so sign in to a provider there first.`;
   }
 }

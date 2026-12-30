@@ -27,7 +27,7 @@ import { Tasks } from "../conversation/tasks.js";
 import { Transcripts } from "../conversation/transcript.js";
 import { Turns } from "../conversation/turns.js";
 import { Bridge, type WorkspaceCommand } from "../core/bridge.js";
-import type { Inbox, MadeBot, MessagingChannel } from "../core/channel.js";
+import type { MadeBot, MessagingChannel } from "../core/channel.js";
 import { Chats } from "../core/chats.js";
 import { ConversationStore } from "../core/conversation-store.js";
 import { Questions } from "../core/questions.js";
@@ -39,9 +39,10 @@ import { MiniAppController } from "../miniapp/controller.js";
 import { agentEnvironment, eventsDirectory, nativeApis } from "../native/apis.js";
 import { serveNativeApis } from "../native/server.js";
 import { Services } from "../native/services.js";
-import { deferred } from "../shared/async.js";
+import { withTimeout } from "../shared/async.js";
 import { ensureDirectory } from "../shared/fs.js";
 import type { Logger } from "../shared/logger.js";
+import { capitalize } from "../shared/text.js";
 import type { WorkspaceConfig } from "./config.js";
 
 /** Where the web app is, for the messengers' buttons and links to it. */
@@ -68,6 +69,9 @@ export type ChannelFactory = (
   logger: Logger,
 ) => MessagingChannel[];
 
+/** How long the start of a bot may take: Slack's and Discord's libraries try without end. */
+const startWaitMs = 10 * 60_000;
+
 export interface Stoppable {
   stop(): Promise<void>;
 }
@@ -81,12 +85,10 @@ export interface Workspace extends Stoppable {
   announce(url: string | undefined): Promise<void>;
 }
 
-/** Start a workspace; `stopping` gives it up on the way. */
 export async function startWorkspace(
   config: WorkspaceConfig,
   host: WorkspaceHost,
   logger: Logger,
-  stopping: AbortSignal,
   channelsFor: ChannelFactory = createChannels,
 ): Promise<Workspace> {
   const data = config.dataDirectory;
@@ -123,11 +125,10 @@ export async function startWorkspace(
     );
     const tasks = new Tasks(join(data, "tasks.json"), logger.child({ component: "task-store" }));
     const turns = new Turns(join(data, "turns.json"), logger.child({ component: "turn-store" }));
-    await Promise.all(
-      [store, settings, automations, records, tasks, turns].map(
-        async (stored) => await stored.load(),
-      ),
-    );
+    const stores = [store, settings, automations, records, tasks, turns];
+    await Promise.all(stores.map(async (stored) => await stored.load()));
+    // Stopped last, as the rest still writes to them until then.
+    resources.unshift(...stores);
 
     const mcp = new WirebotMcpServer(logger.child({ component: "mcp" }));
     resources.push(mcp);
@@ -173,6 +174,7 @@ export async function startWorkspace(
     resources.push(...channels);
     const chats = new Chats(await chatsFile(data), channels, logger.child({ component: "chats" }));
     await chats.load();
+    resources.unshift(chats);
 
     const runMessages = new RunMessages({
       channels,
@@ -229,16 +231,16 @@ export async function startWorkspace(
     });
     for (const channel of channels) {
       if (host.botMade !== undefined) channel.onBotMade?.(host.botMade);
-      await started(channel, bridge, stopping);
+      const start = channel.start(bridge);
+      await withTimeout(start, startWaitMs, `${capitalize(channel.name)} does not answer.`);
     }
     const announce = async (url: string | undefined): Promise<void> => {
       for (const channel of channels) await channel.webAppAt?.(url);
     };
-    await unlessStopped(announce(host.webApp.publicUrl()), stopping);
+    // Messengers may take their time with it.
+    void announce(host.webApp.publicUrl());
     // What the last stop cut short goes on: scheduled runs first, and then all the rest.
-    const asking = turns.disallowed(async (person) => await isAllowed(channels, person));
-    await turns.resume(await unlessStopped(asking, stopping));
-    stopping.throwIfAborted();
+    await turns.resume(async (person) => await isAllowed(channels, person));
     resources.push(scheduledRuns);
     await scheduledRuns.start();
     // Stopped first: a task that a shutdown cuts short goes on after it.
@@ -248,41 +250,6 @@ export async function startWorkspace(
   } catch (error) {
     await stop();
     throw error;
-  }
-}
-
-/** Start a connector, which waits for its messenger for as long as there is no network. */
-async function started(
-  channel: MessagingChannel,
-  inbox: Inbox,
-  stopping: AbortSignal,
-): Promise<void> {
-  stopping.throwIfAborted();
-  const starting = channel.start(inbox);
-  try {
-    await unlessStopped(starting, stopping);
-  } catch (error) {
-    // Given up on, it may get there all the same.
-    void starting.then(async () => await channel.stop()).catch(() => undefined);
-    throw error;
-  }
-}
-
-/**
- * Wait for something that a messenger takes its time with, but no longer than
- * until the workspace is to stop. It goes on unheeded then, beside the next
- * start, so it must not write the workspace's files.
- */
-async function unlessStopped<T>(work: Promise<T>, stopping: AbortSignal): Promise<T> {
-  const { promise: stopped, reject } = deferred<never>();
-  const stop = (): void => reject(stopping.reason);
-  stopping.addEventListener("abort", stop, { once: true });
-  try {
-    const result = await Promise.race([work, stopped]);
-    stopping.throwIfAborted();
-    return result;
-  } finally {
-    stopping.removeEventListener("abort", stop);
   }
 }
 

@@ -571,6 +571,10 @@ function BotEditor({ workspace, messenger, onClose }: BotEditorProps): ReactElem
           );
         })}
         {isAtField ? undefined : <ErrorNotice message={message} />}
+        <Hint>
+          A change here restarts every workspace, which takes a few seconds. What is running goes on
+          after that, unless you take away its bot or its person.
+        </Hint>
         {isConnected ? (
           <Button
             variant="danger"
@@ -794,7 +798,7 @@ function DeleteWorkspace({ workspace }: WorkspaceProps): ReactElement {
       {asking ? (
         <ConfirmDialog
           title={`Delete ${workspace.name}?`}
-          description="Its files, accounts, chats, schedules and settings are deleted for good. Its bots stay in their messengers, but nothing answers there."
+          description="Its files, accounts, chats, schedules and settings are deleted for good. Its bots stay in their messengers, but nothing answers there. The other workspaces restart, and what is running in them goes on after that."
           error={message}
           busy={busy !== undefined}
           confirmLabel="Delete"

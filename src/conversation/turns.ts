@@ -76,7 +76,7 @@ export class Turns extends JsonStore<Stored> {
     await super.load();
     for (const turn of this.state.turns) {
       if (turn.restarts < restartLimit) {
-        this.#cutShort.set(turn.key, { ...turn, restarts: turn.restarts + 1 });
+        this.#cutShort.set(turn.key, turn);
       } else {
         this.#logger.warn("Left a turn alone that restarts kept cutting short", {
           chat: turn.chat,
@@ -86,30 +86,30 @@ export class Turns extends JsonStore<Stored> {
     this.state = { version: 1, turns: [...this.#cutShort.values()] };
   }
 
-  /** Those cut short whose people may not use Wirebot any more. It only asks, and changes nothing. */
-  public async disallowed(
-    isAllowed: (person: ProviderReference) => Promise<boolean>,
-  ): Promise<ReadonlySet<Turn>> {
-    const turns = await Promise.all(
-      [...this.#cutShort.values()].map(async (turn) => {
+  /**
+   * The bots are up, so what was cut short can go on, but for people who may
+   * not use Wirebot any more. This counts as a restart, as a start that failed
+   * does not. A turn that was sent something since is another one, and stays.
+   */
+  public async resume(isAllowed: (person: ProviderReference) => Promise<boolean>): Promise<void> {
+    const left = new Set<Turn>();
+    await Promise.all(
+      [...this.#cutShort].map(async ([key, turn]) => {
         const allowed = await isAllowed(turn.owner).catch((error: unknown) => {
           this.#logger.warn("Could not check whose turn was cut short", { error });
           return false;
         });
-        return allowed ? [] : [turn];
+        if (allowed) return;
+        this.#cutShort.delete(key);
+        left.add(turn);
       }),
     );
-    return new Set(turns.flat());
-  }
-
-  /**
-   * The bots are up, so what was cut short can go on, all but `disallowed`.
-   * This counts as a restart, as a start that failed does not. A turn that was
-   * sent something since is another one by now, and stays.
-   */
-  public async resume(disallowed: ReadonlySet<Turn>): Promise<void> {
-    for (const { key } of disallowed) this.#cutShort.delete(key);
-    await this.put(this.state.turns.filter((turn) => !disallowed.has(turn)));
+    const turns = this.state.turns.filter((turn) => !left.has(turn));
+    await this.put(
+      turns.map((turn) =>
+        this.#cutShort.get(turn.key) === turn ? { ...turn, restarts: turn.restarts + 1 } : turn,
+      ),
+    );
   }
 
   /** Take a turn that was cut short, to go on with it. */
