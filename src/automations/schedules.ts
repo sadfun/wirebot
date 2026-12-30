@@ -66,6 +66,9 @@ export interface ScheduleBinding {
   readonly session?: string;
 }
 
+/** Who asks for schedules: a person of the workspace's messengers, or an admin of every workspace. */
+export type ScheduleAsker = ProviderReference | "admin";
+
 export interface SchedulesOptions {
   readonly store: AutomationStore;
   readonly conversations: Conversations;
@@ -95,7 +98,7 @@ export class Schedules {
     this.#chats = options.chats;
   }
 
-  public async list(person: ProviderReference): Promise<readonly ManagedSchedule[]> {
+  public async list(person: ScheduleAsker): Promise<readonly ManagedSchedule[]> {
     await this.requireAllowed(person);
     return inOrder(this.#store.listAutomations().map((automation) => this.described(automation)));
   }
@@ -157,7 +160,7 @@ export class Schedules {
 
   /** Change what is given and leave the rest; with `expectedRevision`, only if nobody else did since. */
   public async update(
-    person: ProviderReference,
+    person: ScheduleAsker,
     id: string,
     changes: ScheduleChanges,
     expectedRevision?: number,
@@ -177,7 +180,7 @@ export class Schedules {
   }
 
   /** Delete a schedule for good, with the record of its runs. */
-  public async delete(person: ProviderReference, id: string): Promise<void> {
+  public async delete(person: ScheduleAsker, id: string): Promise<void> {
     await this.requireAllowed(person);
     if (!(await this.#store.deleteAutomation(id))) throw notFound();
   }
@@ -203,8 +206,8 @@ export class Schedules {
   }
 
   /** The list is everyone's who may use Wirebot, whoever asks for it and however, and nobody else's. */
-  private async requireAllowed(person: ProviderReference): Promise<void> {
-    if (await isAllowed(this.#channels, person)) return;
+  private async requireAllowed(person: ScheduleAsker): Promise<void> {
+    if (person === "admin" || (await isAllowed(this.#channels, person))) return;
     throw new ScheduleError("forbidden", "Schedules are for the people who may use this Wirebot.");
   }
 

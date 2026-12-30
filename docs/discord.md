@@ -114,6 +114,7 @@ Wirebot's commands are in Discord's own menu: type `/` and pick one.
 | `/logout`    | Sign a provider out                                             |
 | `/config`    | Open Wirebot settings                                           |
 | `/web`       | Get a private link to Wirebot in a browser                      |
+| `/workspace` | List the workspaces                                             |
 | `/restart`   | Restart the providers                                           |
 
 `/agent` completes the commands of the chat's provider as you type, and its `text` field is what

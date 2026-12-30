@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { takeAttachments } from "../src/conversation/attachments.js";
@@ -15,7 +15,8 @@ afterEach(async () => {
 
 describe("a reply's files", () => {
   it("are the ones its attach lines name, and only from the workspace and the temporary folder", async () => {
-    const root = await mkdtemp(join(tmpdir(), "wirebot-output-files-"));
+    const temporary = await realpath(tmpdir());
+    const root = await mkdtemp(join(temporary, "wirebot-output-files-"));
     temporaryDirectories.push(root);
     const workspace = join(root, "workspace");
     await mkdir(join(workspace, "out"), { recursive: true });
@@ -24,6 +25,7 @@ describe("a reply's files", () => {
       writeFile(join(workspace, "out", "chart (1).png"), "chart"),
       writeFile(join(workspace, "main.ts"), "code"),
       writeFile(join(root, "draft.txt"), "draft"),
+      symlink("/etc", join(workspace, "system")),
     ]);
 
     const { text, paths } = takeAttachments(
@@ -34,11 +36,15 @@ describe("a reply's files", () => {
         '<attach path="out/chart (1).png"/>',
         `<attach path="${join(root, "draft.txt")}"/>`,
         '<attach path="/etc/hosts"/>',
+        '<attach path="system/passwd"/>',
         "",
         'Attach a file with `<attach path="main.ts"/>`.',
       ].join("\n"),
     );
-    const staged = await stageFiles({ workspace, attached: paths }, join(root, "staging"));
+    const staged = await stageFiles(
+      { workspace, temporary, attached: paths },
+      join(root, "staging"),
+    );
 
     expect(text).toBe(
       'The report is done, see [main.ts](main.ts).\n\nAttach a file with `<attach path="main.ts"/>`.',
@@ -48,6 +54,6 @@ describe("a reply's files", () => {
       "chart (1).png",
       "draft.txt",
     ]);
-    expect(staged.unavailable).toEqual(["hosts"]);
+    expect(staged.unattached).toStartWith("Could not attach hosts, passwd: ");
   });
 });

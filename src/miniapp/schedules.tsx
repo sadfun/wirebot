@@ -9,7 +9,7 @@ import { chatWords, inOrder } from "../automations/listing.js";
 import type { ManagedSchedule } from "../automations/schedules.js";
 import { requestUpdateSchedule } from "./api.js";
 import { cn } from "./cn.js";
-import { useAppData } from "./data.js";
+import { useAppData, useWorkspaces } from "./data.js";
 import {
   ListColHeader,
   PageTitle,
@@ -44,6 +44,8 @@ export function SchedulesTab(): ReactElement {
   const route = useRoute();
   const desktop = useDesktop();
   const data = useAppData();
+  // A schedule speaks in the chat it is made from, and another workspace's bot has none with the person.
+  const { isOwn: canCreate } = useWorkspaces();
   const [notice, setNotice] = useState<PageNotice>();
   const [busyId, setBusyId] = useState<string>();
   const schedules = data.schedules;
@@ -118,24 +120,29 @@ export function SchedulesTab(): ReactElement {
     ordered.length === 0
       ? undefined
       : `${activeCount} active · ${ordered.length - activeCount} paused`;
+  // The page of a new one may still be in the history of a workspace opened before.
+  const creating = canCreate && detail === "new";
   const editing =
     detail === undefined || detail === "new"
       ? undefined
       : ordered.find((schedule) => schedule.id === detail);
   const noticeLine =
     notice === undefined ? undefined : <Notice tone={notice.tone}>{notice.text}</Notice>;
-  const newLink = (
+  const newLink = canCreate ? (
     <ButtonLink size="s" {...routeLink({ tab: "schedules", detail: "new" })}>
       <Plus aria-hidden="true" />
       New
     </ButtonLink>
-  );
-  const createLink = (
+  ) : undefined;
+  const createLink = canCreate ? (
     <ButtonLink {...routeLink({ tab: "schedules", detail: "new" })}>
       <Plus aria-hidden="true" />
       Create a schedule
     </ButtonLink>
-  );
+  ) : undefined;
+  const howToCreate = canCreate
+    ? "Create a task and Wirebot will run it even when the chat is quiet."
+    : "Ask this workspace’s own bot to make one.";
 
   if (desktop) {
     return (
@@ -150,10 +157,7 @@ export function SchedulesTab(): ReactElement {
             <div className="listCol-body">
               {noticeLine}
               {ordered.length === 0 ? (
-                <Hint>
-                  Nothing scheduled yet. Create a task and Wirebot will run it even when the chat is
-                  quiet.
-                </Hint>
+                <Hint>Nothing scheduled yet. {howToCreate}</Hint>
               ) : (
                 ordered.map((schedule) => (
                   <ScheduleItem
@@ -170,7 +174,7 @@ export function SchedulesTab(): ReactElement {
           </>
         }
       >
-        {detail === "new" ? (
+        {creating ? (
           <ScheduleEditor
             key="new"
             schedule={undefined}
@@ -201,8 +205,8 @@ export function SchedulesTab(): ReactElement {
               header={ordered.length === 0 ? "Nothing scheduled yet" : "Select a schedule"}
               description={
                 ordered.length === 0
-                  ? "Create a task and Wirebot will run it even when the chat is quiet."
-                  : "Open a schedule from the list to edit it, or create a new one."
+                  ? howToCreate
+                  : `Open a schedule from the list to edit it. ${howToCreate}`
               }
               action={createLink}
             />
@@ -212,7 +216,7 @@ export function SchedulesTab(): ReactElement {
     );
   }
 
-  if (detail === "new" || editing !== undefined) {
+  if (creating || editing !== undefined) {
     return (
       <ScheduleEditor
         key={editing?.id ?? "new"}
@@ -247,7 +251,7 @@ export function SchedulesTab(): ReactElement {
             className="placeholder-page"
             icon={CalendarClock}
             header="Nothing scheduled yet"
-            description="Create a task and Wirebot will run it even when the chat is quiet."
+            description={howToCreate}
             action={createLink}
           />
         ) : (

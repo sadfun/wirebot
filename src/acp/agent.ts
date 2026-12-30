@@ -311,7 +311,8 @@ export class AcpAgent {
   /** Stop the agent's process; the next use starts a fresh one. */
   public async restart(): Promise<void> {
     const live = this.#live;
-    if (live === undefined) return;
+    // The one before may still be ending.
+    if (live === undefined) return await this.#ended;
     const { aborted, reason } = this.stopped;
     this.dropConnection(aborted ? reason : new Error(`${this.name} was stopped.`));
     this.#ended = live.then(
@@ -346,7 +347,8 @@ export class AcpAgent {
     if (this.#endsUnusedMs === undefined) return;
     clearTimeout(this.#unused);
     this.#unused = setTimeout(() => {
-      if (this.#listeners.size > 0) this.endOnceUnused();
+      const isSigningIn = this.#requestElicitation !== undefined;
+      if (this.#listeners.size > 0 || isSigningIn) this.endOnceUnused();
       else void this.restart();
     }, this.#endsUnusedMs);
     this.#unused.unref();

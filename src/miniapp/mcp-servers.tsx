@@ -85,12 +85,7 @@ export function McpServers({
         {servers.map((server, index) => (
           <RowButton
             key={server.name}
-            before={
-              <IconTile
-                icon={server.type === "http" ? Globe : SquareTerminal}
-                tone={server.type === "http" ? "blue" : "gray"}
-              />
-            }
+            before={<McpServerIcon server={server} />}
             label={server.name}
             detail={
               <span className="mono">{server.type === "http" ? server.url : server.command}</span>
@@ -132,5 +127,13 @@ export function McpServers({
         />
       ) : undefined}
     </section>
+  );
+}
+
+export function McpServerIcon({ server }: { readonly server: McpServerSetting }): ReactElement {
+  return server.type === "http" ? (
+    <IconTile icon={Globe} tone="blue" />
+  ) : (
+    <IconTile icon={SquareTerminal} tone="gray" />
   );
 }

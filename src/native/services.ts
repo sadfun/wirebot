@@ -23,23 +23,32 @@ const restartPauseMs = 2_000;
 
 export class Services {
   public readonly directory: string;
+  readonly #command: readonly string[];
   readonly #environment: NodeJS.ProcessEnv;
   readonly #logger: Logger;
   readonly #stopping = new AbortController();
   #running: Promise<void> = Promise.resolve();
 
-  private constructor(directory: string, environment: NodeJS.ProcessEnv, logger: Logger) {
+  private constructor(
+    directory: string,
+    isolating: readonly string[],
+    environment: NodeJS.ProcessEnv,
+    logger: Logger,
+  ) {
     this.directory = directory;
+    this.#command = [...isolating, runsvdir, directory];
     this.#environment = environment;
     this.#logger = logger;
   }
 
   /**
    * Supervises the services of `<dataDirectory>/services`, each started with
-   * `environment` and `SVDIR`; undefined where runit is not installed.
+   * `environment` and `SVDIR`, and by `isolating` where the workspace is
+   * isolated; undefined where runit is not installed.
    */
   public static async start(
     dataDirectory: string,
+    isolating: readonly string[],
     environment: Readonly<Record<string, string>>,
     logger: Logger,
   ): Promise<Services | undefined> {
@@ -56,6 +65,7 @@ export class Services {
     }
     const services = new Services(
       directory,
+      isolating,
       externalProcessEnvironment({ ...environment, SVDIR: directory }),
       logger,
     );
@@ -94,7 +104,8 @@ export class Services {
    * a crash the group is TERMed, and each runsv stops its service and exits.
    */
   private async supervise(): Promise<string> {
-    const child = spawn(runsvdir, [this.directory], {
+    const [program = runsvdir, ...args] = this.#command;
+    const child = spawn(program, args, {
       env: this.#environment,
       stdio: "ignore",
       // A group of its own: a Ctrl-C in Wirebot's terminal reaches the services only through Wirebot.

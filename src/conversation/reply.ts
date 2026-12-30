@@ -22,12 +22,11 @@ import type { Logger } from "../shared/logger.js";
 import { previewText, takeAttachments } from "./attachments.js";
 import { type ImageBlock, imageExtension, planSteps, textOf } from "./content.js";
 import type { Invocation } from "./invocation.js";
-import { delivered, lostText, stageFiles, unattachedText } from "./output-files.js";
+import { type AgentFolders, delivered, lostText, stageFiles } from "./output-files.js";
 import { WorkLog, type WorkSoFar } from "./work-log.js";
 
-export interface RenderContext {
+export interface RenderContext extends AgentFolders {
   readonly agentName: string;
-  readonly workspace: string;
   readonly outboundDirectory: string;
   readonly logger: Logger;
 }
@@ -228,15 +227,15 @@ export class ReplyView {
     answer: string,
   ): Promise<Pick<FinishedReply, "text" | "files" | "unattached">> {
     const { text, paths } = takeAttachments(answer);
-    const { files, unavailable } = await stageFiles(
+    const { files, unattached } = await stageFiles(
       {
         workspace: this.#context.workspace,
+        temporary: this.#context.temporary,
         attached: paths,
         generated: await this.writeImages(join(this.#directory, "generated")),
       },
       join(this.#directory, "staged"),
     );
-    const unattached = unattachedText(unavailable);
     const warning = unattached === undefined ? "" : `⚠️ ${unattached}`;
     const words = [text, warning].filter(Boolean).join("\n\n");
     const notice = this.notice(stopReason, words.length > 0 || files.length > 0);

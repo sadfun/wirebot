@@ -1,6 +1,6 @@
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
 import { extname, isAbsolute, relative, resolve } from "node:path";
-import { isPathWithin } from "../shared/fs.js";
+import { isPathWithin, type Opened, openWithin } from "../shared/fs.js";
 
 const MAX_SKILL_FILE_BYTES = 2 * 1_024 * 1_024;
 const MAX_DIRECTORY_ENTRIES = 1_000;
@@ -43,26 +43,30 @@ export class SkillBrowserError extends Error {
   }
 }
 
+/** Read a file or folder of a skill, whose own folder is given by its true path. */
 export async function readSkillResource(
-  skillFilePath: string,
+  root: string,
   requestedPath: string,
 ): Promise<SkillResource> {
   validateRequestedPath(requestedPath);
-  const root = await realpath(resolve(skillFilePath, "..")).catch((error: unknown) => {
-    throw new SkillBrowserError("The skill directory is unavailable.", "not_found", {
-      cause: error,
-    });
-  });
-  const candidate = resolve(root, requestedPath || ".");
-  const resolved = await realpath(candidate).catch((error: unknown) => {
-    throw new SkillBrowserError("The requested skill file was not found.", "not_found", {
-      cause: error,
-    });
-  });
-  assertContained(root, resolved);
+  const resource = await openWithin(
+    resolve(root, requestedPath || "."),
+    [root],
+    async (opened) => await readOpened(root, opened, requestedPath),
+  );
+  if (resource === undefined) {
+    throw new SkillBrowserError("The requested skill file was not found.", "not_found");
+  }
+  return resource;
+}
 
-  const details = await stat(resolved);
-  if (details.isDirectory()) return await readDirectory(root, resolved, requestedPath);
+async function readOpened(
+  root: string,
+  { handle, real, path }: Opened,
+  requestedPath: string,
+): Promise<SkillResource> {
+  const details = await handle.stat();
+  if (details.isDirectory()) return await readDirectory(root, path, requestedPath);
   if (!details.isFile()) {
     throw new SkillBrowserError("The requested skill resource is unavailable.", "not_found");
   }
@@ -73,9 +77,9 @@ export async function readSkillResource(
     );
   }
 
-  const contents = await readFile(resolved);
-  const mediaType = mediaTypeFor(resolved);
-  const encoding = isTextFile(resolved, contents) ? "utf8" : "base64";
+  const contents = await handle.readFile();
+  const mediaType = mediaTypeFor(real);
+  const encoding = isTextFile(real, contents) ? "utf8" : "base64";
   return {
     type: "file",
     path: normalizeRelativePath(requestedPath),
@@ -136,12 +140,6 @@ function validateRequestedPath(requestedPath: string): void {
     isAbsolute(requestedPath) ||
     requestedPath.split(/[\\/]/u).includes("..")
   ) {
-    throw new SkillBrowserError("The requested path is outside this skill.", "forbidden");
-  }
-}
-
-function assertContained(root: string, candidate: string): void {
-  if (!isPathWithin(root, candidate)) {
     throw new SkillBrowserError("The requested path is outside this skill.", "forbidden");
   }
 }

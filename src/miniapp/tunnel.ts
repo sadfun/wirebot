@@ -140,7 +140,17 @@ export class QuickTunnel {
     const origin = `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${port}`;
     return spawn(
       cloudflaredBinary,
-      ["tunnel", "--protocol", "http2", "--no-autoupdate", "--url", origin],
+      [
+        "tunnel",
+        // Its settings in the home are the agents' to write, and name another tunnel if there are any.
+        "--config",
+        "/dev/null",
+        "--protocol",
+        "http2",
+        "--no-autoupdate",
+        "--url",
+        origin,
+      ],
       {
         env: externalProcessEnvironment(),
         stdio: ["ignore", "pipe", "pipe"],

@@ -22,6 +22,7 @@ import type {
   InboundMessage,
   Inbox,
   ProviderReference,
+  SendOptions,
   Suggestion,
 } from "./channel.js";
 import type { Chats } from "./chats.js";
@@ -46,7 +47,18 @@ const introText =
 const noWebAppText =
   "The web app has no public address right now. A quick tunnel that went down is opened again within minutes: try again then. Otherwise set PUBLIC_URL to its HTTPS origin, or WIREBOT_TUNNEL=auto on a host that reaches Cloudflare, and restart Wirebot.";
 
+/** What `/workspace` answers. */
+export interface WorkspaceAnswer extends SendOptions {
+  readonly text: string;
+}
+
+/** Answers `/workspace` with the name that followed it, or none, in a chat of this messenger. */
+export type WorkspaceCommand = (name: string, messenger: string) => Promise<WorkspaceAnswer>;
+
 export interface BridgeOptions {
+  /** The id of the workspace whose chats these are. */
+  readonly workspace: string;
+  readonly workspaceCommand: WorkspaceCommand;
   readonly conversations: Conversations;
   readonly agents: Agents;
   readonly signIn: SignIn;
@@ -56,7 +68,7 @@ export interface BridgeOptions {
   readonly chats: Chats;
   /** The web app's address now: a quick tunnel opened again has another. */
   readonly publicUrl: () => string | undefined;
-  readonly browserAuth?: BrowserAuth | undefined;
+  readonly browserAuth: BrowserAuth;
   readonly logger: Logger;
 }
 
@@ -306,6 +318,13 @@ export class Bridge implements Inbox {
       case "config":
         await this.openSettings(message);
         return;
+      case "workspace": {
+        const { workspaceCommand } = this.#options;
+        const { channel } = message.address;
+        const { text, ...options } = await workspaceCommand(command.args.trim(), channel);
+        await message.responder.sendText(text, options);
+        return;
+      }
       case "restart":
         await reply("Restarting the providers once their running turns finish…");
         await conversations.restartAgents();
@@ -417,9 +436,9 @@ export class Bridge implements Inbox {
   }
 
   private async openBrowserApp(message: InboundMessage): Promise<void> {
-    const { browserAuth } = this.#options;
+    const { browserAuth, workspace } = this.#options;
     const publicUrl = this.#options.publicUrl();
-    if (publicUrl === undefined || browserAuth === undefined) {
+    if (publicUrl === undefined) {
       await message.responder.sendText(noWebAppText);
       return;
     }
@@ -429,6 +448,7 @@ export class Bridge implements Inbox {
       return;
     }
     const token = await browserAuth.issue({
+      workspace,
       owner: messageOwner(message),
       conversation: messageConversation(message),
       deliveryTarget,

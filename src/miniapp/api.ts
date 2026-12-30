@@ -8,8 +8,9 @@ import type { SkillResource } from "../agents/skill-browser.js";
 import type { WebCreate, WebUpdate } from "../automations/operations.js";
 import type { ManagedSchedule } from "../automations/schedules.js";
 import type { McpServerSetting } from "../core/settings-store.js";
+import type { WorkspaceChanges } from "../workspaces/store.js";
 import type { AgentUsage, SettingsView } from "./controller.js";
-import type { ValidationIssue } from "./server.js";
+import type { ValidationIssue, WorkspacesView } from "./server.js";
 import { telegramReady, webApp } from "./telegram.js";
 
 export class ApiError extends Error {
@@ -24,7 +25,31 @@ export class ApiError extends Error {
   }
 }
 
-async function requestJson(path: string, init: RequestInit): Promise<unknown> {
+/** The workspace that requests are about, unless they name another; undefined: the person's own. */
+let openedWorkspace: string | undefined;
+
+export function openWorkspace(id: string | undefined): void {
+  openedWorkspace = id;
+}
+
+/** The change to the workspaces that was asked for last. */
+let lastChange: Promise<unknown> = Promise.resolve();
+
+/**
+ * Every change to a workspace answers with all of them, and the app keeps the
+ * answer: one after another, so that it does not go back to an older one.
+ */
+async function requestChange(path: string, init: RequestInit): Promise<unknown> {
+  const change = lastChange.catch(() => undefined).then(async () => await requestJson(path, init));
+  lastChange = change;
+  return await change;
+}
+
+async function requestJson(
+  path: string,
+  init: RequestInit,
+  workspace = openedWorkspace,
+): Promise<unknown> {
   const hasBody = init.body !== undefined;
   const response = await fetch(path, {
     ...init,
@@ -34,6 +59,7 @@ async function requestJson(path: string, init: RequestInit): Promise<unknown> {
         ? { Authorization: `tma ${webApp?.initData}` }
         : { "X-Wirebot-Request": "1" }),
       ...(hasBody ? { "Content-Type": "application/json" } : {}),
+      ...(workspace === undefined ? {} : { "X-Wirebot-Workspace": workspace }),
     },
   });
   const value: unknown = await response.json();
@@ -98,8 +124,8 @@ export async function requestUsage(): Promise<readonly AgentUsage[]> {
   return (value as { readonly agents: readonly AgentUsage[] }).agents;
 }
 
-export async function requestSkills(): Promise<readonly SharedSkill[]> {
-  const value = await requestJson("/api/skills", { method: "GET" });
+export async function requestSkills(workspace?: string): Promise<readonly SharedSkill[]> {
+  const value = await requestJson("/api/skills", { method: "GET" }, workspace);
   return (value as { readonly skills: readonly SharedSkill[] }).skills;
 }
 
@@ -132,6 +158,57 @@ export async function requestUpdateSchedule(
 
 export async function requestDeleteSchedule(id: string): Promise<void> {
   await requestJson(`/api/schedules/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function requestWorkspaces(): Promise<WorkspacesView> {
+  return (await requestJson("/api/workspaces", { method: "GET" })) as WorkspacesView;
+}
+
+export async function requestCreateWorkspace(
+  changes: WorkspaceChanges,
+): Promise<WorkspacesView & { readonly id: string }> {
+  return (await requestChange("/api/workspaces", {
+    method: "POST",
+    ...jsonBody(changes),
+  })) as WorkspacesView & { readonly id: string };
+}
+
+export async function requestUpdateWorkspace(
+  id: string,
+  changes: WorkspaceChanges,
+): Promise<WorkspacesView> {
+  return (await requestChange(`/api/workspaces/${id}`, {
+    method: "PATCH",
+    ...jsonBody(changes),
+  })) as WorkspacesView;
+}
+
+/** Changes the settings of any workspace, and is answered with the workspaces. */
+export async function requestWorkspaceSettings(
+  id: string,
+  update: WirebotSettingsUpdate,
+): Promise<WorkspacesView> {
+  return (await requestChange(`/api/workspaces/${id}/settings`, {
+    method: "PUT",
+    ...jsonBody(update),
+  })) as WorkspacesView;
+}
+
+export async function requestDeleteWorkspace(id: string): Promise<WorkspacesView> {
+  return (await requestChange(`/api/workspaces/${id}`, { method: "DELETE" })) as WorkspacesView;
+}
+
+/** Where Telegram makes a bot for the workspace, which Wirebot then connects by itself. */
+export async function requestTelegramBotLink(id: string): Promise<string> {
+  const value = await requestJson(`/api/workspaces/${id}/telegram-bot`, { method: "POST" });
+  return (value as { readonly url: string }).url;
+}
+
+export async function requestIsolation(on: boolean): Promise<WorkspacesView> {
+  return (await requestChange("/api/isolation", {
+    method: "PUT",
+    ...jsonBody({ on }),
+  })) as WorkspacesView;
 }
 
 export async function requestSession(): Promise<{ readonly provider: string }> {

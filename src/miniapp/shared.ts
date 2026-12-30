@@ -14,6 +14,15 @@ export interface AsyncState<Value> {
   readonly error?: string | undefined;
 }
 
+/** Loads at once, and again and again while the caller is mounted. `load` stays the same. */
+export function usePolling(load: () => Promise<void>, everyMs: number): void {
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), everyMs);
+    return () => window.clearInterval(timer);
+  }, [load, everyMs]);
+}
+
 /**
  * Shared fetch effect: clears its state and reloads when the dependencies
  * change, dropping results from superseded attempts. A missing loader keeps

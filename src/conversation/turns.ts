@@ -83,13 +83,16 @@ export class Turns extends JsonStore<Stored> {
         });
       }
     }
-    await this.put([...this.#cutShort.values()]);
+    this.state = { version: 1, turns: [...this.#cutShort.values()] };
   }
 
-  /** Leave alone what was cut short for someone who may not use Wirebot any more. */
-  public async leaveUnless(
-    isAllowed: (person: ProviderReference) => Promise<boolean>,
-  ): Promise<void> {
+  /**
+   * The bots are up, so what was cut short can go on, and this counts as a
+   * restart, as a start that failed does not. Left alone is what was for
+   * someone who may not use Wirebot any more.
+   */
+  public async resume(isAllowed: (person: ProviderReference) => Promise<boolean>): Promise<void> {
+    await this.persist(this.state);
     await Promise.all(
       [...this.#cutShort].map(async ([key, turn]) => {
         const allowed = await isAllowed(turn.owner).catch((error: unknown) => {

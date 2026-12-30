@@ -1,11 +1,13 @@
 /**
  * The Settings tab: a summary home on phones, and a page per topic (new chat
- * defaults, providers, MCP servers, remote session) that the desktop rail lists
- * with their current values. Everything shown is the server's settings view;
- * every change saves at once and answers with the whole view again.
+ * defaults, providers, MCP servers, remote session, workspaces) that the
+ * desktop rail lists with their current values. Everything shown is the
+ * server's settings view; every change saves at once and answers with the
+ * whole view again.
  */
 import {
   Cpu,
+  Layers,
   LogOut,
   type LucideIcon,
   MessageSquarePlus,
@@ -15,7 +17,7 @@ import {
 import { type ReactElement, type ReactNode, useState } from "react";
 import { requestSettingsUpdate } from "./api.js";
 import type { SettingsView } from "./controller.js";
-import { useAppData } from "./data.js";
+import { useAppData, useWorkspaces } from "./data.js";
 import {
   ContentHeader,
   PageTitle,
@@ -39,6 +41,7 @@ import {
   settingsPages,
   useRoute,
 } from "./route.js";
+import type { WorkspacesView } from "./server.js";
 import { messageOf } from "./shared.js";
 import { notifyHaptic, telegramReady } from "./telegram.js";
 import {
@@ -51,12 +54,14 @@ import {
   ToggleRow,
   type Tone,
 } from "./ui.js";
+import { Workspaces, workspacesRoute } from "./workspaces.js";
 
 const pageTitles: Readonly<Record<SettingsPage, string>> = {
   "new-chats": "New chats",
   providers: "Providers",
   mcp: "MCP servers",
   remote: "Remote session",
+  workspaces: "Workspaces",
 };
 
 const pageIcons: Readonly<Record<SettingsPage, readonly [LucideIcon, Tone]>> = {
@@ -64,6 +69,7 @@ const pageIcons: Readonly<Record<SettingsPage, readonly [LucideIcon, Tone]>> = {
   providers: [Cpu, "violet"],
   mcp: [Plug, "amber"],
   remote: [MonitorSmartphone, "teal"],
+  workspaces: [Layers, "coral"],
 };
 
 function PageIcon({ page }: { readonly page: SettingsPage }): ReactElement {
@@ -77,7 +83,23 @@ export function SettingsTab(): ReactElement {
   const route = useRoute();
   const desktop = useDesktop();
   const data = useAppData();
-  const page = isSettingsPage(route.detail) ? route.detail : undefined;
+  const { view } = useWorkspaces();
+  const { detail, item } = route;
+  const canOpen = detail !== "workspaces" || view?.manages !== false;
+  const page = isSettingsPage(detail) && canOpen ? detail : undefined;
+  // The workspaces have a page even while the opened one does not run.
+  if (page === "workspaces") {
+    const name = view?.workspaces.find(({ id }) => id === item)?.name ?? "Workspace";
+    return (
+      <SettingsPageView
+        titles={item === undefined ? [pageTitles.workspaces] : [pageTitles.workspaces, name]}
+        back={item === undefined ? settingsRoute : workspacesRoute}
+        desktop={desktop}
+      >
+        <Workspaces key={item} id={item} />
+      </SettingsPageView>
+    );
+  }
   if (data.settings === undefined) {
     const loading = (
       <LoadingState
@@ -95,20 +117,40 @@ export function SettingsTab(): ReactElement {
       </Screen>
     );
   }
-  if (desktop) return <SettingsPageView page={page ?? settingsPages[0]} desktop />;
-  if (page === undefined) return <SettingsHome settings={data.settings} route={route} />;
-  return <SettingsPageView page={page} desktop={false} />;
+  if (page === undefined && !desktop) {
+    return <SettingsHome settings={data.settings} route={route} />;
+  }
+  const shown = page ?? settingsPages[0];
+  return (
+    <SettingsPageView titles={[pageTitles[shown]]} back={settingsRoute} desktop={desktop}>
+      <PageBody page={shown} settings={data.settings} />
+    </SettingsPageView>
+  );
 }
 
-/** Labels and current values for the desktop rail and the phone home list. */
-export function settingsRailPages(settings: SettingsView): readonly RailSettingsPage[] {
-  const values: Readonly<Record<SettingsPage, string>> = {
-    "new-chats": settings.fields.find((field) => field.agent === undefined)?.value ?? "None",
-    providers: providersSummary(settings),
-    mcp: countLabel(settings.mcpServers.length, "server"),
-    remote: settings.remoteClientContext ? "On" : "Off",
-  };
-  return settingsPages.map((page) => ({ page, label: pageTitles[page], value: values[page] }));
+/** Labels and current values of the pages there are, for the desktop rail and the phone home list. */
+export function settingsRailPages(
+  settings: SettingsView | undefined,
+  workspaces: WorkspacesView | undefined,
+): readonly RailSettingsPage[] {
+  const values: Partial<Record<SettingsPage, string>> = {};
+  if (settings !== undefined) {
+    values["new-chats"] =
+      settings.fields.find((field) => field.agent === undefined)?.value ?? "None";
+    values.providers = providersSummary(settings);
+    values.mcp = countLabel(settings.mcpServers.length, "server");
+    values.remote = settings.remoteClientContext ? "On" : "Off";
+  }
+  if (workspaces?.manages === true) values.workspaces = workspacesSummary(workspaces);
+  return settingsPages.flatMap((page) => {
+    const value = values[page];
+    return value === undefined ? [] : [{ page, label: pageTitles[page], value }];
+  });
+}
+
+function workspacesSummary({ workspaces }: WorkspacesView): string {
+  const failed = workspaces.filter(({ state }) => state === "failed").length;
+  return failed === 0 ? String(workspaces.length) : `${failed} not running`;
 }
 
 function providersSummary(settings: SettingsView): string {
@@ -134,8 +176,9 @@ function SettingsHome({
   readonly route: Route;
 }): ReactElement {
   const data = useAppData();
+  const { view } = useWorkspaces();
   // The remote toggle sits on the home itself; a page for one switch is a needless tap.
-  const rows = settingsRailPages(settings).filter((entry) => entry.page !== "remote");
+  const rows = settingsRailPages(settings, view).filter((entry) => entry.page !== "remote");
   return (
     <Screen>
       <PageTitle title="Settings" />
@@ -190,26 +233,38 @@ function SettingsHome({
   );
 }
 
-function SettingsPageView({
-  page,
-  desktop,
-}: {
-  readonly page: SettingsPage;
+interface SettingsPageViewProps {
+  /** The page's own title, after that of the page it is reached from, if not Settings itself. */
+  readonly titles: readonly string[];
+  readonly back: Route;
   readonly desktop: boolean;
-}): ReactElement {
-  useSubpageBack(settingsRoute);
-  const settings = useAppData().settings;
-  if (settings === undefined) throw new Error("Settings pages need the loaded settings");
-  const frame = (
-    <PageFrame page={page} desktop={desktop}>
-      <PageBody page={page} settings={settings} />
-    </PageFrame>
-  );
-  if (desktop) return frame;
+  readonly children: ReactNode;
+}
+
+/** The desktop content header and pane, or the phone sub-page. */
+function SettingsPageView({
+  titles,
+  back,
+  desktop,
+  children,
+}: SettingsPageViewProps): ReactElement {
+  useSubpageBack(back);
+  const crumbs = ["Settings", ...titles];
+  if (desktop) {
+    return (
+      <>
+        <ContentHeader crumbs={crumbs} />
+        <main className="paneBody">
+          <div className="pageColumn stack">{children}</div>
+        </main>
+      </>
+    );
+  }
+  const [title = "", from = ""] = crumbs.toReversed();
   return (
     <Screen className="screen-subpage">
-      <SubpageHeader back={{ label: "Settings", route: settingsRoute }} title={pageTitles[page]} />
-      {frame}
+      <SubpageHeader back={{ label: from, route: back }} title={title} />
+      <ScreenBody className="stack">{children}</ScreenBody>
     </Screen>
   );
 }
@@ -218,7 +273,7 @@ function PageBody({
   page,
   settings,
 }: {
-  readonly page: SettingsPage;
+  readonly page: Exclude<SettingsPage, "workspaces">;
   readonly settings: SettingsView;
 }): ReactElement {
   switch (page) {
@@ -231,29 +286,6 @@ function PageBody({
     case "remote":
       return <RemotePage />;
   }
-}
-
-/** The desktop content header and pane, or the phone sub-page body. */
-function PageFrame({
-  page,
-  desktop,
-  children,
-}: {
-  readonly page: SettingsPage;
-  readonly desktop: boolean;
-  readonly children: ReactNode;
-}): ReactElement {
-  if (desktop) {
-    return (
-      <>
-        <ContentHeader crumbs={["Settings", pageTitles[page]]} />
-        <main className="paneBody">
-          <div className="pageColumn stack">{children}</div>
-        </main>
-      </>
-    );
-  }
-  return <ScreenBody className="stack">{children}</ScreenBody>;
 }
 
 function RemotePage(): ReactElement {

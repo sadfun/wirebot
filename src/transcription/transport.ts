@@ -31,6 +31,8 @@ export class CurlImpersonateTransport implements TranscriptionTransport {
     const result = await runCurl(
       curlImpersonateBinary,
       [
+        // First of all, or curl reads settings from the home too, where agents write.
+        "--disable",
         "--impersonate",
         curlImpersonateTarget,
         "--compressed",

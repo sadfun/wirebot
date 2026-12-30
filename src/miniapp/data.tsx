@@ -1,8 +1,9 @@
 /**
- * App-wide data: the settings view, the skill and schedule lists, and usage.
- * Loaded once when the app opens so that tabs, the desktop rail, and the
- * Settings pages share one copy; usage is asked for while the Usage tab is
- * open, and kept between visits.
+ * App-wide data: which workspaces there are, and the opened one's settings
+ * view, skill and schedule lists, and usage. Loaded once when the app opens,
+ * or another workspace does, so that tabs, the desktop rail, and the Settings
+ * pages share one copy; usage is asked for while the Usage tab is open, and
+ * kept between visits.
  */
 import {
   createContext,
@@ -12,13 +13,113 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import type { SharedSkill } from "../agents/shared.js";
 import type { ManagedSchedule } from "../automations/schedules.js";
-import { requestSchedules, requestSettings, requestSkills, requestUsage } from "./api.js";
+import type { WorkspaceView } from "../workspaces/workspaces.js";
+import {
+  openWorkspace,
+  requestSchedules,
+  requestSettings,
+  requestSkills,
+  requestUsage,
+  requestWorkspaces,
+} from "./api.js";
 import type { AgentUsage, SettingsView } from "./controller.js";
-import { type AsyncState, messageOf, useAsync } from "./shared.js";
+import type { WorkspacesView } from "./server.js";
+import { type AsyncState, messageOf, useAsync, usePolling } from "./shared.js";
+
+export interface WorkspacesData {
+  /** Undefined until it has loaded. */
+  readonly view: WorkspacesView | undefined;
+  readonly error: string | undefined;
+  /** Every change to a workspace answers with all of them; this keeps it. */
+  readonly setView: (view: WorkspacesView) => void;
+  readonly reload: () => Promise<void>;
+  /** The workspace whose settings, skills, schedules and usage the app shows. */
+  readonly opened: WorkspaceView | undefined;
+  /** It is the one whose bot the person came by. */
+  readonly isOwn: boolean;
+  /** Another each time a workspace is opened: what the app has loaded is of the one before. */
+  readonly openedKey: string;
+  readonly open: (id: string) => void;
+}
+
+const WorkspacesContext = createContext<WorkspacesData | undefined>(undefined);
+
+export function WorkspacesProvider({ children }: { readonly children: ReactNode }): ReactElement {
+  const [{ value: view, error }, setState] = useState<AsyncState<WorkspacesView>>({});
+  const [opened, setOpened] = useState<{ readonly id?: string; readonly key: string }>(() => {
+    // Until it is known which workspace is the person's own, requests name none.
+    openWorkspace(undefined);
+    return { key: "" };
+  });
+  const open = useCallback((id: string): void => {
+    openWorkspace(id);
+    setOpened({ id, key: id });
+  }, []);
+  // Requests name even the person's own from here on: a sign-in by another bot in another
+  // tab changes whose own it is, and what is on this page is still of this one.
+  if (view !== undefined && opened.id === undefined) {
+    openWorkspace(view.own);
+    setOpened({ id: view.own, key: opened.key });
+  } else if (view !== undefined && opened.id !== view.own) {
+    const isThere = view.workspaces.some(({ id }) => id === opened.id);
+    if (!isThere) open(view.own);
+  }
+  const changes = useRef(0);
+  const setView = useCallback((value: WorkspacesView): void => {
+    changes.current += 1;
+    setState({ value });
+  }, []);
+  const reload = useCallback(async (): Promise<void> => {
+    const before = changes.current;
+    const loaded = await requestWorkspaces().then(
+      (value) => ({ value }),
+      (reason: unknown) => ({ error: messageOf(reason) }),
+    );
+    // What a change has answered since is newer.
+    if (changes.current === before) setState((previous) => ({ ...previous, ...loaded }));
+  }, []);
+  useEffect(() => void reload(), [reload]);
+  const value = useMemo<WorkspacesData>(
+    () => ({
+      view,
+      error,
+      setView,
+      reload,
+      opened: view?.workspaces.find(({ id }) => id === opened.id),
+      isOwn: opened.id === view?.own,
+      openedKey: opened.key,
+      open,
+    }),
+    [view, error, setView, reload, opened, open],
+  );
+  return <WorkspacesContext.Provider value={value}>{children}</WorkspacesContext.Provider>;
+}
+
+export function useWorkspaces(): WorkspacesData {
+  const data = useContext(WorkspacesContext);
+  if (data === undefined) throw new Error("useWorkspaces requires a WorkspacesProvider");
+  return data;
+}
+
+/** Where to write to the opened workspace: its bot has a name here if it is not the one the person came by. */
+export interface OpenedBot {
+  readonly channel: string;
+  readonly name?: string | undefined;
+}
+
+/** Undefined while the workspace has no bot. */
+export function useOpenedBot(): OpenedBot | undefined {
+  const { provider } = useAppData();
+  const { opened, isOwn } = useWorkspaces();
+  if (isOwn) return { channel: provider };
+  const bot = opened?.bots[0];
+  return bot && { channel: bot.messenger, name: bot.name };
+}
 
 export interface UsageState {
   readonly value: readonly AgentUsage[] | undefined;
@@ -69,7 +170,7 @@ export function AppDataProvider(props: AppDataProviderProps): ReactElement {
   const [skillsAttempt, setSkillsAttempt] = useState(0);
   const [schedulesAttempt, setSchedulesAttempt] = useState(0);
   const settingsLoad = useAsync(requestSettings, [settingsAttempt]);
-  const skillsLoad = useAsync(requestSkills, [skillsAttempt]);
+  const skillsLoad = useAsync(() => requestSkills(), [skillsAttempt]);
   const schedulesLoad = useAsync(requestSchedules, [schedulesAttempt]);
   // Local edits win over the load they were based on; a reload replaces them.
   const [settingsOverride, setSettingsOverride] = useState<Override<SettingsView>>();
@@ -195,10 +296,7 @@ function useUsage(): UsageState {
 export function usePolledUsage(): UsageState {
   const { usage } = useAppData();
   const { refresh } = usage;
-  useEffect(() => {
-    void refresh(false);
-    const timer = window.setInterval(() => void refresh(false), 60_000);
-    return () => window.clearInterval(timer);
-  }, [refresh]);
+  const load = useCallback(() => refresh(false), [refresh]);
+  usePolling(load, 60_000);
   return usage;
 }

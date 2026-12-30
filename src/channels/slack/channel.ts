@@ -20,7 +20,7 @@ import type {
 } from "../../core/channel.js";
 import { instanceAdminOnlyText, privateChatOnlyText } from "../../core/commands.js";
 import { trimInsertionOrderedMap } from "../../shared/collections.js";
-import { errorMessage } from "../../shared/errors.js";
+import { BridgeError, errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { ArrivalQueue } from "../arrivals.js";
 import { decodeCommandAction } from "../command-actions.js";
@@ -80,6 +80,8 @@ export class SlackChannel implements MessagingChannel {
   readonly #verdicts = new Map<string, Promise<boolean>>();
   #inbox: Inbox | undefined;
   #bot: BotIdentity | undefined;
+  #botName: string | undefined;
+  #stopped = false;
 
   public constructor(
     config: SlackConfig,
@@ -125,11 +127,13 @@ export class SlackChannel implements MessagingChannel {
   public async start(inbox: Inbox): Promise<void> {
     this.#inbox = inbox;
     const auth = await this.#web.auth.test();
+    if (this.#stopped) throw new BridgeError("The Slack bot was stopped.", "STOPPED");
     if (auth.user_id === undefined) {
       throw new Error("Slack auth.test did not identify the bot user");
     }
     this.#authorization.signedInTo(auth.team_id);
     this.#bot = { userId: auth.user_id, botId: auth.bot_id };
+    this.#botName = auth.user === undefined ? undefined : `@${auth.user}`;
     await this.#socket.start();
     this.#logger.info("Slack bot connected through Socket Mode", {
       botUserId: auth.user_id,
@@ -137,7 +141,12 @@ export class SlackChannel implements MessagingChannel {
     });
   }
 
+  public get botName(): string | undefined {
+    return this.#botName;
+  }
+
   public async stop(): Promise<void> {
+    this.#stopped = true;
     await this.#socket.disconnect().catch((error: unknown) => {
       this.#logger.debug("Slack socket disconnect failed", { error: errorMessage(error) });
     });

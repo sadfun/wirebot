@@ -53,6 +53,11 @@ export class JsonStore<T> {
     return this.#state;
   }
 
+  /** For now only here: the next `persist` writes it. */
+  protected set state(state: T) {
+    this.#state = state;
+  }
+
   protected async persist(state: T): Promise<void> {
     this.#state = state;
     this.#writeTail = this.#writeTail

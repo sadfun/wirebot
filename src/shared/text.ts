@@ -3,6 +3,12 @@ export function capitalize(value: string): string {
   return value.length === 0 ? value : `${value[0]?.toUpperCase()}${value.slice(1)}`;
 }
 
+/** The words of a name in Latin letters and digits alone, for an address or an id. */
+export function latinWords(name: string): readonly string[] {
+  const plain = name.normalize("NFKD").replaceAll(/\p{M}/gu, "").toLowerCase();
+  return plain.match(/[a-z0-9]+/gu) ?? [];
+}
+
 /** Cap `text` at `limit` characters, ending with an ellipsis when cut. */
 export function truncate(text: string, limit: number): string {
   return text.length <= limit ? text : `${text.slice(0, Math.max(0, limit - 1)).trimEnd()}…`;
