@@ -28,7 +28,7 @@ import { isCommandName } from "../core/commands.js";
 import type { ConversationStore } from "../core/conversation-store.js";
 import type { WirebotSettings } from "../core/settings-store.js";
 import { KeyedSerialQueue, sleep, withTimeout } from "../shared/async.js";
-import { BridgeError } from "../shared/errors.js";
+import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import type { VoiceTranscriber } from "../transcription/service.js";
 import { changedInstructions } from "./context.js";
@@ -942,7 +942,12 @@ export class Conversations {
         const prompt = await this.promptFor(session, message, said);
         return await this.dispatch(session, prompt, message.invocation);
       } finally {
-        void session.idle().then(async () => await this.#sessions.discard(session));
+        session
+          .idle()
+          .then(async () => await this.#sessions.discard(session))
+          .catch((error: unknown) =>
+            this.#logger.warn("Could not end a guest's session", { error: errorMessage(error) }),
+          );
       }
     });
     await sent.taken;

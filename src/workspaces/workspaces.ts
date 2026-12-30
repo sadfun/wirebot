@@ -217,6 +217,10 @@ export class Workspaces {
       for (const folder of [workspaceFolder(this.#config, id), ownTemporary(id)])
         await rm(folder, { recursive: true, force: true, maxRetries: 3 });
     });
+    // The person may not be there any more to be told.
+    gone.catch((error: unknown) =>
+      this.#logger.error("Could not delete a workspace's files", error, { workspace: id }),
+    );
     const later = "It stops, and its files are deleted, once every other workspace has started.";
     await withTimeout(gone, patienceMs, later);
   }

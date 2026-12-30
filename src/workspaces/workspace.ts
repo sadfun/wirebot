@@ -229,6 +229,9 @@ export async function startWorkspace(
       browserAuth: host.browserAuth,
       logger: logger.child({ component: "bridge" }),
     });
+    // Stopped first, so that what a stop cuts short goes on after it: also when a bot does not
+    // start, while another hears people already.
+    resources.push(scheduledRuns, delegations);
     for (const channel of channels) {
       if (host.botMade !== undefined) channel.onBotMade?.(host.botMade);
       const start = channel.start(bridge);
@@ -241,10 +244,7 @@ export async function startWorkspace(
     void announce(host.webApp.publicUrl());
     // What the last stop cut short goes on: scheduled runs first, and then all the rest.
     await turns.resume(async (person) => await isAllowed(channels, person));
-    resources.push(scheduledRuns);
     await scheduledRuns.start();
-    // Stopped first: a task that a shutdown cuts short goes on after it.
-    resources.push(delegations);
     delegations.start();
     return { channels, conversations, controller, schedules, announce, stop };
   } catch (error) {
