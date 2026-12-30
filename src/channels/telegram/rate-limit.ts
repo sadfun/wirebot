@@ -12,9 +12,8 @@ const longestWaitSeconds = 300;
 const mostTries = 5;
 /** Calls that are not worth the wait. */
 const passing = new Set([
-  // The runner waits by itself, and so does a bot that starts.
+  // The runner waits by itself.
   "getUpdates",
-  "getMe",
   // They show a moment, and mean nothing after it.
   "sendMessageDraft",
   "sendRichMessageDraft",

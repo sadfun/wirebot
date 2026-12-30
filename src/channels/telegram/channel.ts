@@ -45,9 +45,6 @@ interface WithReferences {
 /** getUpdates' largest batch. */
 const rememberedUpdates = 100;
 
-/** How long the start of a bot waits for Telegram. */
-const startWaitMs = 5 * 60_000;
-
 export class TelegramChannel implements MessagingChannel {
   public readonly name = "telegram";
   readonly #bot: Bot;
@@ -89,19 +86,16 @@ export class TelegramChannel implements MessagingChannel {
     };
   }
 
-  public async start(inbox: Inbox): Promise<void> {
-    // It asks again and again without a network.
-    const patience = AbortSignal.timeout(startWaitMs);
-    await this.#bot.init(patience as Parameters<Bot["init"]>[0]).catch((error: unknown) => {
-      throw patience.aborted ? new Error("Telegram does not answer.", { cause: error }) : error;
-    });
+  public async start(inbox: Inbox, ending: AbortSignal): Promise<void> {
+    await this.#bot.init(ending as Parameters<Bot["init"]>[0]);
     const { username, supports_guest_queries: guestMode } = this.#bot.botInfo;
     if (username === undefined) throw new Error("Telegram did not say what the bot is called");
     this.#logger.info("Telegram bot connected through grammY", {
       username,
       guestMode: guestMode ?? false,
     });
-    void registerCommands(this.#bot.api, this.#logger);
+    await registerCommands(this.#bot.api, this.#logger);
+    ending.throwIfAborted();
 
     this.#receiver = new TelegramReceiver({
       inbox,

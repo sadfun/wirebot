@@ -288,7 +288,8 @@ export interface MessagingChannel {
   isAuthorized(principal: ProviderReference): boolean | Promise<boolean>;
   /** Re-check bot-admin access before issuing or using a browser session. Fail closed if absent. */
   isAuthorizedAdmin?(principal: ProviderReference): boolean | Promise<boolean>;
-  start(inbox: Inbox): Promise<void>;
+  /** Connect, however long the network takes to come up, unless `ending` is aborted before. */
+  start(inbox: Inbox, ending: AbortSignal): Promise<void>;
   /** Post a message as the bot, its text and files as one reply's (see `OutboundStream.complete`). */
   publish(target: ProviderReference, message: OutboundMessage): Promise<readonly LostFile[]>;
   /**

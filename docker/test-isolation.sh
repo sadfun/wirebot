@@ -53,14 +53,17 @@ touch ~/done
 exec sleep infinity
 PROBE
 )
+# A workspace without a bot does not run: a made-up one, as `WorkspaceStore.seal` keeps it under the
+# token below.
+bots=NqrHNe8_qEau7qIum6g4e-TRjxsY9u_aD9cSha5RRU_AQjQkchFi_jIz00nFr47QU774whQZMorEXwcIVJmcEj7KcvaXkO2IJ8dtVbdRM7BZxkkt213EQnPR9cXnImGLuDqbc2LWiCKq13l12TDcI1erDZHNsg
 docker run --rm -i -v "$name:/data" --entrypoint bash "$image" -eu <<PREPARE
 mkdir -p /data/{workspace,home/.ssh,services/probe,events} \
   /data/workspaces/other/{workspace,home/.ssh,services/probe,events}
 cat >/data/workspaces.json <<'JSON'
 { "version": 1, "isolated": false, "workspaces": [
   { "id": "main", "name": "Main", "skills": [], "bots": null },
-  { "id": "other", "name": "Other", "skills": [], "bots": null },
-  { "id": "linked", "name": "Linked", "skills": [], "bots": null }
+  { "id": "other", "name": "Other", "skills": [], "bots": "$bots" },
+  { "id": "linked", "name": "Linked", "skills": [], "bots": "$bots" }
 ] }
 JSON
 echo '{}' >/data/settings.json

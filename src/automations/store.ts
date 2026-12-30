@@ -240,18 +240,26 @@ export class AutomationStore extends JsonStore<StoredState> {
     );
   }
 
-  /** End those of them that do not go on; answers with them, and their schedules as they were. */
+  /**
+   * End those of them that do not go on, and answer with them and their
+   * schedules as they were. One without a session had not begun: it is due
+   * again, and not among them.
+   */
   public async recoverInterruptedRuns(
     goOn: ReadonlySet<string>,
   ): Promise<readonly RunOfSchedule[]> {
     const left = this.runsUnderWay().filter(({ run }) => !goOn.has(run.id));
-    return await this.mutate((draft) => {
-      for (const run of Object.values(draft.runs)) {
-        if (run.status !== "running" || goOn.has(run.id)) continue;
+    return await this.mutate((draft) =>
+      left.filter(({ run, automation }) => {
+        if (run.threadId === null && isAsClaimed(automation, run)) {
+          delete draft.runs[run.id];
+          draft.automations[automation.id] = { ...automation, nextRunAt: run.scheduledFor };
+          return false;
+        }
         finish(draft, run.id, { status: "interrupted", error: interruptedReason });
-      }
-      return left;
-    });
+        return true;
+      }),
+    );
   }
 
   /**
@@ -264,6 +272,12 @@ export class AutomationStore extends JsonStore<StoredState> {
     await this.persist(clone(draft));
     return result;
   }
+}
+
+/** Whether a schedule has the times that a run's claim left it with: nobody changed it since, or it has none. */
+function isAsClaimed(automation: AutomationDefinition, run: AutomationRun): boolean {
+  if (automation.status !== "active") return false;
+  return automation.nextRunAt === null || automation.updatedAt <= run.startedAt;
 }
 
 /** Record how a run ended, and with it what becomes of a schedule that has no other to come. */

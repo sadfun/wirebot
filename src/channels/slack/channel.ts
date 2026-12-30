@@ -20,13 +20,20 @@ import type {
 } from "../../core/channel.js";
 import { instanceAdminOnlyText, privateChatOnlyText } from "../../core/commands.js";
 import { trimInsertionOrderedMap } from "../../shared/collections.js";
-import { BridgeError, errorMessage } from "../../shared/errors.js";
+import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { ArrivalQueue } from "../arrivals.js";
 import { decodeCommandAction } from "../command-actions.js";
+import { untilAnswered } from "../connect.js";
 import type { Decide, Journal } from "../journal.js";
 import { idList } from "../native-ids.js";
-import { type SlackApi, type SlackPlace, slackWebClient, webSlackApi } from "./api.js";
+import {
+  type SlackApi,
+  type SlackPlace,
+  slackErrorCode,
+  slackWebClient,
+  webSlackApi,
+} from "./api.js";
 import { SlackAuthorization } from "./authorization.js";
 import { mentionedCommandRefusal, parseSlashCommand, slashCommandRefusal } from "./commands.js";
 import { type SettingsAccess, SlackConfigUi, slackConfigActionPrefix } from "./config-ui.js";
@@ -81,7 +88,6 @@ export class SlackChannel implements MessagingChannel {
   #inbox: Inbox | undefined;
   #bot: BotIdentity | undefined;
   #botName: string | undefined;
-  #stopped = false;
 
   public constructor(
     config: SlackConfig,
@@ -124,10 +130,14 @@ export class SlackChannel implements MessagingChannel {
     envelopes.listen(this.#socket);
   }
 
-  public async start(inbox: Inbox): Promise<void> {
+  public async start(inbox: Inbox, ending: AbortSignal): Promise<void> {
     this.#inbox = inbox;
-    const auth = await this.#web.auth.test();
-    if (this.#stopped) throw new BridgeError("The Slack bot was stopped.", "STOPPED");
+    const auth = await untilAnswered(
+      async () => await this.#web.auth.test(),
+      (error) => slackErrorCode(error) !== undefined,
+      ending,
+      this.#logger,
+    );
     if (auth.user_id === undefined) {
       throw new Error("Slack auth.test did not identify the bot user");
     }
@@ -146,7 +156,6 @@ export class SlackChannel implements MessagingChannel {
   }
 
   public async stop(): Promise<void> {
-    this.#stopped = true;
     await this.#socket.disconnect().catch((error: unknown) => {
       this.#logger.debug("Slack socket disconnect failed", { error: errorMessage(error) });
     });
@@ -156,7 +165,7 @@ export class SlackChannel implements MessagingChannel {
 
   public isAuthorized(principal: ProviderReference): boolean | Promise<boolean> {
     if (principal.provider !== this.name || principal.resource !== "user") return false;
-    return this.#authorization.isAllowed(principal.id);
+    return this.#authorization.isStillAllowed(principal.id);
   }
 
   public async isAuthorizedAdmin(principal: ProviderReference): Promise<boolean> {

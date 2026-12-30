@@ -83,13 +83,15 @@ export class Turns extends JsonStore<Stored> {
         });
       }
     }
-    this.state = { version: 1, turns: [...this.#cutShort.values()] };
+    await this.put([...this.#cutShort.values()]);
   }
 
   /**
    * The bots are up, so what was cut short can go on, but for people who may
-   * not use Wirebot any more. This counts as a restart, as a start that failed
-   * does not. A turn that was sent something since is another one, and stays.
+   * not use Wirebot any more: a messenger that cannot say takes nobody's work
+   * away, as it was let in when it came. This counts as a restart, as a start
+   * that failed does not. A turn that was sent something since is another one,
+   * and stays.
    */
   public async resume(isAllowed: (person: ProviderReference) => Promise<boolean>): Promise<void> {
     const left = new Set<Turn>();
@@ -97,7 +99,7 @@ export class Turns extends JsonStore<Stored> {
       [...this.#cutShort].map(async ([key, turn]) => {
         const allowed = await isAllowed(turn.owner).catch((error: unknown) => {
           this.#logger.warn("Could not check whose turn was cut short", { error });
-          return false;
+          return true;
         });
         if (allowed) return;
         this.#cutShort.delete(key);

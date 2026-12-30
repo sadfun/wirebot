@@ -28,7 +28,7 @@ import { isCommandName } from "../core/commands.js";
 import type { ConversationStore } from "../core/conversation-store.js";
 import type { WirebotSettings } from "../core/settings-store.js";
 import { KeyedSerialQueue, sleep, withTimeout } from "../shared/async.js";
-import { BridgeError, errorMessage } from "../shared/errors.js";
+import { BridgeError } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import type { VoiceTranscriber } from "../transcription/service.js";
 import { changedInstructions } from "./context.js";
@@ -110,7 +110,7 @@ export interface ScheduledTurn {
   readonly effort?: string | undefined;
   /** The lease's signal: a stop of the chat ends the run. */
   readonly signal: AbortSignal;
-  /** Told the run's session before the run's prompt goes, so it can be continued however it ends. */
+  /** Told the run's session in the moment its prompt goes, so it can be continued however it ends. */
   started(session: SessionRef): Promise<void>;
 }
 
@@ -790,7 +790,6 @@ export class Conversations {
 
   private async runIn(session: LiveSession, turn: ScheduledTurn): Promise<RunAnswer> {
     await this.#sessions.title(session, turn.title);
-    await turn.started(session.ref);
     const prompt = await this.promptOf(session, { role: "wirebot", text: turn.prompt });
     if (turn.signal.aborted) {
       // Nothing was said: a cron run's new session is not kept.
@@ -798,7 +797,11 @@ export class Conversations {
       throw runStopped();
     }
     // Nobody watches it work: its last message is posted once it is done, or why it is not.
-    return answerOf(session, await this.promptAlone(session, prompt, turn.invocation));
+    const [reply] = await Promise.all([
+      this.promptAlone(session, prompt, turn.invocation),
+      turn.started(session.ref),
+    ]);
+    return answerOf(session, reply);
   }
 
   /** Stop what the chat's sessions do, for someone: from now on none of it goes on after a restart. */
@@ -942,12 +945,7 @@ export class Conversations {
         const prompt = await this.promptFor(session, message, said);
         return await this.dispatch(session, prompt, message.invocation);
       } finally {
-        session
-          .idle()
-          .then(async () => await this.#sessions.discard(session))
-          .catch((error: unknown) =>
-            this.#logger.warn("Could not end a guest's session", { error: errorMessage(error) }),
-          );
+        void session.idle().then(async () => await this.#sessions.discard(session));
       }
     });
     await sent.taken;

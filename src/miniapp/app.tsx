@@ -1,4 +1,5 @@
 /** The signed-in application shell shared by the browser app and the Mini App. */
+import { RefreshCw } from "lucide-react";
 import type { ReactElement } from "react";
 import { AppDataProvider, useAppData, useWorkspaces, WorkspacesProvider } from "./data.js";
 import { Rail, useDesktop } from "./layout.js";
@@ -9,7 +10,7 @@ import { SchedulesTab } from "./schedules.js";
 import { SettingsTab, settingsRailPages } from "./settings.js";
 import { SkillsTab } from "./skills.js";
 import { navigateWithUnsavedGuard } from "./telegram.js";
-import { Group, Notice } from "./ui.js";
+import { Group, Notice, Placeholder } from "./ui.js";
 import { UsageTab } from "./usage.js";
 
 interface SettingsAppProps {
@@ -27,7 +28,17 @@ export function SettingsApp(props: SettingsAppProps): ReactElement {
 
 /** Everything the app shows is of one workspace, so another one's starts afresh. */
 function OpenedWorkspace(props: SettingsAppProps): ReactElement {
-  const { openedKey } = useWorkspaces();
+  const { openedKey, view } = useWorkspaces();
+  // Its next start may have another address, and knows of no sign-in.
+  if (view?.isEnding) {
+    return (
+      <Placeholder
+        icon={RefreshCw}
+        header="Wirebot restarts"
+        description="It takes up to a minute to put the change in place, and then goes on with what it was doing. Open this page again from the bot then."
+      />
+    );
+  }
   return (
     <AppDataProvider key={openedKey} {...props}>
       <Shell />

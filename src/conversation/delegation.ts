@@ -486,8 +486,9 @@ export class Delegations {
     }
     if (this.#latest.get(id) !== reply) return;
     this.#latest.delete(id);
-    // Cut short by the shutdown, or not sent all it was to be: it goes on after.
-    if (this.#stopping) return;
+    // Cut short by the shutdown, or not sent all it was to be, it goes on after: its turn is there still.
+    const turn = turnOf(task.from.owner, chat, session.ref.agent);
+    if (this.#stopping && (reply.ended !== undefined || this.#options.turns.has(turn))) return;
     const now = this.#tasks.find(id);
     if (now === undefined) return;
     if (now.state === "stopped") {

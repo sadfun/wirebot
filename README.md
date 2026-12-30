@@ -268,13 +268,15 @@ On a workspace's page you also choose what it takes from the others:
 - **Skills from the main workspace** — turned on, a skill stays the main one's and changes with it. A workspace's own are in its `shared/skills`, and one of those wins over the main one's of the same name.
 - **MCP servers of any other** — turned on, a server is copied with its keys. To use another account, change the copy in that workspace's **MCP servers**.
 
-A workspace beside the main one is a folder in `/data/workspaces`, such as `work-3fa29c`, with `workspace`, `home`, `shared`, `services`, `codex-home`, `claude-home` and the rest of what `/data` holds. Deleting the workspace deletes the folder. To change a workspace's bots or to delete one, Wirebot restarts all of them, which takes a few seconds; what they were doing goes on after that, and their services start again. A new one interrupts nobody. In common are the programs, in the system, `/usr/local` and Homebrew, and the variables of `.env`: a `GH_TOKEN` there is every workspace's, so sign in with `gh auth login` in each instead. `ssh` looks for keys in the main workspace's home wherever it runs; `git` is told of the right one, and by hand it is `ssh -F ~/.ssh/config`.
+A workspace beside the main one is a folder in `/data/workspaces`, such as `work-3fa29c`, with `workspace`, `home`, `shared`, `services`, `codex-home`, `claude-home` and the rest of what `/data` holds. Deleting the workspace deletes the folder. In common are the programs, in the system, `/usr/local` and Homebrew, and the variables of `.env`: a `GH_TOKEN` there is every workspace's, so sign in with `gh auth login` in each instead. `ssh` looks for keys in the main workspace's home wherever it runs; `git` is told of the right one, and by hand it is `ssh -F ~/.ssh/config`.
+
+A new workspace and its first bots interrupt nobody. To change the bots of one that runs, or to delete it, Wirebot ends and Docker starts it again, as `restart: unless-stopped` in `compose.yaml` has it do; started by hand, it is yours to start again. That takes up to a minute, and what the agents were doing goes on after it. Open the web app from the bot again then: its browser sign-ins have ended, and without a `PUBLIC_URL` it is at a new address.
 
 The bots' tokens are encrypted in `/data/workspaces.json` with a key made of the main bot's token (Telegram's, or else Slack's or Discord's). Once that one is replaced, enter the others again.
 
 ### Keeping workspaces apart
 
-By default an agent is told to keep to its workspace, and nothing more keeps it there: all are one user's. **Settings → Workspaces → Isolate workspaces**, or `WIREBOT_ISOLATION=on`, has the kernel see to it with [Landlock](https://landlock.io): the agents of each workspace, the main one too, and all they start, open only its files. It needs Linux 6.2 and Docker 23, or newer. A container runs on its host's kernel, so it is the host you update; until then the web app does not let you turn it on. With `WIREBOT_ISOLATION=on` where it cannot work, or with a folder of a workspace behind a link, the workspaces do not start, and say why. Turning it on or off restarts them all too.
+By default an agent is told to keep to its workspace, and nothing more keeps it there: all are one user's. **Settings → Workspaces → Isolate workspaces**, or `WIREBOT_ISOLATION=on`, has the kernel see to it with [Landlock](https://landlock.io): the agents of each workspace, the main one too, and all they start, open only its files. It needs Linux 6.2 and Docker 23, or newer. A container runs on its host's kernel, so it is the host you update; until then the web app does not let you turn it on. With `WIREBOT_ISOLATION=on` where it cannot work, or with a folder of a workspace behind a link, the workspaces do not start, and say why. Turning it on or off restarts Wirebot too.
 
 It costs the agents something:
 
@@ -287,7 +289,6 @@ It is about files, against an agent that is careless or was talked into somethin
 
 - The workspaces share a user, a network and a list of processes: an agent can see the others' command lines, end their programs, change the dates and permissions of files it cannot open, and reach what listens on `localhost` or on a Unix socket.
 - The main workspace manages the others. Its agents can read what its bot sends, sign-in links to the web app among it, so give risky work to another workspace. The others can read the main one's own skills.
-- A program that detached itself, as in `tmux`, before you turned isolation on keeps its rights until the container restarts.
 
 For anything stronger, run a second Wirebot.
 

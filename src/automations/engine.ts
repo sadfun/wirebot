@@ -222,7 +222,7 @@ export class ScheduledRunsEngine {
   /**
    * A run from its claim to its record. It never fails: its failure is the
    * record's. One that a shutdown cuts short stays under way on record, as
-   * after a crash, for the next start to go on with (`turn`).
+   * after a crash, for the next start to go on with (`turn`) or to start anew.
    */
   private async work(
     automation: AutomationDefinition,

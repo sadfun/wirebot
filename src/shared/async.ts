@@ -42,6 +42,21 @@ export async function sleep(ms: number): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
+/** Settles once the signal is aborted. */
+export async function aborted(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return;
+  await new Promise<void>((resolve) => {
+    signal.addEventListener("abort", () => resolve(), { once: true });
+  });
+}
+
+/** What the work comes to, not waited for any longer once the signal is aborted. */
+export async function unlessAborted<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
+  const result = await Promise.race([work, aborted(signal)]);
+  signal.throwIfAborted();
+  return result as T;
+}
+
 export class KeyedSerialQueue {
   readonly #tails = new Map<string, Promise<void>>();
 

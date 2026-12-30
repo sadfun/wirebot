@@ -182,6 +182,7 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
       browserAuth: auth,
       busy: false,
       isolation: { on: false, fixed: false },
+      isEnding: false,
       list: () => workspaces,
       get: (id) => {
         const known = workspaces.find((workspace) => workspace.id === id);

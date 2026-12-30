@@ -39,10 +39,9 @@ import { MiniAppController } from "../miniapp/controller.js";
 import { agentEnvironment, eventsDirectory, nativeApis } from "../native/apis.js";
 import { serveNativeApis } from "../native/server.js";
 import { Services } from "../native/services.js";
-import { withTimeout } from "../shared/async.js";
+import { unlessAborted } from "../shared/async.js";
 import { ensureDirectory } from "../shared/fs.js";
 import type { Logger } from "../shared/logger.js";
-import { capitalize } from "../shared/text.js";
 import type { WorkspaceConfig } from "./config.js";
 
 /** Where the web app is, for the messengers' buttons and links to it. */
@@ -60,6 +59,8 @@ export interface WorkspaceHost {
   readonly workspaceCommand: WorkspaceCommand;
   /** Hears of the bots that people make by a link of this workspace's bot. */
   readonly botMade?: (bot: MadeBot) => Promise<string | undefined>;
+  /** Wirebot ends: what has not started yet need not. */
+  readonly ending: AbortSignal;
 }
 
 /** The chats' connectors; where there is no web app, they show the settings in the chat. */
@@ -69,188 +70,188 @@ export type ChannelFactory = (
   logger: Logger,
 ) => MessagingChannel[];
 
-/** How long the start of a bot may take: Slack's and Discord's libraries try without end. */
-const startWaitMs = 10 * 60_000;
-
 export interface Stoppable {
   stop(): Promise<void>;
 }
 
-export interface Workspace extends Stoppable {
+export interface Workspace {
   readonly channels: readonly MessagingChannel[];
   readonly conversations: Conversations;
   readonly controller: MiniAppController;
   readonly schedules: Schedules;
-  /** The web app moved: tell the messengers that keep a button to it. */
-  announce(url: string | undefined): Promise<void>;
+  /** Tell the messengers that keep a button to the web app where it is now. */
+  announce(): void;
 }
 
+/**
+ * Start a workspace. What of it is to be stopped goes to `resources` as it
+ * comes up, also when the start fails or is still waiting for a messenger.
+ */
 export async function startWorkspace(
   config: WorkspaceConfig,
   host: WorkspaceHost,
+  resources: Stoppable[],
   logger: Logger,
   channelsFor: ChannelFactory = createChannels,
 ): Promise<Workspace> {
   const data = config.dataDirectory;
   const outboundDirectory = join(data, "outbound");
-  const resources: Stoppable[] = [];
-  const stop = async (): Promise<void> => await stopAll(resources, logger);
 
-  try {
-    await ensureDirectory(outboundDirectory);
-    const environment = await startNativeAccess(config, logger, resources);
-    const agents = await createAgents(config, logger, environment);
-    resources.push(agents);
-    // As they are before an agent runs, which could put a link in place of its workspace.
-    const folders: AgentFolders = {
-      workspace: await realpath(config.workspace),
-      temporary: await realpath(config.place.temporary),
-    };
+  await ensureDirectory(outboundDirectory);
+  const environment = await startNativeAccess(config, logger, resources);
+  const agents = await createAgents(config, logger, environment);
+  resources.push(agents);
+  // As they are before an agent runs, which could put a link in place of its workspace.
+  const folders: AgentFolders = {
+    workspace: await realpath(config.workspace),
+    temporary: await realpath(config.place.temporary),
+  };
 
-    const store = new ConversationStore(
-      join(data, "conversations.json"),
-      logger.child({ component: "conversation-store" }),
-    );
-    const settings = new WirebotSettingsStore(
-      join(data, "settings.json"),
-      logger.child({ component: "settings-store" }),
-    );
-    const automations = new AutomationStore(
-      join(data, "automations.json"),
-      logger.child({ component: "automation-store" }),
-    );
-    const records = new SessionRecords(
-      join(data, "sessions.json"),
-      logger.child({ component: "session-records" }),
-    );
-    const tasks = new Tasks(join(data, "tasks.json"), logger.child({ component: "task-store" }));
-    const turns = new Turns(join(data, "turns.json"), logger.child({ component: "turn-store" }));
-    const stores = [store, settings, automations, records, tasks, turns];
-    await Promise.all(stores.map(async (stored) => await stored.load()));
-    // Stopped last, as the rest still writes to them until then.
-    resources.unshift(...stores);
+  const store = new ConversationStore(
+    join(data, "conversations.json"),
+    logger.child({ component: "conversation-store" }),
+  );
+  const settings = new WirebotSettingsStore(
+    join(data, "settings.json"),
+    logger.child({ component: "settings-store" }),
+  );
+  const automations = new AutomationStore(
+    join(data, "automations.json"),
+    logger.child({ component: "automation-store" }),
+  );
+  const records = new SessionRecords(
+    join(data, "sessions.json"),
+    logger.child({ component: "session-records" }),
+  );
+  const tasks = new Tasks(join(data, "tasks.json"), logger.child({ component: "task-store" }));
+  const turns = new Turns(join(data, "turns.json"), logger.child({ component: "turn-store" }));
+  const stores = [store, settings, automations, records, tasks, turns];
+  await Promise.all(stores.map(async (stored) => await stored.load()));
 
-    const mcp = new WirebotMcpServer(logger.child({ component: "mcp" }));
-    resources.push(mcp);
-    const transcripts = new Transcripts(join(data, "transcripts"));
-    // The connectors, by name, once they are made below.
-    const connected = new Map<string, MessagingChannel>();
-    const sessions = new Sessions({
+  const mcp = new WirebotMcpServer(logger.child({ component: "mcp" }));
+  resources.push(mcp);
+  const transcripts = new Transcripts(join(data, "transcripts"));
+  // The connectors, by name, once they are made below.
+  const connected = new Map<string, MessagingChannel>();
+  const sessions = new Sessions({
+    agents,
+    tools: mcp,
+    transcripts,
+    records,
+    settings: () => settings.read(),
+    chatIds: (origin) => connected.get(origin.connector)?.idsOf?.(origin.conversationKey),
+    workspace: config.workspace,
+    place: config.place,
+    folders,
+    outboundDirectory,
+    container: config.container,
+    logger: logger.child({ component: "sessions" }),
+  });
+  const conversations = new Conversations({
+    agents,
+    sessions,
+    store,
+    transcripts,
+    turns,
+    settings: () => settings.read(),
+    transcriber: agents.transcriber(),
+    logger: logger.child({ component: "conversations" }),
+  });
+
+  const agentSettings = new AgentSettings(agents, settings);
+  const controller = new MiniAppController({
+    agents,
+    settings: agentSettings,
+    store: settings,
+    conversations,
+    sessions,
+  });
+  const channels = channelsFor(config, host.webApp.exists ? undefined : agentSettings, logger);
+  for (const channel of channels) connected.set(channel.name, channel);
+  // One that has not started yet may have timers to stop already.
+  resources.push(...channels);
+  const chats = new Chats(await chatsFile(data), channels, logger.child({ component: "chats" }));
+  await chats.load();
+
+  const runMessages = new RunMessages({
+    channels,
+    transcripts,
+    ...folders,
+    outboundDirectory,
+    logger: logger.child({ component: "scheduled-runs" }),
+  });
+  const scheduledRuns = new ScheduledRunsEngine({
+    store: automations,
+    conversations,
+    turns,
+    channels,
+    messages: runMessages,
+    workspace: config.workspace,
+    logger: logger.child({ component: "scheduled-runs" }),
+  });
+  const schedules = new Schedules({ store: automations, conversations, channels, chats });
+  const questions = new Questions();
+  const delegations = new Delegations({
+    agents,
+    sessions,
+    conversations,
+    transcripts,
+    tasks,
+    turns,
+    chats,
+    channels,
+    questions,
+    runMessages,
+    startingOptions: (agent) => settings.read().agentOptions[agent] ?? {},
+    logger: logger.child({ component: "delegation" }),
+  });
+  mcp.start([...delegationTools(delegations, agents), automationTool(schedules)]);
+
+  const bridge = new Bridge({
+    workspace: config.id,
+    workspaceCommand: host.workspaceCommand,
+    conversations,
+    agents,
+    signIn: new SignIn({
       agents,
-      tools: mcp,
-      transcripts,
-      records,
-      settings: () => settings.read(),
-      chatIds: (origin) => connected.get(origin.connector)?.idsOf?.(origin.conversationKey),
-      workspace: config.workspace,
-      place: config.place,
-      folders,
-      outboundDirectory,
-      container: config.container,
-      logger: logger.child({ component: "sessions" }),
-    });
-    const conversations = new Conversations({
-      agents,
-      sessions,
-      store,
-      transcripts,
-      turns,
-      settings: () => settings.read(),
-      transcriber: agents.transcriber(),
-      logger: logger.child({ component: "conversations" }),
-    });
-
-    const agentSettings = new AgentSettings(agents, settings);
-    const controller = new MiniAppController({
-      agents,
+      conversations,
       settings: agentSettings,
-      store: settings,
-      conversations,
-      sessions,
-    });
-    const channels = channelsFor(config, host.webApp.exists ? undefined : agentSettings, logger);
-    for (const channel of channels) connected.set(channel.name, channel);
-    // One that has not started yet may have timers to stop already.
-    resources.push(...channels);
-    const chats = new Chats(await chatsFile(data), channels, logger.child({ component: "chats" }));
-    await chats.load();
-    resources.unshift(chats);
-
-    const runMessages = new RunMessages({
-      channels,
-      transcripts,
-      ...folders,
-      outboundDirectory,
-      logger: logger.child({ component: "scheduled-runs" }),
-    });
-    const scheduledRuns = new ScheduledRunsEngine({
-      store: automations,
-      conversations,
-      turns,
-      channels,
-      messages: runMessages,
-      workspace: config.workspace,
-      logger: logger.child({ component: "scheduled-runs" }),
-    });
-    const schedules = new Schedules({ store: automations, conversations, channels, chats });
-    const questions = new Questions();
-    const delegations = new Delegations({
-      agents,
-      sessions,
-      conversations,
-      transcripts,
-      tasks,
-      turns,
-      chats,
-      channels,
-      questions,
-      runMessages,
-      startingOptions: (agent) => settings.read().agentOptions[agent] ?? {},
-      logger: logger.child({ component: "delegation" }),
-    });
-    mcp.start([...delegationTools(delegations, agents), automationTool(schedules)]);
-
-    const bridge = new Bridge({
-      workspace: config.id,
-      workspaceCommand: host.workspaceCommand,
-      conversations,
-      agents,
-      signIn: new SignIn({
-        agents,
-        conversations,
-        settings: agentSettings,
-        logger: logger.child({ component: "sign-in" }),
-      }),
-      schedules,
-      delegations,
-      questions,
-      chats,
-      publicUrl: host.webApp.publicUrl,
-      browserAuth: host.browserAuth,
-      logger: logger.child({ component: "bridge" }),
-    });
-    // Stopped first, so that what a stop cuts short goes on after it: also when a bot does not
-    // start, while another hears people already.
-    resources.push(scheduledRuns, delegations);
-    for (const channel of channels) {
-      if (host.botMade !== undefined) channel.onBotMade?.(host.botMade);
-      const start = channel.start(bridge);
-      await withTimeout(start, startWaitMs, `${capitalize(channel.name)} does not answer.`);
-    }
-    const announce = async (url: string | undefined): Promise<void> => {
-      for (const channel of channels) await channel.webAppAt?.(url);
-    };
-    // Messengers may take their time with it.
-    void announce(host.webApp.publicUrl());
-    // What the last stop cut short goes on: scheduled runs first, and then all the rest.
-    await turns.resume(async (person) => await isAllowed(channels, person));
-    await scheduledRuns.start();
-    delegations.start();
-    return { channels, conversations, controller, schedules, announce, stop };
-  } catch (error) {
-    await stop();
-    throw error;
+      logger: logger.child({ component: "sign-in" }),
+    }),
+    schedules,
+    delegations,
+    questions,
+    chats,
+    publicUrl: host.webApp.publicUrl,
+    browserAuth: host.browserAuth,
+    logger: logger.child({ component: "bridge" }),
+  });
+  // Stopped first, so that what a stop cuts short goes on after it: also when a bot does not
+  // start, while another hears people already.
+  resources.push(scheduledRuns, delegations);
+  for (const channel of channels) {
+    host.ending.throwIfAborted();
+    if (host.botMade !== undefined) channel.onBotMade?.(host.botMade);
+    await unlessAborted(host.ending, channel.start(bridge, host.ending));
   }
+  // One after another, each with the address of its own time, so that none puts an older one back.
+  let announced = Promise.resolve();
+  const announce = (): void => {
+    announced = announced.then(async () => {
+      const url = host.webApp.publicUrl();
+      // While there is no address, the messengers keep the last one.
+      if (url === undefined && host.webApp.exists) return;
+      for (const channel of channels) await channel.webAppAt?.(url);
+    });
+  };
+  // What the last stop cut short goes on: scheduled runs first, and then all the rest.
+  await unlessAborted(
+    host.ending,
+    turns.resume(async (person) => await isAllowed(channels, person)),
+  );
+  await unlessAborted(host.ending, scheduledRuns.start());
+  delegations.start();
+  return { channels, conversations, controller, schedules, announce };
 }
 
 /** Beside the events, where the agents read both. Up to 0.6 it was beside Wirebot's own files. */

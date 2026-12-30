@@ -14,12 +14,17 @@ All notable changes to Wirebot are documented in this file.
 ### Changed
 
 - The list of chats a script can read is in `/data/events/chats.json`; it was `/data/chats.json`.
-- Wirebot gives up its start when a messenger has not answered for some minutes, and Docker starts it again. It used to wait without end.
 
 ### Fixed
 
-- A turn that a restart cut short is no longer given up after a few starts that failed to reach a messenger.
-- Stopping Wirebot waits for a provider that is still ending.
+- After a restart, work goes on that used to be lost:
+  - a turn whose messenger could not be reached at a few starts, or could not say who its person is;
+  - a schedule's run that was due just as Wirebot stopped. A one-off used to be paused without having run.
+- A handed-over task that ended just as Wirebot stopped is told of as done, not as failed.
+- **Slack**: a schedule is no longer paused when Slack does not answer who its owner is. It waits and asks again.
+- **Slack** and **Discord**: a Wirebot that starts before its network does waits for it, as it does with Telegram, and no longer ends.
+- When the quick tunnel's address changes while Wirebot starts, the bots' buttons get the new one.
+- Stopping Wirebot waits for a provider that is still ending, and no longer for an open page of the web app.
 - `curl` and `cloudflared`, as Wirebot runs them, no longer read settings from the agents' home folder.
 
 ## [0.6.1] - 2026-12-29

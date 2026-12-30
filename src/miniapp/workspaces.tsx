@@ -3,7 +3,8 @@
  * kept apart, and a page for each with its name, its bots, and the skills and
  * MCP servers it takes from the others. Each change saves at once and answers
  * with all the workspaces again; both pages also ask for them every few
- * seconds, as a bot made in Telegram connects by itself.
+ * seconds, as a bot made in Telegram connects by itself. What a workspace that
+ * runs cannot take on restarts Wirebot, and the app says so (`SettingsApp`).
  */
 import { BookOpen, Layers, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { type FormEvent, type ReactElement, useId, useState } from "react";
@@ -171,13 +172,13 @@ function botsSummary({ bots }: WorkspaceView): string {
   return bots.map(({ messenger, name }) => name ?? capitalize(messenger)).join(", ");
 }
 
-/** Said only of one that does not run as it should. */
+/** Said only of one that does not run as it should; of one without a bot, its row says so. */
 function WorkspaceState({
   workspace: { state },
 }: {
   readonly workspace: WorkspaceView;
 }): ReactElement | undefined {
-  if (state === "running") return undefined;
+  if (state === "running" || state === "idle") return undefined;
   return state === "failed" ? (
     <StatusPill tone="danger">Not running</StatusPill>
   ) : (
@@ -216,7 +217,7 @@ function Isolation({ on, fixed, problem }: WorkspacesView["isolation"]): ReactEl
       {wanted === undefined ? undefined : (
         <ConfirmDialog
           title={wanted ? "Isolate the workspaces?" : "Stop isolating the workspaces?"}
-          description="Every workspace restarts now. What is running in them goes on after that."
+          description="Wirebot restarts now, which takes up to a minute. What is running goes on after that."
           error={message}
           busy={busy !== undefined}
           variant="primary"
@@ -571,10 +572,12 @@ function BotEditor({ workspace, messenger, onClose }: BotEditorProps): ReactElem
           );
         })}
         {isAtField ? undefined : <ErrorNotice message={message} />}
-        <Hint>
-          A change here restarts every workspace, which takes a few seconds. What is running goes on
-          after that, unless you take away its bot or its person.
-        </Hint>
+        {workspace.state === "idle" ? undefined : (
+          <Hint>
+            A change here restarts Wirebot, which takes up to a minute. What is running goes on
+            after that, unless you take away its bot or its person.
+          </Hint>
+        )}
         {isConnected ? (
           <Button
             variant="danger"
@@ -726,7 +729,7 @@ function WorkspaceMcpServers({ workspace, others }: WorkspaceMcpServersProps): R
       <SectionLabel>MCP servers</SectionLabel>
       {removing === undefined ? <ErrorNotice message={message} /> : undefined}
       {workspace.state !== "running" ? (
-        <Hint>They can be changed once the workspace runs.</Hint>
+        <Hint>They can be changed once the workspace has a bot and runs.</Hint>
       ) : servers.length === 0 ? (
         <Hint>No workspace has one yet. Add it in MCP servers, then turn it on here.</Hint>
       ) : (
@@ -798,7 +801,7 @@ function DeleteWorkspace({ workspace }: WorkspaceProps): ReactElement {
       {asking ? (
         <ConfirmDialog
           title={`Delete ${workspace.name}?`}
-          description="Its files, accounts, chats, schedules and settings are deleted for good. Its bots stay in their messengers, but nothing answers there. The other workspaces restart, and what is running in them goes on after that."
+          description={`Its files, accounts, chats, schedules and settings are deleted for good. ${workspace.state === "idle" ? "" : "Its bots stay in their messengers, but nothing answers there. Wirebot restarts, and what is running in the other workspaces goes on after that."}`}
           error={message}
           busy={busy !== undefined}
           confirmLabel="Delete"

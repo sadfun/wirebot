@@ -22,6 +22,8 @@ import type { MiniAppController } from "./controller.js";
 
 const MAX_REQUEST_BYTES = 128 * 1_024;
 const MAX_AUTH_AGE_SECONDS = 60 * 60;
+/** How long the answers under way have when the server stops. */
+const lastAnswersMs = 1_000;
 const JSON_CONTENT_TYPE = "application/json; charset=utf-8";
 
 type StaticAsset = readonly ["index.html" | "app.js" | "app.css" | "favicon.ico", string];
@@ -65,7 +67,10 @@ export interface MiniAppWorkspace {
   readonly schedules: Pick<Schedules, "list" | "create" | "update" | "delete">;
 }
 
-export type MiniAppWorkspaces = Omit<Workspaces, "running" | "start" | "stop" | "announce"> & {
+export type MiniAppWorkspaces = Omit<
+  Workspaces,
+  "running" | "load" | "start" | "stop" | "announce"
+> & {
   running(id: string): Promise<MiniAppWorkspace | undefined>;
 };
 
@@ -76,6 +81,8 @@ export interface WorkspacesView {
   /** The person may change them, and look into each. */
   readonly manages: boolean;
   readonly isolation: IsolationView;
+  /** Wirebot restarts for a change, and this page ends with it. */
+  readonly isEnding: boolean;
   readonly workspaces: readonly WorkspaceView[];
 }
 
@@ -147,12 +154,16 @@ export class MiniAppServer {
 
   public async stop(): Promise<void> {
     if (!this.#started) return;
-    await new Promise<void>((resolve, reject) => {
+    const closed = new Promise<void>((resolve, reject) => {
       this.#server.close((error) => {
         if (error === undefined) resolve();
         else reject(error);
       });
     });
+    // An open page asks again on the connection it has, which alone would never end.
+    const cut = setTimeout(() => this.#server.closeAllConnections(), lastAnswersMs);
+    this.#server.closeIdleConnections();
+    await closed.finally(() => clearTimeout(cut));
     this.#started = false;
   }
 
@@ -430,6 +441,7 @@ export class MiniAppServer {
       own: scope.workspace,
       manages,
       isolation: workspaces.isolation,
+      isEnding: workspaces.isEnding,
       workspaces: manages ? all : all.filter(({ id }) => id === scope.workspace),
     };
   }
@@ -451,8 +463,9 @@ export class MiniAppServer {
     const { workspaces } = this.options;
     const workspace = await workspaces.running(id);
     if (workspace !== undefined) return workspace;
-    const { problem = "This workspace is still starting. Try again soon." } = workspaces.get(id);
-    throw new HttpError(503, problem);
+    const { state, problem = "This workspace is still starting. Try again soon." } =
+      workspaces.get(id);
+    throw new HttpError(503, state === "idle" ? "This workspace has no bot yet." : problem);
   }
 
   private async authenticate(request: IncomingMessage): Promise<AppPrincipal> {

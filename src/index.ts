@@ -3,13 +3,13 @@ import type { Conversations } from "./conversation/service.js";
 import type { MiniAppController } from "./miniapp/controller.js";
 import { MiniAppServer } from "./miniapp/server.js";
 import { QuickTunnel } from "./miniapp/tunnel.js";
-import { deferred } from "./shared/async.js";
+import { aborted } from "./shared/async.js";
 import { errorMessage } from "./shared/errors.js";
 import { Logger } from "./shared/logger.js";
 import { closeOwnMemory } from "./shared/own-memory.js";
 import { wirebotVersion } from "./shared/version.js";
 import { type ChannelFactory, type Stoppable, stopAll } from "./workspaces/workspace.js";
-import { Workspaces } from "./workspaces/workspaces.js";
+import { restartStatus, Workspaces } from "./workspaces/workspaces.js";
 
 /** A started Wirebot: parts of its main workspace, and how to stop it. */
 export interface Wirebot {
@@ -18,7 +18,13 @@ export interface Wirebot {
   stop(): Promise<void>;
 }
 
-export async function runWirebot(): Promise<void> {
+/** How long a stop may take: a messenger that does not answer must not hold up the next start. */
+const longestStopMs = 30_000;
+/** How long what is being written has after it, whatever else a messenger's library goes on with. */
+const lastWritesMs = 1_000;
+
+/** Run Wirebot until it is to end, and return the status to end with. */
+export async function runWirebot(): Promise<number> {
   const config = loadAppConfig();
   if (config.telegram === undefined && config.slack === undefined && config.discord === undefined) {
     throw new Error(
@@ -27,29 +33,48 @@ export async function runWirebot(): Promise<void> {
   }
   if (config.container) closeOwnMemory();
   const logger = new Logger(config.logLevel, { service: "wirebot" });
-  const shutdown = shutdownSignal(logger);
+  const ending = new AbortController();
+  const dispose = endAtSignal(ending, logger);
+  const status = (): number => (ending.signal.reason === restartStatus ? restartStatus : 0);
+  void aborted(ending.signal).then(() => exitWithin(longestStopMs, status()));
   try {
-    const wirebot = await startWirebot(config, logger);
-    await shutdown.promise;
+    const wirebot = await startWirebot(config, logger, ending);
+    await aborted(ending.signal);
     await wirebot.stop();
   } catch (error) {
-    logger.error("Wirebot failed", error);
-    throw error;
+    // Told to end while it started, it has not failed.
+    if (error !== ending.signal.reason) {
+      logger.error("Wirebot failed", error);
+      exitWithin(lastWritesMs, 1);
+      throw error;
+    }
   } finally {
-    shutdown.dispose();
+    dispose();
   }
+  exitWithin(lastWritesMs, status());
+  return status();
 }
 
-/** Start all workspaces and the web app they share; `channelsFor` makes other connectors than the messengers'. */
+function exitWithin(ms: number, status: number): void {
+  setTimeout(() => process.exit(status), ms).unref();
+}
+
+/**
+ * Start all workspaces and the web app they share. `ending` ends the start,
+ * and is aborted when they have to be started again (`restartStatus`);
+ * `channelsFor` makes other connectors than the messengers'.
+ */
 export async function startWirebot(
   config: AppConfig,
   logger: Logger,
+  ending: AbortController,
   channelsFor?: ChannelFactory,
 ): Promise<Wirebot> {
   const resources: Stoppable[] = [];
   const stop = async (): Promise<void> => await stopAll(resources, logger);
   try {
-    const workspaces = await Workspaces.open(config, logger, channelsFor);
+    const workspaces = new Workspaces(config, logger, ending, channelsFor);
+    await workspaces.load();
     // The same HTTP application serves browsers and the Telegram Mini App.
     const miniApp = new MiniAppServer({
       host: config.host,
@@ -62,10 +87,7 @@ export async function startWirebot(
     await miniApp.start();
     const tunnel = await startTunnel(config, logger, resources);
     const publicUrl = (): string | undefined => config.publicUrl ?? tunnel?.url;
-    tunnel?.onChange((url) => {
-      // While there is no address, the messengers keep the last one.
-      if (url !== undefined) workspaces.announce(url);
-    });
+    tunnel?.onChange(() => workspaces.announce());
     resources.push(workspaces);
     const exists = config.publicUrl !== undefined || tunnel !== undefined;
     const { conversations, controller } = await workspaces.start({ publicUrl, exists });
@@ -107,15 +129,12 @@ async function startTunnel(
   }
 }
 
-function shutdownSignal(logger: Logger): {
-  readonly promise: Promise<void>;
-  readonly dispose: () => void;
-} {
-  const shutdown = deferred<void>();
+/** End Wirebot when the system asks for it; a second time ends it at once. Returns what undoes this. */
+function endAtSignal(ending: AbortController, logger: Logger): () => void {
   const handle = (signal: NodeJS.Signals): void => {
     dispose();
     logger.info("Shutting down", { signal });
-    shutdown.resolve();
+    ending.abort();
   };
   const dispose = (): void => {
     process.off("SIGINT", handle);
@@ -123,5 +142,5 @@ function shutdownSignal(logger: Logger): {
   };
   process.once("SIGINT", handle);
   process.once("SIGTERM", handle);
-  return { promise: shutdown.promise, dispose };
+  return dispose;
 }

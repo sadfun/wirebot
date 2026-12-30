@@ -3,7 +3,16 @@
  * the messages and commands to the bot, in the order they came, and answers
  * where they stand.
  */
-import { ChannelType, Client, Events, GatewayIntentBits, type Message, Partials } from "discord.js";
+import {
+  ChannelType,
+  Client,
+  DiscordAPIError,
+  Events,
+  GatewayIntentBits,
+  type Message,
+  Partials,
+  Routes,
+} from "discord.js";
 import type { DiscordConfig } from "../../config/env.js";
 import type {
   InboundMessage,
@@ -27,6 +36,7 @@ import { trimInsertionOrdered } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { ArrivalQueue } from "../arrivals.js";
+import { untilAnswered } from "../connect.js";
 import type { Journal } from "../journal.js";
 import { idList } from "../native-ids.js";
 import { type DiscordMessagingApi, discordMessagingApi } from "./api.js";
@@ -136,8 +146,16 @@ export class DiscordChannel implements MessagingChannel {
     this.listen();
   }
 
-  public async start(inbox: Inbox): Promise<void> {
+  public async start(inbox: Inbox, ending: AbortSignal): Promise<void> {
     this.#inbox = inbox;
+    // A login that fails ends the client for good, so what it asks first is asked before it.
+    this.#client.rest.setToken(this.#botToken);
+    await untilAnswered(
+      async () => await this.#client.rest.get(Routes.gatewayBot()),
+      (error) => error instanceof DiscordAPIError,
+      ending,
+      this.#logger,
+    );
     const ready = new Promise<Client<true>>((resolve) => {
       this.#client.once(Events.ClientReady, resolve);
     });

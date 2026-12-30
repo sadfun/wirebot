@@ -18,8 +18,7 @@ async function main(args: readonly string[]): Promise<number> {
     case "start": {
       if (args.length !== 1) throw new Error(usage);
       const { runWirebot } = await import("../index.js");
-      await runWirebot();
-      return 0;
+      return await runWirebot();
     }
     case "check": {
       if (args.length !== 1) throw new Error(usage);

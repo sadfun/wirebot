@@ -48,7 +48,7 @@ afterAll(async () => {
 /** Start Wirebot on the suite's data, the first time or again. */
 async function start(): Promise<void> {
   const logger = new Logger((process.env.E2E_LOG_LEVEL ?? "warn") as LogLevel, { e2e: true });
-  wirebot = await startWirebot(config(data), logger, () => [channel]);
+  wirebot = await startWirebot(config(data), logger, new AbortController(), () => [channel]);
 }
 
 function config(directory: string): AppConfig {

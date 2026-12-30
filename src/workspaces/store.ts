@@ -15,9 +15,11 @@ export const mainWorkspaceId = "main";
 /** What a workspace may be called: whatever a Telegram bot may. */
 const nameSchema = z.string().trim().min(1, "Give it a name.").max(64);
 
+/** The name of its folder too. */
+const idSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/u);
+
 const workspaceSchema = z.strictObject({
-  /** The name of its folder too. */
-  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/u),
+  id: idSchema,
   name: nameSchema,
   /** The skills of the main workspace that this one has too. */
   skills: z.array(z.string().min(1).max(200)).max(500),
@@ -27,22 +29,25 @@ const workspaceSchema = z.strictObject({
 
 export type StoredWorkspace = z.infer<typeof workspaceSchema>;
 
-const storedSchema = z.strictObject({
-  version: z.literal(1),
-  /** The kernel keeps each workspace's agents from the others' files. */
-  isolated: z.boolean(),
-  workspaces: z
-    .array(workspaceSchema)
-    .max(50)
-    .refine(
-      (workspaces) => workspaces[0]?.id === mainWorkspaceId,
-      "The main workspace comes first.",
-    )
-    .refine(
-      (workspaces) => new Set(workspaces.map(({ id }) => id)).size === workspaces.length,
-      "Each workspace needs its own id.",
-    ),
-});
+const storedSchema = z
+  .strictObject({
+    version: z.literal(1),
+    /** The kernel keeps each workspace's agents from the others' files. */
+    isolated: z.boolean(),
+    /** Those deleted whose files are still there. */
+    deleted: z.array(idSchema).default([]),
+    workspaces: z
+      .array(workspaceSchema)
+      .max(50)
+      .refine(
+        (workspaces) => workspaces[0]?.id === mainWorkspaceId,
+        "The main workspace comes first.",
+      ),
+  })
+  .refine(({ workspaces, deleted }) => {
+    const ids = [...workspaces.map(({ id }) => id), ...deleted];
+    return new Set(ids).size === ids.length;
+  }, "Each workspace needs its own id, and none of them may be a deleted one's.");
 
 type Stored = z.infer<typeof storedSchema>;
 
@@ -79,7 +84,7 @@ export class WorkspaceStore extends JsonStore<Stored> {
     super(
       path,
       storedSchema,
-      { version: 1, isolated: false, workspaces: [mainWorkspace] },
+      { version: 1, isolated: false, deleted: [], workspaces: [mainWorkspace] },
       logger,
       "Could not read the workspaces",
       // Written over, the other workspaces' bots would be lost.
@@ -114,9 +119,20 @@ export class WorkspaceStore extends JsonStore<Stored> {
     await this.persist(storedSchema.parse({ ...this.state, workspaces: next }));
   }
 
+  /** Those deleted whose files are still there. */
+  public get deleted(): readonly string[] {
+    return this.state.deleted;
+  }
+
   public async remove(id: string): Promise<void> {
     const workspaces = this.state.workspaces.filter((workspace) => workspace.id !== id);
-    await this.persist(storedSchema.parse({ ...this.state, workspaces }));
+    await this.persist({ ...this.state, workspaces, deleted: [...this.state.deleted, id] });
+  }
+
+  /** The files of a deleted workspace are gone too. */
+  public async forget(id: string): Promise<void> {
+    const deleted = this.state.deleted.filter((other) => other !== id);
+    await this.persist({ ...this.state, deleted });
   }
 
   /** The variables of a workspace's bots; undefined when they were sealed with another token. */
