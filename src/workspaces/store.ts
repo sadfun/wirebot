@@ -12,8 +12,8 @@ import type { Logger } from "../shared/logger.js";
 
 export const mainWorkspaceId = "main";
 
-/** What a workspace may be called. */
-export const nameSchema = z.string().trim().min(1, "Give it a name.").max(60);
+/** What a workspace may be called: whatever a Telegram bot may. */
+const nameSchema = z.string().trim().min(1, "Give it a name.").max(64);
 
 const workspaceSchema = z.strictObject({
   /** The name of its folder too. */

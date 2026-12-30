@@ -97,6 +97,7 @@ export class TelegramChannel implements MessagingChannel {
       guestMode: guestMode ?? false,
     });
     await registerCommands(this.#bot.api, this.#logger);
+    this.#stopped.signal.throwIfAborted();
 
     this.#receiver = new TelegramReceiver({
       inbox,

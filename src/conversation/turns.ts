@@ -86,24 +86,30 @@ export class Turns extends JsonStore<Stored> {
     this.state = { version: 1, turns: [...this.#cutShort.values()] };
   }
 
-  /**
-   * The bots are up, so what was cut short can go on, and this counts as a
-   * restart, as a start that failed does not. Left alone is what was for
-   * someone who may not use Wirebot any more.
-   */
-  public async resume(isAllowed: (person: ProviderReference) => Promise<boolean>): Promise<void> {
-    await this.persist(this.state);
-    await Promise.all(
-      [...this.#cutShort].map(async ([key, turn]) => {
+  /** Those cut short whose people may not use Wirebot any more. It only asks, and changes nothing. */
+  public async disallowed(
+    isAllowed: (person: ProviderReference) => Promise<boolean>,
+  ): Promise<ReadonlySet<Turn>> {
+    const turns = await Promise.all(
+      [...this.#cutShort.values()].map(async (turn) => {
         const allowed = await isAllowed(turn.owner).catch((error: unknown) => {
           this.#logger.warn("Could not check whose turn was cut short", { error });
           return false;
         });
-        if (allowed) return;
-        this.#cutShort.delete(key);
-        await this.end(key);
+        return allowed ? [] : [turn];
       }),
     );
+    return new Set(turns.flat());
+  }
+
+  /**
+   * The bots are up, so what was cut short can go on, all but `disallowed`.
+   * This counts as a restart, as a start that failed does not. A turn that was
+   * sent something since is another one by now, and stays.
+   */
+  public async resume(disallowed: ReadonlySet<Turn>): Promise<void> {
+    for (const { key } of disallowed) this.#cutShort.delete(key);
+    await this.put(this.state.turns.filter((turn) => !disallowed.has(turn)));
   }
 
   /** Take a turn that was cut short, to go on with it. */

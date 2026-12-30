@@ -236,8 +236,9 @@ export async function startWorkspace(
     };
     await unlessStopped(announce(host.webApp.publicUrl()), stopping);
     // What the last stop cut short goes on: scheduled runs first, and then all the rest.
-    const resuming = turns.resume(async (person) => await isAllowed(channels, person));
-    await unlessStopped(resuming, stopping);
+    const asking = turns.disallowed(async (person) => await isAllowed(channels, person));
+    await turns.resume(await unlessStopped(asking, stopping));
+    stopping.throwIfAborted();
     resources.push(scheduledRuns);
     await scheduledRuns.start();
     // Stopped first: a task that a shutdown cuts short goes on after it.
@@ -267,14 +268,19 @@ async function started(
   }
 }
 
-/** Wait for something that a messenger takes its time with, but no longer than until the workspace is to stop. */
-async function unlessStopped(work: Promise<void>, stopping: AbortSignal): Promise<void> {
+/**
+ * Wait for something that a messenger takes its time with, but no longer than
+ * until the workspace is to stop. It goes on unheeded then, beside the next
+ * start, so it must not write the workspace's files.
+ */
+async function unlessStopped<T>(work: Promise<T>, stopping: AbortSignal): Promise<T> {
   const { promise: stopped, reject } = deferred<never>();
   const stop = (): void => reject(stopping.reason);
   stopping.addEventListener("abort", stop, { once: true });
   try {
-    await Promise.race([work, stopped]);
+    const result = await Promise.race([work, stopped]);
     stopping.throwIfAborted();
+    return result;
   } finally {
     stopping.removeEventListener("abort", stop);
   }

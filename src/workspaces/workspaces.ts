@@ -4,7 +4,7 @@
  * others people make in the web app or from Telegram, and one that cannot run
  * says why there and is tried again, while the rest go on.
  */
-import { existsSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -29,7 +29,6 @@ import { whyNotIsolated } from "./isolation.js";
 import {
   type BotVariables,
   mainWorkspaceId,
-  nameSchema,
   type StoredWorkspace,
   type WorkspaceChanges,
   WorkspaceStore,
@@ -68,14 +67,12 @@ interface Run {
   readonly stopping: AbortController;
   workspace?: Workspace;
   problem?: string;
-  /** It failed, and is tried again after this time. */
-  retryMs?: number;
+  /** It failed, and is tried again. */
   retry?: NodeJS.Timeout;
 }
 
-/** How long a failed workspace waits before it is tried again: twice as long each time, up to a limit. */
-const firstRetryMs = 60_000;
-const longestRetryMs = 60 * 60_000;
+/** How long a failed workspace waits before it is tried again. */
+const retryMs = 10 * 60_000;
 /** How long a request of the web app waits for a workspace that is starting. */
 const patienceMs = 15_000;
 
@@ -91,10 +88,6 @@ export class Workspaces {
   readonly #runs = new Map<string, Run>();
   readonly #queue = new KeyedSerialQueue();
   #web: WebApp = { publicUrl: () => undefined, exists: false };
-  /** The workspaces that people were given links to make bots for, by name, the last one last. */
-  readonly #expected = new Set<string>();
-  /** The ids of those being deleted, which no new one gets until their files are gone. */
-  readonly #leaving = new Set<string>();
   #stopped = false;
 
   private constructor(
@@ -189,7 +182,7 @@ export class Workspaces {
 
   public async create(changes: WorkspaceChanges): Promise<string> {
     const name = changes.name ?? "Workspace";
-    const id = this.freeId(name);
+    const id = newId(name);
     await this.change({ id, name, skills: [], bots: null }, changes);
     void this.run(id);
     await this.settled(id);
@@ -217,18 +210,10 @@ export class Workspaces {
       throw new BridgeError("The main workspace stays.", "MAIN_WORKSPACE");
     }
     this.stored(id);
-    this.#leaving.add(id);
-    try {
-      await this.#store.remove(id);
-      await this.run(id);
-      const folders = [workspaceFolder(this.#config, id), ownTemporary(id)];
-      await this.#queue.run(id, async () => {
-        for (const folder of folders)
-          await rm(folder, { recursive: true, force: true, maxRetries: 3 });
-      });
-    } finally {
-      this.#leaving.delete(id);
-    }
+    await this.#store.remove(id);
+    await this.run(id);
+    for (const folder of [workspaceFolder(this.#config, id), ownTemporary(id)])
+      await rm(folder, { recursive: true, force: true, maxRetries: 3 });
   }
 
   /** Keep the workspaces' agents to their own files, or stop doing so: all of them start anew. */
@@ -242,12 +227,8 @@ export class Workspaces {
     await this.settled(mainWorkspaceId);
   }
 
-  /** A link by which a person makes a Telegram bot for a workspace, or for a new one of this name. */
-  public async newBotLink(called: string): Promise<string> {
-    const { data: name, error } = nameSchema.safeParse(called);
-    if (name === undefined) {
-      throw new BridgeError(error.issues.map(({ message }) => message).join(" "), "WORKSPACE_NAME");
-    }
+  /** A link by which a person makes a Telegram bot for the workspace of this name, or a new one. */
+  public async newBotLink(name: string): Promise<string> {
     const main = await this.running(mainWorkspaceId);
     const maker = main?.channels.find((channel) => channel.newBotLink !== undefined);
     if (maker?.newBotLink === undefined) {
@@ -256,18 +237,11 @@ export class Workspaces {
         "NO_BOT_MANAGEMENT",
       );
     }
-    const link = await withTimeout(
+    return await withTimeout(
       maker.newBotLink(name),
       patienceMs,
       "Telegram does not answer. Try again later.",
     );
-    this.#expected.delete(name);
-    this.#expected.add(name);
-    return link;
-  }
-
-  private has(id: string): boolean {
-    return this.#store.get(id) !== undefined;
   }
 
   private get isolated(): boolean {
@@ -304,7 +278,7 @@ export class Workspaces {
       clearTimeout(before?.retry);
       await before?.workspace?.stop();
       this.#runs.delete(id);
-      if (this.#stopped || !this.has(id)) return;
+      if (this.#stopped || this.#store.get(id) === undefined) return;
       const run: Run = { slot: this.freeSlot(id), stopping: new AbortController() };
       this.#runs.set(id, run);
       const logger = id === mainWorkspaceId ? this.#logger : this.#logger.child({ workspace: id });
@@ -314,8 +288,7 @@ export class Workspaces {
         run.problem = errorMessage(error);
         if (run.stopping.signal.aborted) return;
         logger.error("A workspace could not start", error);
-        run.retryMs = Math.min((before?.retryMs ?? firstRetryMs / 2) * 2, longestRetryMs);
-        run.retry = setTimeout(() => void this.run(id), run.retryMs).unref();
+        run.retry = setTimeout(() => void this.run(id), retryMs).unref();
       }
     });
   }
@@ -364,17 +337,6 @@ export class Workspaces {
     let slot = 1;
     while (taken.has(slot)) slot += 1;
     return slot;
-  }
-
-  /** An id for a new workspace, whose folder must not be there. */
-  private freeId(name: string): string {
-    const words = latinWords(name).join("-").slice(0, 30).replace(/-$/u, "");
-    const stem = words.length === 0 ? "workspace" : words;
-    const isTaken = (id: string): boolean =>
-      this.has(id) || this.#leaving.has(id) || existsSync(workspaceFolder(this.#config, id));
-    let id = stem;
-    for (let number = 2; isTaken(id); number += 1) id = `${stem}-${number}`;
-    return id;
   }
 
   private async change(stored: StoredWorkspace, changes: WorkspaceChanges): Promise<void> {
@@ -439,7 +401,7 @@ export class Workspaces {
         text: `This bot works in “${this.stored(id).name}”, which has files, accounts and settings of its own. The main workspace's bot makes others and lists them all.`,
       };
     }
-    if (name.length === 0) {
+    if (name.length === 0 || messenger !== "telegram") {
       return {
         text: [
           "Each workspace has its own bot, files, accounts and settings:",
@@ -450,22 +412,12 @@ export class Workspaces {
         ].join("\n\n"),
       };
     }
-    if (messenger !== "telegram") {
-      return {
-        text: "Make workspaces in the web app, in Settings → Workspaces, or with the Telegram bot.",
-      };
-    }
-    const known = this.#store.list().find((stored) => isSameName(stored, name));
-    const bot = known && this.view(known).bots.find(({ messenger }) => messenger === "telegram");
-    if (bot !== undefined)
-      return { text: `“${known?.name}” has a bot already: ${bot.name ?? "it is starting"}.` };
+    const known = this.list().find((workspace) => isSameName(workspace, name));
+    if (known?.bots.some((bot) => bot.messenger === messenger))
+      return { text: `It is there already, with a bot of its own:\n\n${listed(known)}` };
     return {
-      text: `Press the button and Telegram makes the bot of “${name}”. I'll set the workspace up as soon as it is there.`,
-      button: {
-        label: "Make the bot",
-        kind: "url",
-        url: await this.newBotLink(known?.name ?? name),
-      },
+      text: `Press the button and Telegram makes the bot. Its name there is the workspace's, so leave “${name}” as it is. I'll set the workspace up as soon as the bot is there.`,
+      button: { label: "Make the bot", kind: "url", url: await this.newBotLink(name) },
     };
   }
 
@@ -479,15 +431,14 @@ export class Workspaces {
       }
       return undefined;
     }
-    // Telegram's form has the workspace's name filled in, which a person may change there.
-    const wanted = this.#expected.has(name) ? name : ([...this.#expected].at(-1) ?? name);
-    this.#expected.delete(wanted);
-    const known = this.#store.list().find((stored) => isSameName(stored, wanted));
+    // Telegram does not say by which link a bot was made, so its own name alone decides whose it is.
+    const known = this.#store.list().find((stored) => isSameName(stored, name));
     const isFree = known !== undefined && this.messengers(known)?.telegram === undefined;
-    const called = isFree ? known.name : known === undefined ? wanted : `@${username}`;
-    const id = isFree ? known.id : await this.create({ name: called, bots });
+    const id = isFree
+      ? known.id
+      : await this.create({ name: known === undefined ? name : `@${username}`, bots });
     if (isFree) await this.update(id, { bots });
-    const { state, problem } = this.get(id);
+    const { name: called, state, problem } = this.get(id);
     if (state === "failed")
       return `“${called}” has the bot @${username} now, but does not run: ${problem}`;
     const isReady = state === "running" ? "is ready" : "is starting";
@@ -501,8 +452,14 @@ function listed({ name, bots, state, problem }: WorkspaceView): string {
   return `• ${name}: ${called.length === 0 ? "no bot yet" : called}${trouble}`;
 }
 
-function isSameName(stored: StoredWorkspace, name: string): boolean {
-  return stored.name.toLowerCase() === name.trim().toLowerCase();
+function isSameName(workspace: Pick<StoredWorkspace, "name">, name: string): boolean {
+  return workspace.name.toLowerCase() === name.trim().toLowerCase();
+}
+
+/** An id for a new workspace, and so its folder's name: partly random, as one deleted may have had the name and still leave files. */
+function newId(name: string): string {
+  const words = latinWords(name).join("-").slice(0, 30).replace(/-$/u, "");
+  return `${words || "workspace"}-${randomBytes(3).toString("hex")}`;
 }
 
 function withoutSecrets(bots: BotVariables): WorkspaceView["variables"] {

@@ -258,7 +258,7 @@ A workspace keeps a part of your life to itself, such as a job, a pet project or
 
 What you set up with Wirebot is the **main** workspace, whose bots are those of `.env`. To make another:
 
-- **From Telegram** — send the main bot `/workspace Work` and press the button. Telegram makes the new bot in a few taps, and Wirebot connects it by itself, for you alone. If Telegram does not let your bot make others, turn on Bot Management Mode for it in @BotFather.
+- **From Telegram** — send the main bot `/workspace Work` and press the button. Telegram makes the new bot in a few taps, and Wirebot connects it by itself, for you alone. The bot's name decides whose it is: the workspace of that name gets it, or a new one if there is none or it has a Telegram bot already. If Telegram does not let your bot make others, turn on Bot Management Mode for it in @BotFather.
 - **In the web app**, in **Settings → Workspaces** — make one, then connect bots to it: a new Telegram one, or any Telegram, Slack or Discord bot by its token. A bot belongs to one workspace, and people who may use one bot have no access to another.
 
 Open the new bot and sign in to a provider there; a provider can be on another account than in the main workspace. The web app shows one workspace at a time, chosen at the top. Admins of the main bots see and change all of them; opened from another workspace's bot, it shows that one alone.
@@ -268,13 +268,13 @@ On a workspace's page you also choose what it takes from the others:
 - **Skills from the main workspace** — turned on, a skill stays the main one's and changes with it. A workspace's own are in its `shared/skills`, and one of those wins over the main one's of the same name.
 - **MCP servers of any other** — turned on, a server is copied with its keys. To use another account, change the copy in that workspace's **MCP servers**.
 
-A workspace beside the main one is a folder, `/data/workspaces/<name>`, with `workspace`, `home`, `shared`, `services`, `codex-home`, `claude-home` and the rest of what `/data` holds. Deleting the workspace deletes the folder. In common are the programs, in the system, `/usr/local` and Homebrew, and the variables of `.env`: a `GH_TOKEN` there is every workspace's, so sign in with `gh auth login` in each instead. `ssh` looks for keys in the main workspace's home wherever it runs; `git` is told of the right one, and by hand it is `ssh -F ~/.ssh/config`.
+A workspace beside the main one is a folder in `/data/workspaces`, such as `work-3fa29c`, with `workspace`, `home`, `shared`, `services`, `codex-home`, `claude-home` and the rest of what `/data` holds. Deleting the workspace deletes the folder. In common are the programs, in the system, `/usr/local` and Homebrew, and the variables of `.env`: a `GH_TOKEN` there is every workspace's, so sign in with `gh auth login` in each instead. `ssh` looks for keys in the main workspace's home wherever it runs; `git` is told of the right one, and by hand it is `ssh -F ~/.ssh/config`.
 
 The bots' tokens are encrypted in `/data/workspaces.json` with a key made of the main bot's token (Telegram's, or else Slack's or Discord's). Once that one is replaced, enter the others again.
 
 ### Keeping workspaces apart
 
-By default an agent is told to keep to its workspace, and nothing more keeps it there: all are one user's. **Settings → Workspaces → Isolate workspaces**, or `WIREBOT_ISOLATION=on`, has the kernel see to it with [Landlock](https://landlock.io): the agents of each workspace, the main one too, and all they start, open only its files. It needs what [the rest of that protection](#what-the-agents-cannot-reach) does; where it cannot work, or a folder of a workspace is behind a link, the workspaces do not start, and say why. Turning it on or off restarts them all, and what they were doing goes on after that.
+By default an agent is told to keep to its workspace, and nothing more keeps it there: all are one user's. **Settings → Workspaces → Isolate workspaces**, or `WIREBOT_ISOLATION=on`, has the kernel see to it with [Landlock](https://landlock.io): the agents of each workspace, the main one too, and all they start, open only its files. It needs Linux 6.2 and Docker 23, or newer. A container runs on its host's kernel, so it is the host you update; until then the web app does not let you turn it on. With `WIREBOT_ISOLATION=on` where it cannot work, or with a folder of a workspace behind a link, the workspaces do not start, and say why. Turning it on or off restarts them all, and what they were doing goes on after that.
 
 It costs the agents something:
 

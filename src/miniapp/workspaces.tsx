@@ -270,7 +270,7 @@ function NewWorkspace({ onClose }: { readonly onClose: () => void }): ReactEleme
             id="workspace-new-name"
             className={cn("control", message !== undefined && "control-error")}
             autoComplete="off"
-            maxLength={60}
+            maxLength={64}
             placeholder="Work"
             readOnly={busy !== undefined}
             value={name}
@@ -331,7 +331,7 @@ function WorkspaceName({ workspace }: WorkspaceProps): ReactElement {
             id="workspace-name"
             className={cn("control", message !== undefined && "control-error")}
             autoComplete="off"
-            maxLength={60}
+            maxLength={64}
             readOnly={busy !== undefined}
             value={draft ?? workspace.name}
             onChange={(event) => {
@@ -542,7 +542,7 @@ function BotEditor({ workspace, messenger, onClose }: BotEditorProps): ReactElem
         }}
       >
         {messenger.id === "telegram" && !isConnected ? (
-          <NewTelegramBot id={workspace.id} />
+          <NewTelegramBot workspace={workspace} />
         ) : undefined}
         {messenger.fields.map(({ variable, label, hint, placeholder }) => {
           const stored = workspace.variables[variable];
@@ -594,8 +594,8 @@ function BotEditor({ workspace, messenger, onClose }: BotEditorProps): ReactElem
 }
 
 /** Telegram makes the bot in a few taps, and Wirebot connects it by itself. */
-function NewTelegramBot({ id }: { readonly id: string }): ReactElement {
-  const { value: url, error } = useAsync(() => requestTelegramBotLink(id), [id]);
+function NewTelegramBot({ workspace: { id, name } }: WorkspaceProps): ReactElement {
+  const { value: url, error } = useAsync(() => requestTelegramBotLink(id), [id, name]);
   if (error !== undefined) return <Hint>{error}</Hint>;
   return (
     <div className="section">
@@ -613,7 +613,10 @@ function NewTelegramBot({ id }: { readonly id: string }): ReactElement {
       >
         Create a bot in Telegram
       </ButtonLink>
-      <Hint>It connects by itself, with you as its user. Or enter one you have:</Hint>
+      <Hint>
+        It connects by itself, with you as its user. Leave the name in Telegram’s form as it is:
+        Wirebot tells by it whose the bot is. Or enter one you have:
+      </Hint>
     </div>
   );
 }

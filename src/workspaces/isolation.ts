@@ -8,6 +8,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { readdir, realpath, stat } from "node:fs/promises";
+import { release } from "node:os";
 import { join } from "node:path";
 import { BridgeError } from "../shared/errors.js";
 import { isPathWithin } from "../shared/fs.js";
@@ -24,6 +25,8 @@ const setpriv = [
 
 const readFile = "read-file,execute";
 const readFolder = `${readFile},read-dir`;
+/** Before Linux 6.2 the kernel cannot withhold `truncate`, by which a program empties a file it cannot open. */
+const changeFile = "write-file,truncate";
 const changeFolder =
   "remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,make-fifo,make-block,make-sym,refer";
 
@@ -42,8 +45,11 @@ export interface Reach {
 /** Why workspaces cannot be isolated here; undefined where they can. */
 export function whyNotIsolated(container: boolean): string | undefined {
   if (!container) return "Isolation works only in Wirebot's Docker image.";
-  if (fileChanges() === undefined) return "Isolation needs Linux 5.19 and Docker 23, or newer.";
-  return undefined;
+  if (isSupported()) return undefined;
+  const [major = 0, minor = 0] = release().split(".").map(Number);
+  return major > 6 || (major === 6 && minor >= 2)
+    ? "Isolation needs Docker 23 or newer, and Landlock turned on in the host's kernel."
+    : `Isolation needs Linux 6.2 or newer. The host has ${release()}: update its kernel.`;
 }
 
 /**
@@ -55,8 +61,7 @@ export async function isolatingCommand(
   container: boolean,
 ): Promise<readonly string[]> {
   const why = whyNotIsolated(container);
-  const change = why === undefined ? fileChanges() : undefined;
-  if (change === undefined) {
+  if (why !== undefined) {
     const way = "Set WIREBOT_ISOLATION=off to run the workspaces without it.";
     throw new BridgeError(`${why} ${way}`, "NO_ISOLATION");
   }
@@ -74,9 +79,9 @@ export async function isolatingCommand(
   await Promise.all([...own, ...readable].map(requireNoLink));
   const rules = [
     ...[...system, ...readable].map(async (path) => await rule(path)),
-    ...[...devices, ...own].map(async (path) => await rule(path, change)),
+    ...[...devices, ...own].map(async (path) => await rule(path, true)),
   ];
-  return withRules(change, await Promise.all(rules));
+  return withRules(await Promise.all(rules));
 }
 
 /** Without the folders that are in another: they need no rule, and an agent could put a link in place of one. */
@@ -96,21 +101,21 @@ async function requireNoLink(path: string): Promise<void> {
 }
 
 /** What starts a command with these rights alone, and without any of root's. */
-function withRules(change: string, rules: readonly string[]): readonly string[] {
+function withRules(rules: readonly string[]): readonly string[] {
   return [
     ...setpriv,
     "--landlock-access",
-    `fs:${readFolder},${change},${changeFolder}`,
+    `fs:${readFolder},${changeFile},${changeFolder}`,
     ...rules.flatMap((rule) => ["--landlock-rule", rule]),
   ];
 }
 
-/** The rights to a path and all beneath it: to read, and with `change` to change too. */
-async function rule(path: string, change?: string): Promise<string> {
+/** The rights to a path and all beneath it: to read, and where it is the workspace's own to change too. */
+async function rule(path: string, isOwn = false): Promise<string> {
   const isFolder = (await stat(path)).isDirectory();
   const rights = [
     isFolder ? readFolder : readFile,
-    ...(change === undefined ? [] : [change, ...(isFolder ? [changeFolder] : [])]),
+    ...(isOwn ? [changeFile, ...(isFolder ? [changeFolder] : [])] : []),
   ];
   return `path-beneath:${rights.join(",")}:${path}`;
 }
@@ -122,15 +127,11 @@ async function entries(folder: string): Promise<readonly string[]> {
     .map((entry) => join(folder, entry.name));
 }
 
-let known: { readonly change: string | undefined } | undefined;
+let supported: boolean | undefined;
 
-/** The rights to change a file that the kernel can withhold: before Linux 6.2 it cannot forbid truncation. */
-function fileChanges(): string | undefined {
-  known ??= {
-    change: ["write-file,truncate", "write-file"].find((change) => {
-      const [program = "", ...options] = withRules(change, [`path-beneath:${readFolder}:/wirebot`]);
-      return spawnSync(program, [...options, "/wirebot/boot/true"]).status === 0;
-    }),
-  };
-  return known.change;
+/** Whether the kernel can withhold all of these rights, and Docker lets it: known only by trying. */
+function isSupported(): boolean {
+  const [program = "", ...options] = withRules([`path-beneath:${readFolder}:/wirebot`]);
+  supported ??= spawnSync(program, [...options, "/wirebot/boot/true"]).status === 0;
+  return supported;
 }
