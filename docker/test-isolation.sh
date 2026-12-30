@@ -21,6 +21,10 @@ for folder in workspace home shared codex-home claude-home services; do
   cannot tee "$other/$folder/theirs"
   cannot ls "$other/$folder"
 done
+# Another workspace's rules name the folder of skills: what is there must stay that folder.
+can mkdir -p "$own/shared/skills/new" && can rmdir "$own/shared/skills/new"
+cannot mv "$own/shared/skills" "$own/shared/moved"
+cannot ln -s "$other/workspace" "$own/shared/link"
 can cat "$own/events/kept" && cannot tee -a "$own/events/kept"
 can ls "$own/attachments" && cannot tee "$own/attachments/new"
 cannot ls "$other/attachments"

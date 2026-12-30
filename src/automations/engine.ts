@@ -14,14 +14,13 @@ import {
 } from "../conversation/service.js";
 import { parseSessionKey, sessionKey } from "../conversation/session.js";
 import { goOnText, type Turn, type Turns } from "../conversation/turns.js";
-import type { MessagingChannel } from "../core/channel.js";
+import type { ProviderReference } from "../core/channel.js";
 import { errorMessage } from "../shared/errors.js";
 import { ensureDirectory } from "../shared/fs.js";
 import type { Logger } from "../shared/logger.js";
 import type { RunMessages, RunPlace } from "./answer.js";
 import { scheduledPrompt } from "./prompt.js";
 import { nextRun } from "./recurrence.js";
-import { isAllowed } from "./schedules.js";
 import {
   type AutomationRunOutcome,
   type AutomationStore,
@@ -31,16 +30,15 @@ import {
 import type { AutomationDefinition, AutomationRun, AutomationSchedule } from "./types.js";
 
 const pollIntervalMs = 30_000;
-/** How long a run waits that could not start for a reason of no known length. */
-const deferralMs = 30_000;
 const maximumAtOnce = 3;
+const notAllowed = "The messaging provider no longer authorizes this schedule's owner.";
 
 export interface ScheduledRunsEngineOptions {
   readonly store: AutomationStore;
   readonly conversations: Conversations;
   readonly turns: Turns;
-  /** The messengers: whether a schedule's owner may still use Wirebot. */
-  readonly channels: readonly MessagingChannel[];
+  /** Whether a schedule's owner may still use Wirebot; asked until it is known. */
+  readonly mayGoOn: (person: ProviderReference) => Promise<boolean>;
   /** What a run says in its chat. */
   readonly messages: RunMessages;
   readonly workspace: string;
@@ -62,12 +60,14 @@ export class ScheduledRunsEngine {
   readonly #store: AutomationStore;
   readonly #conversations: Conversations;
   readonly #turns: Turns;
-  readonly #channels: readonly MessagingChannel[];
+  readonly #mayGoOn: ScheduledRunsEngineOptions["mayGoOn"];
   readonly #messages: RunMessages;
   readonly #workspace: string;
   readonly #logger: Logger;
-  /** The runs under way, by their schedule: one at a time of each. */
+  /** The runs under way or about to be, by their schedule: one at a time of each. */
   readonly #inFlight = new Map<string, Promise<void>>();
+  /** How many of them work. */
+  #working = 0;
   /** The runs a restart cut short, which go on before others start. */
   #cutShort: readonly CutShort[] = [];
   /** The messengers that are up: a schedule waits for the one it is in. */
@@ -79,7 +79,7 @@ export class ScheduledRunsEngine {
     this.#store = options.store;
     this.#conversations = options.conversations;
     this.#turns = options.turns;
-    this.#channels = options.channels;
+    this.#mayGoOn = options.mayGoOn;
     this.#messages = options.messages;
     this.#workspace = options.workspace;
     this.#logger = options.logger;
@@ -90,7 +90,7 @@ export class ScheduledRunsEngine {
     const left: RunOfSchedule[] = [];
     for (const one of this.#store.runsUnderWay()) {
       if (one.automation.conversation.provider !== connector) continue;
-      const turn = this.#turns.take(one.run.id);
+      const turn = await this.#turns.take(one.run.id);
       if (turn === undefined) left.push(one);
       else this.#cutShort = [...this.#cutShort, { ...one, turn }];
     }
@@ -127,25 +127,34 @@ export class ScheduledRunsEngine {
    * to say who a schedule's owner is holds up that one alone.
    */
   private startDue(): void {
-    for (const one of this.#cutShort) {
-      if (this.#stopping || this.#inFlight.size >= maximumAtOnce) return;
-      this.goOn(one);
-    }
+    for (const one of this.#cutShort)
+      this.setGoing(one.automation.id, async () => await this.goOn(one));
     const waiting = new Set(this.#cutShort.map(({ automation }) => automation.id));
     for (const automation of this.#store.listDueAutomations(new Date())) {
-      if (this.#stopping || this.#inFlight.size >= maximumAtOnce) return;
-      const { id, conversation } = automation;
-      if (!this.#connected.has(conversation.provider)) continue;
-      if (!waiting.has(id) && !this.#inFlight.has(id)) this.setGoing(id, this.startRun(automation));
+      if (!this.#connected.has(automation.conversation.provider)) continue;
+      if (waiting.has(automation.id)) continue;
+      this.setGoing(automation.id, async () => await this.startRun(automation));
     }
   }
 
   /** Take a run that is due, or let it wait for its lane. */
   private async startRun(automation: AutomationDefinition): Promise<void> {
-    const { nextRunAt } = automation;
-    if (nextRunAt === null || !(await this.mayRun(automation, nextRunAt))) return;
-    const lane = await this.acquireLane(automation, nextRunAt);
+    const { id, nextRunAt, owner } = automation;
+    if (nextRunAt === null) return;
+    if (!(await this.#mayGoOn(owner))) {
+      this.#logger.warn("Paused a schedule whose owner is not allowed any more", {
+        automationId: id,
+      });
+      await this.#store.pauseDue(id, nextRunAt, notAllowed);
+      return;
+    }
+    const lane = this.lease(automation);
+    // As many work as may at once: it stays due.
     if (lane === undefined) return;
+    if (!lane.acquired) {
+      await this.#store.deferDue(id, nextRunAt, lane.retryAt, lane.reason);
+      return;
+    }
 
     const run: AutomationRun = {
       id: crypto.randomUUID(),
@@ -160,8 +169,10 @@ export class ScheduledRunsEngine {
     await this.work(automation, run, lane);
   }
 
-  private setGoing(id: string, work: Promise<void>): void {
-    const going = work
+  /** Set a schedule's run going, unless one is. */
+  private setGoing(id: string, work: () => Promise<void>): void {
+    if (this.#stopping || this.#inFlight.has(id)) return;
+    const going = work()
       .catch((error: unknown) => {
         this.#logger.error("Could not start a scheduled run that is due", error);
       })
@@ -170,60 +181,44 @@ export class ScheduledRunsEngine {
   }
 
   /** Go on with a run a restart cut short, in its session, or let it wait for its lane. */
-  private goOn({ automation, run, turn }: CutShort): void {
+  private async goOn(one: CutShort): Promise<void> {
+    const { automation, run, turn } = one;
+    if (!(await this.#mayGoOn(turn.owner))) {
+      this.#cutShort = this.#cutShort.filter((other) => other !== one);
+      await this.#turns.end(run.id);
+      await this.endInterrupted([one]);
+      return;
+    }
     // What a task it handed over found waits for the same lane.
     const lane = this.lease(automation, turn.run && sessionKey(turn.run));
-    if (!lane.acquired) return;
-    this.#cutShort = this.#cutShort.filter((one) => one.run.id !== run.id);
-    this.setGoing(automation.id, this.work(automation, run, lane, turn));
-  }
-
-  /** A schedule acts for its owner, so it stops when they may no longer use Wirebot. */
-  private async mayRun(automation: AutomationDefinition, due: string): Promise<boolean> {
-    let allowed: boolean;
-    try {
-      allowed = await isAllowed(this.#channels, automation.owner);
-    } catch (error) {
-      this.#logger.warn("Could not check who owns a schedule", {
-        automationId: automation.id,
-        error: errorMessage(error),
-      });
-      const reason = "Could not check that its owner may still use Wirebot.";
-      await this.#store.deferDue(automation.id, due, soon(), reason);
-      return false;
-    }
-    if (allowed) return true;
-
-    this.#logger.warn("Paused a schedule whose owner is not allowed any more", {
-      automationId: automation.id,
-    });
-    const reason = "The messaging provider no longer authorizes this schedule's owner.";
-    await this.#store.pauseDue(automation.id, due, reason);
-    return false;
+    if (lane?.acquired !== true) return;
+    this.#cutShort = this.#cutShort.filter((other) => other !== one);
+    await this.work(automation, run, lane, turn);
   }
 
   /**
    * A heartbeat continues one of the chat's sessions, so it starts once the
-   * chat is quiet; a cron run has a session and a lane of its own.
+   * chat is quiet; a cron run has a session and a lane of its own. Undefined
+   * while as many work as may at once.
    */
   private lease(
     automation: AutomationDefinition,
     ownLane = `schedule:${automation.id}`,
-  ): BackgroundLease {
-    return this.#conversations.tryAcquireBackground(
+  ): BackgroundLease | undefined {
+    if (this.#working >= maximumAtOnce) return undefined;
+    const lease = this.#conversations.tryAcquireBackground(
       automation.conversation.id,
       automation.threadId === null ? ownLane : undefined,
     );
-  }
-
-  private async acquireLane(
-    automation: AutomationDefinition,
-    due: string,
-  ): Promise<Lane | undefined> {
-    const lease = this.lease(automation);
-    if (lease.acquired) return lease;
-    await this.#store.deferDue(automation.id, due, lease.retryAt, lease.reason);
-    return undefined;
+    if (!lease.acquired) return lease;
+    this.#working += 1;
+    return {
+      ...lease,
+      release: () => {
+        this.#working -= 1;
+        lease.release();
+      },
+    };
   }
 
   /**
@@ -352,8 +347,4 @@ function following(
       reason: `Its next run could not be worked out: ${errorMessage(error)}`,
     };
   }
-}
-
-function soon(): Date {
-  return new Date(Date.now() + deferralMs);
 }

@@ -27,8 +27,8 @@ const readFile = "read-file,execute";
 const readFolder = `${readFile},read-dir`;
 /** Before Linux 6.2 the kernel cannot withhold `truncate`, by which a program empties a file it cannot open. */
 const changeFile = "write-file,truncate";
-const changeFolder =
-  "remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,make-fifo,make-block,make-sym,refer";
+const changeFiles = "make-reg,remove-file";
+const changeFolder = `${changeFiles},remove-dir,make-char,make-dir,make-sock,make-fifo,make-block,make-sym,refer`;
 
 /** Where any program of an ordinary system may write, and one workspace's files would lie open to another. */
 const shared: ReadonlySet<string> = new Set(["/tmp", "/dev/shm", "/dev/mqueue"]);
@@ -38,12 +38,14 @@ export interface Reach {
   readonly closed: readonly string[];
   /** Folders the workspace's programs may change. */
   readonly own: readonly string[];
+  /** One where they may change files alone, so that what is a folder there stays one. */
+  readonly files: string;
   /** Folders of the data that they may only read. */
   readonly readable: readonly string[];
 }
 
-/** Why workspaces cannot be isolated here; undefined where they can. */
-export function whyNotIsolated(container: boolean): string | undefined {
+/** Why programs cannot be isolated here; undefined where they can. */
+export function whyNotHere(container: boolean): string | undefined {
   if (!container) return "Isolation works only in Wirebot's Docker image.";
   if (isSupported()) return undefined;
   const [major = 0, minor = 0] = release().split(".").map(Number);
@@ -56,15 +58,7 @@ export function whyNotIsolated(container: boolean): string | undefined {
  * What to put before a command so that it, and all it starts, reaches of the
  * data only what is named. The folders must be there already.
  */
-export async function isolatingCommand(
-  reach: Reach,
-  container: boolean,
-): Promise<readonly string[]> {
-  const why = whyNotIsolated(container);
-  if (why !== undefined) {
-    const way = "Set WIREBOT_ISOLATION=off to run the workspaces without it.";
-    throw new BridgeError(`${why} ${way}`, "NO_ISOLATION");
-  }
+export async function isolatingCommand(reach: Reach): Promise<readonly string[]> {
   const system = (await entries("/")).filter(
     (path) =>
       path !== "/dev" &&
@@ -76,10 +70,11 @@ export async function isolatingCommand(
   const readable = reach.readable.filter(
     (path) => !own.some((folder) => isPathWithin(folder, path)),
   );
-  await Promise.all([...own, ...readable].map(requireNoLink));
+  await Promise.all([...own, reach.files, ...readable].map(requireNoLink));
   const rules = [
     ...[...system, ...readable].map(async (path) => await rule(path)),
-    ...[...devices, ...own].map(async (path) => await rule(path, true)),
+    ...[...devices, ...own].map(async (path) => await rule(path, changeFolder)),
+    rule(reach.files, changeFiles),
   ];
   return withRules(await Promise.all(rules));
 }
@@ -110,12 +105,16 @@ function withRules(rules: readonly string[]): readonly string[] {
   ];
 }
 
-/** The rights to a path and all beneath it: to read, and where it is the workspace's own to change too. */
-async function rule(path: string, isOwn = false): Promise<string> {
+/**
+ * The rights to a path and all beneath it: to read, and with `changes`, what
+ * may be done in a folder, to write. The kernel takes the path as it is at
+ * each start of a program, so no agent may be able to put another in its place.
+ */
+async function rule(path: string, changes?: string): Promise<string> {
   const isFolder = (await stat(path)).isDirectory();
   const rights = [
     isFolder ? readFolder : readFile,
-    ...(isOwn ? [changeFile, ...(isFolder ? [changeFolder] : [])] : []),
+    ...(changes === undefined ? [] : [changeFile, ...(isFolder ? [changes] : [])]),
   ];
   return `path-beneath:${rights.join(",")}:${path}`;
 }

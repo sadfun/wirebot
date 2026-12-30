@@ -138,7 +138,7 @@ export class SlackChannel implements MessagingChannel {
     this.#authorization.signedInTo(auth.team_id);
     this.#bot = { userId: auth.user_id, botId: auth.bot_id };
     this.#botName = auth.user === undefined ? undefined : `@${auth.user}`;
-    await this.#socket.start();
+    await untilAnswered(async () => await this.#socket.start(), isRefusal, ending, this.#logger);
     this.#logger.info("Slack bot connected through Socket Mode", {
       botUserId: auth.user_id,
       team: auth.team ?? "unknown",

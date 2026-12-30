@@ -79,7 +79,8 @@ export interface Stoppable {
 }
 
 export interface Workspace {
-  readonly channels: readonly MessagingChannel[];
+  /** Its bots that have connected, by their connectors: only these say who may do what. */
+  readonly connected: ReadonlyMap<string, MessagingChannel>;
   readonly conversations: Conversations;
   readonly controller: MiniAppController;
   readonly schedules: Schedules;
@@ -188,17 +189,6 @@ export async function startWorkspace(
     outboundDirectory,
     logger: logger.child({ component: "scheduled-runs" }),
   });
-  const scheduledRuns = new ScheduledRunsEngine({
-    store: automations,
-    conversations,
-    turns,
-    channels,
-    messages: runMessages,
-    workspace: config.workspace,
-    logger: logger.child({ component: "scheduled-runs" }),
-  });
-  const schedules = new Schedules({ store: automations, conversations, channels, chats });
-  const questions = new Questions();
   const mayGoOn = async (person: ProviderReference): Promise<boolean> =>
     await untilAnswered(
       async () => await isAllowed(channels, person),
@@ -206,6 +196,17 @@ export async function startWorkspace(
       host.ending,
       logger,
     );
+  const scheduledRuns = new ScheduledRunsEngine({
+    store: automations,
+    conversations,
+    turns,
+    mayGoOn,
+    messages: runMessages,
+    workspace: config.workspace,
+    logger: logger.child({ component: "scheduled-runs" }),
+  });
+  const schedules = new Schedules({ store: automations, conversations, channels, chats });
+  const questions = new Questions();
   const delegations = new Delegations({
     agents,
     sessions,
@@ -244,7 +245,7 @@ export async function startWorkspace(
   // Stopped first, so that what a stop cuts short goes on after it.
   resources.push(scheduledRuns, delegations);
 
-  const connected = new Set<MessagingChannel>();
+  const connected = new Map<string, MessagingChannel>();
   // One after another, each with the address of its own time, so that none puts an older one back.
   let announced = Promise.resolve();
   const announce = (): void => {
@@ -252,20 +253,16 @@ export async function startWorkspace(
       const url = host.webApp.publicUrl();
       // While there is no address, the messengers keep the last one.
       if (url === undefined && host.webApp.exists) return;
-      for (const channel of connected) await channel.webAppAt?.(url);
+      for (const channel of connected.values()) await channel.webAppAt?.(url);
     });
   };
   /** What the last stop cut short in a messenger's chats goes on: scheduled runs first, and then all the rest. */
   const goOn = async (connector: string): Promise<void> => {
     // What could not be written keeps nothing else from going on.
-    const failed = (error: unknown): void => {
-      if (!host.ending.aborted) logger.error("Could not go on after a restart", error);
-    };
-    await turns.resume(connector, mayGoOn).catch(failed);
-    if (host.ending.aborted) return;
-    await scheduledRuns.start(connector).catch(failed);
-    if (host.ending.aborted) return;
-    delegations.start(connector);
+    await scheduledRuns.start(connector).catch((error: unknown) => {
+      logger.error("Could not go on with scheduled runs after a restart", error);
+    });
+    if (!host.ending.aborted) delegations.start(connector);
   };
   const problems = new Map<string, string>();
   const connect = async (channel: MessagingChannel): Promise<void> => {
@@ -278,7 +275,7 @@ export async function startWorkspace(
       }
       throw error;
     }
-    connected.add(channel);
+    connected.set(channel.name, channel);
     announce();
     void goOn(channel.name);
   };
@@ -291,7 +288,7 @@ export async function startWorkspace(
     const reasons = [...problems].map(([name, why]) => `${connectorDisplayName(name)}: ${why}`);
     throw new BridgeError(reasons.join("\n"), "NO_BOT_CONNECTED");
   });
-  return { channels, conversations, controller, schedules, problems, announce };
+  return { connected, conversations, controller, schedules, problems, announce };
 }
 
 /** Beside the events, where the agents read both. Up to 0.6 it was beside Wirebot's own files. */

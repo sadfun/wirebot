@@ -28,21 +28,22 @@ export function SettingsApp(props: SettingsAppProps): ReactElement {
 
 /** Everything the app shows is of one workspace, so another one's starts afresh. */
 function OpenedWorkspace(props: SettingsAppProps): ReactElement {
-  const { openedKey, view } = useWorkspaces();
-  // Its next start may have another address, and knows of no sign-in.
-  if (view?.isEnding) {
-    return (
-      <Placeholder
-        icon={RefreshCw}
-        header="Wirebot restarts"
-        description="It takes up to a minute to put the change in place, and then goes on with what it was doing. Open this page again from the bot then."
-      />
-    );
-  }
+  const { openedKey } = useWorkspaces();
   return (
     <AppDataProvider key={openedKey} {...props}>
       <Shell />
     </AppDataProvider>
+  );
+}
+
+/** What is left of the page once Wirebot restarts: its next start may have another address, and knows of no sign-in. */
+export function Restarting(): ReactElement {
+  return (
+    <Placeholder
+      icon={RefreshCw}
+      header="Wirebot restarts"
+      description="It takes up to a minute, and then goes on with what it was doing. Open this page again from the bot then."
+    />
   );
 }
 

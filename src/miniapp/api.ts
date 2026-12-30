@@ -69,6 +69,7 @@ async function requestJson(
       readonly code?: string;
       readonly issues?: readonly ValidationIssue[];
     };
+    if (failure.code === "RESTARTING") window.dispatchEvent(new Event("wirebot:restarts"));
     if (
       !telegramReady &&
       (response.status === 401 || failure.code === "MINIAPP_FORBIDDEN") &&

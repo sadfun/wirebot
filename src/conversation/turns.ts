@@ -64,7 +64,7 @@ export function goOnText({ words }: Turn): string {
 
 export class Turns extends JsonStore<Stored> {
   readonly #logger: Logger;
-  /** Those the last stop cut short, until each is taken to go on. */
+  /** Those the last stop cut short, until each is taken to go on, or stopped. */
   readonly #cutShort = new Map<string, Turn>();
 
   public constructor(path: string, logger: Logger) {
@@ -86,43 +86,26 @@ export class Turns extends JsonStore<Stored> {
     await this.put([...this.#cutShort.values()]);
   }
 
+  /** Those that were cut short and wait to go on. */
+  public get cutShort(): readonly Turn[] {
+    return [...this.#cutShort.values()];
+  }
+
   /**
-   * A messenger is up, so what was cut short there can go on, but for people
-   * who may not use Wirebot any more. This counts as a restart, as a start
-   * that failed does not. A turn that was sent something since is another one,
-   * and stays.
+   * Take a turn that was cut short, to go on with it: undefined when it was
+   * stopped since. Only this counts as a restart, as a start that failed does
+   * not.
    */
-  public async resume(
-    connector: string,
-    isAllowed: (person: ProviderReference) => Promise<boolean>,
-  ): Promise<void> {
-    const ours = [...this.#cutShort.values()].filter((turn) => turn.connector === connector);
-    if (ours.length === 0) return;
-    const allowed = await Promise.all(ours.map(async ({ owner }) => await isAllowed(owner)));
-    const left = new Set(ours.filter((_turn, index) => allowed[index] !== true));
-    for (const { key } of left) this.#cutShort.delete(key);
-    const turns = this.state.turns.filter((turn) => !left.has(turn));
+  public async take(key: string): Promise<Turn | undefined> {
+    const turn = this.#cutShort.get(key);
+    if (turn === undefined) return undefined;
+    this.#cutShort.delete(key);
     await this.put(
-      turns.map((turn) =>
-        turn.connector === connector && this.#cutShort.get(turn.key) === turn
-          ? { ...turn, restarts: turn.restarts + 1 }
-          : turn,
+      this.state.turns.map((one) =>
+        one.key === key ? { ...one, restarts: turn.restarts + 1 } : one,
       ),
     );
-  }
-
-  /** Take a turn that was cut short, to go on with it. */
-  public take(key: string): Turn | undefined {
-    const turn = this.#cutShort.get(key);
-    this.#cutShort.delete(key);
     return turn;
-  }
-
-  /** Take all that are left of a messenger's. */
-  public takeAll(connector: string): readonly Turn[] {
-    const turns = [...this.#cutShort.values()].filter((turn) => turn.connector === connector);
-    for (const { key } of turns) this.#cutShort.delete(key);
-    return turns;
   }
 
   public has(key: string): boolean {

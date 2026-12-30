@@ -81,8 +81,6 @@ export interface WorkspacesView {
   /** The person may change them, and look into each. */
   readonly manages: boolean;
   readonly isolation: IsolationView;
-  /** Wirebot restarts for a change, and this page ends with it. */
-  readonly isEnding: boolean;
   readonly workspaces: readonly WorkspaceView[];
 }
 
@@ -193,6 +191,7 @@ export class MiniAppServer {
       return;
     }
 
+    this.refuseWhileEnding();
     if (url.pathname === "/api/auth/exchange") {
       this.requireBrowserRequest(request);
       if (request.method !== "POST") {
@@ -433,7 +432,14 @@ export class MiniAppServer {
     this.sendJson(response, 200, this.workspacesView(scope));
   }
 
+  /** Wirebot restarts, perhaps for a change of who may see this: from then on that is for its next start to say. */
+  private refuseWhileEnding(): void {
+    if (!this.options.workspaces.isEnding) return;
+    throw new BridgeError("Wirebot restarts. Open this page again from the bot.", "RESTARTING");
+  }
+
   private workspacesView(scope: AppPrincipal): WorkspacesView {
+    this.refuseWhileEnding();
     const { workspaces } = this.options;
     const manages = isManager(scope);
     const all = workspaces.list();
@@ -441,7 +447,6 @@ export class MiniAppServer {
       own: scope.workspace,
       manages,
       isolation: workspaces.isolation,
-      isEnding: workspaces.isEnding,
       workspaces: manages ? all : all.filter(({ id }) => id === scope.workspace),
     };
   }
@@ -475,12 +480,14 @@ export class MiniAppServer {
       if (!authorization.toLowerCase().startsWith("tma ")) {
         throw new BridgeError("Invalid authorization", "MINIAPP_UNAUTHORIZED");
       }
-      return telegramScope(
+      const scope = telegramScope(
         validateTelegramInitData(authorization.slice(4), {
           bots: workspaces.miniAppBots(),
           maxAgeSeconds: MAX_AUTH_AGE_SECONDS,
         }),
       );
+      await workspaces.browserAuth.requireAdmin(scope);
+      return scope;
     }
     this.requireBrowserRequest(request);
     return await workspaces.browserAuth.authenticate(this.sessionCookie(request));
@@ -618,6 +625,10 @@ export class MiniAppServer {
       }
       if (error.code === "MINIAPP_FORBIDDEN") {
         this.sendJson(response, 403, { error: error.message, code: error.code });
+        return;
+      }
+      if (error.code === "RESTARTING") {
+        this.sendJson(response, 503, { error: error.message, code: error.code });
         return;
       }
       if (error.code === "SKILL_NOT_FOUND" || error.code === "NO_WORKSPACE") {

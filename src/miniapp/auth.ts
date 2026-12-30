@@ -1,6 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import type { TelegramConfig } from "../config/env.js";
 import { BridgeError } from "../shared/errors.js";
 
 const telegramUserSchema = z
@@ -11,8 +10,9 @@ const telegramUserSchema = z
   .strip();
 
 /** A bot whose button opens the Mini App. */
-export interface MiniAppBot extends TelegramConfig {
+export interface MiniAppBot {
   readonly workspace: string;
+  readonly botToken: string;
 }
 
 export interface TelegramInitDataOptions {
@@ -31,8 +31,8 @@ const MAX_CLOCK_SKEW_SECONDS = 30;
 
 /**
  * Verifies Telegram's raw WebApp.initData and throws unless it is freshly
- * signed by one of the bots, for a human user on its allowlist. The raw string must be passed as-is
- * by the Mini App, not reconstructed client-side.
+ * signed by one of the bots, for a human user: whether that user may use the bot, the bot says. The
+ * raw string must be passed as-is by the Mini App, not reconstructed client-side.
  */
 export function validateTelegramInitData(
   initData: string,
@@ -100,8 +100,8 @@ export function validateTelegramInitData(
     throw new BridgeError("Invalid Telegram user", "MINIAPP_UNAUTHORIZED");
   }
   const user = userResult.data;
-  if (user.is_bot === true || !bot.allowedUserIds.has(user.id)) {
-    throw new BridgeError("This Telegram user is not allowed", "MINIAPP_FORBIDDEN");
+  if (user.is_bot === true) {
+    throw new BridgeError("This Telegram user is a bot", "MINIAPP_FORBIDDEN");
   }
   return { id: user.id, workspace: bot.workspace };
 }

@@ -1,6 +1,4 @@
 import { type AppConfig, loadAppConfig } from "./config/env.js";
-import type { Conversations } from "./conversation/service.js";
-import type { MiniAppController } from "./miniapp/controller.js";
 import { MiniAppServer } from "./miniapp/server.js";
 import { QuickTunnel } from "./miniapp/tunnel.js";
 import { aborted } from "./shared/async.js";
@@ -11,10 +9,8 @@ import { wirebotVersion } from "./shared/version.js";
 import { type ChannelFactory, type Stoppable, stopAll } from "./workspaces/workspace.js";
 import { restartStatus, Workspaces } from "./workspaces/workspaces.js";
 
-/** A started Wirebot: parts of its main workspace, and how to stop it. */
 export interface Wirebot {
-  readonly conversations: Conversations;
-  readonly controller: MiniAppController;
+  readonly workspaces: Workspaces;
   stop(): Promise<void>;
 }
 
@@ -90,14 +86,14 @@ export async function startWirebot(
     tunnel?.onChange(() => workspaces.announce());
     resources.push(workspaces);
     const exists = config.publicUrl !== undefined || tunnel !== undefined;
-    const { conversations, controller } = await workspaces.start({ publicUrl, exists });
+    await workspaces.start({ publicUrl, exists });
     logger.info("Wirebot is ready", {
       version: wirebotVersion,
       workspace: config.workspace,
       webApp: `${publicUrl() ?? `${config.host}:${config.port}`}/app`,
       workspaces: workspaces.list().map(({ id }) => id),
     });
-    return { conversations, controller, stop };
+    return { workspaces, stop };
   } catch (error) {
     await stop();
     throw error;

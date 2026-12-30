@@ -1,4 +1,4 @@
-import { constants } from "node:fs";
+import { constants, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import {
   type FileHandle,
   mkdir,
@@ -6,8 +6,6 @@ import {
   readFile,
   readlink,
   realpath,
-  rename,
-  rm,
   writeFile,
 } from "node:fs/promises";
 import { dirname, isAbsolute, relative, sep } from "node:path";
@@ -90,29 +88,16 @@ export async function seedFile(path: string, contents: string): Promise<void> {
   }
 }
 
-export async function atomicWriteFile(
-  path: string,
-  contents: string,
-  mode: number = 0o600,
-): Promise<void> {
-  await ensureDirectory(dirname(path));
+/** Replace a file at once or not at all. In place, so that nothing else runs meanwhile: for small files. */
+export function atomicWriteFile(path: string, contents: string, mode: number = 0o600): void {
+  mkdirSync(dirname(path), { recursive: true });
   const temporaryPath = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
-  const handle = await open(temporaryPath, "wx", mode);
   try {
-    try {
-      await handle.writeFile(contents, "utf8");
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    await rename(temporaryPath, path);
+    writeFileSync(temporaryPath, contents, { flag: "wx", mode, flush: true });
+    renameSync(temporaryPath, path);
   } catch (error) {
     // As on a full disk, which what is left behind would keep full.
-    await rm(temporaryPath, { force: true });
+    rmSync(temporaryPath, { force: true });
     throw error;
   }
-}
-
-export async function atomicWriteJson(path: string, value: unknown): Promise<void> {
-  await atomicWriteFile(path, `${JSON.stringify(value, null, 2)}\n`);
 }

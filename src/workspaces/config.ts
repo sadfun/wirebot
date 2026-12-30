@@ -13,8 +13,9 @@ import type { SharedResources } from "../agents/shared.js";
 import type { AppConfig, Messengers } from "../config/env.js";
 import type { WorkspacePlace } from "../conversation/context.js";
 import { apiPorts, eventsDirectory } from "../native/apis.js";
-import { ensureDirectory, seedFile } from "../shared/fs.js";
-import { isolatingCommand } from "./isolation.js";
+import { BridgeError } from "../shared/errors.js";
+import { ensureDirectory, isPathWithin, seedFile } from "../shared/fs.js";
+import { isolatingCommand, whyNotHere } from "./isolation.js";
 import { mainWorkspaceId, type StoredWorkspace } from "./store.js";
 
 export interface WorkspaceConfig extends AppConfig {
@@ -98,7 +99,19 @@ export async function workspaceConfig(
 
 /** The folder with everything of a workspace. */
 export function workspaceFolder(base: AppConfig, id: string): string {
-  return id === mainWorkspaceId ? base.dataDirectory : join(base.dataDirectory, "workspaces", id);
+  return id === mainWorkspaceId ? base.dataDirectory : join(othersFolder(base), id);
+}
+
+function othersFolder({ dataDirectory }: AppConfig): string {
+  return join(dataDirectory, "workspaces");
+}
+
+/** Why the workspaces cannot be isolated; undefined where they can. */
+export function whyNotIsolated(base: AppConfig): string | undefined {
+  // The main one's programs may change all that is in its folders.
+  const over = workFolders(base, true).find((folder) => isPathWithin(folder, othersFolder(base)));
+  if (over === undefined) return whyNotHere(base.container);
+  return `The main workspace works in ${over}, which has the files of the others in it. Isolation needs it to work in another folder.`;
 }
 
 /** The temporary files of an isolated workspace, which has no other place for them. */
@@ -137,13 +150,20 @@ async function isolation(
     readonly library: string;
   },
 ): Promise<readonly string[]> {
+  const why = whyNotIsolated(base);
+  if (why !== undefined) {
+    const way = "Set WIREBOT_ISOLATION=off to run the workspaces without it.";
+    throw new BridgeError(`${why} ${way}`, "NO_ISOLATION");
+  }
   const { isMain, home, temporary, library } = places;
   const data = config.dataDirectory;
+  // The main one's skills are the others' to read: their folder is not to be put another for.
+  const files = join(data, "shared");
   const own = [
     ...workFolders(config, isMain),
     home,
     join(data, "services"),
-    join(data, "shared"),
+    join(files, "skills"),
     temporary,
   ];
   // The programs people installed for all, as the image links them (Dockerfile).
@@ -154,7 +174,7 @@ async function isolation(
   const readable = [...kept, ...programs.filter((path) => existsSync(path))];
   // The main workspace's folders may be anywhere: the others' programs find them closed there too.
   const closed = [base.dataDirectory, homedir(), ...workFolders(base, true)];
-  return await isolatingCommand({ closed, own, readable }, config.container);
+  return await isolatingCommand({ closed, own, files, readable });
 }
 
 /** Where agents work and keep their homes: of the main workspace the environment may name others. */

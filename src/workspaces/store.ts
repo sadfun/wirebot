@@ -133,14 +133,15 @@ export class WorkspaceStore extends JsonStore<Stored> {
     await this.persist({ ...this.state, isolated });
   }
 
-  /** Put a workspace in the place of the one with its id, or after the others. */
-  public async put(workspace: StoredWorkspace): Promise<void> {
-    const { workspaces } = this.state;
-    const known = workspaces.some(({ id }) => id === workspace.id);
-    const next = known
-      ? workspaces.map((other) => (other.id === workspace.id ? workspace : other))
-      : [...workspaces, workspace];
-    await this.persist(storedSchema.parse({ ...this.state, workspaces: next }));
+  public async add(workspace: StoredWorkspace): Promise<void> {
+    await this.replace([...this.state.workspaces, workspace]);
+  }
+
+  /** Put a workspace in the place of the one with its id. */
+  public async change(workspace: StoredWorkspace): Promise<void> {
+    await this.replace(
+      this.state.workspaces.map((other) => (other.id === workspace.id ? workspace : other)),
+    );
   }
 
   /** Those deleted whose files are still there. */
@@ -169,6 +170,10 @@ export class WorkspaceStore extends JsonStore<Stored> {
       }
     }
     return undefined;
+  }
+
+  private async replace(workspaces: readonly StoredWorkspace[]): Promise<void> {
+    await this.persist(storedSchema.parse({ ...this.state, workspaces }));
   }
 
   /** The variables of a workspace's bots as it keeps them. */

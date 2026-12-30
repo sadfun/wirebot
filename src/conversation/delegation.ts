@@ -113,7 +113,7 @@ export class Delegations {
    */
   public start(connector: string): void {
     const { turns: onRecord } = this.#options;
-    const turns = onRecord.takeAll(connector);
+    const turns = onRecord.cutShort.filter((turn) => turn.connector === connector);
     const tasks = this.#before.filter(
       (task) => task.from.connector === connector && this.goesOn(task),
     );
@@ -148,10 +148,19 @@ export class Delegations {
     return task.state === "working" ? task : undefined;
   }
 
-  /** Send a turn that the restart cut short on, in the session it was in. */
+  /** Send a turn that the restart cut short on, in the session it was in, while its owner may use Wirebot. */
   private async goOn(turn: Turn): Promise<void> {
+    const { turns, mayGoOn } = this.#options;
+    const isAllowed = await mayGoOn(turn.owner);
+    // Stopped while that was asked.
+    if ((await turns.take(turn.key)) === undefined) return;
     const said: Incoming = { role: "wirebot", text: goOnText(turn) };
     const task = this.taskOf(turn);
+    if (!isAllowed) {
+      await turns.end(turn.key);
+      if (task !== undefined) await this.leave(task);
+      return;
+    }
     if (task !== undefined) {
       this.onItsWay(task.id, this.send(task, said, turn.agent));
       return;
@@ -160,7 +169,7 @@ export class Delegations {
       await this.tellAt(turn, this.#tasks.at(turn.chat), said);
     } catch (error) {
       if (this.#stopping) return;
-      await this.#options.turns.end(turn.key);
+      await turns.end(turn.key);
       if (error instanceof BridgeError && error.code === "REPORTED") return;
       const responder = this.#options.chats.responder(turn.target, turn.owner);
       await responder.sendText(`Wirebot restarted and could not go on: ${errorMessage(error)}`);

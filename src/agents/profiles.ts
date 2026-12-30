@@ -158,7 +158,7 @@ async function ensureCodexConfig(
 ): Promise<void> {
   const contents = await readFileIfExists(path, isolated);
   if (contents === undefined) {
-    await atomicWriteFile(path, codexConfig(container));
+    atomicWriteFile(path, codexConfig(container));
     return;
   }
   const hasCredentialStore = /^\s*cli_auth_credentials_store\s*=/mu.test(contents);
@@ -172,5 +172,5 @@ async function ensureCodexConfig(
   const tables = firstTable < 0 ? "" : withoutRootMarkers.slice(firstTable);
   const credentialStore = hasCredentialStore ? "" : '\ncli_auth_credentials_store = "file"';
   const ensured = `${root.trimEnd()}${credentialStore}\nproject_root_markers = []\n${tables.length === 0 ? "" : `\n${tables.trimStart()}`}`;
-  if (ensured !== contents) await atomicWriteFile(path, ensured);
+  if (ensured !== contents) atomicWriteFile(path, ensured);
 }

@@ -78,8 +78,10 @@ type ControllerSurface = Pick<
 /** Exercises the real HTTP server; only the agents and messengers are local fakes. */
 export async function startTestApp(assetDirectory?: string, includeTelegram = false) {
   let admin = true;
+  const telegramUsers: Readonly<Record<string, string>> = { main: "42", work: "43" };
   const auth = new BrowserAuth(
-    (owner) => admin && (owner.provider === "slack" || owner.provider === "discord"),
+    (owner, workspace) =>
+      admin && (owner.provider !== "telegram" || owner.id === telegramUsers[workspace]),
   );
   const assets = assetDirectory ?? (await mkdtemp(join(tmpdir(), "wirebot-browser-test-")));
   const ownedDirectory = assetDirectory === undefined ? assets : undefined;
@@ -198,16 +200,8 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
       miniAppBots: () =>
         includeTelegram
           ? [
-              {
-                workspace: "main",
-                botToken: "123456:TEST_BOT_TOKEN",
-                allowedUserIds: new Set([42]),
-              },
-              {
-                workspace: "work",
-                botToken: "654321:WORK_BOT_TOKEN",
-                allowedUserIds: new Set([43]),
-              },
+              { workspace: "main", botToken: "123456:TEST_BOT_TOKEN" },
+              { workspace: "work", botToken: "654321:WORK_BOT_TOKEN" },
             ]
           : [],
       create: async (changes) => {

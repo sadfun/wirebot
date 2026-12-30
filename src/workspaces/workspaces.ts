@@ -29,8 +29,7 @@ import { withTimeout } from "../shared/async.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { capitalize, latinWords } from "../shared/text.js";
-import { ownTemporary, workspaceConfig, workspaceFolder } from "./config.js";
-import { whyNotIsolated } from "./isolation.js";
+import { ownTemporary, whyNotIsolated, workspaceConfig, workspaceFolder } from "./config.js";
 import {
   type BotVariables,
   mainWorkspaceId,
@@ -85,7 +84,7 @@ export interface IsolationView {
 interface Run {
   /** What of it a stop ends. */
   readonly resources: Stoppable[];
-  /** Settles once it has. */
+  /** Settles once it has; whether it could is known here before. */
   started: Promise<void>;
   workspace?: Workspace;
   problem?: string;
@@ -109,8 +108,6 @@ export class Workspaces {
   readonly #runs = new Map<string, Run>();
   /** Aborted once Wirebot is to end: from then on nothing starts. */
   readonly #ending: AbortController;
-  /** The change that Wirebot ends for, on its way to the disk. */
-  #saved: Promise<void> = Promise.resolve();
   #web: WebApp = { publicUrl: () => undefined, exists: false };
 
   public constructor(
@@ -138,18 +135,21 @@ export class Workspaces {
     await this.#store.load();
   }
 
-  /** Start all of them, and wait for the main one. */
-  public async start(web: WebApp): Promise<Workspace> {
+  /** Start all of them, and wait for the first that runs: a start of which none does has failed. */
+  public async start(web: WebApp): Promise<void> {
     this.#web = web;
-    void this.deleteFiles();
-    for (const { id } of this.#store.list()) this.run(id);
-    const main = this.#runs.get(mainWorkspaceId);
-    await main?.started;
-    this.#ending.signal.throwIfAborted();
-    if (main?.workspace === undefined) {
-      throw new BridgeError(main?.problem ?? "There is no main workspace.", "NO_MAIN_WORKSPACE");
+    for (const id of this.#store.deleted) {
+      void this.deleteFiles(id).catch((error: unknown) => {
+        this.#logger.error("Could not delete a workspace's files", error, { workspace: id });
+      });
     }
-    return main.workspace;
+    for (const { id } of this.#store.list()) this.run(id);
+    const runs = [...this.#runs.values()];
+    await Promise.any(runs.map(({ started }) => started)).catch(() => {
+      this.#ending.signal.throwIfAborted();
+      throw new BridgeError(runs.map(({ problem }) => problem).join("\n"), "NO_WORKSPACE_RUNS");
+    });
+    this.#ending.signal.throwIfAborted();
   }
 
   /** Stop them all: one that is still starting gives up first, so that nothing comes up after this. */
@@ -157,12 +157,10 @@ export class Workspaces {
     this.#ending.abort();
     await Promise.all(
       [...this.#runs.values()].map(async ({ started, resources }) => {
-        await started;
+        await started.catch(() => undefined);
         await stopAll(resources, this.#logger);
       }),
     );
-    // Its failure is told to whoever asked for the change.
-    await this.#saved.catch(() => undefined);
   }
 
   /** A workspace that runs, once it has started if it is about to. */
@@ -187,8 +185,8 @@ export class Workspaces {
   /** The Telegram bots whose buttons open the web app. */
   public miniAppBots(): readonly MiniAppBot[] {
     return this.#store.list().flatMap((stored) => {
-      const telegram = this.messengers(stored)?.telegram;
-      return telegram === undefined ? [] : [{ workspace: stored.id, ...telegram }];
+      const botToken = this.messengers(stored)?.telegram?.botToken;
+      return botToken === undefined ? [] : [{ workspace: stored.id, botToken }];
     });
   }
 
@@ -206,11 +204,11 @@ export class Workspaces {
   }
 
   public get isolation(): IsolationView {
-    const { container, isolation } = this.#config;
+    const { isolation } = this.#config;
     return {
       on: this.isolated,
       fixed: isolation !== undefined,
-      problem: whyNotIsolated(container),
+      problem: whyNotIsolated(this.#config),
     };
   }
 
@@ -220,7 +218,7 @@ export class Workspaces {
     let slot = 0;
     while (taken.has(slot)) slot += 1;
     const made = this.changed({ id: newId(name), name, skills: [], slot, bots: null }, changes);
-    await this.#store.put(made);
+    await this.#store.add(made);
     this.run(made.id);
     await this.running(made.id);
     return made.id;
@@ -234,24 +232,30 @@ export class Workspaces {
         "MAIN_WORKSPACE",
       );
     }
-    const saved = this.#store.put(this.changed(stored, changes));
+    await this.#store.change(this.changed(stored, changes));
     // Whatever else changed, it reads as it goes.
-    if (changes.bots !== undefined && this.#runs.has(id)) this.restart(saved);
-    await saved;
+    if (changes.bots !== undefined && this.#runs.has(id)) this.restart();
     this.run(id);
     if (changes.bots !== undefined) await this.running(id);
   }
 
-  /** Delete a workspace with all its files: one that runs, once it has stopped. */
+  /** Delete a workspace with all its files: those of one that runs, as Wirebot starts again. */
   public async delete(id: string): Promise<void> {
     if (id === mainWorkspaceId) {
       throw new BridgeError("The main workspace stays.", "MAIN_WORKSPACE");
     }
-    this.stored(id);
-    const saved = this.#store.remove(id);
-    if (this.#runs.has(id)) this.restart(saved);
-    await saved;
-    await this.deleteFiles();
+    const { name } = this.stored(id);
+    await this.#store.remove(id);
+    if (this.#runs.has(id)) {
+      this.restart();
+      return;
+    }
+    await this.deleteFiles(id).catch((error: unknown) => {
+      throw new BridgeError(
+        `“${name}” is deleted, but some of its files are still there: ${errorMessage(error)}. Wirebot tries again at its next start.`,
+        "FILES_LEFT",
+      );
+    });
   }
 
   /** Keep the workspaces' agents to their own files, or stop doing so. */
@@ -260,15 +264,14 @@ export class Workspaces {
     if (fixed) throw new BridgeError("WIREBOT_ISOLATION decides on this.", "NO_ISOLATION");
     if (on && problem !== undefined) throw new BridgeError(problem, "NO_ISOLATION");
     if (on === this.isolated) return;
-    const saved = this.#store.setIsolated(on);
-    this.restart(saved);
-    await saved;
+    await this.#store.setIsolated(on);
+    this.restart();
   }
 
   /** A link by which a person makes a Telegram bot for the workspace of this name, or a new one. */
   public async newBotLink(name: string): Promise<string> {
     const main = await this.running(mainWorkspaceId);
-    const maker = main?.channels.find((channel) => channel.newBotLink !== undefined);
+    const maker = main?.connected.get("telegram");
     if (maker?.newBotLink === undefined) {
       throw new BridgeError(
         "Only the main workspace's Telegram bot can make another, and it has none. Make one with @BotFather and give its token.",
@@ -297,25 +300,17 @@ export class Workspaces {
     return stored;
   }
 
-  /** End Wirebot for a change, once that is written. To be called at once: nothing may start on it here. */
-  private restart(saved: Promise<void>): void {
+  /** End Wirebot for a change that is written. */
+  private restart(): void {
     this.#logger.info("Wirebot ends, to be started again with a change to its workspaces");
-    this.#saved = saved;
     this.#ending.abort(restartStatus);
   }
 
-  /** Delete what the deleted workspaces have left, but for one that runs until Wirebot ends. */
-  private async deleteFiles(): Promise<void> {
-    for (const id of this.#store.deleted.filter((deleted) => !this.#runs.has(deleted))) {
-      try {
-        for (const folder of [workspaceFolder(this.#config, id), ownTemporary(id)])
-          await rm(folder, { recursive: true, force: true, maxRetries: 3 });
-        await this.#store.forget(id);
-      } catch (error) {
-        // The next start tries again.
-        this.#logger.error("Could not delete a workspace's files", error, { workspace: id });
-      }
-    }
+  /** Delete what a deleted workspace has left. */
+  private async deleteFiles(id: string): Promise<void> {
+    for (const folder of [workspaceFolder(this.#config, id), ownTemporary(id)])
+      await rm(folder, { recursive: true, force: true, maxRetries: 3 });
+    await this.#store.forget(id);
   }
 
   /** Start a workspace, unless it has started before, has no bot or is deleted by now. */
@@ -331,12 +326,15 @@ export class Workspaces {
       },
       async (error: unknown) => {
         // What came up of it, the stop stops.
-        if (this.isEnding) return;
+        if (this.isEnding) throw error;
         await stopAll(run.resources.splice(0), logger);
         run.problem = errorMessage(error);
         logger.error("A workspace could not start", error);
+        throw error;
       },
     );
+    // For whoever does not wait for it.
+    run.started.catch(() => undefined);
   }
 
   private async launch(id: string, resources: Stoppable[], logger: Logger): Promise<Workspace> {
@@ -416,8 +414,6 @@ export class Workspaces {
   private view(stored: StoredWorkspace): WorkspaceView {
     const { id, name, skills } = stored;
     const { workspace, problem }: Partial<Run> = this.#runs.get(id) ?? {};
-    const names = new Map(workspace?.channels.map((channel) => [channel.name, channel.botName]));
-    const problems = workspace?.problems;
     const { telegram, slack, discord } = this.messengers(stored) ?? {};
     const state = this.stateOf(stored);
     return {
@@ -430,7 +426,13 @@ export class Workspaces {
       bots: Object.entries({ telegram, slack, discord }).flatMap(([messenger, bot]) =>
         bot === undefined
           ? []
-          : [{ messenger, name: names.get(messenger), problem: problems?.get(messenger) }],
+          : [
+              {
+                messenger,
+                name: workspace?.connected.get(messenger)?.botName,
+                problem: workspace?.problems.get(messenger),
+              },
+            ],
       ),
       variables: withoutSecrets(this.#store.bots(stored) ?? {}),
       skills,
@@ -441,13 +443,13 @@ export class Workspaces {
   private stateOf(stored: StoredWorkspace): WorkspaceView["state"] {
     if (!hasBots(stored)) return "idle";
     const { workspace, problem }: Partial<Run> = this.#runs.get(stored.id) ?? {};
-    if (this.isEnding || (workspace ?? problem) === undefined) return "starting";
+    if ((workspace ?? problem) === undefined) return "starting";
     return workspace === undefined ? "failed" : "running";
   }
 
   private async isAdmin(person: ProviderReference, id: string): Promise<boolean> {
     const workspace = await this.running(id);
-    const channel = workspace?.channels.find(({ name }) => name === person.provider);
+    const channel = workspace?.connected.get(person.provider);
     return (await channel?.isAuthorizedAdmin?.(person)) ?? false;
   }
 

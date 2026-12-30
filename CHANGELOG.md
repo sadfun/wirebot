@@ -15,6 +15,7 @@ All notable changes to Wirebot are documented in this file.
 
 - The list of chats a script can read is in `/data/events/chats.json`; it was `/data/chats.json`.
 - With several bots, each connects by itself. One whose messenger is down used to hold up those after it, all schedules and what a restart had cut short, and one that was refused ended Wirebot; now the others work, and **Settings → Workspaces** says what is wrong with that one. Wirebot still ends when all are refused.
+- The web app opens for a person once the bot they come by has connected. A Telegram token that was revoked opens it no more, even while it is still in the configuration.
 
 ### Fixed
 
@@ -25,6 +26,8 @@ All notable changes to Wirebot are documented in this file.
 - A task you stopped is not set going again after a restart by the end of one it had handed on.
 - **Slack**: a schedule is no longer paused when Slack does not answer who its owner is. It waits and asks again. After a restart, work of someone who may no longer use Wirebot does not go on because Slack was slow to say so.
 - **Slack** and **Discord**: a Wirebot that starts before its network does waits for it, as it does with Telegram, and no longer ends.
+- **Slack**: a schedule whose owner Slack cannot name yet no longer keeps those of other messengers waiting.
+- A change that could not be written, as on a full disk, is not made: it used to count until the next restart.
 - When the quick tunnel's address changes while Wirebot starts, the bots' buttons get the new one.
 - Stopping Wirebot waits for a provider that is still ending, and no longer for an open page of the web app.
 - `curl` and `cloudflared`, as Wirebot runs them, no longer read settings from the agents' home folder.

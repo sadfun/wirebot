@@ -68,7 +68,8 @@ export class BrowserAuth {
     this.#sessions.delete(digest(token));
   }
 
-  private async requireAdmin(principal: AppPrincipal): Promise<void> {
+  /** Refuse whoever is no admin of the workspace's bots now, however they signed in. */
+  public async requireAdmin(principal: AppPrincipal): Promise<void> {
     const { workspace, owner, conversation, deliveryTarget } = principal;
     if (
       owner.resource !== "user" ||
