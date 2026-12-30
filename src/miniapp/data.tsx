@@ -11,6 +11,7 @@ import {
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -172,12 +173,18 @@ export function AppDataProvider(props: AppDataProviderProps): ReactElement {
   const [settingsAttempt, setSettingsAttempt] = useState(0);
   const [skillsAttempt, setSkillsAttempt] = useState(0);
   const [schedulesAttempt, setSchedulesAttempt] = useState(0);
-  const { opened } = useWorkspaces();
-  // Before the workspace runs it has none of this, so it is asked again once it does.
-  const isWaiting = opened !== undefined && opened.state !== "running";
-  const settingsLoad = useAsync(requestSettings, [settingsAttempt, isWaiting]);
-  const skillsLoad = useAsync(() => requestSkills(), [skillsAttempt, isWaiting]);
-  const schedulesLoad = useAsync(requestSchedules, [schedulesAttempt, isWaiting]);
+  const settingsLoad = useAsync(requestSettings, [settingsAttempt]);
+  const skillsLoad = useAsync(() => requestSkills(), [skillsAttempt]);
+  const schedulesLoad = useAsync(requestSchedules, [schedulesAttempt]);
+  const isRunning = useWorkspaces().opened?.state === "running";
+  // Before the workspace ran it had none of this, so what failed then is asked for again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as it begins to run.
+  useEffect(() => {
+    if (!isRunning) return;
+    if (settingsLoad.error !== undefined) setSettingsAttempt((attempt) => attempt + 1);
+    if (skillsLoad.error !== undefined) setSkillsAttempt((attempt) => attempt + 1);
+    if (schedulesLoad.error !== undefined) setSchedulesAttempt((attempt) => attempt + 1);
+  }, [isRunning]);
   // Local edits win over the load they were based on; a reload replaces them.
   const [settingsOverride, setSettingsOverride] = useState<Override<SettingsView>>();
   const [schedulesOverride, setSchedulesOverride] =

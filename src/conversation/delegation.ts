@@ -112,8 +112,8 @@ export class Delegations {
    * tasks that had ended.
    */
   public start(connector: string): void {
-    const { conversations } = this.#options;
-    const turns = this.#options.turns.takeAll(connector);
+    const { turns: onRecord } = this.#options;
+    const turns = onRecord.takeAll(connector);
     const tasks = this.#before.filter(
       (task) => task.from.connector === connector && this.goesOn(task),
     );
@@ -126,8 +126,9 @@ export class Delegations {
       const chat = chatOf(task);
       const isWaiting = goingOn.has(task.id) || this.#tasks.workingFrom(chat).length > 0;
       // Its giver may have sent it more since.
-      const goesOn = isWaiting || this.#sending.has(task.id) || conversations.worksIn(chat);
-      return task.state === "working" && !goesOn;
+      const hasMore =
+        this.#sending.has(task.id) || onRecord.has(turnOf(task.from.owner, chat, task.agent));
+      return task.state === "working" && !isWaiting && !hasMore;
     });
     for (const turn of turns) this.inBackground(this.goOn(turn));
     for (const task of untold) this.inBackground(this.tellAfterRestart(task));
@@ -587,9 +588,10 @@ export class Delegations {
       if (this.goesOn(task)) await this.#tasks.change(task.id, { reported: true });
     };
     try {
-      const told =
-        giver?.state !== "stopped" &&
-        (await this.tellAt(task.from, giver, { role: "wirebot", text }, reported));
+      // A hidden one that was stopped would go on, with nobody to see it.
+      const isOver = giver?.state === "stopped" && giver.opened === undefined;
+      const said: Incoming = { role: "wirebot", text };
+      const told = !isOver && (await this.tellAt(task.from, giver, said, reported));
       if (this.#stopping) return;
       // Stopped by the person before the agent read it: the next message brings it, unless
       // the chat started over.
