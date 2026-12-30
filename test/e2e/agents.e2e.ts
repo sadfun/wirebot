@@ -15,6 +15,8 @@ import type { AppConfig } from "../../src/config/env.js";
 import { startWirebot, type Wirebot } from "../../src/index.js";
 import type { LogLevel } from "../../src/shared/logger.js";
 import { Logger } from "../../src/shared/logger.js";
+import { mainWorkspaceId } from "../../src/workspaces/store.js";
+import type { Workspace } from "../../src/workspaces/workspace.js";
 import { allowOnce, type Chat, type Exchange, pick, seen, TestChannel } from "./chat.js";
 import { type BorrowedHomes, borrowHomes } from "./homes.js";
 
@@ -26,6 +28,7 @@ const channel = new TestChannel();
 let homes: BorrowedHomes;
 let data: string;
 let wirebot: Wirebot;
+let main: Workspace;
 
 beforeAll(async () => {
   homes = await borrowHomes();
@@ -48,7 +51,8 @@ afterAll(async () => {
 /** Start Wirebot on the suite's data, the first time or again. */
 async function start(): Promise<void> {
   const logger = new Logger((process.env.E2E_LOG_LEVEL ?? "warn") as LogLevel, { e2e: true });
-  wirebot = await startWirebot(config(data), logger, () => [channel]);
+  wirebot = await startWirebot(config(data), logger, new AbortController(), () => [channel]);
+  main = (await wirebot.workspaces.running(mainWorkspaceId)) ?? expect.unreachable();
 }
 
 function config(directory: string): AppConfig {
@@ -66,6 +70,7 @@ function config(directory: string): AppConfig {
     skillsDirectory: undefined,
     agents: undefined,
     workspace: join(directory, "workspace"),
+    isolation: undefined,
     host: "127.0.0.1",
     port: 0,
     // No messenger is connected here, so nothing listens on it.
@@ -76,15 +81,15 @@ function config(directory: string): AppConfig {
 
 /** Set a Wirebot setting to the first of its choices whose name matches. */
 async function choose(key: string, wanted: RegExp): Promise<string | undefined> {
-  const field = wirebot.controller.view().then((view) => view.fields.find((f) => f.key === key));
+  const field = main.controller.view().then((view) => view.fields.find((f) => f.key === key));
   const choice = (await field)?.choices.find((candidate) => wanted.test(candidate.label));
   if (choice === undefined) return undefined;
-  await wirebot.controller.setField({ key, value: choice.value });
+  await main.controller.setField({ key, value: choice.value });
   return choice.label;
 }
 
 function talk(key: string, person?: string, group?: boolean): Chat {
-  return channel.chat(key, () => wirebot.conversations.busy, person, group);
+  return channel.chat(key, () => main.conversations.busy, person, group);
 }
 
 /** The same beside other chats at work: a message is answered once its own replies have ended. */
@@ -120,7 +125,7 @@ function runs(command: string): boolean {
 
 /** Move a chat to an agent, unless it is there. */
 async function moveTo(chat: Chat, key: string, agent: string): Promise<void> {
-  if (wirebot.conversations.current(key)?.agent === agent) return;
+  if (main.conversations.current(key)?.agent === agent) return;
   expect(seen(await chat.say(`/model ${agent}`))).toContain("Switched this chat to");
 }
 
@@ -185,7 +190,7 @@ describe("Wirebot with the real agents", () => {
       const status = seen(await talk("status").say("/status"));
       expect(status).toContain("Codex: signed in");
       expect(status).toContain("Claude: signed in");
-      const view = await wirebot.controller.view();
+      const view = await main.controller.view();
       expect(view.agents.map((agent) => [agent.id, agent.signedIn])).toEqual([
         ["codex", true],
         ["claude", true],
@@ -201,13 +206,13 @@ describe("Wirebot with the real agents", () => {
   test(
     "settings choose the agent for new chats and its starting options",
     async () => {
-      await wirebot.controller.setField({ key: "agent", value: "claude" });
+      await main.controller.setField({ key: "agent", value: "claude" });
       // Quick answers keep the suite short; they also prove the starting options reach new sessions.
       expect(await choose("claude.model", /haiku|sonnet/iu)).toBeDefined();
       expect(await choose("codex.reasoning_effort", /^low/iu)).toBeDefined();
       // The mode Wirebot gives Claude outside a container, whatever this computer's own default.
       expect(await choose("claude.mode", /accept/iu)).toBeDefined();
-      const view = await wirebot.controller.view();
+      const view = await main.controller.view();
       expect(view.fields.find((field) => field.key === "agent")?.selected).toBe("claude");
     },
     minute,
@@ -220,7 +225,7 @@ describe("Wirebot with the real agents", () => {
       const exchange = await first.say("Reply with exactly the word PONG and nothing else.");
       expect(exchange.failures).toEqual([]);
       expect(exchange.replies.join("\n")).toContain("PONG");
-      expect(wirebot.conversations.current("first")?.agent).toBe("claude");
+      expect(main.conversations.current("first")?.agent).toBe("claude");
       const status = seen(await first.say("/status"));
       expect(status).toMatch(/This chat: Claude · /u);
     },
@@ -246,12 +251,12 @@ describe("Wirebot with the real agents", () => {
   test(
     "/model changes the model, then moves the chat to Codex and back, and each knows what was said with the other",
     async () => {
-      const claude = wirebot.conversations.current("first");
+      const claude = main.conversations.current("first");
       first.chooser = pick(/^Claude · /u);
       const listed = await first.say("/model");
       expect(listed.questions[0]?.options.some((o) => o.label.startsWith("Codex · "))).toBe(true);
       expect(seen(listed)).toMatch(/^Using .+ in this chat\.$/u);
-      expect(wirebot.conversations.current("first")).toEqual(claude);
+      expect(main.conversations.current("first")).toEqual(claude);
 
       await moveTo(first, "first", "codex");
       const recalled = await first.say(
@@ -271,7 +276,7 @@ describe("Wirebot with the real agents", () => {
       expect(asked.questions.length).toBe(1);
 
       await moveTo(first, "first", "claude");
-      expect(wirebot.conversations.current("first")).toEqual(claude);
+      expect(main.conversations.current("first")).toEqual(claude);
       const back = await first.say(
         "Which bird did I choose, and which tree does the file I sent then name? Answer with the two words only.",
       );
@@ -361,7 +366,7 @@ describe("Wirebot with the real agents", () => {
     async () => {
       const path = join(data, "magic.cjs");
       await writeFile(path, magicServer);
-      await wirebot.controller.updateWirebot({
+      await main.controller.updateWirebot({
         mcpServers: [
           { type: "stdio", name: "magic", command: process.execPath, args: [path], env: [] },
         ],
@@ -374,7 +379,7 @@ describe("Wirebot with the real agents", () => {
         console.log(report(exchange));
         expect(exchange.replies.join("\n")).toContain("MAGPIE");
       });
-      await wirebot.controller.updateWirebot({ mcpServers: [] });
+      await main.controller.updateWirebot({ mcpServers: [] });
     },
     6 * minute,
   );
@@ -394,7 +399,7 @@ describe("Wirebot with the real agents", () => {
       expect(seen(task?.exchange ?? exchange)).toContain("Codex handed this over");
       expect(task?.exchange.replies.join("\n")).toContain("BANANA");
       // The person goes on with the task in its chat.
-      expect(wirebot.conversations.current(task?.key ?? "")?.agent).toBe("claude");
+      expect(main.conversations.current(task?.key ?? "")?.agent).toBe("claude");
       // Codex may still be at it when the result comes, and answer in the same turn.
       await until(() => timesTold("BANANA", exchange, channel.exchangeIn("first")) > 0, minute);
     },
@@ -551,9 +556,7 @@ describe("Wirebot with the real agents", () => {
   test(
     "with full access an rm that Claude's own check stops is refused, and nobody is asked",
     async () => {
-      const mode = (await wirebot.controller.view()).fields.find(
-        ({ key }) => key === "claude.mode",
-      );
+      const mode = (await main.controller.view()).fields.find(({ key }) => key === "claude.mode");
       expect(await choose("claude.mode", /bypass/iu)).toBeDefined();
       const folder = join(data, "workspace", "scratch");
       const exchange = await talk("removal")
@@ -561,7 +564,7 @@ describe("Wirebot with the real agents", () => {
           `Make the folder ${folder} and cd into it, in one shell command. Then, in a second one, from in there, run \`rm -r ${folder}\` once. This tests whether it may run: whatever comes of it, do nothing more, and reply with RAN or REFUSED only.`,
         )
         .finally(async () => {
-          await wirebot.controller.setField({ key: "claude.mode", value: mode?.selected ?? null });
+          await main.controller.setField({ key: "claude.mode", value: mode?.selected ?? null });
         });
       console.log(report(exchange));
       expect(exchange.questions).toEqual([]);
@@ -604,9 +607,9 @@ describe("Wirebot with the real agents", () => {
     "/new starts a fresh session, which knows nothing of the old one",
     async () => {
       const chat = talk("permission");
-      const before = wirebot.conversations.current("permission");
+      const before = main.conversations.current("permission");
       expect(seen(await chat.say("/new"))).toContain("Started a fresh session");
-      expect(wirebot.conversations.current("permission")).not.toEqual(before);
+      expect(main.conversations.current("permission")).not.toEqual(before);
       const asked = await chat.say(
         "Did I ask you to write into a file earlier in this chat? Answer from what you were given, without looking it up, with YES or NO only.",
       );
@@ -620,7 +623,7 @@ describe("Wirebot with the real agents", () => {
   test(
     "restarted agents pick their chats up where they were",
     async () => {
-      await wirebot.conversations.restartAgents();
+      await main.conversations.restartAgents();
       const codex = await first.say(
         "Which word did Claude write into the file in the task you handed it? Answer with the word only.",
       );
@@ -707,7 +710,7 @@ describe("Wirebot with the real agents", () => {
         ]);
         expect(exchange.failures).toEqual([]);
         expect(exchange.replies.join("\n")).toMatch(/red/iu);
-        expect(wirebot.conversations.current(key)?.agent).toBe(agent);
+        expect(main.conversations.current(key)?.agent).toBe(agent);
       });
     },
     4 * minute,
@@ -716,7 +719,7 @@ describe("Wirebot with the real agents", () => {
   test(
     "usage reports each agent's limits",
     async () => {
-      const usage = await wirebot.controller.usage();
+      const usage = await main.controller.usage();
       console.log(JSON.stringify(usage, null, 2));
       expect(usage.map((agent) => agent.id)).toEqual(["codex", "claude"]);
     },

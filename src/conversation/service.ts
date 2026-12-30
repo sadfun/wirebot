@@ -110,7 +110,7 @@ export interface ScheduledTurn {
   readonly effort?: string | undefined;
   /** The lease's signal: a stop of the chat ends the run. */
   readonly signal: AbortSignal;
-  /** Told the run's session before the run's prompt goes, so it can be continued however it ends. */
+  /** Told the run's session in the moment its prompt goes, so it can be continued however it ends. */
   started(session: SessionRef): Promise<void>;
 }
 
@@ -155,10 +155,12 @@ export function chatBusy(): BridgeError {
 
 /** Why the shutdown ends what is on its way. */
 const shutdown = new BridgeError("Wirebot is stopping.", "STOPPED");
+/** The signals of work that a person stopped, some of it after the shutdown had ended it. */
+const stopped = new WeakSet<AbortSignal>();
 
-/** Whether the shutdown ended the work with this signal, which goes on after it, and nobody had stopped it before. */
+/** Whether the shutdown alone ended the work with this signal, which then goes on after it. */
 export function endedByShutdown(signal: AbortSignal): boolean {
-  return signal.reason === shutdown;
+  return signal.reason === shutdown && !stopped.has(signal);
 }
 
 /** What a turn for the owner is known by among those under way. */
@@ -270,7 +272,7 @@ export class Conversations {
       // Cut short by the shutdown, or ended with nobody told of it yet, it goes on after.
       if (this.#stopping && (reply.ended !== undefined || invocation.responder === undefined))
         return;
-      this.over(session, invocation);
+      void this.over(session, invocation);
     });
   }
 
@@ -790,15 +792,23 @@ export class Conversations {
 
   private async runIn(session: LiveSession, turn: ScheduledTurn): Promise<RunAnswer> {
     await this.#sessions.title(session, turn.title);
-    await turn.started(session.ref);
     const prompt = await this.promptOf(session, { role: "wirebot", text: turn.prompt });
+    // On record before the agent hears of it: whatever it may have done, no restart begins it anew.
+    await this.underWay(session, prompt, turn.invocation);
     if (turn.signal.aborted) {
       // Nothing was said: a cron run's new session is not kept.
-      if (turn.session === undefined) await this.#sessions.discard(session);
+      if (turn.session === undefined) {
+        await this.over(session, turn.invocation);
+        await this.#sessions.discard(session);
+      }
       throw runStopped();
     }
     // Nobody watches it work: its last message is posted once it is done, or why it is not.
-    return answerOf(session, await this.promptAlone(session, prompt, turn.invocation));
+    const [reply] = await Promise.all([
+      this.promptAlone(session, prompt, turn.invocation),
+      turn.started(session.ref),
+    ]);
+    return answerOf(session, reply);
   }
 
   /** Stop what the chat's sessions do, for someone: from now on none of it goes on after a restart. */
@@ -880,7 +890,10 @@ export class Conversations {
     const work: SideWork = {
       signal: controller.signal,
       state,
-      abort: (reason) => controller.abort(reason),
+      abort: (reason) => {
+        if (reason !== shutdown) stopped.add(controller.signal);
+        controller.abort(reason);
+      },
       done: () => {
         all.delete(work);
         if (all.size === 0 && this.#sideWork.get(conversationKey) === all) {
@@ -986,14 +999,25 @@ export class Conversations {
     }
   }
 
-  /** Send a prompt, and note what the session was told with it once the agent has taken it in. */
+  /** Send a prompt, and keep on disk that it is under way, not waited for: the sending goes on at once. */
   private async dispatch(
     session: LiveSession,
     prompt: Prompt,
     invocation: Invocation,
   ): Promise<Sent> {
+    this.underWay(session, prompt, invocation).catch((error: unknown) =>
+      this.#logger.error("Could not keep a turn under way", error),
+    );
+    return await this.submit(session, prompt, invocation);
+  }
+
+  /** Send a prompt, and note what the session was told with it once the agent has taken it in. */
+  private async submit(
+    session: LiveSession,
+    prompt: Prompt,
+    invocation: Invocation,
+  ): Promise<Sent> {
     const { briefed } = prompt;
-    this.underWay(session, prompt, invocation);
     if (briefed !== undefined) session.briefed = briefed;
     // Nothing of it reached the agent: the next message brings it again, unless it is under way.
     const lost = (): void => {
@@ -1001,7 +1025,7 @@ export class Conversations {
     };
     const failed = (): void => {
       lost();
-      if (!session.busy && !this.#stopping) this.over(session, invocation);
+      if (!session.busy && !this.#stopping) void this.over(session, invocation);
     };
     try {
       const { view, taken } = await session.prompt(prompt.blocks, prompt.said, invocation);
@@ -1019,11 +1043,14 @@ export class Conversations {
   }
 
   /**
-   * Keep on disk what is on its way to a session, not waited for: the sending
-   * goes on at once. A guest's message is for nobody Wirebot could write to
-   * later.
+   * Keep on disk what is on its way to a session. A guest's message is for
+   * nobody Wirebot could write to later.
    */
-  private underWay(session: LiveSession, prompt: Prompt, invocation: Invocation): void {
+  private async underWay(
+    session: LiveSession,
+    prompt: Prompt,
+    invocation: Invocation,
+  ): Promise<void> {
     const { owner, deliveryTarget: target, run } = invocation;
     if (owner === undefined || target === undefined) return;
     const { conversationKey: chat, connector } = session.origin;
@@ -1037,17 +1064,15 @@ export class Conversations {
       target,
       ...(run === undefined ? {} : { run: { ...run, ...session.ref } }),
     };
-    this.#turns
-      .sent(turn, prompt.said.text)
-      .then(prompt.kept)
-      .catch((error: unknown) => this.#logger.error("Could not keep a turn under way", error));
+    await this.#turns.sent(turn, prompt.said.text);
+    await prompt.kept?.();
   }
 
   /** A session's turn has ended: nothing of it is left to go on with. */
-  private over(session: LiveSession, invocation: Invocation): void {
+  private async over(session: LiveSession, invocation: Invocation): Promise<void> {
     const { owner } = invocation;
     if (owner === undefined) return;
-    this.#turns
+    await this.#turns
       .end(turnKey(owner, session, invocation))
       .catch((error: unknown) => this.#logger.error("Could not note that a turn ended", error));
   }
@@ -1141,9 +1166,9 @@ export class Conversations {
   }
 
   /**
-   * Send a message Wirebot writes itself and wait for its reply. It is refused
-   * while the agent works, as on work it started by itself, which would take
-   * the message in and answer someone else.
+   * Send a message Wirebot writes itself, on record already, and wait for its
+   * reply. It is refused while the agent works, as on work it started by
+   * itself, which would take the message in and answer someone else.
    */
   private async promptAlone(
     session: LiveSession,
@@ -1152,7 +1177,7 @@ export class Conversations {
   ): Promise<FinishedReply> {
     const busy = new BridgeError("The session was busy.", "SESSION_BUSY");
     if (session.busy) throw busy;
-    const sent = await this.dispatch(session, prompt, invocation);
+    const sent = await this.submit(session, prompt, invocation);
     await sent.taken;
     // Always there: a session that is not busy opens a reply for the message.
     if (sent.view === undefined) throw busy;

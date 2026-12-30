@@ -60,7 +60,7 @@ export function delegationTools(delegations: Delegations, agents: Agents): reado
             .boolean()
             .optional()
             .describe(
-              "true when the task has nothing to change, as for a review, a question or a second opinion: it reads and runs what it likes, but the system lets it change no file, not even with sudo, except in /tmp. Any agent takes such a task, in any of its modes. What you hand over is always so when you are read-only yourself. Works in Wirebot's Docker image; elsewhere choose a mode.",
+              "true when the task has nothing to change, as for a review, a question or a second opinion: it reads and runs what it likes, but the system lets it change no file, not even with sudo, except temporary ones. Any agent takes such a task, in any of its modes. What you hand over is always so when you are read-only yourself. Works in Wirebot's Docker image; elsewhere choose a mode.",
             ),
           options: z
             .record(z.string().trim().min(1).max(100), z.union([z.string().max(200), z.boolean()]))

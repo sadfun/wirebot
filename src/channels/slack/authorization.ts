@@ -3,6 +3,7 @@ import type { SlackConfig } from "../../config/env.js";
 import { trimInsertionOrderedMap } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
+import { slackErrorCode } from "./api.js";
 import type { SlackDirectory } from "./directory.js";
 
 /** Subset of a Slack `users.info` user object relevant to authorization. */
@@ -17,6 +18,8 @@ export interface SlackUserProfileForAuthorization {
 }
 
 const membershipCacheLimit = 1_000;
+/** What Slack says of someone the bot cannot see, such as an outsider of Slack Connect. */
+const unknownPerson = new Set<string | undefined>(["user_not_found", "user_not_visible"]);
 /** Deactivations and role changes must take effect without a restart. */
 const membershipCacheTtlMs = 10 * 60 * 1_000;
 
@@ -50,7 +53,18 @@ export class SlackAuthorization {
     return this.#botTeamId;
   }
 
-  public isAllowed(userId: string): boolean | Promise<boolean> {
+  /** Whether someone who writes now is let in: not while Slack cannot say. */
+  public async isAllowed(userId: string): Promise<boolean> {
+    try {
+      return await this.isStillAllowed(userId);
+    } catch (error) {
+      this.#logger.debug("Slack membership lookup failed", { userId, error: errorMessage(error) });
+      return false;
+    }
+  }
+
+  /** The same of someone whose work was let in before; throws while Slack cannot say. */
+  public isStillAllowed(userId: string): boolean | Promise<boolean> {
     if (!this.#config.allowAllWorkspaceMembers) return this.#config.allowedUserIds.has(userId);
     const cached = this.#membership.get(userId);
     if (cached !== undefined && Date.now() - cached.checkedAt < membershipCacheTtlMs) {
@@ -64,16 +78,12 @@ export class SlackAuthorization {
   }
 
   private async checkMembership(userId: string): Promise<boolean> {
-    if (this.#botTeamId === undefined) return false;
-    let allowed: boolean;
-    try {
-      allowed = isWorkspaceMember(await this.#directory.lookUp(userId), this.#botTeamId);
-    } catch (error) {
-      // Fail closed: an unknown user (e.g. a Slack Connect outsider the bot
-      // token cannot see) is not a workspace member.
-      this.#logger.debug("Slack membership lookup failed", { userId, error: errorMessage(error) });
-      return false;
-    }
+    if (this.#botTeamId === undefined) throw new Error("Slack is not connected yet.");
+    const user = await this.#directory.lookUp(userId).catch((error: unknown) => {
+      if (unknownPerson.has(slackErrorCode(error))) return undefined;
+      throw error;
+    });
+    const allowed = isWorkspaceMember(user, this.#botTeamId);
     this.#membership.delete(userId);
     this.#membership.set(userId, { allowed, checkedAt: Date.now() });
     trimInsertionOrderedMap(this.#membership, membershipCacheLimit);

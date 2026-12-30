@@ -1,13 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { z } from "zod";
-import { atomicWriteJson, ensureDirectory } from "./fs.js";
+import { atomicWriteFile, ensureDirectory } from "./fs.js";
 import type { Logger } from "./logger.js";
 
 /**
  * Base for the small schema-validated JSON stores. Subclasses read through
- * `state` and replace it with `persist`, which serializes writes through a
- * tail promise so concurrent updates land in order.
+ * `state` and replace it with `persist`, which waits for the disk in place: a
+ * state counts once it is written, and no other change can come in between.
  */
 export class JsonStore<T> {
   readonly #path: string;
@@ -16,7 +16,6 @@ export class JsonStore<T> {
   readonly #invalidMessage: string;
   readonly #onInvalid: "warn" | "throw";
   #state: T;
-  #writeTail: Promise<void> = Promise.resolve();
 
   public constructor(
     path: string,
@@ -54,10 +53,7 @@ export class JsonStore<T> {
   }
 
   protected async persist(state: T): Promise<void> {
+    atomicWriteFile(this.#path, `${JSON.stringify(state, null, 2)}\n`);
     this.#state = state;
-    this.#writeTail = this.#writeTail
-      .catch(() => undefined)
-      .then(async () => await atomicWriteJson(this.#path, state));
-    await this.#writeTail;
   }
 }

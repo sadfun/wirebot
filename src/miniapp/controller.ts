@@ -80,16 +80,19 @@ export class MiniAppController {
     return this.#conversations.wouldInterrupt;
   }
 
+  public get mcpServers(): readonly McpServerSetting[] {
+    return this.#store.read().mcpServers;
+  }
+
   public async view(): Promise<SettingsView> {
     const [agents, snapshot] = await Promise.all([this.agentViews(), this.#settings.read()]);
-    const stored = this.#store.read();
     return {
       wirebotVersion,
       agents,
       fields: snapshot.fields,
       problems: snapshot.problems,
-      remoteClientContext: stored.remoteClientContext,
-      mcpServers: stored.mcpServers,
+      remoteClientContext: this.#store.read().remoteClientContext,
+      mcpServers: this.mcpServers,
     };
   }
 
@@ -99,12 +102,11 @@ export class MiniAppController {
     return await this.view();
   }
 
-  public async updateWirebot(input: unknown): Promise<SettingsView> {
+  public async updateWirebot(input: unknown): Promise<void> {
     const update = wirebotUpdateSchema.parse(input);
     await this.#store.update((current) => ({ ...current, ...update }));
     // Open chats take up MCP servers that changed, those at work once they are done.
     this.#sessions.refresh();
-    return await this.view();
   }
 
   public async usage(): Promise<readonly AgentUsage[]> {
@@ -126,7 +128,7 @@ export class MiniAppController {
   public async skillResource(name: string, path: string): Promise<SkillResource> {
     const skill = (await this.skills()).find((candidate) => candidate.name === name);
     if (skill === undefined) throw new BridgeError("That skill was not found.", "SKILL_NOT_FOUND");
-    return await readSkillResource(skill.path, path);
+    return await readSkillResource(skill.folder, path);
   }
 
   public async restartAgents(): Promise<void> {

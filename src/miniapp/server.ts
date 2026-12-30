@@ -14,12 +14,16 @@ import {
 } from "../channels/telegram/references.js";
 import { BridgeError } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
-import { validateTelegramInitData } from "./auth.js";
-import { type AppPrincipal, type BrowserAuth, sessionLifetimeMs } from "./browser-auth.js";
+import { mainWorkspaceId, workspaceChangesSchema } from "../workspaces/store.js";
+import type { IsolationView, Workspaces, WorkspaceView } from "../workspaces/workspaces.js";
+import { type TelegramInitDataUser, validateTelegramInitData } from "./auth.js";
+import { type AppPrincipal, sessionLifetimeMs } from "./browser-auth.js";
 import type { MiniAppController } from "./controller.js";
 
 const MAX_REQUEST_BYTES = 128 * 1_024;
 const MAX_AUTH_AGE_SECONDS = 60 * 60;
+/** How long the answers under way have when the server stops. */
+const lastAnswersMs = 1_000;
 const JSON_CONTENT_TYPE = "application/json; charset=utf-8";
 
 type StaticAsset = readonly ["index.html" | "app.js" | "app.css" | "favicon.ico", string];
@@ -41,9 +45,9 @@ const scheduleErrorStatus: Readonly<Record<ScheduleError["code"], number>> = {
   not_found: 404,
   conflict: 409,
 };
-/** Browser deep links: a tab, optionally with a Settings page, skill name, or schedule id. */
+/** Browser deep links: a tab, optionally with a Settings page (or a workspace's), skill name, or schedule id. */
 const appRoutePattern =
-  /^\/app\/(?:settings(?:\/[a-z-]+)?|skills(?:\/[^/]+)?|schedules(?:\/[^/]+)?|usage)\/?$/u;
+  /^\/app\/(?:settings(?:\/[a-z-]+|\/workspaces\/[a-z0-9-]+)?|skills(?:\/[^/]+)?|schedules(?:\/[^/]+)?|usage)\/?$/u;
 
 function staticAssetFor(pathname: string): StaticAsset | undefined {
   return staticAssets.get(pathname) ?? (appRoutePattern.test(pathname) ? htmlAsset : undefined);
@@ -52,30 +56,48 @@ function staticAssetFor(pathname: string): StaticAsset | undefined {
 export interface MiniAppServerOptions {
   readonly host: string;
   readonly port: number;
-  readonly telegramAuth?: {
-    readonly botToken: string;
-    readonly allowedUserIds: ReadonlySet<number>;
-  };
-  readonly browserAuth?: BrowserAuth;
-  readonly controller: MiniAppController;
+  readonly workspaces: MiniAppWorkspaces;
   readonly logger: Logger;
   readonly assetDirectory?: string;
-  readonly scheduledRuns?: MiniAppSchedulesController;
 }
 
-export type MiniAppSchedulesController = Pick<Schedules, "list" | "create" | "update" | "delete">;
+/** What the web app shows and changes of a workspace that runs. */
+export interface MiniAppWorkspace {
+  readonly controller: MiniAppController;
+  readonly schedules: Pick<Schedules, "list" | "create" | "update" | "delete">;
+}
+
+export type MiniAppWorkspaces = Omit<
+  Workspaces,
+  "running" | "load" | "start" | "stop" | "announce"
+> & {
+  running(id: string): Promise<MiniAppWorkspace | undefined>;
+};
+
+/** The workspaces as a person sees them: all of them, for an admin of the main one's bots. */
+export interface WorkspacesView {
+  /** The workspace whose bot the person came by. */
+  readonly own: string;
+  /** The person may change them, and look into each. */
+  readonly manages: boolean;
+  readonly isolation: IsolationView;
+  readonly workspaces: readonly WorkspaceView[];
+}
+
+/** The workspace a request is about, and whether it is the one whose bot the person came by. */
+interface OpenedWorkspace extends MiniAppWorkspace {
+  readonly isOwn: boolean;
+}
 
 export class MiniAppServer {
   private readonly options: MiniAppServerOptions;
   readonly #server: Server;
   readonly #assetDirectory: string;
   readonly #assetCache = new Map<string, Buffer>();
-  #scheduledRuns: MiniAppSchedulesController | undefined;
   #started = false;
 
   public constructor(options: MiniAppServerOptions) {
     this.options = options;
-    this.#scheduledRuns = options.scheduledRuns;
     this.#assetDirectory =
       options.assetDirectory ??
       fileURLToPath(new URL("../../dist/miniapp/public", import.meta.url));
@@ -89,14 +111,6 @@ export class MiniAppServer {
         else response.destroy();
       });
     });
-  }
-
-  /** Connects the schedules after tunnel discovery and Telegram channel construction. */
-  public setScheduledRuns(controller: MiniAppSchedulesController): void {
-    if (this.#scheduledRuns !== undefined && this.#scheduledRuns !== controller) {
-      throw new Error("The Mini App's schedules are already connected");
-    }
-    this.#scheduledRuns = controller;
   }
 
   public async start(): Promise<URL> {
@@ -138,12 +152,16 @@ export class MiniAppServer {
 
   public async stop(): Promise<void> {
     if (!this.#started) return;
-    await new Promise<void>((resolve, reject) => {
+    const closed = new Promise<void>((resolve, reject) => {
       this.#server.close((error) => {
         if (error === undefined) resolve();
         else reject(error);
       });
     });
+    // An open page asks again on the connection it has, which alone would never end.
+    const cut = setTimeout(() => this.#server.closeAllConnections(), lastAnswersMs);
+    this.#server.closeIdleConnections();
+    await closed.finally(() => clearTimeout(cut));
     this.#started = false;
   }
 
@@ -153,7 +171,7 @@ export class MiniAppServer {
 
     if (request.method === "GET" && url.pathname === "/healthz") {
       // The auto-updater waits for `busy` to stay false before recreating the container.
-      this.sendJson(response, 200, { ok: true, busy: this.options.controller.busy });
+      this.sendJson(response, 200, { ok: true, busy: this.options.workspaces.busy });
       return;
     }
 
@@ -173,6 +191,7 @@ export class MiniAppServer {
       return;
     }
 
+    this.refuseWhileEnding();
     if (url.pathname === "/api/auth/exchange") {
       this.requireBrowserRequest(request);
       if (request.method !== "POST") {
@@ -182,8 +201,8 @@ export class MiniAppServer {
       const { token } = z
         .strictObject({ token: z.string().max(128) })
         .parse(await this.readJson(request));
-      const session = await this.requireBrowserAuth().exchange(token);
-      this.options.browserAuth?.revoke(this.sessionCookie(request));
+      const session = await this.options.workspaces.browserAuth.exchange(token);
+      this.options.workspaces.browserAuth.revoke(this.sessionCookie(request));
       this.setSessionCookie(response, session);
       this.sendJson(response, 200, { authenticated: true });
       return;
@@ -195,7 +214,7 @@ export class MiniAppServer {
         this.methodNotAllowed(response, "POST");
         return;
       }
-      this.options.browserAuth?.revoke(this.sessionCookie(request));
+      this.options.workspaces.browserAuth.revoke(this.sessionCookie(request));
       this.setSessionCookie(response, "");
       this.sendJson(response, 200, { authenticated: false });
       return;
@@ -212,7 +231,25 @@ export class MiniAppServer {
       return;
     }
 
-    const controller = this.options.controller;
+    if (url.pathname === "/api/workspaces" || url.pathname.startsWith("/api/workspaces/")) {
+      await this.handleWorkspaces(request, response, scope, url.pathname);
+      return;
+    }
+
+    if (url.pathname === "/api/isolation") {
+      if (request.method === "PUT") {
+        requireManager(scope);
+        const { on } = z.strictObject({ on: z.boolean() }).parse(await this.readJson(request));
+        await this.options.workspaces.setIsolated(on);
+        this.sendJson(response, 200, this.workspacesView(scope));
+        return;
+      }
+      this.methodNotAllowed(response, "PUT");
+      return;
+    }
+
+    const opened = await this.workspaceFor(request, scope);
+    const { controller } = opened;
 
     if (url.pathname === "/api/settings") {
       if (request.method === "GET") {
@@ -220,7 +257,8 @@ export class MiniAppServer {
         return;
       }
       if (request.method === "PUT") {
-        this.sendJson(response, 200, await controller.updateWirebot(await this.readJson(request)));
+        await controller.updateWirebot(await this.readJson(request));
+        this.sendJson(response, 200, await controller.view());
         return;
       }
       this.methodNotAllowed(response, "GET, PUT");
@@ -269,7 +307,7 @@ export class MiniAppServer {
     }
 
     if (url.pathname === "/api/schedules" || url.pathname.startsWith("/api/schedules/")) {
-      await this.handleSchedules(request, response, scope, url.pathname);
+      await this.handleSchedules(request, response, scope, opened, url.pathname);
       return;
     }
 
@@ -294,15 +332,20 @@ export class MiniAppServer {
     request: IncomingMessage,
     response: ServerResponse,
     scope: AppPrincipal,
+    { schedules, isOwn }: OpenedWorkspace,
     pathname: string,
   ): Promise<void> {
-    const schedules = this.requireScheduledRuns();
+    // An admin of all workspaces need not be one of the people this one's bots know.
+    const asker = isOwn ? scope.owner : "admin";
     if (pathname === "/api/schedules") {
       if (request.method === "GET") {
-        this.sendJson(response, 200, { schedules: await schedules.list(scope.owner) });
+        this.sendJson(response, 200, { schedules: await schedules.list(asker) });
         return;
       }
       if (request.method === "POST") {
+        if (!isOwn) {
+          throw new HttpError(403, "Ask this workspace's own bot: a schedule speaks in its chat.");
+        }
         const { idempotency_key: attempt, ...input } = webCreateSchema.parse(
           await this.readJson(request),
         );
@@ -318,41 +361,136 @@ export class MiniAppServer {
       const { expected_revision: revision, ...changes } = webUpdateSchema.parse(
         await this.readJson(request),
       );
-      const schedule = await schedules.update(scope.owner, id, changes, revision);
+      const schedule = await schedules.update(asker, id, changes, revision);
       this.sendJson(response, 200, { schedule });
       return;
     }
     if (request.method === "DELETE") {
-      await schedules.delete(scope.owner, id);
+      await schedules.delete(asker, id);
       this.sendJson(response, 200, { deleted: true, id });
       return;
     }
     this.methodNotAllowed(response, "PATCH, DELETE");
   }
 
-  private async authenticate(request: IncomingMessage): Promise<AppPrincipal> {
-    const authorization = request.headers.authorization;
-    if (authorization !== undefined) {
-      const telegram = this.options.telegramAuth;
-      if (telegram === undefined || !authorization.toLowerCase().startsWith("tma ")) {
-        throw new BridgeError("Invalid authorization", "MINIAPP_UNAUTHORIZED");
+  /** Which workspaces there are; an admin of the main one's bots makes, changes and deletes them. */
+  private async handleWorkspaces(
+    request: IncomingMessage,
+    response: ServerResponse,
+    scope: AppPrincipal,
+    pathname: string,
+  ): Promise<void> {
+    const { workspaces } = this.options;
+    if (pathname === "/api/workspaces") {
+      if (request.method === "GET") {
+        this.sendJson(response, 200, this.workspacesView(scope));
+        return;
       }
-      const user = validateTelegramInitData(authorization.slice(4), {
-        botToken: telegram.botToken,
-        allowedUserIds: telegram.allowedUserIds,
-        maxAgeSeconds: MAX_AUTH_AGE_SECONDS,
-      });
-      return telegramScheduleScope(user.id);
+      if (request.method === "POST") {
+        requireManager(scope);
+        const changes = workspaceChangesSchema.parse(await this.readJson(request));
+        const id = await workspaces.create(changes);
+        this.sendJson(response, 201, { id, ...this.workspacesView(scope) });
+        return;
+      }
+      this.methodNotAllowed(response, "GET, POST");
+      return;
     }
-    this.requireBrowserRequest(request);
-    return this.requireBrowserAuth().authenticate(this.sessionCookie(request));
+
+    requireManager(scope);
+    const [id = "", action, ...rest] = pathname.slice("/api/workspaces/".length).split("/");
+    const { name } = workspaces.get(id);
+    if (rest.length > 0) throw new HttpError(404, "Not found");
+    if (action === "telegram-bot") {
+      if (request.method !== "POST") {
+        this.methodNotAllowed(response, "POST");
+        return;
+      }
+      this.sendJson(response, 200, { url: await workspaces.newBotLink(name) });
+      return;
+    }
+    if (action === "settings") {
+      if (request.method !== "PUT") {
+        this.methodNotAllowed(response, "PUT");
+        return;
+      }
+      // Answered without its settings, for which its providers would have to start.
+      const { controller } = await this.workspace(id);
+      await controller.updateWirebot(await this.readJson(request));
+      this.sendJson(response, 200, this.workspacesView(scope));
+      return;
+    }
+    if (action !== undefined) throw new HttpError(404, "Not found");
+    if (request.method === "PATCH") {
+      await workspaces.update(id, workspaceChangesSchema.parse(await this.readJson(request)));
+    } else if (request.method === "DELETE") {
+      await workspaces.delete(id);
+    } else {
+      this.methodNotAllowed(response, "PATCH, DELETE");
+      return;
+    }
+    this.sendJson(response, 200, this.workspacesView(scope));
   }
 
-  private requireBrowserAuth(): BrowserAuth {
-    if (this.options.browserAuth === undefined) {
-      throw new BridgeError("Browser sign-in is unavailable", "MINIAPP_UNAUTHORIZED");
+  /** Wirebot restarts, perhaps for a change of who may see this: from then on that is for its next start to say. */
+  private refuseWhileEnding(): void {
+    if (!this.options.workspaces.isEnding) return;
+    throw new BridgeError("Wirebot restarts. Open this page again from the bot.", "RESTARTING");
+  }
+
+  private workspacesView(scope: AppPrincipal): WorkspacesView {
+    this.refuseWhileEnding();
+    const { workspaces } = this.options;
+    const manages = isManager(scope);
+    const all = workspaces.list();
+    return {
+      own: scope.workspace,
+      manages,
+      isolation: workspaces.isolation,
+      workspaces: manages ? all : all.filter(({ id }) => id === scope.workspace),
+    };
+  }
+
+  /** The workspace a request is about: the person's own, unless they manage all and name another. */
+  private async workspaceFor(
+    request: IncomingMessage,
+    scope: AppPrincipal,
+  ): Promise<OpenedWorkspace> {
+    const named = request.headers["x-wirebot-workspace"];
+    const id = typeof named === "string" ? named : scope.workspace;
+    const isOwn = id === scope.workspace;
+    if (!isOwn) requireManager(scope);
+    const { controller, schedules } = await this.workspace(id);
+    return { controller, schedules, isOwn };
+  }
+
+  private async workspace(id: string): Promise<MiniAppWorkspace> {
+    const { workspaces } = this.options;
+    const workspace = await workspaces.running(id);
+    if (workspace !== undefined) return workspace;
+    const { state, problem = "This workspace is still starting. Try again soon." } =
+      workspaces.get(id);
+    throw new HttpError(503, state === "idle" ? "This workspace has no bot yet." : problem);
+  }
+
+  private async authenticate(request: IncomingMessage): Promise<AppPrincipal> {
+    const { workspaces } = this.options;
+    const authorization = request.headers.authorization;
+    if (authorization !== undefined) {
+      if (!authorization.toLowerCase().startsWith("tma ")) {
+        throw new BridgeError("Invalid authorization", "MINIAPP_UNAUTHORIZED");
+      }
+      const scope = telegramScope(
+        validateTelegramInitData(authorization.slice(4), {
+          bots: workspaces.miniAppBots(),
+          maxAgeSeconds: MAX_AUTH_AGE_SECONDS,
+        }),
+      );
+      await workspaces.browserAuth.requireAdmin(scope);
+      return scope;
     }
-    return this.options.browserAuth;
+    this.requireBrowserRequest(request);
+    return await workspaces.browserAuth.authenticate(this.sessionCookie(request));
   }
 
   private requireBrowserRequest(request: IncomingMessage): void {
@@ -387,13 +525,6 @@ export class MiniAppServer {
   private methodNotAllowed(response: ServerResponse, allow: string): void {
     response.setHeader("Allow", allow);
     this.sendError(response, 405, "Method not allowed");
-  }
-
-  private requireScheduledRuns(): MiniAppSchedulesController {
-    if (this.#scheduledRuns === undefined) {
-      throw new HttpError(503, "Schedules are still starting. Try again in a moment.");
-    }
-    return this.#scheduledRuns;
   }
 
   private async readJson(request: IncomingMessage): Promise<unknown> {
@@ -496,7 +627,11 @@ export class MiniAppServer {
         this.sendJson(response, 403, { error: error.message, code: error.code });
         return;
       }
-      if (error.code === "SKILL_NOT_FOUND") {
+      if (error.code === "RESTARTING") {
+        this.sendJson(response, 503, { error: error.message, code: error.code });
+        return;
+      }
+      if (error.code === "SKILL_NOT_FOUND" || error.code === "NO_WORKSPACE") {
         this.sendError(response, 404, error.message);
         return;
       }
@@ -508,10 +643,21 @@ export class MiniAppServer {
   }
 }
 
-function telegramScheduleScope(userId: number): AppPrincipal {
+/** The people of the main workspace's bots run this Wirebot: the others are theirs to change. */
+function isManager(scope: AppPrincipal): boolean {
+  return scope.workspace === mainWorkspaceId;
+}
+
+function requireManager(scope: AppPrincipal): void {
+  if (isManager(scope)) return;
+  throw new HttpError(403, "Open Wirebot from the main workspace's bot to do this.");
+}
+
+function telegramScope({ id: userId, workspace }: TelegramInitDataUser): AppPrincipal {
   // A person's own chat with the bot has the person's id.
   const place: TelegramPlace = { chatId: userId, destination: { kind: "chat" } };
   return {
+    workspace,
     owner: { provider: "telegram", resource: "user", id: String(userId) },
     conversation: {
       provider: "telegram",

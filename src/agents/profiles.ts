@@ -8,7 +8,7 @@
  */
 import { join } from "node:path";
 import type { AcpAgent } from "../acp/agent.js";
-import { atomicWriteFile, readFileIfExists } from "../shared/fs.js";
+import { atomicWriteFile, readFileIfExists, seedFile } from "../shared/fs.js";
 import { ChatGptVoiceTranscriber, type VoiceTranscriber } from "../transcription/service.js";
 import { CurlImpersonateTransport } from "../transcription/transport.js";
 
@@ -48,10 +48,10 @@ export interface AgentProfile {
   readonly ownCheck?: { readonly reason: RegExp; readonly answer: string };
   /** The adapter reads the account's quota only through an open session. */
   readonly quotaThroughSession?: boolean;
-  /** Seed the agent's own configuration in a fresh home. */
-  prepare?(home: string, container: boolean): Promise<void>;
+  /** Seed the agent's own configuration in a fresh home; `isolated`, the agent reaches less than Wirebot. */
+  prepare?(home: string, container: boolean, isolated: boolean): Promise<void>;
   /** Transcribe voice messages through the agent's sign-in, for an agent whose provider can. */
-  transcriber?(agent: AcpAgent, home: string): VoiceTranscriber;
+  transcriber?(agent: AcpAgent, home: string, isolated: boolean): VoiceTranscriber;
 }
 
 const codex: AgentProfile = {
@@ -75,12 +75,12 @@ const codex: AgentProfile = {
     // that mode's sandbox cannot start in the container either.
     ...(container ? { INITIAL_AGENT_MODE: "agent-full-access" } : {}),
   }),
-  prepare: async (home, container) => {
-    await ensureCodexConfig(join(home, "config.toml"), container);
+  prepare: async (home, container, isolated) => {
+    await ensureCodexConfig(join(home, "config.toml"), container, isolated);
   },
   // Codex's ChatGPT sign-in also pays for ChatGPT's own transcription.
-  transcriber: (agent, home) =>
-    new ChatGptVoiceTranscriber(agent, home, new CurlImpersonateTransport()),
+  transcriber: (agent, home, isolated) =>
+    new ChatGptVoiceTranscriber(agent, home, isolated, new CurlImpersonateTransport()),
 };
 
 const claude: AgentProfile = {
@@ -151,10 +151,14 @@ project_root_markers = []
 }
 
 /** Keep Codex's credentials in its home and its project root at the workspace. */
-async function ensureCodexConfig(path: string, container: boolean): Promise<void> {
-  const contents = await readFileIfExists(path);
+async function ensureCodexConfig(
+  path: string,
+  container: boolean,
+  isolated: boolean,
+): Promise<void> {
+  const contents = await readFileIfExists(path, isolated);
   if (contents === undefined) {
-    await atomicWriteFile(path, codexConfig(container));
+    atomicWriteFile(path, codexConfig(container));
     return;
   }
   const hasCredentialStore = /^\s*cli_auth_credentials_store\s*=/mu.test(contents);
@@ -167,10 +171,6 @@ async function ensureCodexConfig(path: string, container: boolean): Promise<void
   const root = firstTable < 0 ? withoutRootMarkers : withoutRootMarkers.slice(0, firstTable);
   const tables = firstTable < 0 ? "" : withoutRootMarkers.slice(firstTable);
   const credentialStore = hasCredentialStore ? "" : '\ncli_auth_credentials_store = "file"';
-  const isolated = `${root.trimEnd()}${credentialStore}\nproject_root_markers = []\n${tables.length === 0 ? "" : `\n${tables.trimStart()}`}`;
-  if (isolated !== contents) await atomicWriteFile(path, isolated);
-}
-
-async function seedFile(path: string, contents: string): Promise<void> {
-  if ((await readFileIfExists(path)) === undefined) await atomicWriteFile(path, contents);
+  const ensured = `${root.trimEnd()}${credentialStore}\nproject_root_markers = []\n${tables.length === 0 ? "" : `\n${tables.trimStart()}`}`;
+  if (ensured !== contents) atomicWriteFile(path, ensured);
 }

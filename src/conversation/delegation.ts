@@ -13,13 +13,7 @@ import type { AcpAgent } from "../acp/agent.js";
 import { findOption, type OptionValue } from "../acp/options.js";
 import type { Agents } from "../agents/registry.js";
 import type { RunMessages, RunPlace } from "../automations/answer.js";
-import { isAllowed } from "../automations/schedules.js";
-import {
-  type MessagingChannel,
-  type OpenedChat,
-  type ProviderReference,
-  sameReference,
-} from "../core/channel.js";
+import { type OpenedChat, type ProviderReference, sameReference } from "../core/channel.js";
 import type { Chats } from "../core/chats.js";
 import { commandText } from "../core/command-text.js";
 import type { Asking, Questions } from "../core/questions.js";
@@ -79,8 +73,8 @@ export interface DelegationsOptions {
   readonly tasks: Tasks;
   readonly turns: Turns;
   readonly chats: Chats;
-  /** The messengers: whether a task's owner may still use Wirebot. */
-  readonly channels: readonly MessagingChannel[];
+  /** Whether a person whose work a restart cut short may still use Wirebot; asked until it is known. */
+  readonly mayGoOn: (person: ProviderReference) => Promise<boolean>;
   readonly questions: Questions;
   /** Where a scheduled run that goes on once a task it handed over ended posts its answer. */
   readonly runMessages: RunMessages;
@@ -96,8 +90,8 @@ export class Delegations {
   readonly #sending = new Map<string, Promise<unknown>>();
   /** The latest reply in the chat of each task whose session goes on with more it was sent. */
   readonly #latest = new Map<string, FinishedReply>();
-  /** The ends nobody had been told of as Wirebot started. */
-  readonly #untold: readonly Task[];
+  /** The tasks as Wirebot started: no restart has cut short what began since. */
+  readonly #before: readonly Task[];
   /** Wirebot is shutting down: what ends now was cut short, which the next start tells. */
   #stopping = false;
 
@@ -109,25 +103,35 @@ export class Delegations {
         options.logger.error("Could not take in how a task ended", error);
       });
     });
-    this.#untold = this.#tasks.all().filter((task) => task.state !== "working" && !task.reported);
+    this.#before = this.#tasks.all();
   }
 
   /**
-   * Go on after a restart: with each turn it cut short, a chat's or a task's,
-   * and with telling whoever handed them over of the tasks that had ended.
+   * Go on after a restart in a messenger's chats: with each turn it cut short,
+   * a chat's or a task's, and with telling whoever handed them over of the
+   * tasks that had ended.
    */
-  public start(): void {
-    const turns = this.#options.turns.takeAll();
+  public start(connector: string): void {
+    const { turns: onRecord } = this.#options;
+    const turns = onRecord.cutShort.filter((turn) => turn.connector === connector);
+    const tasks = this.#before.filter(
+      (task) => task.from.connector === connector && this.goesOn(task),
+    );
+    const untold = tasks.filter((task) => task.state !== "working" && !task.reported);
     const goingOn = new Set([
       ...turns.map((turn) => this.taskOf(turn)?.id),
-      ...this.#untold.map(({ from }) => this.#tasks.at(from.chat)?.id),
+      ...untold.map(({ from }) => this.#tasks.at(from.chat)?.id),
     ]);
-    const left = this.#tasks.all().filter((task) => {
-      const isWaiting = goingOn.has(task.id) || this.#tasks.workingFrom(chatOf(task)).length > 0;
-      return task.state === "working" && !isWaiting && !this.#sending.has(task.id);
+    const left = tasks.filter((task) => {
+      const chat = chatOf(task);
+      const isWaiting = goingOn.has(task.id) || this.#tasks.workingFrom(chat).length > 0;
+      // Its giver may have sent it more since.
+      const hasMore =
+        this.#sending.has(task.id) || onRecord.has(turnOf(task.from.owner, chat, task.agent));
+      return task.state === "working" && !isWaiting && !hasMore;
     });
     for (const turn of turns) this.inBackground(this.goOn(turn));
-    for (const task of this.#untold) this.inBackground(this.tellAfterRestart(task));
+    for (const task of untold) this.inBackground(this.tellAfterRestart(task));
     for (const task of left) this.inBackground(this.leave(task));
   }
 
@@ -144,10 +148,19 @@ export class Delegations {
     return task.state === "working" ? task : undefined;
   }
 
-  /** Send a turn that the restart cut short on, in the session it was in. */
+  /** Send a turn that the restart cut short on, in the session it was in, while its owner may use Wirebot. */
   private async goOn(turn: Turn): Promise<void> {
+    const { turns, mayGoOn } = this.#options;
+    const isAllowed = await mayGoOn(turn.owner);
+    // Stopped while that was asked.
+    if ((await turns.take(turn.key)) === undefined) return;
     const said: Incoming = { role: "wirebot", text: goOnText(turn) };
     const task = this.taskOf(turn);
+    if (!isAllowed) {
+      await turns.end(turn.key);
+      if (task !== undefined) await this.leave(task);
+      return;
+    }
     if (task !== undefined) {
       this.onItsWay(task.id, this.send(task, said, turn.agent));
       return;
@@ -156,7 +169,7 @@ export class Delegations {
       await this.tellAt(turn, this.#tasks.at(turn.chat), said);
     } catch (error) {
       if (this.#stopping) return;
-      await this.#options.turns.end(turn.key);
+      await turns.end(turn.key);
       if (error instanceof BridgeError && error.code === "REPORTED") return;
       const responder = this.#options.chats.responder(turn.target, turn.owner);
       await responder.sendText(`Wirebot restarted and could not go on: ${errorMessage(error)}`);
@@ -173,7 +186,7 @@ export class Delegations {
   /** Its giver goes on with it only while its owner may use Wirebot; a later start looks again. */
   private async tellAfterRestart(task: Task): Promise<void> {
     const { owner, chat } = task.from;
-    if (await isAllowed(this.#options.channels, owner)) {
+    if (await this.#options.mayGoOn(owner)) {
       await this.onGiversWay(chat, this.report(task));
       return;
     }
@@ -486,8 +499,9 @@ export class Delegations {
     }
     if (this.#latest.get(id) !== reply) return;
     this.#latest.delete(id);
-    // Cut short by the shutdown, or not sent all it was to be: it goes on after.
-    if (this.#stopping) return;
+    // Cut short by the shutdown, or not sent all it was to be, it goes on after: its turn is there still.
+    const turn = turnOf(task.from.owner, chat, session.ref.agent);
+    if (this.#stopping && (reply.ended !== undefined || this.#options.turns.has(turn))) return;
     const now = this.#tasks.find(id);
     if (now === undefined) return;
     if (now.state === "stopped") {
@@ -583,7 +597,10 @@ export class Delegations {
       if (this.goesOn(task)) await this.#tasks.change(task.id, { reported: true });
     };
     try {
-      const told = await this.tellAt(task.from, giver, { role: "wirebot", text }, reported);
+      // A hidden one that was stopped would go on, with nobody to see it.
+      const isOver = giver?.state === "stopped" && giver.opened === undefined;
+      const said: Incoming = { role: "wirebot", text };
+      const told = !isOver && (await this.tellAt(task.from, giver, said, reported));
       if (this.#stopping) return;
       // Stopped by the person before the agent read it: the next message brings it, unless
       // the chat started over.

@@ -9,36 +9,30 @@ const telegramUserSchema = z
   })
   .strip();
 
-export interface TelegramInitDataOptions {
+/** A bot whose button opens the Mini App. */
+export interface MiniAppBot {
+  readonly workspace: string;
   readonly botToken: string;
-  readonly allowedUserIds: ReadonlySet<number>;
+}
+
+export interface TelegramInitDataOptions {
+  readonly bots: readonly MiniAppBot[];
   readonly maxAgeSeconds: number;
   readonly now?: Date;
 }
 
 export interface TelegramInitDataUser {
   readonly id: number;
+  /** The workspace of the bot that signed the data. */
+  readonly workspace: string;
 }
 
-const HASH_LENGTH = 32;
 const MAX_CLOCK_SKEW_SECONDS = 30;
-
-/** The WebAppData-derived secret depends only on the bot token; derive it once per token. */
-let cachedSecret: Readonly<{ token: string; secret: Buffer }> | undefined;
-function webAppSecret(botToken: string): Buffer {
-  if (cachedSecret?.token !== botToken) {
-    cachedSecret = {
-      token: botToken,
-      secret: createHmac("sha256", "WebAppData").update(botToken).digest(),
-    };
-  }
-  return cachedSecret.secret;
-}
 
 /**
  * Verifies Telegram's raw WebApp.initData and throws unless it is freshly
- * signed for an allowlisted human user. The raw string must be passed as-is
- * by the Mini App, not reconstructed client-side.
+ * signed by one of the bots, for a human user: whether that user may use the bot, the bot says. The
+ * raw string must be passed as-is by the Mini App, not reconstructed client-side.
  */
 export function validateTelegramInitData(
   initData: string,
@@ -67,14 +61,13 @@ export function validateTelegramInitData(
     .map(([key, value]) => `${key}=${value}`)
     .sort()
     .join("\n");
-  const expectedHash = createHmac("sha256", webAppSecret(options.botToken))
-    .update(signedFields)
-    .digest();
   const receivedHashBytes = Buffer.from(receivedHash, "hex");
-  if (
-    receivedHashBytes.length !== HASH_LENGTH ||
-    !timingSafeEqual(expectedHash, receivedHashBytes)
-  ) {
+  const bot = options.bots.find(({ botToken }) => {
+    const secret = createHmac("sha256", "WebAppData").update(botToken).digest();
+    const expected = createHmac("sha256", secret).update(signedFields).digest();
+    return timingSafeEqual(expected, receivedHashBytes);
+  });
+  if (bot === undefined) {
     throw new BridgeError("Invalid Telegram initialization signature", "MINIAPP_UNAUTHORIZED");
   }
 
@@ -107,10 +100,10 @@ export function validateTelegramInitData(
     throw new BridgeError("Invalid Telegram user", "MINIAPP_UNAUTHORIZED");
   }
   const user = userResult.data;
-  if (user.is_bot === true || !options.allowedUserIds.has(user.id)) {
-    throw new BridgeError("This Telegram user is not allowed", "MINIAPP_FORBIDDEN");
+  if (user.is_bot === true) {
+    throw new BridgeError("This Telegram user is a bot", "MINIAPP_FORBIDDEN");
   }
-  return { id: user.id };
+  return { id: user.id, workspace: bot.workspace };
 }
 
 function parseUnixTimestamp(value: string | null): number {

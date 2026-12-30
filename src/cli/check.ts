@@ -5,16 +5,24 @@
  */
 import { loadAppConfig } from "../config/env.js";
 import { accountSummary } from "../core/sign-in.js";
-import { createAgents } from "../index.js";
 import { errorMessage } from "../shared/errors.js";
 import { Logger } from "../shared/logger.js";
 import { closeOwnMemory } from "../shared/own-memory.js";
+import { workspaceConfig } from "../workspaces/config.js";
+import { mainWorkspace } from "../workspaces/store.js";
+import { createAgents } from "../workspaces/workspace.js";
 
 export async function checkAgents(): Promise<number> {
   const config = loadAppConfig();
   if (config.container) closeOwnMemory();
+  const main = await workspaceConfig(config, {
+    stored: () => mainWorkspace,
+    messengers: config,
+    isolated: config.isolation === "on",
+  });
   // No messenger is connected, so the agents are given none of their APIs.
-  const agents = await createAgents(config, new Logger("warn", { service: "wirebot" }), {});
+  const logger = new Logger("warn", { service: "wirebot" });
+  const agents = await createAgents(main, logger, main.environment);
   try {
     const results = await Promise.all(
       agents.list().map(async (agent) => {

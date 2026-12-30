@@ -101,6 +101,13 @@ export const botCommands: readonly BotCommand[] = [
     where: "private",
   },
   {
+    command: "workspace",
+    menuDescription: "List workspaces, or make one",
+    help: "list the workspaces, or make one, with a bot of its own",
+    where: "private",
+    argument: { name: "name", description: "What to call a new one", free: true },
+  },
+  {
     command: "restart",
     menuDescription: "Restart the providers",
     help: "restart the providers once they finish",
@@ -157,6 +164,7 @@ const instanceCommands: ReadonlySet<string> = new Set([
   "logout",
   "web",
   "config",
+  "workspace",
   "restart",
 ]);
 
@@ -166,6 +174,7 @@ export const instanceAdminCommands: ReadonlySet<string> = new Set([
   "web",
   "login",
   "logout",
+  "workspace",
   "restart",
 ]);
 

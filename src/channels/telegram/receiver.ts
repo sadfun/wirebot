@@ -266,8 +266,8 @@ export class TelegramReceiver {
     if (update.message !== undefined) return this.takes(update.message);
     if (update.guest_message !== undefined) return this.takesGuest(update.guest_message);
     if (update.callback_query !== undefined) return isOwnPress(update.callback_query.data ?? "");
-    const stopped = update.stopped_message_generation;
-    return stopped !== undefined && this.isAllowed(stopped.chat);
+    const person = update.stopped_message_generation?.chat ?? update.managed_bot?.user;
+    return person !== undefined && this.isAllowed(person);
   }
 
   private takes(message: Message): boolean | Promise<boolean> {

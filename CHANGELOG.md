@@ -2,6 +2,36 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Workspaces**: keep a job, a project and your personal life apart in one Wirebot. Each workspace has its own bots, files, home folder, accounts, providers' sign-ins, skills, MCP servers, schedules and settings; you switch by writing to another bot. What you have now is the main workspace and stays where it is. See [Workspaces](README.md#workspaces).
+- `/workspace Work` makes one from Telegram, with a new bot that Telegram makes in a few taps and Wirebot connects by itself. `/workspace` lists them.
+- The web app shows any of the workspaces, and **Settings → Workspaces** makes, changes and deletes them, connects their Telegram, Slack and Discord bots, and gives them skills of the main workspace and MCP servers of the others.
+- **Docker**: **Isolate workspaces** there, or `WIREBOT_ISOLATION=on`, has the kernel keep the agents of each workspace to its own files. They then have no `sudo` and a folder for temporary files of their own. It needs Linux 6.2 on the host, and is off unless you turn it on.
+
+### Changed
+
+- The list of chats a script can read is in `/data/events/chats.json`; it was `/data/chats.json`.
+- With several bots, each connects by itself. One whose messenger is down used to hold up those after it, all schedules and what a restart had cut short, and one that was refused ended Wirebot; now the others work, and **Settings → Workspaces** says what is wrong with that one. Wirebot still ends when all are refused.
+- The web app opens for a person once the bot they come by has connected. A Telegram token that was revoked opens it no more, even while it is still in the configuration.
+
+### Fixed
+
+- After a restart, work goes on that used to be lost:
+  - a turn whose messenger could not be reached at a few starts, or could not say who its person is;
+  - a schedule's run that was due just as Wirebot stopped. A one-off used to be paused without having run.
+- A handed-over task that ended just as Wirebot stopped is told of as done, not as failed.
+- A task you stopped is not set going again after a restart by the end of one it had handed on.
+- **Slack**: a schedule is no longer paused when Slack does not answer who its owner is. It waits and asks again. After a restart, work of someone who may no longer use Wirebot does not go on because Slack was slow to say so.
+- **Slack** and **Discord**: a Wirebot that starts before its network does waits for it, as it does with Telegram, and no longer ends.
+- **Slack**: a schedule whose owner Slack cannot name yet no longer keeps those of other messengers waiting.
+- A change that could not be written, as on a full disk, is not made: it used to count until the next restart.
+- When the quick tunnel's address changes while Wirebot starts, the bots' buttons get the new one.
+- Stopping Wirebot waits for a provider that is still ending, and no longer for an open page of the web app.
+- `curl` and `cloudflared`, as Wirebot runs them, no longer read settings from the agents' home folder.
+
 ## [0.6.1] - 2026-12-29
 
 ### Changed

@@ -4,6 +4,8 @@ import { BridgeError } from "../shared/errors.js";
 
 /** Provider-owned identity and destination, shared by both authentication methods. */
 export interface AppPrincipal {
+  /** The workspace whose bot the person signed in by. */
+  readonly workspace: string;
   readonly owner: ProviderReference;
   readonly conversation: ProviderReference;
   readonly deliveryTarget: ProviderReference;
@@ -18,17 +20,17 @@ export const loginLifetimeMs = 5 * 60 * 1_000;
 export const sessionLifetimeMs = 12 * 60 * 60 * 1_000;
 const capacity = 1_000;
 
+/** Whether a person is an admin of the bots of a workspace. */
+type Authorize = (owner: ProviderReference, workspace: string) => boolean | Promise<boolean>;
+
 /** In-memory, hashed credentials: restarting Wirebot revokes all browser access. */
 export class BrowserAuth {
   readonly #links = new Map<string, Grant>();
   readonly #sessions = new Map<string, Grant>();
-  readonly #authorize: (owner: ProviderReference) => boolean | Promise<boolean>;
+  readonly #authorize: Authorize;
   readonly #now: () => number;
 
-  public constructor(
-    authorize: (owner: ProviderReference) => boolean | Promise<boolean>,
-    now: () => number = Date.now,
-  ) {
+  public constructor(authorize: Authorize, now: () => number = Date.now) {
     this.#authorize = authorize;
     this.#now = now;
   }
@@ -37,7 +39,10 @@ export class BrowserAuth {
     await this.requireAdmin(principal);
     // Only the latest unused link for this admin remains valid.
     for (const [key, grant] of this.#links) {
-      if (sameReference(grant.principal.owner, principal.owner)) this.#links.delete(key);
+      const { owner, workspace } = grant.principal;
+      if (workspace === principal.workspace && sameReference(owner, principal.owner)) {
+        this.#links.delete(key);
+      }
     }
     return this.store(this.#links, principal, loginLifetimeMs);
   }
@@ -63,15 +68,16 @@ export class BrowserAuth {
     this.#sessions.delete(digest(token));
   }
 
-  private async requireAdmin(principal: AppPrincipal): Promise<void> {
-    const { owner, conversation, deliveryTarget } = principal;
+  /** Refuse whoever is no admin of the workspace's bots now, however they signed in. */
+  public async requireAdmin(principal: AppPrincipal): Promise<void> {
+    const { workspace, owner, conversation, deliveryTarget } = principal;
     if (
       owner.resource !== "user" ||
       conversation.resource !== "conversation" ||
       deliveryTarget.resource !== "destination" ||
       owner.provider !== conversation.provider ||
       owner.provider !== deliveryTarget.provider ||
-      !(await this.#authorize(owner))
+      !(await this.#authorize(owner, workspace))
     ) {
       throw new BridgeError("Browser access is limited to Wirebot admins.", "MINIAPP_FORBIDDEN");
     }

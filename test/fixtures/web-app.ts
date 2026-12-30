@@ -2,14 +2,20 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ZodError } from "zod";
-import { ScheduleError } from "../../src/automations/schedules.js";
-import type { ProviderReference } from "../../src/core/channel.js";
+import {
+  type ScheduleAsker,
+  type ScheduleBinding,
+  ScheduleError,
+} from "../../src/automations/schedules.js";
 import { type AppPrincipal, BrowserAuth } from "../../src/miniapp/browser-auth.js";
 import type { MiniAppController, SettingsView } from "../../src/miniapp/controller.js";
 import { MiniAppServer, type MiniAppServerOptions } from "../../src/miniapp/server.js";
+import { BridgeError } from "../../src/shared/errors.js";
 import { Logger } from "../../src/shared/logger.js";
+import type { WorkspaceView } from "../../src/workspaces/workspaces.js";
 
 export const testPrincipal: AppPrincipal = {
+  workspace: "main",
   owner: { provider: "slack", resource: "user", id: "U_ADMIN" },
   conversation: { provider: "slack", resource: "conversation", id: "slack:D_ADMIN" },
   deliveryTarget: { provider: "slack", resource: "destination", id: "private-dm-target" },
@@ -42,6 +48,18 @@ export const settingsView: SettingsView = {
   mcpServers: [],
 };
 
+export const workspaces: readonly WorkspaceView[] = ["main", "work"].map((id) => ({
+  id,
+  name: id,
+  isMain: id === "main",
+  folder: `/data/${id}`,
+  state: "running",
+  bots: [{ messenger: "slack", name: `@${id}` }],
+  variables: {},
+  skills: [],
+  mcpServers: [],
+}));
+
 /** A URL the fake refuses, as the settings store would, to show the issue's wire shape. */
 export const refusedMcpUrl = "not a url";
 
@@ -60,8 +78,10 @@ type ControllerSurface = Pick<
 /** Exercises the real HTTP server; only the agents and messengers are local fakes. */
 export async function startTestApp(assetDirectory?: string, includeTelegram = false) {
   let admin = true;
+  const telegramUsers: Readonly<Record<string, string>> = { main: "42", work: "43" };
   const auth = new BrowserAuth(
-    (owner) => admin && (owner.provider === "slack" || owner.provider === "discord"),
+    (owner, workspace) =>
+      admin && (owner.provider !== "telegram" || owner.id === telegramUsers[workspace]),
   );
   const assets = assetDirectory ?? (await mkdtemp(join(tmpdir(), "wirebot-browser-test-")));
   const ownedDirectory = assetDirectory === undefined ? assets : undefined;
@@ -78,8 +98,11 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
   const fieldUpdates: unknown[] = [];
   const wirebotUpdates: unknown[] = [];
   /** Who asked for schedules, and where a schedule of theirs would speak. */
-  const schedulePeople: ProviderReference[] = [];
+  const schedulePeople: ScheduleAsker[] = [];
   const scheduleBindings: unknown[] = [];
+  /** The workspaces whose settings, skills or schedules were asked for. */
+  const opened: string[] = [];
+  const workspaceChanges: unknown[] = [];
   let restarts = 0;
   const controller: ControllerSurface = {
     busy: false,
@@ -97,7 +120,6 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
         ]);
       }
       wirebotUpdates.push(input);
-      return settingsView;
     },
     usage: async () => [
       {
@@ -116,8 +138,8 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
       {
         name: "workspace-guide",
         description: "Work with your project files and development tools.",
-        builtIn: true,
-        path: "/test/skills/workspace-guide/SKILL.md",
+        origin: "built-in",
+        folder: "/test/skills/workspace-guide",
       },
     ],
     skillResource: async () => {
@@ -127,35 +149,70 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
       restarts += 1;
     },
   };
-  const server = new MiniAppServer({
-    host: "127.0.0.1",
-    port: 0,
-    browserAuth: auth,
-    assetDirectory: assets,
-    ...(includeTelegram
-      ? { telegramAuth: { botToken: "123456:TEST_BOT_TOKEN", allowedUserIds: new Set([42]) } }
-      : {}),
-    // The server reaches the controller only through this surface; the class's
-    // private state (agents, stores) is what the fake stands in for.
+  // The server reaches a workspace only through this surface; the class's
+  // private state (agents, stores) is what the fake stands in for.
+  const workspace = {
     controller: controller as unknown as MiniAppController,
-    scheduledRuns: {
-      list: async (person) => {
+    schedules: {
+      list: async (person: ScheduleAsker) => {
         schedulePeople.push(person);
         return [];
       },
-      create: async (_input, binding) => {
+      create: async (_input: unknown, binding: ScheduleBinding) => {
         schedulePeople.push(binding.owner);
         scheduleBindings.push(binding);
         throw new ScheduleError("invalid", "Captured binding");
       },
-      update: async (person) => {
+      update: async (person: ScheduleAsker) => {
         schedulePeople.push(person);
         throw new ScheduleError("not_found", "Schedule not found");
       },
-      delete: async (person) => {
+      delete: async (person: ScheduleAsker) => {
         schedulePeople.push(person);
         throw new ScheduleError("not_found", "Schedule not found");
       },
+    },
+  };
+  const change = async (...what: unknown[]): Promise<void> => {
+    workspaceChanges.push(what);
+  };
+  const server = new MiniAppServer({
+    host: "127.0.0.1",
+    port: 0,
+    assetDirectory: assets,
+    workspaces: {
+      browserAuth: auth,
+      busy: false,
+      isolation: { on: false, fixed: false },
+      isEnding: false,
+      list: () => workspaces,
+      get: (id) => {
+        const known = workspaces.find((workspace) => workspace.id === id);
+        if (known === undefined) {
+          throw new BridgeError("There is no such workspace.", "NO_WORKSPACE");
+        }
+        return known;
+      },
+      running: async (id) => {
+        opened.push(id);
+        return workspaces.some((known) => known.id === id) ? workspace : undefined;
+      },
+      miniAppBots: () =>
+        includeTelegram
+          ? [
+              { workspace: "main", botToken: "123456:TEST_BOT_TOKEN" },
+              { workspace: "work", botToken: "654321:WORK_BOT_TOKEN" },
+            ]
+          : [],
+      create: async (changes) => {
+        if (changes.name === "work") throw new BridgeError("It is taken.", "WORKSPACE_NAME");
+        await change("create", changes);
+        return "work";
+      },
+      update: async (id, changes) => await change("update", id, changes),
+      delete: async (id) => await change("delete", id),
+      setIsolated: async (on) => await change("isolated", on),
+      newBotLink: async (name) => `https://t.me/newbot/${name}`,
     },
     logger: new Logger("error"),
   } satisfies MiniAppServerOptions);
@@ -164,6 +221,8 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
     server,
     url,
     auth,
+    opened,
+    workspaceChanges,
     schedulePeople,
     scheduleBindings,
     fieldUpdates,

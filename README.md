@@ -14,6 +14,7 @@ Out of the box:
 * **Slack over Socket Mode** — direct messages, channel threads, questions with buttons, files both ways, commands, and scheduled runs without a public webhook.
 * **Discord** — direct messages and server threads, files in both directions, voice messages, approvals, native commands, settings, and scheduled runs with no public endpoint.
 * **A real agent experience** — streamed replies and thinking, interactive approvals, sessions that survive a restart, group chats, and guest mentions.
+* **Workspaces** — a job, a project and your personal life apart, each with its own bot, files, accounts, skills and MCP servers, in one container (see [Workspaces](#workspaces)).
 * **Every provider, every model** — pick the provider and model for each chat with `/model`, and the defaults for new chats in Settings.
 * **Scheduled runs** — describe an automation in plain language, and Wirebot runs it when it is due.
 * **A web app** — in Telegram as a Mini App and in a browser: the defaults of new chats, MCP servers, skills, schedules, and each provider's usage limits.
@@ -95,7 +96,7 @@ Everything personal lives in the **`/data` volume** and survives every update:
 
 | Path                 | Contents                                                                          |
 |----------------------|-----------------------------------------------------------------------------------|
-| `/data/workspace`    | Workspaces, a folder each; every chat works in `default` (`WIREBOT_WORKSPACE`)    |
+| `/data/workspace`    | The files the agents work on, in `default` (`WIREBOT_WORKSPACE`)                  |
 | `/data/home`         | The agent user's home: dotfiles, SSH keys, git config, `~/.local`, caches         |
 | `/data/usr-local`    | `/usr/local` is a symlink here: `make install`, static binaries, pip/npm prefixes |
 | `/data/linuxbrew`    | `/home/linuxbrew` is a symlink here: an optional Homebrew installation            |
@@ -104,6 +105,7 @@ Everything personal lives in the **`/data` volume** and survives every update:
 | `/data/shared`       | Skills and instructions every agent sees (see [Shared skills](#shared-skills-instructions-and-mcp-servers)) |
 | `/data/transcripts`  | What was said in each chat, with every agent, for the agents to read back         |
 | `/data/*.json`       | Wirebot conversations, settings, and scheduled runs                               |
+| `/data/workspaces`   | The [workspaces](#workspaces) beside the main one, a folder each with all of the above but the two for software |
 
 The agents run as an ordinary user with passwordless sudo, so `apt-get install` works — but apt installs land outside `/data` and disappear on the next image update. A one-off need can use apt; software worth keeping belongs in `/usr/local`, the home directory, or Homebrew. The bundled `wirebot-runtime` skill tells the agents so. Popular missing tools are good candidates for the image itself; open an issue.
 
@@ -115,7 +117,7 @@ Anything with access to the container has access to everything in it, including 
 
 ### What the agents cannot reach
 
-An agent has root in the container and may do there what it likes, except for two things: it cannot read the messengers' tokens, and it cannot change Wirebot itself, which is in `/wirebot`. The kernel's [Landlock](https://landlock.io) sees to it, with `sudo` too. Wirebot itself runs on nothing of the system, which the agents can change: it has its own libraries, and trusts only the certificate authorities built into it. Everything in `/data` is open to the agents: the providers' sign-ins, the transcripts, and Wirebot's settings and schedules. So is the bot, through [its API](#the-messengers-own-apis).
+An agent has root in the container and may do there what it likes, except for two things: it cannot read the messengers' tokens, and it cannot change Wirebot itself, which is in `/wirebot`. The kernel's [Landlock](https://landlock.io) sees to it, with `sudo` too. Wirebot itself runs on nothing of the system, which the agents can change: it has its own libraries, and trusts only the certificate authorities built into it. Everything in `/data` is open to the agents: the providers' sign-ins, the transcripts, and Wirebot's settings and schedules. So is the bot, through [its API](#the-messengers-own-apis). With several workspaces you can [keep the agents of each to its own files](#keeping-workspaces-apart).
 
 - **It needs** Linux 5.19 and Docker 23, or newer. Without them, as on Ubuntu 22.04 with its original kernel or in Docker Desktop, Wirebot works all the same and says on the first line of its log that nothing keeps the agents from either.
 - **To enter the container**, run `docker compose exec wirebot as-agent bash`: you are the agents' user there, with their rights. A plain `docker compose exec wirebot bash` has the tokens in its environment, and runs programs an agent may have changed.
@@ -173,13 +175,14 @@ Without `PUBLIC_URL`, Wirebot opens a [TryCloudflare quick tunnel](https://devel
 | `WIREBOT_AGENTS`            | every provider             | The providers to run, such as `claude,codex` |
 | `WIREBOT_DATA_DIR`          | `/data` (container)        | Where Wirebot keeps its state            |
 | `WIREBOT_WORKSPACE`         | `/data/workspace/default`  | The agents' working directory            |
-| `WIREBOT_API_PORT`          | `8788`                     | First of the messengers' API ports for agents (Telegram, then Slack, Discord) |
+| `WIREBOT_ISOLATION`         | as the web app has it      | `on` or `off`: whether the kernel [keeps the workspaces apart](#keeping-workspaces-apart) |
+| `WIREBOT_API_PORT`          | `8788`                     | First of the messengers' API ports for agents: Telegram, Slack, Discord, and three more for each further workspace |
 | `CODEX_API_KEY`             | unset                      | OpenAI API key instead of a ChatGPT plan |
 | `ANTHROPIC_API_KEY`         | unset                      | Anthropic API key instead of a Claude plan |
 | `HOST` / `PORT`             | `0.0.0.0` / `8787`         | Web app listener (container default)     |
 | `LOG_LEVEL`                 | `info`                     | `debug`, `info`, `warn`, or `error`      |
 
-Every variable Wirebot does not own reaches the agents' environment, so an agent's own settings, such as `OPENAI_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, work as they do on your computer. The messengers' tokens are not among them: the agents get the local addresses of [the messengers' own APIs](#the-messengers-own-apis) instead.
+Every variable Wirebot does not own reaches the agents' environment, so an agent's own settings, such as `OPENAI_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, work as they do on your computer. They are the same in every [workspace](#workspaces). The messengers' tokens are not among them: the agents get the local addresses of [the messengers' own APIs](#the-messengers-own-apis) instead.
 
 ## Sign in the providers
 
@@ -233,7 +236,7 @@ The agents' own subagents (Claude's Task tool, Codex's subagents) work as before
 
 ### The messengers' own APIs
 
-An agent works with a messenger through the messenger's own Bot API, which models know well, with the bot's rights: it reads a thread or a channel when more of the conversation would help, writes to other chats and people, sends files and reacts. Wirebot gives every agent a local address for each connected messenger that puts the bot's token in, `WIREBOT_TELEGRAM_API`, `WIREBOT_SLACK_API` and `WIREBOT_DISCORD_API`, each with a token of its own for that address (`WIREBOT_TELEGRAM_TOKEN`…), on ports 8788, 8789 and 8790 of `127.0.0.1` (`WIREBOT_API_PORT` moves them; a second Wirebot on the same host's network needs ports of its own here too). The agents' environment holds these, not the bot's real tokens. In the container the real ones are [out of their reach](#what-the-agents-cannot-reach) too, unless you use a `--local` Telegram server, which names the token in its file paths (see Telegram). Each message comes to the agent with its ids in that API, the chat's, the message's and its author's, and a session is told those of the chat it began in, so that a scheduled run knows its own. The bundled `wirebot-messengers` skill says the rest.
+An agent works with a messenger through the messenger's own Bot API, which models know well, with the bot's rights: it reads a thread or a channel when more of the conversation would help, writes to other chats and people, sends files and reacts. Wirebot gives every agent a local address for each connected messenger that puts the bot's token in, `WIREBOT_TELEGRAM_API`, `WIREBOT_SLACK_API` and `WIREBOT_DISCORD_API`, each with a token of its own for that address (`WIREBOT_TELEGRAM_TOKEN`…), on ports 8788, 8789 and 8790 of `127.0.0.1` (each further [workspace](#workspaces) takes the next three that are free, and keeps them; `WIREBOT_API_PORT` moves them; a second Wirebot on the same host's network needs ports of its own here too). The agents' environment holds these, not the bot's real tokens. In the container the real ones are [out of their reach](#what-the-agents-cannot-reach) too, unless you use a `--local` Telegram server, which names the token in its file paths (see Telegram). Each message comes to the agent with its ids in that API, the chat's, the message's and its author's, and a session is told those of the chat it began in, so that a scheduled run knows its own. The bundled `wirebot-messengers` skill says the rest.
 
 What an agent may do there is all the bot may do: the address passes every call on.
 
@@ -248,6 +251,48 @@ Skills, instructions and MCP servers are configured once, and every agent has th
 - **Skills** — put a skill in `/data/shared/skills/<name>/SKILL.md`. Wirebot links each into every agent's home, where it reads its own skills; a new session picks up a new skill. Wirebot's built-in skills (in the image) come first, and an agent's own skill of the same name wins over a shared one.
 - **Instructions** — what `/data/shared/AGENTS.md` says goes into every session's system prompt. Each agent reads its own files as it always did, `CLAUDE.md`, `AGENTS.md` and the workspace's, and Wirebot writes none of them. A change reaches an open chat with your next message.
 - **MCP servers** — **Settings → MCP servers** adds HTTP or stdio servers to every agent's sessions. Open chats take a change up at once, and one that is working as soon as it is done, with nothing it was told or set to lost.
+
+## Workspaces
+
+A workspace keeps a part of your life to itself, such as a job, a pet project or the personal rest: its files, chats and schedules, its home folder with the accounts of `git`, `gh` and SSH, its providers' sign-ins and settings, its skills, instructions, MCP servers and services. Each has **a bot of its own**, so you switch as you do between people: open the other chat. All run in the one container.
+
+What you set up with Wirebot is the **main** workspace, whose bots are those of `.env`. To make another:
+
+- **From Telegram** — send the main bot `/workspace Work` and press the button. Telegram makes the new bot in a few taps, and Wirebot connects it by itself, for you alone. The bot's name decides whose it is: the workspace of that name gets it, or a new one if there is none or it has a Telegram bot already. If Telegram does not let your bot make others, turn on Bot Management Mode for it in @BotFather.
+- **In the web app**, in **Settings → Workspaces** — make one, then connect bots to it: a new Telegram one, or any Telegram, Slack or Discord bot by its token. A bot belongs to one workspace, and people who may use one bot have no access to another.
+
+Open the new bot and sign in to a provider there; a provider can be on another account than in the main workspace. The web app shows one workspace at a time, chosen at the top. Admins of the main bots see and change all of them; opened from another workspace's bot, it shows that one alone.
+
+On a workspace's page you also choose what it takes from the others:
+
+- **Skills from the main workspace** — turned on, a skill stays the main one's and changes with it. A workspace's own are in its `shared/skills`, and one of those wins over the main one's of the same name.
+- **MCP servers of any other** — turned on, a server is copied with its keys. To use another account, change the copy in that workspace's **MCP servers**.
+
+A workspace beside the main one is a folder in `/data/workspaces`, such as `work-3fa29c`, with `workspace`, `home`, `shared`, `services`, `codex-home`, `claude-home` and the rest of what `/data` holds. Deleting the workspace deletes the folder. In common are the programs, in the system, `/usr/local` and Homebrew, and the variables of `.env`: a `GH_TOKEN` there is every workspace's, so sign in with `gh auth login` in each instead. `ssh` looks for keys in the main workspace's home wherever it runs; `git` is told of the right one, and by hand it is `ssh -F ~/.ssh/config`.
+
+A new workspace and its first bots interrupt nobody. To change the bots of one that runs, or to delete it, Wirebot ends and Docker starts it again, as `restart: unless-stopped` in `compose.yaml` has it do; started by hand, it is yours to start again. That takes up to a minute, and what the agents were doing goes on after it. Open the web app from the bot again then: its browser sign-ins have ended, and without a `PUBLIC_URL` it is at a new address.
+
+Each bot connects by itself: a messenger that is down, or refuses its bot, holds up nothing in the others. The workspace's page says which bot does not work, and why. If you put a bot of another workspace into `.env`, that workspace does not run until it has one of its own again.
+
+The bots' tokens are encrypted in `/data/workspaces.json` under the tokens of the main workspace's bots, each of which opens them. So with several there, you can replace one at a time; once all are others, enter the other workspaces' again.
+
+### Keeping workspaces apart
+
+By default an agent is told to keep to its workspace, and nothing more keeps it there: all are one user's. **Settings → Workspaces → Isolate workspaces**, or `WIREBOT_ISOLATION=on`, has the kernel see to it with [Landlock](https://landlock.io): the agents of each workspace, the main one too, and all they start, open only its files. It needs Linux 6.2 and Docker 23, or newer. A container runs on its host's kernel, so it is the host you update; until then the web app does not let you turn it on. With `WIREBOT_ISOLATION=on` where it cannot work, or with a folder of a workspace behind a link, the workspaces do not start, and say why. Turning it on or off restarts Wirebot too.
+
+It costs the agents something:
+
+- **No `sudo`**, and no writing to the system, `/usr/local` or Homebrew. They install programs in the workspace's home, such as `~/.local`, whose `bin` is on their path. Install for all of them yourself: `docker compose exec wirebot as-agent bash`.
+- **No `/tmp`** — each workspace has its own folder for temporary files, in `$TMPDIR`. A program that insists on `/tmp` or `/dev/shm` fails, as Python's `multiprocessing` locks do.
+- **Folders you mount** outside `/data` can be read by all workspaces and written by none.
+- **Files you send** are saved in the workspace's `attachments`, not in the folder it works in, and agents can only read them.
+
+It is about files, against an agent that is careless or was talked into something. What stays open:
+
+- The workspaces share a user, a network and a list of processes: an agent can see the others' command lines, end their programs, change the dates and permissions of files it cannot open, and reach what listens on `localhost` or on a Unix socket.
+- The main workspace manages the others. Its agents can read what its bot sends, sign-in links to the web app among it, so give risky work to another workspace. The others can read the main one's own skills.
+
+For anything stronger, run a second Wirebot.
 
 ## Talking to an agent
 
@@ -265,7 +310,7 @@ A question waits for as long as you need. `/stop`, `/new` and moving the chat to
 
 ### Files
 
-Files you send are saved under `.wirebot/attachments` in the workspace and named to the agent; images go as images to an agent that takes them.
+Files you send are saved under `.wirebot/attachments` in the workspace (an [isolated](#keeping-workspaces-apart) one has them beside it) and named to the agent; images go as images to an agent that takes them.
 
 An agent sends files as part of its reply: it names each on a line of its own, `<attach path="artifacts/report.pdf"/>`, which you do not see, and the reply arrives with its files, in one message wherever the messenger can show them so. A scheduled run's answer attaches files the same way. A path or a link in the text sends nothing. Only files in the workspace and in `/tmp` can be attached; images the agent generates come with a chat's reply by themselves, not with a scheduled run's answer. When a file could not be attached, you are told which and why; of a chat's reply, the agent is told too, with the next message.
 
@@ -285,9 +330,10 @@ An agent sends files as part of its reply: it names each on a line of its own, `
 | `/logout [provider]` | Sign a provider out.                                                                     |
 | `/config`            | Open the settings: the Mini App in Telegram, a link to the web app in Slack and Discord. |
 | `/web`               | Get a one-use link to the web app in a browser.                                          |
+| `/workspace [name]`  | List the [workspaces](#workspaces), or make one with a Telegram bot of its own.          |
 | `/restart`           | Restart the providers. A turn that only waits for a person's answer ends; the others finish first. |
 
-The last five are for admins, in a private chat with the bot. Telegram and Discord list the commands in their own menus, in a group or a server only those that work there. In Slack they are `/wirebot new` in a direct message and `@Wirebot /new` inside a thread.
+The last six are for admins, in a private chat with the bot. Telegram and Discord list the commands in their own menus, in a group or a server only those that work there. In Slack they are `/wirebot new` in a direct message and `@Wirebot /new` inside a thread.
 
 Any other command goes to the chat's provider as written, so the provider's own commands — Codex's `/review`, Claude's `/compact`, a skill's `/name` — work as they do on your computer. In Discord's menu, `/agent` runs them.
 
@@ -317,7 +363,7 @@ Wirebot connects through the Discord Gateway with [discord.js](https://github.co
 
 Ask the agent naturally, for example, “Every weekday at 9, check this project for failed CI runs”, “In two hours, remind Anna in Slack about the release”, “On the first Monday of the month, post the open issues to #team” or “Revisit this task every hour and tell me only if something changed”. Every chat session gets Wirebot's `automation_update` tool, and Wirebot stores each schedule with an explicit time zone. A schedule runs once, at the time given, or repeatedly by a rule. A single run leaves the list once its own turn has ended; if it failed, it stays, paused, with the reason, and runs again when you give it a new time. What a task it handed over brings back is posted after, a failure too.
 
-The schedules are common to everyone who may use this Wirebot. `/schedules`, the agents and the web app show those of every chat, each with the chat it speaks in, and anyone allowed may change, pause or delete any of them. A run still works for the person who made the schedule, in its own chat, and only while that person is allowed to use Wirebot. Sent in a group or in a Slack thread, `/schedules` shows the list to everyone there.
+The schedules of a workspace are common to everyone who may use its bots. `/schedules`, the agents and the web app show those of every chat, each with the chat it speaks in, and anyone allowed may change, pause or delete any of them. A run still works for the person who made the schedule, in its own chat, and only while that person is allowed to use Wirebot. Sent in a group or in a Slack thread, `/schedules` shows the list to everyone there.
 
 The web app's **Schedules** tab makes schedules that run once, at a day and time, or repeatedly: every so many minutes or hours, daily, on weekdays, weekly, or by an RRULE of your own. Existing ones can be edited, paused, resumed or deleted there.
 
@@ -336,13 +382,14 @@ Wirebot must be running when work comes due: it does not wake a machine that is 
 
 ## The web app
 
-Open `https://your-wirebot-origin/app` in a browser, or the bot's **Settings** menu button in Telegram, where the same app is a Mini App (`/config` opens it too). It has four tabs:
+Open `https://your-wirebot-origin/app` in a browser, or the bot's **Settings** menu button in Telegram, where the same app is a Mini App (`/config` opens it too). With several [workspaces](#workspaces), you choose at the top which one it shows. It has four tabs:
 
 - **Settings**
   - **New chats** — the provider new chats start with, and each provider's starting values for the options it reports (model, reasoning effort, mode…). Each change saves at once; a chat's own `/model` overrides them for that chat.
   - **Providers** — each provider and its sign-in, and **Restart providers**, which does what `/restart` does.
   - **MCP servers** — HTTP and stdio servers for every provider's sessions, beside Wirebot's own.
   - **Remote session** — tells each session that you are remote, so that it sends no `localhost` links and opens no windows on the server. On by default; a change reaches open chats with the next message.
+  - **Workspaces** — makes, changes and deletes [workspaces](#workspaces), and connects their bots.
 - **Skills** — the skills every agent shares, Wirebot's built-in ones and yours in `/data/shared/skills`: each one's `SKILL.md`, and its scripts, references, images and other files, to read.
 - **Schedules** — every schedule of this Wirebot, with a pause switch, and an editor (see [Scheduled runs](#scheduled-runs)).
 - **Usage** — each provider's usage limits as the provider reports them, with when each resets, checked again every minute while the tab is open.
@@ -353,7 +400,7 @@ The options come from the providers themselves, so a new model, effort level or 
 
 Send `/web` in a direct chat with the bot on Telegram or Discord, or `/wirebot web` on Slack. The bot replies with a private link that works once and expires in 5 minutes; a new link invalidates the previous unused one. After signing in, the app's ordinary URLs work for 12 hours, in new tabs too. **Sign out** ends that browser session, and restarting Wirebot ends them all.
 
-Schedules are the same list whichever messenger you signed in from. New ones speak in the private conversation from which you requested the link.
+A workspace's schedules are the same list whichever messenger you signed in from. New ones speak in the private conversation from which you requested the link.
 
 The app is for the bot's admins, not for Slack's workspace or Discord's server roles: `SLACK_ADMIN_USER_IDS` and `DISCORD_ADMIN_USER_IDS` name them, and where one is unset, every allowed user is an admin, as on Telegram. Wirebot checks this again when it issues a link, takes one, and answers each request of a session (Slack workspace membership is cached for ten minutes). Links keep their secret in the URL fragment, which is not sent in requests, and are exchanged for a Secure, HttpOnly, SameSite cookie; inside Telegram the app signs in with Telegram's signed `initData`. Serve the app over HTTPS and keep the links private.
 
@@ -383,7 +430,9 @@ docker build .     # the release image
 
 Source runs keep the agents' own sandboxes on — Codex's `workspace-write` and Claude's `acceptEdits` mode — and store state under `./.wirebot`. There a command that reaches a messenger's API may need an approval (Claude asks for one; Codex's Auto review grants most itself), and nobody answers a scheduled run's, so such a run may be unable to use the API, to read as to write; Wirebot still posts its last message. `bun install` brings the agents' adapters and CLIs. Compiled, `dist/wirebot` runs the adapters beside it, `dist/codex-acp` and `dist/claude-agent-acp`, and `CODEX_PATH` and `CLAUDE_CODE_EXECUTABLE` tell them where the CLIs are, as in the image. cloudflared and curl-impersonate come from PATH: without cloudflared or `PUBLIC_URL` there is no web address, and without curl-impersonate voice messages are not transcribed. `wirebot check` starts every agent and says whether it is signed in.
 
-In the image, `docker/as-agent` keeps the agents from Wirebot: the container starts Wirebot with it, and so all that Wirebot starts. `docker/sudo` is the agents' `sudo`, and `docker/start` prepares `/data` at each start. `docker/test-agents.sh <image>` tries to get through.
+In the image, `docker/as-agent` keeps the agents from Wirebot: the container starts Wirebot with it, and so all that Wirebot starts. `docker/sudo` is the agents' `sudo`, and `docker/start` prepares `/data` at each start. `docker/test-agents.sh <image>` tries to get through, and `docker/test-isolation.sh <image>` from one isolated workspace into another.
+
+`src/workspaces` runs the workspaces: `workspaces.ts` holds them all, and `workspace.ts` starts one, with connectors, agents and state of its own.
 
 Messaging transports depend only on `src/core/channel.ts`; Telegram, Slack, and Discord implement the same contract. Agents depend only on ACP: `src/acp` is the client, and `src/agents/profiles.ts` says what ACP does not — which adapter runs an agent, where it keeps its home, and its defaults. Adding an ACP agent is one entry there and one dependency in `package.json`. An adapter is a program of its own, which `bun run compile` puts beside Wirebot's (`src/agents/adapter.ts`). Every session gets Wirebot's own MCP server, on localhost, with a bearer token of its own, so a tool knows which chat and session it acts for.
 

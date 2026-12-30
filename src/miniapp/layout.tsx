@@ -151,6 +151,7 @@ export interface RailSettingsPage {
 
 interface RailProps {
   readonly route: Route;
+  readonly switcher: ReactNode;
   readonly settingsPages: readonly RailSettingsPage[];
   readonly meta: Readonly<Partial<Record<(typeof tabItems)[number]["id"], string | undefined>>>;
   readonly version: string | undefined;
@@ -167,6 +168,7 @@ export function Rail(props: RailProps): ReactElement {
       <div className="rail-brand">
         <WirebotLogo className="rail-logo" />
       </div>
+      {props.switcher}
       <nav className="rail-nav" aria-label="Main navigation">
         {tabItems.map(({ id, label, icon: Icon }) => {
           const selected = props.route.tab === id;
