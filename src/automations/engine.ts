@@ -70,8 +70,9 @@ export class ScheduledRunsEngine {
   readonly #inFlight = new Map<string, Promise<void>>();
   /** The runs a restart cut short, which go on before others start. */
   #cutShort: readonly CutShort[] = [];
+  /** The messengers that are up: a schedule waits for the one it is in. */
+  readonly #connected = new Set<string>();
   #timer: NodeJS.Timeout | undefined;
-  #tick: Promise<void> | undefined;
   #stopping = false;
 
   public constructor(options: ScheduledRunsEngineOptions) {
@@ -84,13 +85,26 @@ export class ScheduledRunsEngine {
     this.#logger = options.logger;
   }
 
-  public async start(): Promise<void> {
-    this.#cutShort = this.#store.runsUnderWay().flatMap((one) => {
+  /** A messenger is up: what a restart cut short of its schedules goes on, and what is due starts. */
+  public async start(connector: string): Promise<void> {
+    const left: RunOfSchedule[] = [];
+    for (const one of this.#store.runsUnderWay()) {
+      if (one.automation.conversation.provider !== connector) continue;
       const turn = this.#turns.take(one.run.id);
-      return turn === undefined ? [] : [{ ...one, turn }];
-    });
-    const goOn = new Set(this.#cutShort.map(({ run }) => run.id));
-    const interrupted = await this.#store.recoverInterruptedRuns(goOn);
+      if (turn === undefined) left.push(one);
+      else this.#cutShort = [...this.#cutShort, { ...one, turn }];
+    }
+    try {
+      await this.endInterrupted(left);
+    } finally {
+      this.#connected.add(connector);
+      this.#timer ??= setInterval(() => this.startDue(), pollIntervalMs).unref();
+      this.startDue();
+    }
+  }
+
+  private async endInterrupted(left: readonly RunOfSchedule[]): Promise<void> {
+    const interrupted = await this.#store.recoverInterruptedRuns(left);
     if (interrupted.length > 0) {
       this.#logger.warn("Recovered interrupted scheduled runs", { count: interrupted.length });
     }
@@ -99,43 +113,34 @@ export class ScheduledRunsEngine {
       if (automation.nextRunAt !== null) continue;
       void this.#messages.failure(placeOf(automation, run), interruptedReason);
     }
-    this.#timer = setInterval(() => void this.tick(), pollIntervalMs);
-    this.#timer.unref();
-    await this.tick();
   }
 
   public async stop(): Promise<void> {
     this.#stopping = true;
     clearInterval(this.#timer);
     await this.#conversations.interruptScheduled();
-    await this.#tick;
     await Promise.all(this.#inFlight.values());
   }
 
-  /** Start what is due. Its runs go on by themselves. */
-  public async tick(): Promise<void> {
-    this.#tick ??= this.startDue()
-      .catch((error: unknown) => {
-        this.#logger.error("Could not start the scheduled runs that are due", error);
-      })
-      .finally(() => {
-        this.#tick = undefined;
-      });
-    await this.#tick;
-  }
-
-  private async startDue(): Promise<void> {
+  /**
+   * Start what is due, without waiting for any of it: a messenger that is slow
+   * to say who a schedule's owner is holds up that one alone.
+   */
+  private startDue(): void {
     for (const one of this.#cutShort) {
       if (this.#stopping || this.#inFlight.size >= maximumAtOnce) return;
-      await this.goOn(one);
+      this.goOn(one);
     }
+    const waiting = new Set(this.#cutShort.map(({ automation }) => automation.id));
     for (const automation of this.#store.listDueAutomations(new Date())) {
       if (this.#stopping || this.#inFlight.size >= maximumAtOnce) return;
-      if (!this.#inFlight.has(automation.id)) await this.startRun(automation);
+      const { id, conversation } = automation;
+      if (!this.#connected.has(conversation.provider)) continue;
+      if (!waiting.has(id) && !this.#inFlight.has(id)) this.setGoing(id, this.startRun(automation));
     }
   }
 
-  /** Take a run that is due and set it going, or let it wait for its lane. */
+  /** Take a run that is due, or let it wait for its lane. */
   private async startRun(automation: AutomationDefinition): Promise<void> {
     const { nextRunAt } = automation;
     if (nextRunAt === null || !(await this.mayRun(automation, nextRunAt))) return;
@@ -152,23 +157,25 @@ export class ScheduledRunsEngine {
       threadId: null,
       error: null,
     };
-    this.setGoing(automation, this.work(automation, run, lane));
+    await this.work(automation, run, lane);
   }
 
-  private setGoing({ id }: AutomationDefinition, work: Promise<void>): void {
-    this.#inFlight.set(
-      id,
-      work.finally(() => this.#inFlight.delete(id)),
-    );
+  private setGoing(id: string, work: Promise<void>): void {
+    const going = work
+      .catch((error: unknown) => {
+        this.#logger.error("Could not start a scheduled run that is due", error);
+      })
+      .finally(() => this.#inFlight.delete(id));
+    this.#inFlight.set(id, going);
   }
 
   /** Go on with a run a restart cut short, in its session, or let it wait for its lane. */
-  private async goOn({ automation, run, turn }: CutShort): Promise<void> {
+  private goOn({ automation, run, turn }: CutShort): void {
     // What a task it handed over found waits for the same lane.
     const lane = this.lease(automation, turn.run && sessionKey(turn.run));
     if (!lane.acquired) return;
     this.#cutShort = this.#cutShort.filter((one) => one.run.id !== run.id);
-    this.setGoing(automation, this.work(automation, run, lane, turn));
+    this.setGoing(automation.id, this.work(automation, run, lane, turn));
   }
 
   /** A schedule acts for its owner, so it stops when they may no longer use Wirebot. */
@@ -252,6 +259,13 @@ export class ScheduledRunsEngine {
     }
   }
 
+  /** For people to continue the run in: its turn has the session too, so the run goes on without this. */
+  private async recordSession(run: AutomationRun, session: string): Promise<void> {
+    await this.#store.recordRunSession(run.id, session).catch((error: unknown) => {
+      this.#logger.error("Could not record a scheduled run's session", error, { runId: run.id });
+    });
+  }
+
   private async record(run: AutomationRun, outcome: AutomationRunOutcome): Promise<void> {
     try {
       await this.#turns.end(run.id);
@@ -290,7 +304,7 @@ export class ScheduledRunsEngine {
       model: automation.model ?? undefined,
       effort: automation.reasoningEffort ?? undefined,
       signal,
-      started: async (session) => await this.#store.recordRunSession(run.id, sessionKey(session)),
+      started: async (session) => await this.recordSession(run, sessionKey(session)),
     });
   }
 

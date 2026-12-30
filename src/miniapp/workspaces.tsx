@@ -24,7 +24,7 @@ import {
   requestWorkspaceSettings,
 } from "./api.js";
 import { cn } from "./cn.js";
-import { useAppData, useWorkspaces } from "./data.js";
+import { useAppData, useWorkspaces, workspacesRefreshMs } from "./data.js";
 import { ConfirmDialog, Sheet } from "./dialogs.js";
 import { McpServerIcon } from "./mcp-servers.js";
 import { navigate, type Route, routeLink } from "./route.js";
@@ -48,8 +48,6 @@ import {
   StatusPill,
   ToggleRow,
 } from "./ui.js";
-
-const refreshMs = 5_000;
 
 export const workspacesRoute: Route = { tab: "settings", detail: "workspaces" };
 const workspaceRoute = (id: string): Route => ({ ...workspacesRoute, item: id });
@@ -108,7 +106,7 @@ function ErrorNotice({
 /** The page of the workspace with this id, or the list of all. */
 export function Workspaces({ id }: { readonly id: string | undefined }): ReactElement {
   const { view, error, reload } = useWorkspaces();
-  usePolling(reload, refreshMs);
+  usePolling(reload, workspacesRefreshMs);
   if (view === undefined) {
     return (
       <LoadingState
@@ -298,6 +296,13 @@ function WorkspacePage({ workspace, workspaces }: WorkspacePageProps): ReactElem
       {workspace.problem === undefined ? undefined : (
         <Notice tone="error">It does not run: {workspace.problem}</Notice>
       )}
+      {workspace.bots.map(({ messenger, problem }) =>
+        problem === undefined ? undefined : (
+          <Notice key={messenger} tone="error">
+            Its {capitalize(messenger)} bot does not work: {problem}
+          </Notice>
+        ),
+      )}
       <WorkspaceName workspace={workspace} />
       <Bots workspace={workspace} />
       {workspace.isMain || main === undefined ? undefined : (
@@ -451,7 +456,10 @@ function Bots({ workspace }: WorkspaceProps): ReactElement {
   const opened = messengers.find(({ id }) => id === openedId);
   const connected = (id: string): string | undefined => {
     const bot = workspace.bots.find(({ messenger }) => messenger === id);
-    return bot && (bot.name ?? "Connected");
+    if (bot === undefined) return undefined;
+    if (bot.problem !== undefined || workspace.state === "failed") return "Not working";
+    // It has its name from the messenger.
+    return bot.name ?? "Connecting";
   };
   return (
     <section className="section">

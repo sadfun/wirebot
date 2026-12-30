@@ -46,12 +46,18 @@ function discordBotId(token: string): string | undefined {
   return /^[^.]+(?=\.)/u.exec(token)?.[0];
 }
 
-/** What stays the same of each bot when its token is made anew; a token of another form is itself. */
+/**
+ * What stays the same of each bot when its token is made anew; a token of
+ * another form is itself. Of Slack also the app, which may have a bot in
+ * several places: Slack gives each event to one of those that listen to it.
+ */
 export function botIds({ telegram, slack, discord }: Partial<Messengers>): readonly string[] {
   const ids = {
     telegram: telegram && (telegramBotId(telegram.botToken) ?? telegram.botToken),
     // xoxb-<workspace>-<bot>-<secret>
     slack: slack?.botToken.split("-").slice(0, 3).join("-"),
+    // xapp-1-<app>-<number>-<secret>
+    slackApp: slack?.appToken.split("-").slice(0, 3).join("-"),
     discord: discord && (discordBotId(discord.botToken) ?? discord.botToken),
   };
   return Object.entries(ids).flatMap(([messenger, id]) =>

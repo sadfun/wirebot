@@ -14,10 +14,11 @@ export interface AsyncState<Value> {
   readonly error?: string | undefined;
 }
 
-/** Loads at once, and again and again while the caller is mounted. `load` stays the same. */
-export function usePolling(load: () => Promise<void>, everyMs: number): void {
+/** Loads at once, and with `everyMs` again and again while the caller is mounted. `load` stays the same. */
+export function usePolling(load: () => Promise<void>, everyMs: number | undefined): void {
   useEffect(() => {
     void load();
+    if (everyMs === undefined) return;
     const timer = window.setInterval(() => void load(), everyMs);
     return () => window.clearInterval(timer);
   }, [load, everyMs]);

@@ -27,13 +27,7 @@ import { decodeCommandAction } from "../command-actions.js";
 import { untilAnswered } from "../connect.js";
 import type { Decide, Journal } from "../journal.js";
 import { idList } from "../native-ids.js";
-import {
-  type SlackApi,
-  type SlackPlace,
-  slackErrorCode,
-  slackWebClient,
-  webSlackApi,
-} from "./api.js";
+import { isRefusal, type SlackApi, type SlackPlace, slackWebClient, webSlackApi } from "./api.js";
 import { SlackAuthorization } from "./authorization.js";
 import { mentionedCommandRefusal, parseSlashCommand, slashCommandRefusal } from "./commands.js";
 import { type SettingsAccess, SlackConfigUi, slackConfigActionPrefix } from "./config-ui.js";
@@ -134,7 +128,7 @@ export class SlackChannel implements MessagingChannel {
     this.#inbox = inbox;
     const auth = await untilAnswered(
       async () => await this.#web.auth.test(),
-      (error) => slackErrorCode(error) !== undefined,
+      isRefusal,
       ending,
       this.#logger,
     );

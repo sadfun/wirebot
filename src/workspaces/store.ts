@@ -2,7 +2,7 @@
  * The workspaces, in workspaces.json: what each is called, its bots, and the
  * skills it takes from the main one. The main workspace is always there and
  * has the bots of the environment. Agents can read the file, so the others'
- * bots are sealed in it, with a key made of a token that only Wirebot has.
+ * bots are sealed in it, with keys made of tokens that only Wirebot has.
  */
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -23,8 +23,14 @@ const workspaceSchema = z.strictObject({
   name: nameSchema,
   /** The skills of the main workspace that this one has too. */
   skills: z.array(z.string().min(1).max(200)).max(500),
-  /** Its bots' variables, sealed; null when it has none, as the main one, whose are the environment's. */
-  bots: z.string().nullable(),
+  /** Its number, which gives it ports of its own; the main one's is 0. */
+  slot: z.number().int().nonnegative(),
+  /**
+   * Its bots' variables, sealed with each token of the main one's bots: any of
+   * them opens this. Null when it has none, as the main one, whose are the
+   * environment's.
+   */
+  bots: z.array(z.string()).min(1).nullable(),
 });
 
 export type StoredWorkspace = z.infer<typeof workspaceSchema>;
@@ -47,7 +53,11 @@ const storedSchema = z
   .refine(({ workspaces, deleted }) => {
     const ids = [...workspaces.map(({ id }) => id), ...deleted];
     return new Set(ids).size === ids.length;
-  }, "Each workspace needs its own id, and none of them may be a deleted one's.");
+  }, "Each workspace needs its own id, and none of them may be a deleted one's.")
+  .refine(
+    ({ workspaces }) => new Set(workspaces.map(({ slot }) => slot)).size === workspaces.length,
+    "Each workspace needs its own slot.",
+  );
 
 type Stored = z.infer<typeof storedSchema>;
 
@@ -56,6 +66,7 @@ export const mainWorkspace: StoredWorkspace = {
   id: mainWorkspaceId,
   name: "Main",
   skills: [],
+  slot: 0,
   bots: null,
 };
 
@@ -77,10 +88,10 @@ export const workspaceChangesSchema = z.strictObject({
 export type WorkspaceChanges = z.infer<typeof workspaceChangesSchema>;
 
 export class WorkspaceStore extends JsonStore<Stored> {
-  readonly #key: Buffer;
+  readonly #keys: readonly Buffer[];
 
-  /** `secret` is a token of the main workspace's bots. Once it is another, the sealed bots are lost. */
-  public constructor(path: string, secret: string, logger: Logger) {
+  /** `secrets` are the tokens of the main workspace's bots. Once all are others, the sealed bots are lost. */
+  public constructor(path: string, secrets: readonly string[], logger: Logger) {
     super(
       path,
       storedSchema,
@@ -90,7 +101,20 @@ export class WorkspaceStore extends JsonStore<Stored> {
       // Written over, the other workspaces' bots would be lost.
       "throw",
     );
-    this.#key = createHmac("sha256", secret).update("wirebot workspaces").digest();
+    this.#keys = secrets.map((secret) =>
+      createHmac("sha256", secret).update("wirebot workspaces").digest(),
+    );
+  }
+
+  /** The main workspace may have got or lost a bot since: from here on those of today open the others'. */
+  public override async load(): Promise<void> {
+    await super.load();
+    if (this.list().every(({ bots }) => bots === null)) return;
+    const workspaces = this.list().map((stored) => {
+      const bots = this.bots(stored);
+      return bots === undefined ? stored : { ...stored, bots: this.seal(bots) };
+    });
+    await this.persist({ ...this.state, workspaces });
   }
 
   public get isolated(): boolean {
@@ -135,28 +159,42 @@ export class WorkspaceStore extends JsonStore<Stored> {
     await this.persist({ ...this.state, deleted });
   }
 
-  /** The variables of a workspace's bots; undefined when they were sealed with another token. */
+  /** The variables of a workspace's bots; undefined when they were sealed with other tokens. */
   public bots({ bots }: StoredWorkspace): BotVariables | undefined {
     if (bots === null) return {};
-    try {
-      const sealed = Buffer.from(bots, "base64url");
-      const decipher = createDecipheriv("aes-256-gcm", this.#key, sealed.subarray(0, 12), {
-        authTagLength: 16,
-      });
-      decipher.setAuthTag(sealed.subarray(12, 28));
-      const opened = Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()]);
-      return botVariablesSchema.parse(JSON.parse(opened.toString("utf8")));
-    } catch {
-      return undefined;
+    for (const one of bots) {
+      for (const key of this.#keys) {
+        const text = opened(one, key);
+        if (text !== undefined) return botVariablesSchema.parse(JSON.parse(text));
+      }
     }
+    return undefined;
   }
 
   /** The variables of a workspace's bots as it keeps them. */
-  public seal(bots: BotVariables): string | null {
+  public seal(bots: BotVariables): string[] | null {
     if (Object.keys(bots).length === 0) return null;
-    const iv = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", this.#key, iv, { authTagLength: 16 });
-    const sealed = Buffer.concat([cipher.update(JSON.stringify(bots), "utf8"), cipher.final()]);
-    return Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString("base64url");
+    return this.#keys.map((key) => sealed(JSON.stringify(bots), key));
+  }
+}
+
+function sealed(text: string, key: Buffer): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv, { authTagLength: 16 });
+  const body = Buffer.concat([cipher.update(text, "utf8"), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64url");
+}
+
+/** Undefined when it was sealed with another key. */
+function opened(text: string, key: Buffer): string | undefined {
+  const bytes = Buffer.from(text, "base64url");
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, 12), {
+      authTagLength: 16,
+    });
+    decipher.setAuthTag(bytes.subarray(12, 28));
+    return Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString("utf8");
+  } catch {
+    return undefined;
   }
 }

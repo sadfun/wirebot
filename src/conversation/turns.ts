@@ -87,29 +87,26 @@ export class Turns extends JsonStore<Stored> {
   }
 
   /**
-   * The bots are up, so what was cut short can go on, but for people who may
-   * not use Wirebot any more: a messenger that cannot say takes nobody's work
-   * away, as it was let in when it came. This counts as a restart, as a start
+   * A messenger is up, so what was cut short there can go on, but for people
+   * who may not use Wirebot any more. This counts as a restart, as a start
    * that failed does not. A turn that was sent something since is another one,
    * and stays.
    */
-  public async resume(isAllowed: (person: ProviderReference) => Promise<boolean>): Promise<void> {
-    const left = new Set<Turn>();
-    await Promise.all(
-      [...this.#cutShort].map(async ([key, turn]) => {
-        const allowed = await isAllowed(turn.owner).catch((error: unknown) => {
-          this.#logger.warn("Could not check whose turn was cut short", { error });
-          return true;
-        });
-        if (allowed) return;
-        this.#cutShort.delete(key);
-        left.add(turn);
-      }),
-    );
+  public async resume(
+    connector: string,
+    isAllowed: (person: ProviderReference) => Promise<boolean>,
+  ): Promise<void> {
+    const ours = [...this.#cutShort.values()].filter((turn) => turn.connector === connector);
+    if (ours.length === 0) return;
+    const allowed = await Promise.all(ours.map(async ({ owner }) => await isAllowed(owner)));
+    const left = new Set(ours.filter((_turn, index) => allowed[index] !== true));
+    for (const { key } of left) this.#cutShort.delete(key);
     const turns = this.state.turns.filter((turn) => !left.has(turn));
     await this.put(
       turns.map((turn) =>
-        this.#cutShort.get(turn.key) === turn ? { ...turn, restarts: turn.restarts + 1 } : turn,
+        turn.connector === connector && this.#cutShort.get(turn.key) === turn
+          ? { ...turn, restarts: turn.restarts + 1 }
+          : turn,
       ),
     );
   }
@@ -121,10 +118,10 @@ export class Turns extends JsonStore<Stored> {
     return turn;
   }
 
-  /** Take all that are left. */
-  public takeAll(): readonly Turn[] {
-    const turns = [...this.#cutShort.values()];
-    this.#cutShort.clear();
+  /** Take all that are left of a messenger's. */
+  public takeAll(connector: string): readonly Turn[] {
+    const turns = [...this.#cutShort.values()].filter((turn) => turn.connector === connector);
+    for (const { key } of turns) this.#cutShort.delete(key);
     return turns;
   }
 

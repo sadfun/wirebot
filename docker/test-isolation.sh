@@ -53,17 +53,18 @@ touch ~/done
 exec sleep infinity
 PROBE
 )
-# A workspace without a bot does not run: a made-up one, as `WorkspaceStore.seal` keeps it under the
+# A workspace without a bot does not run: made-up ones, as `WorkspaceStore.seal` keeps them under the
 # token below.
 bots=NqrHNe8_qEau7qIum6g4e-TRjxsY9u_aD9cSha5RRU_AQjQkchFi_jIz00nFr47QU774whQZMorEXwcIVJmcEj7KcvaXkO2IJ8dtVbdRM7BZxkkt213EQnPR9cXnImGLuDqbc2LWiCKq13l12TDcI1erDZHNsg
+linked_bots=dvfm9DvTD4y7yrzdq0gHjQdtiRQrRUq8Y1LmVhhdwu5HSPPU3M7kpKEv32WGTTJ0J5ExS_pjewtzUveM9J8hVWvHkCjSqpwRYigB4nfHpcWecVdIb2hns45dU40aUBFqqK5nYta0IXcdbNyTEMXCEg0jZtDYgQ
 docker run --rm -i -v "$name:/data" --entrypoint bash "$image" -eu <<PREPARE
 mkdir -p /data/{workspace,home/.ssh,services/probe,events} \
   /data/workspaces/other/{workspace,home/.ssh,services/probe,events}
 cat >/data/workspaces.json <<'JSON'
 { "version": 1, "isolated": false, "workspaces": [
-  { "id": "main", "name": "Main", "skills": [], "bots": null },
-  { "id": "other", "name": "Other", "skills": [], "bots": "$bots" },
-  { "id": "linked", "name": "Linked", "skills": [], "bots": "$bots" }
+  { "id": "main", "name": "Main", "skills": [], "slot": 0, "bots": null },
+  { "id": "other", "name": "Other", "skills": [], "slot": 1, "bots": ["$bots"] },
+  { "id": "linked", "name": "Linked", "skills": [], "slot": 2, "bots": ["$linked_bots"] }
 ] }
 JSON
 echo '{}' >/data/settings.json

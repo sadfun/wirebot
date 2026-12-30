@@ -13,10 +13,13 @@ import { ScheduledRunsEngine } from "../automations/engine.js";
 import { isAllowed, Schedules } from "../automations/schedules.js";
 import { AutomationStore } from "../automations/store.js";
 import { automationTool } from "../automations/tool.js";
+import { untilAnswered } from "../channels/connect.js";
 import { DiscordChannel } from "../channels/discord/channel.js";
 import { Journal } from "../channels/journal.js";
 import { SlackChannel } from "../channels/slack/channel.js";
 import { TelegramChannel } from "../channels/telegram/channel.js";
+import type { Messengers } from "../config/env.js";
+import { connectorDisplayName } from "../conversation/context.js";
 import { Delegations } from "../conversation/delegation.js";
 import { delegationTools } from "../conversation/delegation-tools.js";
 import type { AgentFolders } from "../conversation/output-files.js";
@@ -27,7 +30,7 @@ import { Tasks } from "../conversation/tasks.js";
 import { Transcripts } from "../conversation/transcript.js";
 import { Turns } from "../conversation/turns.js";
 import { Bridge, type WorkspaceCommand } from "../core/bridge.js";
-import type { MadeBot, MessagingChannel } from "../core/channel.js";
+import type { MadeBot, MessagingChannel, ProviderReference } from "../core/channel.js";
 import { Chats } from "../core/chats.js";
 import { ConversationStore } from "../core/conversation-store.js";
 import { Questions } from "../core/questions.js";
@@ -40,6 +43,7 @@ import { agentEnvironment, eventsDirectory, nativeApis } from "../native/apis.js
 import { serveNativeApis } from "../native/server.js";
 import { Services } from "../native/services.js";
 import { unlessAborted } from "../shared/async.js";
+import { BridgeError, errorMessage } from "../shared/errors.js";
 import { ensureDirectory } from "../shared/fs.js";
 import type { Logger } from "../shared/logger.js";
 import type { WorkspaceConfig } from "./config.js";
@@ -79,13 +83,17 @@ export interface Workspace {
   readonly conversations: Conversations;
   readonly controller: MiniAppController;
   readonly schedules: Schedules;
+  /** Why a bot does not work while others of the workspace do, by its connector. */
+  readonly problems: ReadonlyMap<string, string>;
   /** Tell the messengers that keep a button to the web app where it is now. */
   announce(): void;
 }
 
 /**
- * Start a workspace. What of it is to be stopped goes to `resources` as it
- * comes up, also when the start fails or is still waiting for a messenger.
+ * Start a workspace. It has started once one of its bots has connected: each
+ * does by itself, so that a messenger that is down, or refuses its bot, holds
+ * up no other. What of it is to be stopped goes to `resources` as it comes up,
+ * also when the start fails.
  */
 export async function startWorkspace(
   config: WorkspaceConfig,
@@ -132,14 +140,14 @@ export async function startWorkspace(
   resources.push(mcp);
   const transcripts = new Transcripts(join(data, "transcripts"));
   // The connectors, by name, once they are made below.
-  const connected = new Map<string, MessagingChannel>();
+  const connectors = new Map<string, MessagingChannel>();
   const sessions = new Sessions({
     agents,
     tools: mcp,
     transcripts,
     records,
     settings: () => settings.read(),
-    chatIds: (origin) => connected.get(origin.connector)?.idsOf?.(origin.conversationKey),
+    chatIds: (origin) => connectors.get(origin.connector)?.idsOf?.(origin.conversationKey),
     workspace: config.workspace,
     place: config.place,
     folders,
@@ -167,7 +175,7 @@ export async function startWorkspace(
     sessions,
   });
   const channels = channelsFor(config, host.webApp.exists ? undefined : agentSettings, logger);
-  for (const channel of channels) connected.set(channel.name, channel);
+  for (const channel of channels) connectors.set(channel.name, channel);
   // One that has not started yet may have timers to stop already.
   resources.push(...channels);
   const chats = new Chats(await chatsFile(data), channels, logger.child({ component: "chats" }));
@@ -191,6 +199,13 @@ export async function startWorkspace(
   });
   const schedules = new Schedules({ store: automations, conversations, channels, chats });
   const questions = new Questions();
+  const mayGoOn = async (person: ProviderReference): Promise<boolean> =>
+    await untilAnswered(
+      async () => await isAllowed(channels, person),
+      () => false,
+      host.ending,
+      logger,
+    );
   const delegations = new Delegations({
     agents,
     sessions,
@@ -199,7 +214,7 @@ export async function startWorkspace(
     tasks,
     turns,
     chats,
-    channels,
+    mayGoOn,
     questions,
     runMessages,
     startingOptions: (agent) => settings.read().agentOptions[agent] ?? {},
@@ -226,14 +241,10 @@ export async function startWorkspace(
     browserAuth: host.browserAuth,
     logger: logger.child({ component: "bridge" }),
   });
-  // Stopped first, so that what a stop cuts short goes on after it: also when a bot does not
-  // start, while another hears people already.
+  // Stopped first, so that what a stop cuts short goes on after it.
   resources.push(scheduledRuns, delegations);
-  for (const channel of channels) {
-    host.ending.throwIfAborted();
-    if (host.botMade !== undefined) channel.onBotMade?.(host.botMade);
-    await unlessAborted(host.ending, channel.start(bridge, host.ending));
-  }
+
+  const connected = new Set<MessagingChannel>();
   // One after another, each with the address of its own time, so that none puts an older one back.
   let announced = Promise.resolve();
   const announce = (): void => {
@@ -241,17 +252,46 @@ export async function startWorkspace(
       const url = host.webApp.publicUrl();
       // While there is no address, the messengers keep the last one.
       if (url === undefined && host.webApp.exists) return;
-      for (const channel of channels) await channel.webAppAt?.(url);
+      for (const channel of connected) await channel.webAppAt?.(url);
     });
   };
-  // What the last stop cut short goes on: scheduled runs first, and then all the rest.
-  await unlessAborted(
-    host.ending,
-    turns.resume(async (person) => await isAllowed(channels, person)),
-  );
-  await unlessAborted(host.ending, scheduledRuns.start());
-  delegations.start();
-  return { channels, conversations, controller, schedules, announce };
+  /** What the last stop cut short in a messenger's chats goes on: scheduled runs first, and then all the rest. */
+  const goOn = async (connector: string): Promise<void> => {
+    // What could not be written keeps nothing else from going on.
+    const failed = (error: unknown): void => {
+      if (!host.ending.aborted) logger.error("Could not go on after a restart", error);
+    };
+    await turns.resume(connector, mayGoOn).catch(failed);
+    if (host.ending.aborted) return;
+    await scheduledRuns.start(connector).catch(failed);
+    if (host.ending.aborted) return;
+    delegations.start(connector);
+  };
+  const problems = new Map<string, string>();
+  const connect = async (channel: MessagingChannel): Promise<void> => {
+    try {
+      await unlessAborted(host.ending, channel.start(bridge, host.ending));
+    } catch (error) {
+      if (!host.ending.aborted) {
+        logger.error("A bot could not connect", error, { connector: channel.name });
+        problems.set(channel.name, errorMessage(error));
+      }
+      throw error;
+    }
+    connected.add(channel);
+    announce();
+    void goOn(channel.name);
+  };
+  host.ending.throwIfAborted();
+  // A messenger whose bot was taken away has nothing to wait for: what is left there ends.
+  for (const name of connectorNames) if (!connectors.has(name)) void goOn(name);
+  if (host.botMade !== undefined) for (const channel of channels) channel.onBotMade?.(host.botMade);
+  await Promise.any(channels.map(connect)).catch(() => {
+    host.ending.throwIfAborted();
+    const reasons = [...problems].map(([name, why]) => `${connectorDisplayName(name)}: ${why}`);
+    throw new BridgeError(reasons.join("\n"), "NO_BOT_CONNECTED");
+  });
+  return { channels, conversations, controller, schedules, problems, announce };
 }
 
 /** Beside the events, where the agents read both. Up to 0.6 it was beside Wirebot's own files. */
@@ -313,6 +353,8 @@ export async function createAgents(
     logger.child({ component: "agents" }),
   );
 }
+
+const connectorNames = ["telegram", "slack", "discord"] satisfies (keyof Messengers)[];
 
 function createChannels(
   config: WorkspaceConfig,

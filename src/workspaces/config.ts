@@ -39,8 +39,6 @@ export interface WorkspaceSetup {
   readonly stored: () => StoredWorkspace;
   readonly messengers: Messengers;
   readonly isolated: boolean;
-  /** Its number among those that run, for ports of its own; the main one's is 0. */
-  readonly slot: number;
 }
 
 /** How to run a workspace, its folders made. */
@@ -48,8 +46,8 @@ export async function workspaceConfig(
   base: AppConfig,
   setup: WorkspaceSetup,
 ): Promise<WorkspaceConfig> {
-  const { stored, messengers, isolated, slot } = setup;
-  const { id } = stored();
+  const { stored, messengers, isolated } = setup;
+  const { id, slot } = stored();
   const isMain = id === mainWorkspaceId;
   const data = workspaceFolder(base, id);
   const home = isMain ? homedir() : join(data, "home");

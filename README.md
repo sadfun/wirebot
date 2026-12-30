@@ -236,7 +236,7 @@ The agents' own subagents (Claude's Task tool, Codex's subagents) work as before
 
 ### The messengers' own APIs
 
-An agent works with a messenger through the messenger's own Bot API, which models know well, with the bot's rights: it reads a thread or a channel when more of the conversation would help, writes to other chats and people, sends files and reacts. Wirebot gives every agent a local address for each connected messenger that puts the bot's token in, `WIREBOT_TELEGRAM_API`, `WIREBOT_SLACK_API` and `WIREBOT_DISCORD_API`, each with a token of its own for that address (`WIREBOT_TELEGRAM_TOKEN`…), on ports 8788, 8789 and 8790 of `127.0.0.1` (each further [workspace](#workspaces) takes the next three; `WIREBOT_API_PORT` moves them; a second Wirebot on the same host's network needs ports of its own here too). The agents' environment holds these, not the bot's real tokens. In the container the real ones are [out of their reach](#what-the-agents-cannot-reach) too, unless you use a `--local` Telegram server, which names the token in its file paths (see Telegram). Each message comes to the agent with its ids in that API, the chat's, the message's and its author's, and a session is told those of the chat it began in, so that a scheduled run knows its own. The bundled `wirebot-messengers` skill says the rest.
+An agent works with a messenger through the messenger's own Bot API, which models know well, with the bot's rights: it reads a thread or a channel when more of the conversation would help, writes to other chats and people, sends files and reacts. Wirebot gives every agent a local address for each connected messenger that puts the bot's token in, `WIREBOT_TELEGRAM_API`, `WIREBOT_SLACK_API` and `WIREBOT_DISCORD_API`, each with a token of its own for that address (`WIREBOT_TELEGRAM_TOKEN`…), on ports 8788, 8789 and 8790 of `127.0.0.1` (each further [workspace](#workspaces) takes the next three that are free, and keeps them; `WIREBOT_API_PORT` moves them; a second Wirebot on the same host's network needs ports of its own here too). The agents' environment holds these, not the bot's real tokens. In the container the real ones are [out of their reach](#what-the-agents-cannot-reach) too, unless you use a `--local` Telegram server, which names the token in its file paths (see Telegram). Each message comes to the agent with its ids in that API, the chat's, the message's and its author's, and a session is told those of the chat it began in, so that a scheduled run knows its own. The bundled `wirebot-messengers` skill says the rest.
 
 What an agent may do there is all the bot may do: the address passes every call on.
 
@@ -272,7 +272,9 @@ A workspace beside the main one is a folder in `/data/workspaces`, such as `work
 
 A new workspace and its first bots interrupt nobody. To change the bots of one that runs, or to delete it, Wirebot ends and Docker starts it again, as `restart: unless-stopped` in `compose.yaml` has it do; started by hand, it is yours to start again. That takes up to a minute, and what the agents were doing goes on after it. Open the web app from the bot again then: its browser sign-ins have ended, and without a `PUBLIC_URL` it is at a new address.
 
-The bots' tokens are encrypted in `/data/workspaces.json` with a key made of the main bot's token (Telegram's, or else Slack's or Discord's). Once that one is replaced, enter the others again.
+Each bot connects by itself: a messenger that is down, or refuses its bot, holds up nothing in the others. The workspace's page says which bot does not work, and why. If you put a bot of another workspace into `.env`, that workspace does not run until it has one of its own again.
+
+The bots' tokens are encrypted in `/data/workspaces.json` under the tokens of the main workspace's bots, each of which opens them. So with several there, you can replace one at a time; once all are others, enter the other workspaces' again.
 
 ### Keeping workspaces apart
 

@@ -78,7 +78,7 @@ export class SlackAuthorization {
   }
 
   private async checkMembership(userId: string): Promise<boolean> {
-    if (this.#botTeamId === undefined) return false;
+    if (this.#botTeamId === undefined) throw new Error("Slack is not connected yet.");
     const user = await this.#directory.lookUp(userId).catch((error: unknown) => {
       if (unknownPerson.has(slackErrorCode(error))) return undefined;
       throw error;

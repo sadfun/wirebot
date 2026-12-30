@@ -14,7 +14,12 @@ const messengerSchema = z.object({
   SLACK_APP_TOKEN: z.string().startsWith("xapp-").optional(),
   SLACK_ALLOWED_USER_IDS: z.string().min(1).optional(),
   SLACK_ADMIN_USER_IDS: z.string().min(1).optional(),
-  DISCORD_BOT_TOKEN: z.string().min(20).optional(),
+  DISCORD_BOT_TOKEN: z
+    .string()
+    .min(20)
+    // As some copy it from an Authorization header.
+    .transform((token) => token.replace(/^(?:Bot|Bearer)\s+/iu, ""))
+    .optional(),
   DISCORD_ALLOWED_USER_IDS: z.string().min(1).optional(),
   DISCORD_ADMIN_USER_IDS: z.string().min(1).optional(),
 });

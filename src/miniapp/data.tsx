@@ -11,7 +11,6 @@ import {
   type ReactNode,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
   useRef,
   useState,
@@ -49,6 +48,8 @@ export interface WorkspacesData {
 
 const WorkspacesContext = createContext<WorkspacesData | undefined>(undefined);
 
+export const workspacesRefreshMs = 5_000;
+
 export function WorkspacesProvider({ children }: { readonly children: ReactNode }): ReactElement {
   const [{ value: view, error }, setState] = useState<AsyncState<WorkspacesView>>({});
   const [opened, setOpened] = useState<{ readonly id?: string; readonly key: string }>(() => {
@@ -83,19 +84,21 @@ export function WorkspacesProvider({ children }: { readonly children: ReactNode 
     // What a change has answered since is newer.
     if (changes.current === before) setState((previous) => ({ ...previous, ...loaded }));
   }, []);
-  useEffect(() => void reload(), [reload]);
+  const shown = view?.workspaces.find(({ id }) => id === opened.id);
+  // One that starts will have more to show, whichever page is open.
+  usePolling(reload, shown?.state === "starting" ? workspacesRefreshMs : undefined);
   const value = useMemo<WorkspacesData>(
     () => ({
       view,
       error,
       setView,
       reload,
-      opened: view?.workspaces.find(({ id }) => id === opened.id),
+      opened: shown,
       isOwn: opened.id === view?.own,
       openedKey: opened.key,
       open,
     }),
-    [view, error, setView, reload, opened, open],
+    [view, error, setView, reload, shown, opened, open],
   );
   return <WorkspacesContext.Provider value={value}>{children}</WorkspacesContext.Provider>;
 }
@@ -169,9 +172,12 @@ export function AppDataProvider(props: AppDataProviderProps): ReactElement {
   const [settingsAttempt, setSettingsAttempt] = useState(0);
   const [skillsAttempt, setSkillsAttempt] = useState(0);
   const [schedulesAttempt, setSchedulesAttempt] = useState(0);
-  const settingsLoad = useAsync(requestSettings, [settingsAttempt]);
-  const skillsLoad = useAsync(() => requestSkills(), [skillsAttempt]);
-  const schedulesLoad = useAsync(requestSchedules, [schedulesAttempt]);
+  const { opened } = useWorkspaces();
+  // Before the workspace runs it has none of this, so it is asked again once it does.
+  const isWaiting = opened !== undefined && opened.state !== "running";
+  const settingsLoad = useAsync(requestSettings, [settingsAttempt, isWaiting]);
+  const skillsLoad = useAsync(() => requestSkills(), [skillsAttempt, isWaiting]);
+  const schedulesLoad = useAsync(requestSchedules, [schedulesAttempt, isWaiting]);
   // Local edits win over the load they were based on; a reload replaces them.
   const [settingsOverride, setSettingsOverride] = useState<Override<SettingsView>>();
   const [schedulesOverride, setSchedulesOverride] =

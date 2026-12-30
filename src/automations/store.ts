@@ -241,14 +241,14 @@ export class AutomationStore extends JsonStore<StoredState> {
   }
 
   /**
-   * End those of them that do not go on, and answer with them and their
-   * schedules as they were. One without a session had not begun: it is due
-   * again, and not among them.
+   * End those of them that do not go on (`left`), and answer with them and
+   * their schedules as they were. One without a session had not begun: it is
+   * due again, and not among them.
    */
   public async recoverInterruptedRuns(
-    goOn: ReadonlySet<string>,
+    left: readonly RunOfSchedule[],
   ): Promise<readonly RunOfSchedule[]> {
-    const left = this.runsUnderWay().filter(({ run }) => !goOn.has(run.id));
+    if (left.length === 0) return [];
     return await this.mutate((draft) =>
       left.filter(({ run, automation }) => {
         if (run.threadId === null && isAsClaimed(automation, run)) {

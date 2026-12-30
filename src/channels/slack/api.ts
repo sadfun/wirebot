@@ -145,6 +145,20 @@ export function slackErrorCode(error: unknown): string | undefined {
   return typeof data?.error === "string" ? data.error : undefined;
 }
 
+/** What Slack answers in a trouble of its own, which passes. */
+const troubles: ReadonlySet<string> = new Set([
+  "fatal_error",
+  "internal_error",
+  "request_timeout",
+  "service_unavailable",
+]);
+
+/** Whether Slack said no, and would again. */
+export function isRefusal(error: unknown): boolean {
+  const code = slackErrorCode(error);
+  return code !== undefined && !troubles.has(code);
+}
+
 const refusedForItsForm: ReadonlySet<string | undefined> = new Set([
   "invalid_arguments",
   "invalid_blocks",
