@@ -195,7 +195,7 @@ export class ReplyView {
       await this.#stream.fail(this.errorText(failure)).catch(() => undefined);
       return this.settled({ ended: "failed", failure, text });
     } finally {
-      await this.dispose();
+      void this.dispose();
     }
   }
 

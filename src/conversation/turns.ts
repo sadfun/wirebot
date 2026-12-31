@@ -5,7 +5,6 @@
  * its own session.
  */
 import type { ProviderReference } from "../core/channel.js";
-import type { Logger } from "../shared/logger.js";
 import type { Database } from "../storage/database.js";
 import type { SessionRef } from "./session.js";
 
@@ -32,13 +31,8 @@ export interface CutShortTurn extends Turn {
   readonly id: number;
 }
 
-interface Row {
-  readonly id: number;
-  readonly turn: string;
-}
-
-/** A turn that restarts cut short more often in a row is left: it may be what stops Wirebot. */
-const restartLimit = 3;
+/** A turn that restarts cut short this often in a row does not go on: it may be what stops Wirebot. */
+export const restartLimit = 3;
 
 const goOn =
   "[Wirebot] Wirebot restarted and cut your turn short: go on where you left off. A command or other action you had started may have finished or may still be running, so before you repeat one that changes state, confirm that it did not. If you were done already, only give your last message again. This is what you were sent for that turn, some of which may not have reached you:";
@@ -57,46 +51,41 @@ export function goOnText({ words }: Turn): string {
 }
 
 /**
- * A turn is `working` until a stop of Wirebot leaves it `cut short`. Taken, it
- * is `going on`, and `working` again with the words that tell it to. Messages
- * that come before those begin a turn beside it, whose end is not its own.
+ * A turn is `working` until a stop of Wirebot leaves it `cut short`, and again
+ * from the words that have it go on. Messages that come before those begin a
+ * turn beside it, whose end is not its own.
  */
 export class Turns {
   readonly #database: Database;
 
   /** As Wirebot starts: what is there, its last stop cut short. */
-  public constructor(database: Database, logger: Logger) {
+  public constructor(database: Database) {
     this.#database = database;
-    database.transaction(() => {
-      const left = database.documents<Turn>(
-        "delete from turns where turn ->> 'restarts' >= $restartLimit returning turn",
-        { restartLimit },
-      );
-      for (const { chat } of left)
-        logger.warn("Left a turn alone that restarts kept cutting short", { chat });
-      database.run("update turns set state = 'cut short'");
-    });
+    database.run("update turns set state = 'cut short'");
   }
 
   /** Those that were cut short and wait to go on. */
   public get cutShort(): readonly CutShortTurn[] {
-    return this.#database
-      .all<Row>("select id, turn from turns where state = 'cut short' order by id")
-      .map(read);
+    return this.#database.documents(
+      "select json_set(turn, '$.id', id) from turns where state = 'cut short' order by id",
+    );
   }
 
   /**
-   * Take a turn that was cut short, to go on with it: false when it was
-   * stopped since. Only this counts as a restart, as a start that failed does
-   * not.
+   * Set about going on with a turn: false when it was stopped since. Only this
+   * counts as a restart, as a start that failed does not.
    */
   public take({ id }: CutShortTurn): boolean {
     return this.#database.run(
-      `update turns set state = 'going on',
-         turn = json_set(turn, '$.restarts', (turn ->> 'restarts') + 1)
-       where id = $id and state = 'cut short'`,
+      `update turns set turn = json_set(turn, '$.restarts', (turn ->> 'restarts') + 1)
+       where id = $id`,
       { id },
     );
+  }
+
+  /** The words that have a turn go on are on their way: they are all it had been sent. */
+  public goesOn({ id }: CutShortTurn): void {
+    this.#database.run("update turns set state = 'working' where id = $id", { id });
   }
 
   /** Give up a turn that was to go on. */
@@ -110,23 +99,13 @@ export class Turns {
 
   /** Words are on their way to a turn, which begins with them or takes them in. */
   public sent(turn: Omit<Turn, "words" | "restarts">, words: string): void {
-    const { key } = turn;
-    // Told to go on, it is told all it had been sent, which is there already.
-    const goesOn = "update turns set state = 'working' where key = $key and state = 'going on'";
-    if (words.startsWith(goOn) && this.#database.run(goesOn, { key })) return;
-    const row = this.#database.get<Row>(
-      "select id, turn from turns where key = $key and state = 'working' order by id desc",
-      { key },
-    );
-    const before = row === undefined ? { words: [], restarts: 0 } : read(row);
-    const now: Turn = { ...turn, words: [...before.words, words], restarts: before.restarts };
-    this.#database.run(
-      "insert or replace into turns (id, turn, state) values ($id, $turn, 'working')",
-      {
-        id: row?.id ?? null,
-        turn: JSON.stringify(now),
-      },
-    );
+    const takesIn = `update turns set turn = json_insert(turn, '$.words[#]', $words)
+      where id = (select max(id) from turns where key = $key and state = 'working')`;
+    if (this.#database.run(takesIn, { key: turn.key, words })) return;
+    const begun: Turn = { ...turn, words: [words], restarts: 0 };
+    this.#database.run("insert into turns (turn, state) values ($turn, 'working')", {
+      turn: JSON.stringify(begun),
+    });
   }
 
   /** A turn has ended. One that was cut short and has not gone on yet still does: a message came before it. */
@@ -138,8 +117,4 @@ export class Turns {
   public endIn(chat: string): boolean {
     return this.#database.run("delete from turns where chat = $chat", { chat });
   }
-}
-
-function read({ id, turn }: Row): CutShortTurn {
-  return { ...(JSON.parse(turn) as Turn), id };
 }

@@ -104,8 +104,8 @@ Everything personal lives in the **`/data` volume** and survives every update:
 | `/data/claude-home`  | Claude's sign-in, `settings.json` and sessions (`CLAUDE_CONFIG_DIR`)              |
 | `/data/shared`       | Skills and instructions every agent sees (see [Shared skills](#shared-skills-instructions-and-mcp-servers)) |
 | `/data/wirebot.db`   | What Wirebot keeps: chats and what was said in them, settings, tasks, schedules   |
-| `/data/workspaces.db` | The list of the [workspaces](#workspaces), with their bots' tokens encrypted     |
 | `/data/workspaces`   | The [workspaces](#workspaces) beside the main one, a folder each with all of the above but the two for software |
+| `/data/workspaces.db` | The list of the [workspaces](#workspaces), with their bots' tokens encrypted     |
 
 The agents run as an ordinary user with passwordless sudo, so `apt-get install` works — but apt installs land outside `/data` and disappear on the next image update. A one-off need can use apt; software worth keeping belongs in `/usr/local`, the home directory, or Homebrew. The bundled `wirebot-runtime` skill tells the agents so. Popular missing tools are good candidates for the image itself; open an issue.
 
@@ -205,7 +205,7 @@ A session is closed after ten minutes with nothing sent and nothing running, so 
 
 What a restart, an update or a crash of Wirebot cuts short goes on by itself: a chat's turn, a scheduled run, a handed-over task. The provider is told to go on where it left off, and to check what may have taken effect before it repeats it. What you stopped with `/stop` stays stopped, and work that three restarts in a row have cut short is left until you write again. Work goes on only with the provider it was with: if that one is no longer run here, you are told instead. Commands the provider had left running in the background are not started again.
 
-Wirebot keeps a transcript of each chat, which the agents can read and search, for what is older than they were given.
+Wirebot keeps all that was said in each chat. A provider that is given only a part of it gets the whole in a file, which it can read and search.
 
 **Settings → New chats** chooses the provider new chats start with, and each provider's starting values for the options it reports: model, reasoning effort, mode and so on.
 

@@ -462,6 +462,8 @@ describe("Wirebot with the real agents", () => {
         await writeFile(join(workspace, `first-${agent}.word`), "KINGFISHER\n");
         await writeFile(join(workspace, `own-${agent}.word`), "NIGHTJAR\n");
       });
+      // Otherwise the end of its process does.
+      main.storage.close();
       await start();
       await withEach(async (agent, other) => {
         const own = channel.exchangeIn(`works-${agent}`);

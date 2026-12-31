@@ -12,7 +12,7 @@ import {
   runStopped,
 } from "../conversation/service.js";
 import { parseSessionKey, sessionKey } from "../conversation/session.js";
-import { type CutShortTurn, goOnText, type Turns } from "../conversation/turns.js";
+import { type CutShortTurn, goOnText, restartLimit, type Turns } from "../conversation/turns.js";
 import type { ProviderReference } from "../core/channel.js";
 import { errorMessage } from "../shared/errors.js";
 import { ensureDirectory } from "../shared/fs.js";
@@ -82,23 +82,29 @@ export class ScheduledRunsEngine {
     this.#logger = options.logger;
   }
 
-  /** A messenger is up: what a restart cut short of its schedules goes on, and what is due starts. */
-  public start(connector: string): void {
-    const turns = new Map(this.#turns.cutShort.map((turn) => [turn.key, turn]));
-    for (const one of this.#store.runsUnderWay()) {
-      if (one.automation.conversation.provider !== connector) continue;
-      const turn = turns.get(one.run.id);
+  /**
+   * A messenger is up: what a restart cut short of its schedules goes on, and
+   * what is due starts. Of the turns that were cut short in its chats, answers
+   * with those that are of no schedule's run.
+   */
+  public start(connector: string, turns: readonly CutShortTurn[]): readonly CutShortTurn[] {
+    const underWay = this.#store
+      .runsUnderWay()
+      .filter(({ automation }) => automation.conversation.provider === connector);
+    for (const one of underWay) {
+      const turn = turns.find(({ key }) => key === one.run.id);
       try {
         if (turn === undefined) this.interrupt(one.run.id);
-        else if (this.#turns.take(turn)) this.#cutShort = [...this.#cutShort, { ...one, turn }];
+        else this.#cutShort = [...this.#cutShort, { ...one, turn }];
       } catch (error) {
         // What could not be kept holds up no other.
-        this.#logger.error("Could not take up a scheduled run after a restart", error);
+        this.#logger.error("Could not end a scheduled run that a restart cut short", error);
       }
     }
     this.#connected.add(connector);
     this.#timer ??= setInterval(() => this.startDue(), pollIntervalMs).unref();
     this.startDue();
+    return turns.filter(({ key }) => !underWay.some(({ run }) => run.id === key));
   }
 
   /** A run that a restart cut short does not go on. */
@@ -187,12 +193,11 @@ export class ScheduledRunsEngine {
   /** Go on with a run a restart cut short, in its session, or let it wait for its lane. */
   private async goOn(one: CutShort): Promise<void> {
     const { automation, run, turn } = one;
-    if (!(await this.#mayGoOn(turn.owner))) {
+    const isAllowed = await this.#mayGoOn(turn.owner);
+    if (!isAllowed || turn.restarts >= restartLimit) {
+      this.interrupt(run.id);
       this.#cutShort = this.#cutShort.filter((other) => other !== one);
-      this.#storage.transaction(() => {
-        this.#turns.giveUp(turn);
-        this.interrupt(run.id);
-      });
+      this.#turns.giveUp(turn);
       return;
     }
     // What a task it handed over found waits for the same lane.
@@ -245,7 +250,7 @@ export class ScheduledRunsEngine {
     const place = placeOf(automation, run);
     try {
       // Stopped by a person while it waited to go on.
-      if (turn !== undefined && !this.#turns.has(run.id)) throw runStopped();
+      if (turn !== undefined && !this.#turns.take(turn)) throw runStopped();
       const answer = await this.runAgent(automation, run, signal, turn);
       // An answer that could not be posted is a run that failed: nobody heard of it.
       await this.#messages.answer(place, answer, signal);
@@ -298,6 +303,7 @@ export class ScheduledRunsEngine {
       },
       model: automation.model ?? undefined,
       effort: automation.reasoningEffort ?? undefined,
+      goesOn: turn,
       signal,
       started: (session) => this.#store.recordRunSession(run.id, sessionKey(session)),
     });

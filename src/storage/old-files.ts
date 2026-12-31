@@ -38,20 +38,22 @@ interface OldSchedule {
 const lineEnd = /\r?\n|[\r\u2028\u2029]/u;
 
 export function takeOver(folder: string, database: Database, logger: Logger): void {
-  /** Put in what a file of one of these versions holds, whole or not at all. */
+  /** Put in what a file of one of these versions holds. */
   const take = <Old>(name: string, versions: readonly number[], put: (old: Old) => void): void => {
     const path = join(folder, name);
-    const text = contents(path);
+    const text = unlessMissing(() => readFileSync(path, "utf8"));
     if (text === undefined) return;
+    let old: Old & { readonly version: number };
     try {
-      const old = JSON.parse(text) as Old & { readonly version: number };
+      old = JSON.parse(text);
       if (!versions.includes(old.version)) throw new Error("It is of no version known here.");
-      database.transaction(() => put(old));
     } catch (error) {
       // Without its schedules Wirebot would look well and do nothing.
       if (name === "automations.json") throw new Error(`Could not read ${path}.`, { cause: error });
       logger.warn("Left out a file of an older Wirebot that could not be read", { path, error });
+      return;
     }
+    put(old);
   };
 
   take<{ readonly version: number }>("settings.json", [1, 2], ({ version: _, ...settings }) => {
@@ -103,18 +105,13 @@ export function takeOver(folder: string, database: Database, logger: Logger): vo
     }
   });
 
-  take<{ tasks: readonly { id: string; opened?: { key: string } }[] }>(
-    "tasks.json",
-    [1],
-    ({ tasks }) => {
-      for (const task of tasks) {
-        database.run("insert or ignore into tasks (task, chat) values ($task, $chat)", {
-          task: JSON.stringify(task),
-          chat: task.opened?.key ?? `task:${task.id}`,
-        });
-      }
-    },
-  );
+  take<{ tasks: readonly object[] }>("tasks.json", [1], ({ tasks }) => {
+    for (const task of tasks) {
+      database.run("insert or ignore into tasks (task) values ($task)", {
+        task: JSON.stringify(task),
+      });
+    }
+  });
 
   take<{
     automations: ById<OldSchedule>;
@@ -151,15 +148,11 @@ export function takeOver(folder: string, database: Database, logger: Logger): vo
   for (const name of unlessMissing(() => readdirSync(records)) ?? []) {
     if (!name.endsWith(".jsonl")) continue;
     const chat = basename(name, ".jsonl");
-    const lines = (contents(join(records, name)) ?? "").split(lineEnd);
+    const lines = readFileSync(join(records, name), "utf8").split(lineEnd);
     for (const [number, entry] of lines.filter(isJson).entries()) {
       database.run("insert into entries values ($chat, $number, $entry)", { chat, number, entry });
     }
   }
-}
-
-function contents(path: string): string | undefined {
-  return unlessMissing(() => readFileSync(path, "utf8"));
 }
 
 /** Any other failure to read is no reason to start without what is there. */

@@ -168,7 +168,7 @@ async function isolation(
   ];
   // The programs people installed for all, as the image links them (Dockerfile).
   const programs = ["usr-local", "linuxbrew"].map((name) => join(base.dataDirectory, name));
-  const kept = [eventsDirectory(data), join(data, "transcripts"), receivedFiles(data), library];
+  const kept = [eventsDirectory(data), join(data, "records"), receivedFiles(data), library];
   await Promise.all([...own, ...kept].map(ensureDirectory));
   await chmod(temporary, 0o700);
   const readable = [...kept, ...programs.filter((path) => existsSync(path))];

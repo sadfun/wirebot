@@ -1,16 +1,12 @@
 /** The schedules and their runs. */
 import { truncate } from "../shared/text.js";
 import type { Database } from "../storage/database.js";
-import {
-  type AutomationDefinition,
-  type AutomationRun,
-  automationDefinitionSchema,
-  maximumError,
-  maximumReason,
-} from "./types.js";
+import type { AutomationDefinition, AutomationRun } from "./types.js";
 
 /** How many ended runs are kept of a schedule, the latest: one may run every minute. */
 const keptRuns = 100;
+/** The longest reason why a schedule waits, or was paused, that is kept. */
+const maximumReason = 1_000;
 
 /** The start of a run: the schedule moves on to its next, or to none. */
 export interface AutomationRunClaim {
@@ -74,8 +70,12 @@ export class AutomationStore {
     return this.#database.get(running, { id }) !== undefined;
   }
 
-  public putAutomation(automation: AutomationDefinition): void {
-    this.keep(automationDefinitionSchema.parse(automation));
+  public keep(automation: AutomationDefinition): void {
+    this.#database.run(
+      `insert into schedules values ($id, $schedule, 0)
+       on conflict do update set schedule = $schedule, is_over = 0`,
+      { id: automation.id, schedule: JSON.stringify(automation) },
+    );
   }
 
   public updateAutomation(
@@ -84,7 +84,7 @@ export class AutomationStore {
   ): AutomationDefinition | undefined {
     const current = this.getAutomation(id);
     if (current === undefined) return undefined;
-    const updated = automationDefinitionSchema.parse(update(current));
+    const updated = update(current);
     this.keep(updated);
     return updated;
   }
@@ -152,17 +152,16 @@ export class AutomationStore {
 
   /** Record how a run ended, and with it what becomes of a schedule that has no other to come. */
   public completeRun(id: string, outcome: AutomationRunOutcome): void {
-    const run = this.findRun(id)?.run;
-    if (run?.status !== "running") return;
+    const found = this.findRun(id);
+    if (found?.run.status !== "running") return;
+    const { run, automation } = found;
     this.#database.transaction(() => {
       this.keepRun({
         ...run,
         status: outcome.status,
         finishedAt: new Date().toISOString(),
-        error: outcome.status === "succeeded" ? null : truncate(outcome.error, maximumError),
+        error: outcome.status === "succeeded" ? null : outcome.error,
       });
-      const automation = this.getAutomation(run.automationId);
-      if (automation === undefined) return;
       if (automation.schedule.type === "recurring") {
         if (automation.status !== "active" || automation.nextRunAt !== null) return;
         const over =
@@ -215,14 +214,6 @@ export class AutomationStore {
         values,
       )
       .map(({ run, automation }) => ({ run: JSON.parse(run), automation: JSON.parse(automation) }));
-  }
-
-  private keep(automation: AutomationDefinition): void {
-    this.#database.run(
-      `insert into schedules values ($id, $schedule, 0)
-       on conflict do update set schedule = $schedule, is_over = 0`,
-      { id: automation.id, schedule: JSON.stringify(automation) },
-    );
   }
 
   private keepRun(run: AutomationRun): void {

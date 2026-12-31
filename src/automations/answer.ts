@@ -80,7 +80,7 @@ export class RunMessages {
       const lost = await this.publish(place.target, message);
       this.record(place, answer, message.text, delivered(files, lost));
     } finally {
-      await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+      void rm(staging, { recursive: true, force: true }).catch(() => undefined);
     }
   }
 

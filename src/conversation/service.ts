@@ -46,7 +46,7 @@ import {
 } from "./session.js";
 import { modelOf, type OpenRequest, type Sessions } from "./sessions.js";
 import type { Incoming, Transcripts, Unseen } from "./transcript.js";
-import { type Turns, turnOf } from "./turns.js";
+import { type CutShortTurn, type Turns, turnOf } from "./turns.js";
 import {
   answerNote,
   queuedNote,
@@ -89,13 +89,19 @@ export interface ChatMessage {
 /** The chat a session is opened for. */
 export type ChatRequest = Pick<OpenRequest, "conversationKey" | "connector" | "unattended">;
 
+/** What is on record of words from when they are on their way. */
+export interface OnRecord {
+  /** Writes something with them, once a restart would bring them again. */
+  readonly kept?: (() => void) | undefined;
+  /** The turn that they have go on, with the agent it was with alone. */
+  readonly goesOn?: CutShortTurn | undefined;
+}
+
 /** A message as it goes to a session: its words, and what the session has not been told. */
-interface Prompt {
+interface Prompt extends OnRecord {
   readonly blocks: readonly ContentBlock[];
   readonly said: Incoming;
   readonly briefed: Briefed | undefined;
-  /** Kept with the words, once a restart would bring them again. */
-  readonly kept?: (() => void) | undefined;
 }
 
 export interface ScheduledTurn {
@@ -109,6 +115,8 @@ export interface ScheduledTurn {
   readonly invocation: Invocation;
   readonly model?: string | undefined;
   readonly effort?: string | undefined;
+  /** The turn of a run that a restart cut short. */
+  readonly goesOn: CutShortTurn | undefined;
   /** The lease's signal: a stop of the chat ends the run. */
   readonly signal: AbortSignal;
   /** Keeps the run's session, with what is sent to it: it can be continued however it ends. */
@@ -698,24 +706,23 @@ export class Conversations {
   /**
    * Send the chat's agent words that no person wrote there, such as how a task
    * it handed over ended: into its work for the same person, or as a turn of
-   * its own. False when a stop came before the agent took them in. What `kept`
-   * writes is kept with them, once a restart would bring them again; `agent`
-   * is the one they are for alone.
+   * its own. False when a stop came before the agent took them in.
    */
   public async tell(
     request: ChatRequest,
     said: Incoming,
     invocation: Invocation,
-    { kept, agent }: { kept?: Prompt["kept"]; agent?: string | undefined } = {},
+    onRecord: OnRecord = {},
   ): Promise<boolean> {
     const key = request.conversationKey;
     const work = this.sideWork(key);
     try {
+      const agent = onRecord.goesOn?.agent;
       this.requireSession(key, agent);
       const compose = async (session: LiveSession): Promise<Prompt> => {
         // The chat may have moved to another agent while the words waited.
         this.requireSession(key, agent);
-        return { ...(await this.promptOf(session, said)), kept };
+        return { ...(await this.promptOf(session, said)), ...onRecord };
       };
       return await (await this.deliver(request, invocation, work, compose)).taken;
     } catch (error) {
@@ -739,7 +746,7 @@ export class Conversations {
     said: Incoming,
     invocation: Invocation,
     signal: AbortSignal,
-    kept?: () => void,
+    onRecord: OnRecord,
   ): Promise<RunTold> {
     const key = request.conversationKey;
     for (;;) {
@@ -752,7 +759,7 @@ export class Conversations {
         const prompt = await this.promptOf(session, said);
         if (signal.aborted) return { told: { taken: false } };
         if (session.busy) return { behind: session };
-        const sent = await this.dispatch(session, { ...prompt, kept }, invocation);
+        const sent = await this.dispatch(session, { ...prompt, ...onRecord }, invocation);
         const taken = await sent.taken;
         const reply = await sent.view?.result;
         return { told: { taken, answer: reply && answerOf(session, reply) } };
@@ -804,7 +811,7 @@ export class Conversations {
     }
     // On record before the agent hears of it: whatever it may have done, no restart begins it anew.
     const kept = (): void => turn.started(session.ref);
-    this.underWay(session, { ...prompt, kept }, turn.invocation);
+    this.underWay(session, { ...prompt, kept, goesOn: turn.goesOn }, turn.invocation);
     // Nobody watches it work: its last message is posted once it is done, or why it is not.
     return answerOf(session, await this.promptAlone(session, prompt, turn.invocation));
   }
@@ -1065,7 +1072,8 @@ export class Conversations {
       ...(run === undefined ? {} : { run: { ...run, ...session.ref } }),
     };
     this.#storage.transaction(() => {
-      this.#turns.sent(turn, prompt.said.text);
+      if (prompt.goesOn === undefined) this.#turns.sent(turn, prompt.said.text);
+      else this.#turns.goesOn(prompt.goesOn);
       prompt.kept?.();
     });
   }

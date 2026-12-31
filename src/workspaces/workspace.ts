@@ -112,9 +112,8 @@ export async function startWorkspace(
   const outboundDirectory = join(data, "outbound");
 
   await Promise.all([outboundDirectory, eventsDirectory(data)].map(ensureDirectory));
-  // Closed last: what the others leave as they stop is still kept.
+  // Closed by the end of Wirebot: an answer on its way to a messenger is kept after the last stop.
   const storage = openWorkspaceData(data, logger.child({ component: "storage" }));
-  resources.push({ stop: async () => storage.close() });
   const environment = await startNativeAccess(config, logger, resources);
   const agents = await createAgents(config, logger, environment);
   resources.push(agents);
@@ -129,8 +128,8 @@ export async function startWorkspace(
   const automations = new AutomationStore(storage);
   const records = new SessionRecords(storage);
   const tasks = new Tasks(storage);
-  const turns = new Turns(storage, logger.child({ component: "turns" }));
-  const transcripts = new Transcripts(storage, join(data, "transcripts"));
+  const turns = new Turns(storage);
+  const transcripts = new Transcripts(storage, join(data, "records"));
 
   const mcp = new WirebotMcpServer(logger.child({ component: "mcp" }));
   resources.push(mcp);
@@ -256,8 +255,8 @@ export async function startWorkspace(
   /** What the last stop cut short in a messenger's chats goes on: scheduled runs first, and then all the rest. */
   const goOn = (connector: string): void => {
     if (host.ending.aborted) return;
-    scheduledRuns.start(connector);
-    delegations.start(connector);
+    const cutShort = turns.cutShort.filter((turn) => turn.connector === connector);
+    delegations.start(connector, scheduledRuns.start(connector, cutShort));
   };
   const problems = new Map<string, string>();
   const connect = async (channel: MessagingChannel): Promise<void> => {

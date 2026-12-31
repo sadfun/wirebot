@@ -31,17 +31,18 @@ const workspaceTables = [
     primary key (chat, number)
   ) strict`,
   `create table turns (
-    id integer primary key,
+    -- Whoever goes on with a turn holds its number for a while: it never comes to name another.
+    id integer primary key autoincrement,
     turn text not null,
-    state text not null check (state in ('working', 'cut short', 'going on')),
+    state text not null check (state in ('working', 'cut short')),
     key text not null as (turn ->> 'key'),
     chat text not null as (turn ->> 'chat')
   ) strict`,
   `create table tasks (
     number integer primary key,
     task text not null,
-    chat text not null,
     id text not null unique as (task ->> 'id'),
+    chat text not null as (coalesce(task ->> '$.opened.key', 'task:' || (task ->> 'id'))),
     giver text not null as (task ->> '$.from.chat'),
     state text not null as (task ->> 'state')
   ) strict`,

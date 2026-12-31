@@ -88,7 +88,7 @@ export async function seedFile(path: string, contents: string): Promise<void> {
   }
 }
 
-/** Replace a file at once or not at all. In place, so that nothing else runs meanwhile: for small files. */
+/** Replace a file at once or not at all. In place, so that nothing else runs meanwhile. */
 export function atomicWriteFile(path: string, contents: string, mode: number = 0o600): void {
   mkdirSync(dirname(path), { recursive: true });
   const temporaryPath = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;

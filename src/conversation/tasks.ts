@@ -46,7 +46,7 @@ export interface Task {
   readonly reported: boolean;
 }
 
-/** The chat a task runs in: the one opened for it, or one nobody sees. */
+/** The chat a task runs in, as the database works it out too: the one opened for it, or one nobody sees. */
 export function chatOf(task: Pick<Task, "id" | "opened">): string {
   return task.opened?.key ?? `task:${task.id}`;
 }
@@ -90,10 +90,7 @@ export class Tasks {
   }
 
   public add(task: Task): void {
-    this.#database.run("insert into tasks (task, chat) values ($task, $chat)", {
-      task: JSON.stringify(task),
-      chat: chatOf(task),
-    });
+    this.#database.run("insert into tasks (task) values ($task)", { task: JSON.stringify(task) });
   }
 
   /** Change a task, and return it as it then is; undefined when it is not there. */

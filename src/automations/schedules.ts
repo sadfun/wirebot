@@ -154,7 +154,7 @@ export class Schedules {
       updatedAt: now.toISOString(),
       revision: 0,
     };
-    this.#store.putAutomation(automation);
+    this.#store.keep(automation);
     return this.described(automation);
   }
 

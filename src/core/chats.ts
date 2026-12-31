@@ -58,15 +58,16 @@ export class Chats {
    * first, with the ids the messenger's own API knows them by.
    */
   public find(words: string, limit: number): readonly object[] {
+    const sought = words.toLowerCase();
     return this.#database
-      .all<{ readonly key: string; readonly chat: string }>(
-        `select key, chat from chats
-         where instr(lower(key || ' ' || chat), lower($words))
-         order by chat ->> 'lastActive' desc limit $limit`,
-        { words, limit },
+      .documents<KnownChat & { readonly key: string }>(
+        "select json_set(chat, '$.key', key) from chats order by chat ->> 'lastActive' desc",
       )
-      .map(({ key, chat }) => {
-        const { channel, title, direct, people, lastActive }: KnownChat = JSON.parse(chat);
+      .filter(({ key, title = "", people }) =>
+        [key, title, ...people].some((text) => text.toLowerCase().includes(sought)),
+      )
+      .slice(0, limit)
+      .map(({ key, channel, title, direct, people, lastActive }) => {
         const ids = this.#channels.get(channel)?.idsOf?.(key);
         return { messenger: channel, ids, title, direct, people, last_active: lastActive };
       });
