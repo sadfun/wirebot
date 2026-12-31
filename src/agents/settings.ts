@@ -79,7 +79,7 @@ export class AgentSettings {
       if (value !== undefined && this.#agents.find(value) === undefined) {
         throw new BridgeError(`There is no provider ${value}.`, "UNKNOWN_AGENT");
       }
-      await this.#store.update((settings) => ({ ...settings, defaultAgent: value ?? null }));
+      this.#store.update((settings) => ({ ...settings, defaultAgent: value ?? null }));
       return;
     }
     const [agentId = "", configId = ""] = splitKey(key);
@@ -94,7 +94,7 @@ export class AgentSettings {
     }
     // The agent's own default is no choice: picked, it goes on following the agent's default.
     const chosen = parsed === option.currentValue ? undefined : parsed;
-    await this.#store.update((settings) => {
+    this.#store.update((settings) => {
       const values = { ...settings.agentOptions[agentId], [configId]: chosen };
       return {
         ...settings,

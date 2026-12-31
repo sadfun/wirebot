@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { JsonStore } from "../shared/json-store.js";
-import type { Logger } from "../shared/logger.js";
+import type { Database } from "../storage/database.js";
 
 const nameValue = z.strictObject({
   name: z.string().trim().min(1).max(200),
@@ -56,39 +55,26 @@ const defaults: WirebotSettings = {
   mcpServers: [],
 };
 
-const storedSchema = z.union([
-  settingsSchema.extend({ version: z.literal(2) }),
-  z
-    .strictObject({ version: z.literal(1), remoteClientContext: z.boolean() })
-    .transform((stored) => ({
-      ...defaults,
-      version: 2 as const,
-      remoteClientContext: stored.remoteClientContext,
-    })),
-]);
+export class WirebotSettingsStore {
+  readonly #database: Database;
 
-type Stored = WirebotSettings & { readonly version: 2 };
-
-export class WirebotSettingsStore extends JsonStore<Stored> {
-  public constructor(path: string, logger: Logger) {
-    super(
-      path,
-      storedSchema,
-      { version: 2, ...defaults },
-      logger,
-      "Ignoring invalid Wirebot settings",
-    );
+  public constructor(database: Database) {
+    this.#database = database;
   }
 
   public read(): WirebotSettings {
-    const { version: _version, ...settings } = this.state;
-    return settings;
+    const [stored] = this.#database.documents<Partial<WirebotSettings>>(
+      "select settings from settings",
+    );
+    return { ...defaults, ...stored };
   }
 
   /** Apply `change` to the settings as they are now, so that no change undoes another. */
-  public async update(change: (current: WirebotSettings) => unknown): Promise<WirebotSettings> {
+  public update(change: (current: WirebotSettings) => unknown): WirebotSettings {
     const settings = settingsSchema.parse(change(this.read()));
-    await this.persist({ version: 2, ...settings });
+    this.#database.run("insert or replace into settings values (1, $settings)", {
+      settings: JSON.stringify(settings),
+    });
     return settings;
   }
 }

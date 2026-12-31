@@ -103,8 +103,8 @@ Everything personal lives in the **`/data` volume** and survives every update:
 | `/data/codex-home`   | Codex's sign-in, `config.toml` and sessions (`CODEX_HOME`)                        |
 | `/data/claude-home`  | Claude's sign-in, `settings.json` and sessions (`CLAUDE_CONFIG_DIR`)              |
 | `/data/shared`       | Skills and instructions every agent sees (see [Shared skills](#shared-skills-instructions-and-mcp-servers)) |
-| `/data/transcripts`  | What was said in each chat, with every agent, for the agents to read back         |
-| `/data/*.json`       | Wirebot conversations, settings, and scheduled runs                               |
+| `/data/wirebot.db`   | What Wirebot keeps: chats and what was said in them, settings, tasks, schedules   |
+| `/data/workspaces.db` | The list of the [workspaces](#workspaces), with their bots' tokens encrypted     |
 | `/data/workspaces`   | The [workspaces](#workspaces) beside the main one, a folder each with all of the above but the two for software |
 
 The agents run as an ordinary user with passwordless sudo, so `apt-get install` works — but apt installs land outside `/data` and disappear on the next image update. A one-off need can use apt; software worth keeping belongs in `/usr/local`, the home directory, or Homebrew. The bundled `wirebot-runtime` skill tells the agents so. Popular missing tools are good candidates for the image itself; open an issue.
@@ -117,7 +117,7 @@ Anything with access to the container has access to everything in it, including 
 
 ### What the agents cannot reach
 
-An agent has root in the container and may do there what it likes, except for two things: it cannot read the messengers' tokens, and it cannot change Wirebot itself, which is in `/wirebot`. The kernel's [Landlock](https://landlock.io) sees to it, with `sudo` too. Wirebot itself runs on nothing of the system, which the agents can change: it has its own libraries, and trusts only the certificate authorities built into it. Everything in `/data` is open to the agents: the providers' sign-ins, the transcripts, and Wirebot's settings and schedules. So is the bot, through [its API](#the-messengers-own-apis). With several workspaces you can [keep the agents of each to its own files](#keeping-workspaces-apart).
+An agent has root in the container and may do there what it likes, except for two things: it cannot read the messengers' tokens, and it cannot change Wirebot itself, which is in `/wirebot`. The kernel's [Landlock](https://landlock.io) sees to it, with `sudo` too. Wirebot itself runs on nothing of the system, which the agents can change: it has its own libraries, and trusts only the certificate authorities built into it. Everything in `/data` is open to the agents: the providers' sign-ins, and what Wirebot keeps. So is the bot, through [its API](#the-messengers-own-apis). With several workspaces you can [keep the agents of each to its own files](#keeping-workspaces-apart).
 
 - **It needs** Linux 5.19 and Docker 23, or newer. Without them, as on Ubuntu 22.04 with its original kernel or in Docker Desktop, Wirebot works all the same and says on the first line of its log that nothing keeps the agents from either.
 - **To enter the container**, run `docker compose exec wirebot as-agent bash`: you are the agents' user there, with their rights. A plain `docker compose exec wirebot bash` has the tokens in its environment, and runs programs an agent may have changed.
@@ -274,7 +274,7 @@ A new workspace and its first bots interrupt nobody. To change the bots of one t
 
 Each bot connects by itself: a messenger that is down, or refuses its bot, holds up nothing in the others. The workspace's page says which bot does not work, and why. If you put a bot of another workspace into `.env`, that workspace does not run until it has one of its own again.
 
-The bots' tokens are encrypted in `/data/workspaces.json` under the tokens of the main workspace's bots, each of which opens them. So with several there, you can replace one at a time; once all are others, enter the other workspaces' again.
+The bots' tokens are encrypted in `/data/workspaces.db` under the tokens of the main workspace's bots, each of which opens them. So with several there, you can replace one at a time; once all are others, enter the other workspaces' again.
 
 ### Keeping workspaces apart
 

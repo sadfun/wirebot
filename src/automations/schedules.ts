@@ -154,7 +154,7 @@ export class Schedules {
       updatedAt: now.toISOString(),
       revision: 0,
     };
-    await this.#store.putAutomation(automation);
+    this.#store.putAutomation(automation);
     return this.described(automation);
   }
 
@@ -166,7 +166,7 @@ export class Schedules {
     expectedRevision?: number,
   ): Promise<ManagedSchedule> {
     await this.requireAllowed(person);
-    const updated = await this.#store.updateAutomation(id, (current) => {
+    const updated = this.#store.updateAutomation(id, (current) => {
       if (expectedRevision !== undefined && current.revision !== expectedRevision) {
         throw new ScheduleError(
           "conflict",
@@ -182,7 +182,7 @@ export class Schedules {
   /** Delete a schedule for good, with the record of its runs. */
   public async delete(person: ScheduleAsker, id: string): Promise<void> {
     await this.requireAllowed(person);
-    if (!(await this.#store.deleteAutomation(id))) throw notFound();
+    if (!this.#store.deleteAutomation(id)) throw notFound();
   }
 
   /** Move a chat to the session of a run that spoke in it. */

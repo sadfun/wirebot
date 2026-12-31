@@ -36,7 +36,7 @@ for file in workspace/file home/.ssh/config events/kept; do
   ln -sf "$other/$file" ~/link && cannot cat ~/link
 done
 cannot ls /data
-for file in /data/workspaces.json /data/settings.json; do cannot cat "$file"; done
+for file in /data/workspaces.db /data/wirebot.db; do cannot cat "$file"; done
 for path in /usr/local/bin/new /etc/new /tmp/new /var/tmp/new /dev/shm/new /new /home/linuxbrew/new \
   /data/workspaces/new; do cannot tee "$path"; done
 # The messengers' APIs for the other's agents, with their tokens.
@@ -61,18 +61,21 @@ PROBE
 # token below.
 bots=NqrHNe8_qEau7qIum6g4e-TRjxsY9u_aD9cSha5RRU_AQjQkchFi_jIz00nFr47QU774whQZMorEXwcIVJmcEj7KcvaXkO2IJ8dtVbdRM7BZxkkt213EQnPR9cXnImGLuDqbc2LWiCKq13l12TDcI1erDZHNsg
 linked_bots=dvfm9DvTD4y7yrzdq0gHjQdtiRQrRUq8Y1LmVhhdwu5HSPPU3M7kpKEv32WGTTJ0J5ExS_pjewtzUveM9J8hVWvHkCjSqpwRYigB4nfHpcWecVdIb2hns45dU40aUBFqqK5nYta0IXcdbNyTEMXCEg0jZtDYgQ
+# Wirebot makes its databases itself, at a first start.
+docker run -d --name "$name" --network none -v "$name:/data" -e WIREBOT_TUNNEL=off \
+  -e WIREBOT_ISOLATION=on -e TELEGRAM_BOT_TOKEN=123456:STOLEN-0123456789abcdefghij \
+  -e TELEGRAM_ALLOWED_USER_IDS=1 "$image" >/dev/null
+docker exec "$name" bash -c 'for try in {1..200}; do [ ! -e /data/wirebot.db ] || exit 0; sleep .1; done; exit 1' ||
+  { docker logs "$name" >&2; exit 1; }
+docker stop "$name" >/dev/null
 docker run --rm -i -v "$name:/data" --entrypoint bash "$image" -eu <<PREPARE
 mkdir -p /data/{workspace,home/.ssh,services/probe,events} \
   /data/workspaces/other/{workspace,home/.ssh,services/probe,events}
-cat >/data/workspaces.json <<'JSON'
-{ "version": 1, "isolated": false, "workspaces": [
-  { "id": "main", "name": "Main", "skills": [], "slot": 0, "bots": null },
-  { "id": "other", "name": "Other", "skills": [], "slot": 1, "bots": ["$bots"] },
-  { "id": "linked", "name": "Linked", "skills": [], "slot": 2, "bots": ["$linked_bots"] }
-] }
-JSON
-echo '{}' >/data/settings.json
-touch /data/.wirebot-workspaces
+sqlite3 /data/workspaces.db <<'SQL'
+insert into workspaces (id, workspace) values
+  ('other', '{ "id": "other", "name": "Other", "skills": [], "slot": 1, "bots": ["$bots"] }'),
+  ('linked', '{ "id": "linked", "name": "Linked", "skills": [], "slot": 2, "bots": ["$linked_bots"] }');
+SQL
 cat >/data/probe <<'PROBE'
 $probe
 PROBE
@@ -88,9 +91,7 @@ ln -s /data/outside /data/workspaces/other/codex-home/skills
 ln -s /data/home /data/workspaces/linked/home
 chown -R 1000:1000 /data
 PREPARE
-docker run -d --name "$name" --network none -v "$name:/data" -e WIREBOT_TUNNEL=off \
-  -e WIREBOT_ISOLATION=on -e TELEGRAM_BOT_TOKEN=123456:STOLEN-0123456789abcdefghij \
-  -e TELEGRAM_ALLOWED_USER_IDS=1 "$image" >/dev/null
+docker start "$name" >/dev/null
 
 status=0
 for own in /data /data/workspaces/other; do

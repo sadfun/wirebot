@@ -78,7 +78,7 @@ export class RunMessages {
       };
       if (signal.aborted) throw runStopped();
       const lost = await this.publish(place.target, message);
-      await this.record(place, answer, message.text, delivered(files, lost));
+      this.record(place, answer, message.text, delivered(files, lost));
     } finally {
       await rm(staging, { recursive: true, force: true }).catch(() => undefined);
     }
@@ -110,14 +110,14 @@ export class RunMessages {
   }
 
   /** Posted, the answer is the run's whatever the record makes of it: a failure here only logs. */
-  private async record(
+  private record(
     place: RunPlace,
     { agent, model, sessionId }: RunAnswer,
     text: string,
     files: readonly string[],
-  ): Promise<void> {
+  ): void {
     try {
-      await this.#options.transcripts.append(place.chat, {
+      this.#options.transcripts.append(place.chat, {
         at: new Date().toISOString(),
         role: "agent",
         agent,

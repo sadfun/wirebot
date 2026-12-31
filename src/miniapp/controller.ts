@@ -104,7 +104,7 @@ export class MiniAppController {
 
   public async updateWirebot(input: unknown): Promise<void> {
     const update = wirebotUpdateSchema.parse(input);
-    await this.#store.update((current) => ({ ...current, ...update }));
+    this.#store.update((current) => ({ ...current, ...update }));
     // Open chats take up MCP servers that changed, those at work once they are done.
     this.#sessions.refresh();
   }

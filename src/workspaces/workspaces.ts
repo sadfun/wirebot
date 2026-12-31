@@ -11,7 +11,6 @@
  */
 import { randomBytes } from "node:crypto";
 import { rm } from "node:fs/promises";
-import { join } from "node:path";
 import {
   type AppConfig,
   type Messengers,
@@ -29,6 +28,7 @@ import { withTimeout } from "../shared/async.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { capitalize, latinWords } from "../shared/text.js";
+import type { Database } from "../storage/database.js";
 import { ownTemporary, whyNotIsolated, workspaceConfig, workspaceFolder } from "./config.js";
 import {
   type BotVariables,
@@ -112,6 +112,7 @@ export class Workspaces {
 
   public constructor(
     config: AppConfig,
+    registry: Database,
     logger: Logger,
     ending: AbortController,
     channelsFor?: ChannelFactory,
@@ -123,16 +124,10 @@ export class Workspaces {
     const { telegram, slack, discord } = config;
     const secrets = [telegram, slack, discord].flatMap((bot) => bot?.botToken ?? []);
     this.#store = new WorkspaceStore(
-      join(config.dataDirectory, "workspaces.json"),
+      registry,
       // Without a bot of its own Wirebot does not run, but in tests.
       secrets.length === 0 ? [crypto.randomUUID()] : secrets,
-      logger.child({ component: "workspace-store" }),
     );
-  }
-
-  /** Read which workspaces there are. */
-  public async load(): Promise<void> {
-    await this.#store.load();
   }
 
   /** Start all of them, and wait for the first that runs: a start of which none does has failed. */
@@ -218,7 +213,7 @@ export class Workspaces {
     let slot = 0;
     while (taken.has(slot)) slot += 1;
     const made = this.changed({ id: newId(name), name, skills: [], slot, bots: null }, changes);
-    await this.#store.add(made);
+    this.#store.add(made);
     this.run(made.id);
     await this.running(made.id);
     return made.id;
@@ -232,7 +227,7 @@ export class Workspaces {
         "MAIN_WORKSPACE",
       );
     }
-    await this.#store.change(this.changed(stored, changes));
+    this.#store.change(this.changed(stored, changes));
     // Whatever else changed, it reads as it goes.
     if (changes.bots !== undefined && this.#runs.has(id)) this.restart();
     this.run(id);
@@ -245,7 +240,7 @@ export class Workspaces {
       throw new BridgeError("The main workspace stays.", "MAIN_WORKSPACE");
     }
     const { name } = this.stored(id);
-    await this.#store.remove(id);
+    this.#store.remove(id);
     if (this.#runs.has(id)) {
       this.restart();
       return;
@@ -264,7 +259,7 @@ export class Workspaces {
     if (fixed) throw new BridgeError("WIREBOT_ISOLATION decides on this.", "NO_ISOLATION");
     if (on && problem !== undefined) throw new BridgeError(problem, "NO_ISOLATION");
     if (on === this.isolated) return;
-    await this.#store.setIsolated(on);
+    this.#store.setIsolated(on);
     this.restart();
   }
 
@@ -310,7 +305,7 @@ export class Workspaces {
   private async deleteFiles(id: string): Promise<void> {
     for (const folder of [workspaceFolder(this.#config, id), ownTemporary(id)])
       await rm(folder, { recursive: true, force: true, maxRetries: 3 });
-    await this.#store.forget(id);
+    this.#store.forget(id);
   }
 
   /** Start a workspace, unless it has started before, has no bot or is deleted by now. */
@@ -349,7 +344,13 @@ export class Workspaces {
     }
     // Known only here of a bot that the environment has since: the earlier one keeps it.
     const all = this.#store.list();
-    this.refuseTaken(messengers, all.slice(0, all.indexOf(stored())));
+    this.refuseTaken(
+      messengers,
+      all.slice(
+        0,
+        all.findIndex((other) => other.id === id),
+      ),
+    );
     const config = await workspaceConfig(this.#config, {
       stored,
       messengers,

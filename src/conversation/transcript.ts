@@ -3,14 +3,13 @@
  * the agent took them in, its replies as they were delivered with what it did
  * for them, and Wirebot's own word. Agents
  * keep their own histories; this one is the chat's, which every agent that
- * joins it is given. Append-only JSON lines per chat.
+ * joins it is given.
  */
 import { createHash } from "node:crypto";
-import { appendFile, open, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { KeyedSerialQueue } from "../shared/async.js";
-import { ensureDirectory } from "../shared/fs.js";
+import { atomicWriteFile } from "../shared/fs.js";
 import { jsonLine } from "../shared/text.js";
+import type { Database } from "../storage/database.js";
 
 export interface TranscriptEntry {
   readonly at: string;
@@ -57,47 +56,35 @@ export interface Unseen {
   readonly length: number;
 }
 
-/** A place in a chat's file: where the entry of an index begins, or will. */
-interface Place {
-  readonly index: number;
-  readonly offset: number;
-}
-
-const start: Place = { index: 0, offset: 0 };
-
-/**
- * How an agent reads a chat's file where Wirebot names it: `write` puts a
- * blank line before each entry, and a line that a crash or a full disk cut
- * short stays, so the entries are the lines that parse, numbered as
- * `entries` numbers them.
- */
+/** How an agent reads the file of a chat's record that Wirebot names to it. */
 export const recordFormat =
-  "a JSON object per line, #0 the first, with `text` and, for an agent's answer, what it did before it (`did`); a line that does not parse is no entry";
+  "a JSON object per line, #0 the first, with `text` and, for an agent's answer, what it did before it (`did`)";
 
 export class Transcripts {
+  readonly #database: Database;
   readonly #directory: string;
-  /** Appends to one chat's file, one at a time. */
-  readonly #writes = new KeyedSerialQueue();
-  /** How far each file was last read, so that a message reads what came since, not a chat of years. */
-  readonly #read = new Map<string, Place>();
-  #directoryReady: Promise<void> | undefined;
 
-  public constructor(directory: string) {
+  /** `directory` is for the records that agents read themselves. */
+  public constructor(database: Database, directory: string) {
+    this.#database = database;
     this.#directory = directory;
   }
 
-  public async append(conversation: string, entry: TranscriptEntry): Promise<void> {
-    const path = this.path(conversation);
-    await this.#writes.run(path, async () => await this.write(path, entry));
+  public append(conversation: string, entry: TranscriptEntry): void {
+    this.#database.run(
+      `insert into entries
+       select $chat, coalesce(max(number) + 1, 0), $entry from entries where chat = $chat`,
+      { chat: digest(conversation), entry: JSON.stringify(entry) },
+    );
   }
 
-  /** How many entries the chat has, once those on their way are kept. */
-  public async length(conversation: string): Promise<number> {
-    return await this.#writes.run(this.path(conversation), async () => {
-      let length = 0;
-      for await (const entry of this.entries(conversation)) length = entry.index + 1;
-      return length;
-    });
+  /** How many entries the chat has. */
+  public length(conversation: string): number {
+    const last = this.#database.get<{ readonly length: number | null }>(
+      "select max(number) + 1 as length from entries where chat = $chat",
+      { chat: digest(conversation) },
+    );
+    return last?.length ?? 0;
   }
 
   /**
@@ -105,93 +92,41 @@ export class Transcripts {
    * without what the session itself was told and said, or what people said in
    * the chat though not to Wirebot.
    */
-  public async unseen(conversation: string, session: string, seen: number): Promise<Unseen> {
-    return await this.#writes.run(
-      this.path(conversation),
-      async () => await this.readUnseen(conversation, session, seen),
+  public unseen(conversation: string, session: string, seen: number): Unseen {
+    const rows = this.#database.all<{ readonly number: number; readonly entry: string }>(
+      "select number, entry from entries where chat = $chat and number >= $seen order by number",
+      { chat: digest(conversation), seen },
+    );
+    const entries = rows
+      .map(({ number, entry }): IndexedEntry => ({ ...JSON.parse(entry), index: number }))
+      .filter((entry) => entry.role !== "chat" && entry.session !== session);
+    return { entries, length: this.length(conversation) };
+  }
+
+  /** The answers of agents in the chat since then. */
+  public answers(conversation: string, since: string): readonly TranscriptEntry[] {
+    return this.#database.documents(
+      `select entry from entries
+       where chat = $chat and entry ->> 'role' = 'agent' and entry ->> 'at' >= $since
+       order by number`,
+      { chat: digest(conversation), since },
     );
   }
 
-  /** The last entry that `matches`, once those on their way are kept. */
-  public async last(
-    conversation: string,
-    matches: (entry: TranscriptEntry) => boolean,
-  ): Promise<IndexedEntry | undefined> {
-    return await this.#writes.run(this.path(conversation), async () => {
-      let last: IndexedEntry | undefined;
-      for await (const entry of this.entries(conversation)) {
-        if (matches(entry)) last = entry;
-      }
-      return last;
-    });
-  }
-
-  private async readUnseen(conversation: string, session: string, seen: number): Promise<Unseen> {
-    const path = this.path(conversation);
-    const read = this.#read.get(path) ?? start;
-    // Nothing is written meanwhile: writing waits its turn behind this.
-    const offset = await sizeOf(path);
-    const from = seen >= read.index && offset >= read.offset ? read : start;
-    const entries: IndexedEntry[] = [];
-    let length = from.index;
-    for await (const entry of this.entries(conversation, from)) {
-      length = entry.index + 1;
-      // A `chat` entry is given to none, but it counts: indexes and `seen` count every entry.
-      if (entry.role !== "chat" && entry.session !== session && entry.index >= seen) {
-        entries.push(entry);
-      }
-    }
-    this.#read.set(path, { index: length, offset });
-    return { entries, length };
-  }
-
-  private async write(path: string, entry: TranscriptEntry): Promise<void> {
-    this.#directoryReady ??= ensureDirectory(this.#directory);
-    await this.#directoryReady;
-    // On a line of its own also after one that a crash or a full disk cut short.
-    await appendFile(path, `\n${jsonLine(JSON.stringify(entry))}\n`, { mode: 0o600 });
-  }
-
-  /** The chat's entries, from its start or a known place, read a line at a time: a chat's history only grows. */
-  private async *entries(conversation: string, from = start): AsyncGenerator<IndexedEntry> {
-    const file = await open(this.path(conversation)).catch((error: unknown) => {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-      throw error;
-    });
-    if (file === undefined) return;
-    try {
-      let { index } = from;
-      for await (const line of file.readLines({ start: from.offset })) {
-        const entry = parse(line);
-        if (entry === undefined) continue;
-        yield { ...entry, index };
-        index += 1;
-      }
-    } finally {
-      await file.close();
-    }
-  }
-
-  /** The chat's file, which agents may read themselves: a JSON line per entry. */
-  public path(conversation: string): string {
-    const name = createHash("sha256").update(conversation).digest("hex").slice(0, 32);
-    return join(this.#directory, `${name}.jsonl`);
+  /** The chat's record as it is now, in a file for an agent to read; returns its path. */
+  public file(conversation: string): string {
+    const chat = digest(conversation);
+    const path = join(this.#directory, `${chat}.jsonl`);
+    const entries = this.#database.all<{ readonly entry: string }>(
+      "select entry from entries where chat = $chat order by number",
+      { chat },
+    );
+    atomicWriteFile(path, entries.map(({ entry }) => `${jsonLine(entry)}\n`).join(""));
+    return path;
   }
 }
 
-async function sizeOf(path: string): Promise<number> {
-  return await stat(path).then(
-    ({ size }) => size,
-    () => 0,
-  );
-}
-
-/** A line cut short, as by a crash mid-append, is skipped. */
-function parse(line: string): TranscriptEntry | undefined {
-  if (line.length === 0) return undefined;
-  try {
-    return JSON.parse(line) as TranscriptEntry;
-  } catch {
-    return undefined;
-  }
+/** What a chat goes by here, and its file by its name: a key may hold what no file's name can. */
+function digest(conversation: string): string {
+  return createHash("sha256").update(conversation).digest("hex").slice(0, 32);
 }

@@ -30,6 +30,7 @@ import type { WirebotSettings } from "../core/settings-store.js";
 import { KeyedSerialQueue, sleep, withTimeout } from "../shared/async.js";
 import { BridgeError } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
+import type { Atomic } from "../storage/database.js";
 import type { VoiceTranscriber } from "../transcription/service.js";
 import { changedInstructions } from "./context.js";
 import { handedHistory } from "./history.js";
@@ -93,8 +94,8 @@ interface Prompt {
   readonly blocks: readonly ContentBlock[];
   readonly said: Incoming;
   readonly briefed: Briefed | undefined;
-  /** Called once a restart would bring the words again. */
-  readonly kept?: (() => Promise<void>) | undefined;
+  /** Kept with the words, once a restart would bring them again. */
+  readonly kept?: (() => void) | undefined;
 }
 
 export interface ScheduledTurn {
@@ -110,8 +111,8 @@ export interface ScheduledTurn {
   readonly effort?: string | undefined;
   /** The lease's signal: a stop of the chat ends the run. */
   readonly signal: AbortSignal;
-  /** Told the run's session in the moment its prompt goes, so it can be continued however it ends. */
-  started(session: SessionRef): Promise<void>;
+  /** Keeps the run's session, with what is sent to it: it can be continued however it ends. */
+  started(session: SessionRef): void;
 }
 
 /** How a scheduled run's turn finished, and who wrote it, as its chat's record keeps it. */
@@ -214,6 +215,7 @@ export interface ModelChange {
 }
 
 export interface ConversationsOptions {
+  readonly storage: Atomic;
   readonly agents: Agents;
   readonly sessions: Sessions;
   readonly store: ConversationStore;
@@ -233,6 +235,7 @@ const stoppingMs = 10_000;
 const drainingMs = 250;
 
 export class Conversations {
+  readonly #storage: Atomic;
   readonly #agents: Agents;
   readonly #sessions: Sessions;
   readonly #store: ConversationStore;
@@ -257,6 +260,7 @@ export class Conversations {
   #stopping = false;
 
   public constructor(options: ConversationsOptions) {
+    this.#storage = options.storage;
     this.#agents = options.agents;
     this.#sessions = options.sessions;
     this.#store = options.store;
@@ -265,14 +269,12 @@ export class Conversations {
     this.#settings = options.settings;
     this.#transcriber = options.transcriber;
     this.#logger = options.logger;
-    options.sessions.onReply((session, reply, invocation) => {
+    options.sessions.whileKept((session, reply, invocation) => {
       // A run's turn ends once its answer is posted, which is for whoever posts it to say.
       const isChats = this.isCurrent(session.origin.conversationKey, session.ref);
       if (session.busy || !isChats || invocation.run !== undefined) return;
-      // Cut short by the shutdown, or ended with nobody told of it yet, it goes on after.
-      if (this.#stopping && (reply.ended !== undefined || invocation.responder === undefined))
-        return;
-      void this.over(session, invocation);
+      // Cut short by the shutdown, it goes on after.
+      if (!this.#stopping || reply.ended === undefined) this.over(session, invocation);
     });
   }
 
@@ -367,8 +369,8 @@ export class Conversations {
   }
 
   /** Keep a word of Wirebot's own on the chat, for its agent to get with the next message. */
-  public async note(conversationKey: string, text: string): Promise<void> {
-    await this.#transcripts.append(conversationKey, {
+  public note(conversationKey: string, text: string): void {
+    this.#transcripts.append(conversationKey, {
       at: new Date().toISOString(),
       role: "wirebot",
       text,
@@ -398,9 +400,12 @@ export class Conversations {
     return (await this.stop(conversationKey)) || waiting;
   }
 
-  /** Let go of a chat nobody goes on in. */
-  public async forget(conversationKey: string): Promise<void> {
-    await this.#store.forget(conversationKey);
+  /** Let go of a chat that never began. */
+  public forget(conversationKey: string): void {
+    this.#storage.transaction(() => {
+      this.#store.forget(conversationKey);
+      this.#turns.endIn(conversationKey);
+    });
   }
 
   /** Whether the chat's session is working. A scheduled run of the chat's may be beside it, in its own. */
@@ -443,9 +448,9 @@ export class Conversations {
       const [session, begins] = await Promise.all([
         ref === undefined ? undefined : this.startedOver(request, ref),
         // What is said in the chat while the session opens is the new one's.
-        this.closeStopped(key).then(async () => await this.#transcripts.length(key)),
+        this.closeStopped(key).then(() => this.#transcripts.length(key)),
       ]);
-      await this.#store.restart(key, session?.ref, begins);
+      this.#store.restart(key, session?.ref, begins);
     });
     this.abort(key, by);
     // Stopped first too: what holds the lane meanwhile, such as a scheduled run.
@@ -653,7 +658,7 @@ export class Conversations {
   /**
    * Start a chat with a message of its own, in a session with the options it
    * names. Resolves once the agent has taken the message in; the chat goes on
-   * from there as any other does.
+   * from there as any other does. One that could not begin is to be forgotten.
    */
   public async begin(work: NewChat): Promise<LiveSession> {
     this.refuseWhileRestarting();
@@ -664,7 +669,7 @@ export class Conversations {
       session = await this.#sessions.create(work.agent, { ...work.chat, options: work.options });
       refuseUntaken(session, work.options);
       await this.#sessions.title(session, work.title);
-      await this.#store.switchTo(key, session.ref);
+      this.#store.switchTo(key, session.ref);
       const blocks = await promptBlocks(work.said.text, [], work.context);
       // Checked with nothing awaited before the prompt: once sent, a stop cancels the session's work.
       if (opening.signal.aborted) {
@@ -684,7 +689,6 @@ export class Conversations {
       return session;
     } catch (error) {
       if (session !== undefined) await this.#sessions.discard(session);
-      await Promise.all([this.#store.forget(key), this.#turns.endIn(key)]);
       throw error;
     } finally {
       opening.done();
@@ -694,9 +698,9 @@ export class Conversations {
   /**
    * Send the chat's agent words that no person wrote there, such as how a task
    * it handed over ended: into its work for the same person, or as a turn of
-   * its own. False when a stop came before the agent took them in. `kept` is
-   * called once a restart would bring them again; `agent` is the one they are
-   * for alone.
+   * its own. False when a stop came before the agent took them in. What `kept`
+   * writes is kept with them, once a restart would bring them again; `agent`
+   * is the one they are for alone.
    */
   public async tell(
     request: ChatRequest,
@@ -735,7 +739,7 @@ export class Conversations {
     said: Incoming,
     invocation: Invocation,
     signal: AbortSignal,
-    kept?: () => Promise<void>,
+    kept?: () => void,
   ): Promise<RunTold> {
     const key = request.conversationKey;
     for (;;) {
@@ -793,31 +797,24 @@ export class Conversations {
   private async runIn(session: LiveSession, turn: ScheduledTurn): Promise<RunAnswer> {
     await this.#sessions.title(session, turn.title);
     const prompt = await this.promptOf(session, { role: "wirebot", text: turn.prompt });
-    // On record before the agent hears of it: whatever it may have done, no restart begins it anew.
-    await this.underWay(session, prompt, turn.invocation);
     if (turn.signal.aborted) {
       // Nothing was said: a cron run's new session is not kept.
-      if (turn.session === undefined) {
-        await this.over(session, turn.invocation);
-        await this.#sessions.discard(session);
-      }
+      if (turn.session === undefined) await this.#sessions.discard(session);
       throw runStopped();
     }
+    // On record before the agent hears of it: whatever it may have done, no restart begins it anew.
+    const kept = (): void => turn.started(session.ref);
+    this.underWay(session, { ...prompt, kept }, turn.invocation);
     // Nobody watches it work: its last message is posted once it is done, or why it is not.
-    const [reply] = await Promise.all([
-      this.promptAlone(session, prompt, turn.invocation),
-      turn.started(session.ref),
-    ]);
-    return answerOf(session, reply);
+    return answerOf(session, await this.promptAlone(session, prompt, turn.invocation));
   }
 
   /** Stop what the chat's sessions do, for someone: from now on none of it goes on after a restart. */
   private async cancel(conversationKey: string): Promise<boolean> {
-    const stopped = await Promise.all([
-      this.#turns.endIn(conversationKey),
-      this.cancelSessions(conversationKey),
-    ]);
-    return stopped.includes(true);
+    // The agents hear of it first, whatever becomes of the record.
+    const stopping = this.cancelSessions(conversationKey);
+    const isOnRecord = this.#turns.endIn(conversationKey);
+    return (await stopping) || isOnRecord;
   }
 
   /** Stop what the chat's sessions do, and withdraw what they ask; false when there was nothing. */
@@ -849,7 +846,7 @@ export class Conversations {
   /** Make a session the chat's; what the one it leaves still asks would take the next message. */
   private async moveTo(conversationKey: string, ref: SessionRef): Promise<boolean> {
     const left = this.current(conversationKey);
-    const moved = await this.#store.switchTo(conversationKey, ref);
+    const moved = this.#store.switchTo(conversationKey, ref);
     if (moved && left !== undefined) (await this.#sessions.find(left))?.withdraw();
     return moved;
   }
@@ -999,15 +996,17 @@ export class Conversations {
     }
   }
 
-  /** Send a prompt, and keep on disk that it is under way, not waited for: the sending goes on at once. */
+  /** Send a prompt, and keep that it is under way; should that fail, as on a full disk, the person still gets an answer. */
   private async dispatch(
     session: LiveSession,
     prompt: Prompt,
     invocation: Invocation,
   ): Promise<Sent> {
-    this.underWay(session, prompt, invocation).catch((error: unknown) =>
-      this.#logger.error("Could not keep a turn under way", error),
-    );
+    try {
+      this.underWay(session, prompt, invocation);
+    } catch (error) {
+      this.#logger.error("Could not keep a turn under way", error);
+    }
     return await this.submit(session, prompt, invocation);
   }
 
@@ -1025,13 +1024,18 @@ export class Conversations {
     };
     const failed = (): void => {
       lost();
-      if (!session.busy && !this.#stopping) void this.over(session, invocation);
+      if (session.busy || this.#stopping) return;
+      try {
+        this.over(session, invocation);
+      } catch (error) {
+        this.#logger.error("Could not keep that a turn ended", error);
+      }
     };
     try {
       const { view, taken } = await session.prompt(prompt.blocks, prompt.said, invocation);
-      const told = taken.then(async (took) => {
+      const told = taken.then((took) => {
         if (!took) lost();
-        else if (briefed !== undefined) await this.told(session, briefed);
+        else if (briefed !== undefined) this.told(session, briefed);
         return took;
       });
       told.catch(failed);
@@ -1043,14 +1047,10 @@ export class Conversations {
   }
 
   /**
-   * Keep on disk what is on its way to a session. A guest's message is for
-   * nobody Wirebot could write to later.
+   * Keep what is on its way to a session. A guest's message is for nobody
+   * Wirebot could write to later.
    */
-  private async underWay(
-    session: LiveSession,
-    prompt: Prompt,
-    invocation: Invocation,
-  ): Promise<void> {
+  private underWay(session: LiveSession, prompt: Prompt, invocation: Invocation): void {
     const { owner, deliveryTarget: target, run } = invocation;
     if (owner === undefined || target === undefined) return;
     const { conversationKey: chat, connector } = session.origin;
@@ -1064,26 +1064,28 @@ export class Conversations {
       target,
       ...(run === undefined ? {} : { run: { ...run, ...session.ref } }),
     };
-    await this.#turns.sent(turn, prompt.said.text);
-    await prompt.kept?.();
+    this.#storage.transaction(() => {
+      this.#turns.sent(turn, prompt.said.text);
+      prompt.kept?.();
+    });
   }
 
   /** A session's turn has ended: nothing of it is left to go on with. */
-  private async over(session: LiveSession, invocation: Invocation): Promise<void> {
+  private over(session: LiveSession, invocation: Invocation): void {
     const { owner } = invocation;
-    if (owner === undefined) return;
-    await this.#turns
-      .end(turnKey(owner, session, invocation))
-      .catch((error: unknown) => this.#logger.error("Could not note that a turn ended", error));
+    if (owner !== undefined) this.#turns.end(turnKey(owner, session, invocation));
   }
 
-  private async told(session: LiveSession, briefed: Briefed): Promise<void> {
-    await Promise.all([
-      this.#store.markSeen(session.origin.conversationKey, session.ref, briefed.upTo),
-      briefed.instructions === undefined
-        ? undefined
-        : this.#sessions.instructed(session, briefed.instructions),
-    ]);
+  /** The agent has what it was told with a message. It answers all the same when that is not kept. */
+  private told(session: LiveSession, briefed: Briefed): void {
+    try {
+      this.#store.markSeen(session.origin.conversationKey, session.ref, briefed.upTo);
+      if (briefed.instructions !== undefined) {
+        this.#sessions.instructed(session, briefed.instructions);
+      }
+    } catch (error) {
+      this.#logger.error("Could not keep what a session was told", error);
+    }
   }
 
   /**
@@ -1125,12 +1127,10 @@ export class Conversations {
     const instructions = await this.#sessions.newInstructions(session);
     const news = instructions === session.briefed?.instructions ? undefined : instructions;
     // A session apart, a scheduled run's or a guest's, does not follow the chat.
-    const unseen = this.isCurrent(conversationKey, session.ref)
-      ? await this.unseen(session)
-      : undefined;
+    const unseen = this.isCurrent(conversationKey, session.ref) ? this.unseen(session) : undefined;
     const history = handedHistory(
       unseen?.entries ?? [],
-      this.#transcripts.path(conversationKey),
+      () => this.#transcripts.file(conversationKey),
       (agent) => this.#agents.find(agent)?.name ?? agent,
     );
     const context = {
@@ -1146,11 +1146,11 @@ export class Conversations {
   }
 
   /** What the chat holds that its session was neither given nor sent. */
-  private async unseen(session: LiveSession): Promise<Unseen> {
+  private unseen(session: LiveSession): Unseen {
     const { origin, ref, briefed } = session;
     const seen = this.#store.seen(origin.conversationKey, ref);
     const from = briefed === undefined ? seen : Math.max(seen, briefed.upTo);
-    return await this.#transcripts.unseen(origin.conversationKey, ref.sessionId, from);
+    return this.#transcripts.unseen(origin.conversationKey, ref.sessionId, from);
   }
 
   private async transcribed(message: ChatMessage, waiting?: WaitingNote): Promise<Said> {
@@ -1210,7 +1210,7 @@ export class Conversations {
       ...request,
       ...(ref === undefined ? {} : { like: ref }),
     });
-    await this.#store.switchTo(request.conversationKey, created.ref);
+    this.#store.switchTo(request.conversationKey, created.ref);
     return created;
   }
 

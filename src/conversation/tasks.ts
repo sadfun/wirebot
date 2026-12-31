@@ -3,110 +3,112 @@
  * and how it stands. Its conversation is kept as any chat's is, in the record
  * of its chat, and only pointed at from here.
  */
-import { z } from "zod";
-import { providerReferenceSchema } from "../core/channel.js";
-import { JsonStore } from "../shared/json-store.js";
-import type { Logger } from "../shared/logger.js";
+import type { ProviderReference } from "../core/channel.js";
+import type { Database } from "../storage/database.js";
+import type { SessionRef } from "./session.js";
 
 /** The scheduled run a task was handed over in: its session hears how the task ended, not its chat's. */
-const runSchema = z.strictObject({
-  id: z.string(),
-  name: z.string(),
-  agent: z.string().min(1),
-  sessionId: z.string().min(1),
+export interface TaskRun extends SessionRef {
+  readonly id: string;
+  readonly name: string;
   /** Its session was its own, not the chat's: once it is the chat's, the person has continued the run. */
-  apart: z.boolean(),
-});
+  readonly apart: boolean;
+}
 
-const taskSchema = z.strictObject({
-  id: z.string().min(1),
-  title: z.string(),
-  agent: z.string().min(1),
-  model: z.string().optional(),
+export interface Task {
+  readonly id: string;
+  readonly title: string;
+  readonly agent: string;
+  readonly model?: string | undefined;
   /** The chat opened for the person to follow it in; without one it works hidden. */
-  opened: z
-    .strictObject({ key: z.string().min(1), title: z.string(), target: providerReferenceSchema })
-    .optional(),
-  from: z.strictObject({
+  readonly opened?:
+    | { readonly key: string; readonly title: string; readonly target: ProviderReference }
+    | undefined;
+  readonly from: {
     /** The chat of the session that handed it over: a person's, or another task's. */
-    chat: z.string().min(1),
-    connector: z.string().min(1),
+    readonly chat: string;
+    readonly connector: string;
     /** The person's chat all of it is for, and where in it the bot writes. */
-    personChat: z.string().min(1),
-    target: providerReferenceSchema.optional(),
-    owner: providerReferenceSchema,
-    run: runSchema.optional(),
+    readonly personChat: string;
+    readonly target?: ProviderReference | undefined;
+    readonly owner: ProviderReference;
+    readonly run?: TaskRun | undefined;
     /** Nobody can be asked there: a scheduled run, or a task of one. */
-    unattended: z.boolean(),
-  }),
-  state: z.enum(["working", "done", "stopped", "failed"]),
+    readonly unattended: boolean;
+  };
+  readonly state: "working" | "done" | "stopped" | "failed";
   /** Why it failed. */
-  reason: z.string().optional(),
-  startedAt: z.string(),
+  readonly reason?: string | undefined;
+  readonly startedAt: string;
   /** When its last reply ended, which finds the reply in the record of its chat. */
-  endedAt: z.string().optional(),
+  readonly endedAt?: string | undefined;
   /** The session that handed it over has been told how it ended, or need not be. */
-  reported: z.boolean(),
-});
-
-export type Task = Readonly<z.infer<typeof taskSchema>>;
-
-const storedSchema = z.strictObject({ version: z.literal(1), tasks: z.array(taskSchema) });
-type Stored = z.infer<typeof storedSchema>;
-
-/** How many ended tasks are kept, the latest: past that, one is only read in its chat's record. */
-const keptEnded = 1_000;
+  readonly reported: boolean;
+}
 
 /** The chat a task runs in: the one opened for it, or one nobody sees. */
 export function chatOf(task: Pick<Task, "id" | "opened">): string {
   return task.opened?.key ?? `task:${task.id}`;
 }
 
-export class Tasks extends JsonStore<Stored> {
-  public constructor(path: string, logger: Logger) {
-    super(path, storedSchema, { version: 1, tasks: [] }, logger, "Ignoring invalid task list");
+export class Tasks {
+  readonly #database: Database;
+
+  public constructor(database: Database) {
+    this.#database = database;
   }
 
-  public all(): readonly Task[] {
-    return this.state.tasks;
+  /** Those that work, or whose end the session that handed them over has not been told. */
+  public unsettled(): readonly Task[] {
+    return this.#database.documents(
+      "select task from tasks where state = 'working' or not task ->> 'reported' order by number",
+    );
   }
 
   public find(id: string): Task | undefined {
-    return this.state.tasks.find((task) => task.id === id);
+    return this.#database.documents<Task>("select task from tasks where id = $id", { id })[0];
   }
 
   /** The task a chat is. */
   public at(chat: string): Task | undefined {
-    return this.state.tasks.find((task) => chatOf(task) === chat);
+    return this.#database.documents<Task>("select task from tasks where chat = $chat", { chat })[0];
   }
 
-  /** The tasks handed over in a chat that are still working. */
+  /** The tasks handed over in a chat. */
+  public from(chat: string): readonly Task[] {
+    return this.#database.documents("select task from tasks where giver = $chat order by number", {
+      chat,
+    });
+  }
+
+  /** Those of them that are still working. */
   public workingFrom(chat: string): readonly Task[] {
-    return this.state.tasks.filter((task) => task.state === "working" && task.from.chat === chat);
+    return this.#database.documents(
+      "select task from tasks where giver = $chat and state = 'working' order by number",
+      { chat },
+    );
   }
 
-  /** Keep a task, and return those no longer kept, to make room. */
-  public async add(task: Task): Promise<readonly Task[]> {
-    const ended = this.state.tasks.filter((kept) => kept.state !== "working");
-    const dropped = ended.slice(0, Math.max(0, ended.length - keptEnded));
-    await this.put([...this.state.tasks.filter((kept) => !dropped.includes(kept)), task]);
-    return dropped;
+  public add(task: Task): void {
+    this.#database.run("insert into tasks (task, chat) values ($task, $chat)", {
+      task: JSON.stringify(task),
+      chat: chatOf(task),
+    });
   }
 
-  /** Change a task, and return it as it then is; undefined when it is no longer kept. */
-  public async change(id: string, change: Partial<Task>): Promise<Task | undefined> {
+  /** Change a task, and return it as it then is; undefined when it is not there. */
+  public change(id: string, change: Partial<Task>): Task | undefined {
     const known = this.find(id);
     if (known === undefined) return undefined;
     const task = { ...known, ...change };
-    await this.put(this.state.tasks.map((kept) => (kept.id === id ? task : kept)));
+    this.#database.run("update tasks set task = $task where id = $id", {
+      id,
+      task: JSON.stringify(task),
+    });
     return task;
   }
 
-  public async remove(id: string): Promise<void> {
-    await this.put(this.state.tasks.filter((task) => task.id !== id));
-  }
-
-  private async put(tasks: Stored["tasks"]): Promise<void> {
-    await this.persist({ version: 1, tasks });
+  public remove(id: string): void {
+    this.#database.run("delete from tasks where id = $id", { id });
   }
 }

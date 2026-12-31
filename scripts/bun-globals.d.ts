@@ -70,3 +70,19 @@ declare module "bun:ffi" {
     >;
   };
 }
+
+declare module "bun:sqlite" {
+  type Values = Readonly<Record<string, string | number | null>>;
+  export class Database {
+    public constructor(path: string, options: { readonly create: true; readonly strict: true });
+    /** A statement, kept for the next time it is asked for. */
+    public query<Row>(statement: string): {
+      all(values: Values): Row[];
+      get(values: Values): Row | null;
+      run(values: Values): { readonly changes: number };
+    };
+    /** `immediate` runs the work in a transaction, or in a part of the one under way. */
+    public transaction<T>(work: () => T): { immediate(): T };
+    public close(): void;
+  }
+}

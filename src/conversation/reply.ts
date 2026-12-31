@@ -31,6 +31,9 @@ export interface RenderContext extends AgentFolders {
   readonly logger: Logger;
 }
 
+/** How a reply ended: one just now, or one on the chat's record. */
+export type Ending = Partial<Pick<FinishedReply, "ended" | "failure">>;
+
 /** A reply that has ended, however it did. */
 export interface FinishedReply {
   readonly at: string;
@@ -49,7 +52,7 @@ export interface FinishedReply {
 }
 
 /** Why work did not end by itself, in a sentence; undefined when it did. */
-export function cutShort(reply: Pick<FinishedReply, "ended" | "failure">): string | undefined {
+export function cutShort(reply: Ending): string | undefined {
   switch (reply.ended) {
     case undefined:
       return undefined;
