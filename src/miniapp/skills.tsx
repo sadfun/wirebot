@@ -197,7 +197,7 @@ function SkillIcon({ skill }: { readonly skill: SharedSkill }): ReactElement {
 const originLabels: Readonly<Record<SkillOrigin, string>> = {
   "built-in": "Built-in",
   own: "Yours",
-  main: "From the main workspace",
+  other: "From another workspace",
 };
 
 /** Whose skill it is, where it is not simply the person's own. */

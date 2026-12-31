@@ -1,8 +1,8 @@
 /**
  * The workspaces: what each is called, its bots, and the skills it takes from
- * the main one. The main workspace is always there and has the bots of the
- * environment. Agents can read the file, so the others' bots are sealed in it,
- * with keys made of tokens that only Wirebot has.
+ * the others. The first is always there, as the bots of the environment work in
+ * it. Agents can read the file, so all other bots are sealed in it, with keys
+ * made of tokens that only Wirebot has.
  */
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -10,7 +10,8 @@ import { type MessengerVariable, messengerVariables } from "../config/env.js";
 import { BridgeError } from "../shared/errors.js";
 import type { Database } from "../storage/database.js";
 
-export const mainWorkspaceId = "main";
+/** The workspace Wirebot had before there were others: the bots of the environment are its. */
+export const firstWorkspaceId = "main";
 
 /** Each has ports of its own, by its slot. */
 const mostWorkspaces = 50;
@@ -19,23 +20,22 @@ export interface StoredWorkspace {
   /** The name of its folder too. */
   readonly id: string;
   readonly name: string;
-  /** The skills of the main workspace that this one has too. */
-  readonly skills: readonly string[];
-  /** Its number, which gives it ports of its own; the main one's is 0. */
+  /** The skills of others that it has too: by the name of each, the id of the workspace it is of. */
+  readonly skills: Readonly<Record<string, string>>;
+  /** Its number, which gives it ports of its own; the first one's is 0. */
   readonly slot: number;
   /**
-   * Its bots' variables, sealed with each token of the main one's bots: any of
-   * them opens this. Null when it has none, as the main one, whose are the
-   * environment's.
+   * Its bots' variables, sealed with each token of the environment's bots: any
+   * of them opens this. Null when it has none but the environment's.
    */
   readonly bots: readonly string[] | null;
 }
 
-/** The main workspace before anybody names it. */
-export const mainWorkspace: StoredWorkspace = {
-  id: mainWorkspaceId,
+/** The first workspace before anybody names it. */
+export const firstWorkspace: StoredWorkspace = {
+  id: firstWorkspaceId,
   name: "Main",
-  skills: [],
+  skills: {},
   slot: 0,
   bots: null,
 };
@@ -52,7 +52,7 @@ const botVariablesSchema = z.partialRecord(
 export const workspaceChangesSchema = z.strictObject({
   /** Whatever a Telegram bot may be called. */
   name: z.string().trim().min(1, "Give it a name.").max(64).optional(),
-  skills: z.array(z.string().min(1).max(200)).max(500).optional(),
+  skills: z.record(z.string().min(1).max(200), z.string().max(100)).optional(),
   bots: botVariablesSchema.optional(),
 });
 
@@ -63,9 +63,9 @@ export class WorkspaceStore {
   readonly #keys: readonly Buffer[];
 
   /**
-   * `secrets` are the tokens of the main workspace's bots, which may have got
-   * or lost one since: from here on those of today open the others' bots. Once
-   * all are others, the sealed bots are lost.
+   * `secrets` are the tokens of the environment's bots, which may have got or
+   * lost one since: from here on those of today open the sealed bots. Once all
+   * are others, the sealed bots are lost.
    */
   public constructor(database: Database, secrets: readonly string[]) {
     this.#database = database;
@@ -80,7 +80,7 @@ export class WorkspaceStore {
     });
   }
 
-  /** The main one first, then in the order they were made. */
+  /** In the order they were made. */
   public list(): readonly StoredWorkspace[] {
     return this.#database.documents(
       "select workspace from workspaces where workspace is not null order by number",

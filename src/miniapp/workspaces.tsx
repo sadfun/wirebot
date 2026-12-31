@@ -12,7 +12,7 @@ import type { MessengerVariable } from "../config/env.js";
 import type { McpServerSetting } from "../core/settings-store.js";
 import { capitalize } from "../shared/text.js";
 import type { WorkspaceChanges } from "../workspaces/store.js";
-import type { WorkspaceView } from "../workspaces/workspaces.js";
+import type { WorkspaceBot, WorkspaceView } from "../workspaces/workspaces.js";
 import {
   ApiError,
   requestCreateWorkspace,
@@ -138,7 +138,7 @@ function WorkspacesPage({ view }: { readonly view: WorkspacesView }): ReactEleme
           {view.workspaces.map((workspace) => (
             <RowLink
               key={workspace.id}
-              before={<IconTile icon={Layers} tone={workspace.isMain ? "blue" : "coral"} />}
+              before={<IconTile icon={Layers} tone="coral" />}
               label={workspace.name}
               detail={botsSummary(workspace)}
               after={<WorkspaceState workspace={workspace} />}
@@ -244,7 +244,7 @@ interface WorkspacePageProps extends WorkspaceProps {
 }
 
 function WorkspacePage({ workspace, workspaces }: WorkspacePageProps): ReactElement {
-  const main = workspaces.find(({ isMain }) => isMain);
+  const others = workspaces.filter((other) => other !== workspace);
   return (
     <>
       {workspace.problem === undefined ? (
@@ -256,18 +256,20 @@ function WorkspacePage({ workspace, workspaces }: WorkspacePageProps): ReactElem
           ),
         )
       ) : (
-        <Notice tone="error">It does not work: {workspace.problem}</Notice>
+        <Notice tone="error">
+          {workspace.state === "failed" ? "It does not work: " : undefined}
+          {workspace.problem}
+        </Notice>
       )}
       <WorkspaceName workspace={workspace} />
       <Bots workspace={workspace} />
-      {workspace.isMain || main === undefined ? undefined : (
-        <WorkspaceSkills workspace={workspace} main={main} />
+      {others.length === 0 ? undefined : <WorkspaceSkills workspace={workspace} others={others} />}
+      <WorkspaceMcpServers workspace={workspace} others={others} />
+      {workspace.bots.some(({ isFromEnvironment }) => isFromEnvironment) ? (
+        <Hint>It can’t be deleted, as the bots set in .env work in it.</Hint>
+      ) : (
+        <DeleteWorkspace workspace={workspace} />
       )}
-      <WorkspaceMcpServers
-        workspace={workspace}
-        others={workspaces.filter((other) => other !== workspace)}
-      />
-      {workspace.isMain ? undefined : <DeleteWorkspace workspace={workspace} />}
     </>
   );
 }
@@ -409,9 +411,8 @@ const messengers: readonly Messenger[] = [
 function Bots({ workspace }: WorkspaceProps): ReactElement {
   const [openedId, setOpenedId] = useState<string>();
   const opened = messengers.find(({ id }) => id === openedId);
-  const connected = (id: string): string | undefined => {
-    const bot = workspace.bots.find(({ messenger }) => messenger === id);
-    if (bot === undefined) return undefined;
+  const stateOf = (bot: WorkspaceBot | undefined): string => {
+    if (bot === undefined) return "Connect";
     if (bot.problem !== undefined || workspace.state === "failed") return "Not working";
     // It has its name from the messenger.
     return bot.name ?? "Connecting";
@@ -420,25 +421,17 @@ function Bots({ workspace }: WorkspaceProps): ReactElement {
     <section className="section">
       <SectionLabel>Bots</SectionLabel>
       <Group>
-        {messengers.map(({ id, name }) =>
-          workspace.isMain ? (
-            <Row key={id} label={name} value={connected(id) ?? "Not connected"} />
+        {messengers.map(({ id, name }) => {
+          const bot = workspace.bots.find(({ messenger }) => messenger === id);
+          const row = { label: name, value: stateOf(bot) };
+          return bot?.isFromEnvironment ? (
+            <Row key={id} detail="Set in .env" {...row} />
           ) : (
-            <RowButton
-              key={id}
-              label={name}
-              value={connected(id) ?? "Connect"}
-              chevron
-              onClick={() => setOpenedId(id)}
-            />
-          ),
-        )}
+            <RowButton key={id} chevron onClick={() => setOpenedId(id)} {...row} />
+          );
+        })}
       </Group>
-      <Hint>
-        {workspace.isMain
-          ? "The main workspace’s bots come from Wirebot’s environment, such as its .env file."
-          : "A bot works in one workspace alone, so this one needs a bot of its own."}
-      </Hint>
+      <Hint>A bot works in one workspace alone, so each needs bots of its own.</Hint>
       {opened === undefined ? undefined : (
         <BotEditor
           key={opened.id}
@@ -591,66 +584,70 @@ function NewTelegramBot({ workspace: { id, name } }: WorkspaceProps): ReactEleme
   );
 }
 
-interface WorkspaceSkillsProps extends WorkspaceProps {
-  readonly main: WorkspaceView;
+interface FromOthersProps extends WorkspaceProps {
+  readonly others: readonly WorkspaceView[];
 }
 
-function WorkspaceSkills({ workspace, main }: WorkspaceSkillsProps): ReactElement {
+/** The others' own skills. One has a single skill of a name, so another's takes its place. */
+function WorkspaceSkills({ workspace, others }: FromOthersProps): ReactElement {
   const { reloadSkills } = useAppData();
   const { opened } = useWorkspaces();
   const { busy, message, run } = useChange();
-  const { value: skills, error: loadError } = useAsync(
-    async () => (await requestSkills(main.id)).filter(({ origin }) => origin === "own"),
-    [main.id],
-  );
-  const change = async (name: string, on: boolean): Promise<void> => {
-    const others = workspace.skills.filter((skill) => skill !== name);
-    const next = on ? [...others, name] : others;
-    const done = await run(name, () => requestUpdateWorkspace(workspace.id, { skills: next }));
+  // Of one that has not started, nothing can be asked.
+  const up = others.filter(({ mcpServers }) => mcpServers !== undefined);
+  const { value: skills, error: loadError } = useAsync(async () => {
+    const lists = up.map(async ({ id, name: from }) => {
+      const own = (await requestSkills(id)).filter(({ origin }) => origin === "own");
+      return own.map((skill) => ({ ...skill, key: `${id}/${skill.name}`, id, from }));
+    });
+    return (await Promise.all(lists))
+      .flat()
+      .sort((left, right) => left.name.localeCompare(right.name));
+  }, [up.map(({ id }) => id).join()]);
+  const change = async (key: string, name: string, from: string | undefined): Promise<void> => {
+    const { [name]: _before, ...rest } = workspace.skills;
+    const next = from === undefined ? rest : { ...rest, [name]: from };
+    const done = await run(key, () => requestUpdateWorkspace(workspace.id, { skills: next }));
     if (done && opened?.id === workspace.id) reloadSkills();
   };
   return (
     <section className="section">
-      <SectionLabel>Skills from {main.name}</SectionLabel>
+      <SectionLabel>Skills from other workspaces</SectionLabel>
       <ErrorNotice message={message} />
       {skills === undefined ? (
         <Hint>{loadError ?? "Loading…"}</Hint>
       ) : skills.length === 0 ? (
-        <Hint>{main.name} has no skills of its own to share.</Hint>
+        <Hint>No other workspace has skills of its own to share.</Hint>
       ) : (
         <Group>
-          {skills.map(({ name, description }) => (
+          {skills.map(({ key, name, description, id, from }) => (
             <ToggleRow
-              key={name}
-              id={`workspace-skill-${name}`}
+              key={key}
+              id={`workspace-skill-${key}`}
               before={<IconTile icon={BookOpen} tone="blue" />}
               label={name}
-              detail={description}
-              checked={workspace.skills.includes(name)}
+              detail={`${from}: ${description}`}
+              checked={workspace.skills[name] === id}
               disabled={busy !== undefined}
-              busy={busy === name}
-              onChange={(on) => void change(name, on)}
+              busy={busy === key}
+              onChange={(on) => void change(key, name, on ? id : undefined)}
             />
           ))}
         </Group>
       )}
       <Hint>
-        They stay {main.name}’s and change with it. New chats see them; open ones once the providers
-        restart.
+        They stay their workspace’s and change with it. New chats see them; open ones once the
+        providers restart.
       </Hint>
     </section>
   );
-}
-
-interface WorkspaceMcpServersProps extends WorkspaceProps {
-  readonly others: readonly WorkspaceView[];
 }
 
 /** Two servers are the same when all their settings are. */
 const keyOf = (server: McpServerSetting): string => JSON.stringify(server);
 
 /** One's own servers, which are on, and those of the others whose names are free here. */
-function WorkspaceMcpServers({ workspace, others }: WorkspaceMcpServersProps): ReactElement {
+function WorkspaceMcpServers({ workspace, others }: FromOthersProps): ReactElement {
   const { opened } = useWorkspaces();
   const { reloadSettings } = useAppData();
   const { busy, message, clear, run } = useChange();
@@ -764,7 +761,7 @@ function DeleteWorkspace({ workspace }: WorkspaceProps): ReactElement {
       {asking ? (
         <ConfirmDialog
           title={`Delete ${workspace.name}?`}
-          description={`Its files, accounts, chats, schedules and settings are deleted for good. ${workspace.state === "idle" ? "" : "Its bots stay in their messengers, but nothing answers there. Wirebot restarts, and what is running in the other workspaces goes on after that."}`}
+          description={`Its files, skills, accounts, chats, schedules and settings are deleted for good. ${workspace.state === "idle" ? "" : "Its bots stay in their messengers, but nothing answers there. Wirebot restarts, and what is running in the other workspaces goes on after that."}`}
           error={message}
           busy={busy !== undefined}
           confirmLabel="Delete"

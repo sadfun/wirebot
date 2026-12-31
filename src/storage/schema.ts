@@ -1,6 +1,6 @@
 /**
  * What Wirebot keeps: each workspace in the wirebot.db of its own folder, and
- * which workspaces there are in the workspaces.db of the main one's. Most
+ * which workspaces there are in the workspaces.db of the first one's. Most
  * tables hold things whole, as JSON, beside what they are looked up by, which
  * SQLite reads out of it itself: a new optional field takes no step here.
  */
@@ -83,6 +83,12 @@ export function openRegistry(folder: string): Database {
     // In 0.7.0-beta1 the kernel could keep the workspaces apart.
     (database) => {
       database.run("drop table isolation");
+    },
+    // Up to 0.7.0-beta2 skills were taken from the first workspace alone, and listed by name.
+    (database) => {
+      database.run(`update workspaces set workspace = json_set(workspace, '$.skills', json((
+        select json_group_object(value, 'main') from json_each(workspace, '$.skills')
+      ))) where workspace is not null`);
     },
   ];
   return new Database(join(folder, "workspaces.db"), migrations);

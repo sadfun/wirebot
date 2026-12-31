@@ -18,7 +18,7 @@ import { Tasks } from "../../src/conversation/tasks.js";
 import { startWirebot, type Wirebot } from "../../src/index.js";
 import type { LogLevel } from "../../src/shared/logger.js";
 import { Logger } from "../../src/shared/logger.js";
-import { mainWorkspaceId } from "../../src/workspaces/store.js";
+import { firstWorkspaceId } from "../../src/workspaces/store.js";
 import type { Workspace } from "../../src/workspaces/workspace.js";
 import { allowOnce, type Chat, type Exchange, pick, seen, TestChannel } from "./chat.js";
 import { type BorrowedHomes, borrowHomes } from "./homes.js";
@@ -55,7 +55,7 @@ afterAll(async () => {
 async function start(): Promise<void> {
   const logger = new Logger((process.env.E2E_LOG_LEVEL ?? "warn") as LogLevel, { e2e: true });
   wirebot = await startWirebot(config(data), logger, new AbortController(), () => [channel]);
-  main = (await wirebot.workspaces.running(mainWorkspaceId)) ?? expect.unreachable();
+  main = (await wirebot.workspaces.running(firstWorkspaceId)) ?? expect.unreachable();
 }
 
 function config(directory: string): AppConfig {

@@ -1,8 +1,7 @@
 /**
  * One workspace as it runs: its bots, and behind them agents, chats and
- * schedules of its own, all kept in one folder. Wirebot runs the main one and
- * any others side by side, and nothing here is shared between them but what
- * `WorkspaceHost` has.
+ * schedules of its own, all kept in one folder. Wirebot runs them side by side,
+ * and nothing here is shared between them but what `WorkspaceHost` has.
  */
 import { join } from "node:path";
 import { Agents } from "../agents/registry.js";

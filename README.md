@@ -104,7 +104,7 @@ Everything personal lives in the **`/data` volume** and survives every update:
 | `/data/claude-home`  | Claude's sign-in, `settings.json` and sessions (`CLAUDE_CONFIG_DIR`)              |
 | `/data/shared`       | Skills and instructions every agent sees (see [Shared skills](#shared-skills-instructions-and-mcp-servers)) |
 | `/data/wirebot.db`   | What Wirebot keeps: chats and what was said in them, settings, tasks, schedules   |
-| `/data/workspaces`   | The [workspaces](#workspaces) beside the main one, a folder each with all of the above but the two for software |
+| `/data/workspaces`   | The [workspaces](#workspaces) after the first, a folder each with all of the above but the two for software |
 | `/data/workspaces.db` | The list of the [workspaces](#workspaces), with their bots' tokens encrypted     |
 
 The agents run as an ordinary user with passwordless sudo, so `apt-get install` works — but apt installs land outside `/data` and disappear on the next image update. A one-off need can use apt; software worth keeping belongs in `/usr/local`, the home directory, or Homebrew. The bundled `wirebot-runtime` skill tells the agents so. Popular missing tools are good candidates for the image itself; open an issue.
@@ -255,25 +255,25 @@ Skills, instructions and MCP servers are configured once, and every agent has th
 
 A workspace keeps a part of your life to itself, such as a job, a pet project or the personal rest: its files, chats and schedules, its home folder with the accounts of `git`, `gh` and SSH, its providers' sign-ins and settings, its skills, instructions, MCP servers and services. Each has **a bot of its own**, so you switch as you do between people: open the other chat. All run in the one container.
 
-What you set up with Wirebot is the **main** workspace, whose bots are those of `.env`. To make another:
+What you set up with Wirebot is the first one, called Main until you rename it. The bots of `.env` work in it, and their admins manage all workspaces, whichever bot they write to. To make another:
 
-- **From Telegram** — send the main bot `/workspace Work` and press the button. Telegram makes the new bot in a few taps, and Wirebot connects it by itself, for you alone. The bot's name decides whose it is: the workspace of that name gets it, or a new one if there is none or it has a Telegram bot already. If Telegram does not let your bot make others, turn on Bot Management Mode for it in @BotFather.
-- **In the web app**, in **Settings → Workspaces** — make one, then connect bots to it: a new Telegram one, or any Telegram, Slack or Discord bot by its token. A bot belongs to one workspace, and people who may use one bot have no access to another.
+- **From Telegram** — send any of your Wirebot bots `/workspace Work` and press the button. Telegram makes the new bot in a few taps, and Wirebot connects it by itself, for you alone. That goes through the Telegram bot of `.env`, which then writes to you, so there has to be one. The bot's name decides whose it is: the workspace of that name gets it, or a new one if there is none or it has a Telegram bot already. If Telegram does not let your bot make others, turn on Bot Management Mode for it in @BotFather.
+- **In the web app**, in **Settings → Workspaces** — make one, then connect bots to it: a new Telegram one, or any Telegram, Slack or Discord bot by its token. The first one takes more bots there too; those of `.env` are changed in `.env`. A bot belongs to one workspace, and people who may use one bot have no access to another.
 
-Open the new bot and sign in to a provider there; a provider can be on another account than in the main workspace. The web app shows one workspace at a time, chosen at the top. Admins of the main bots see and change all of them; opened from another workspace's bot, it shows that one alone.
+Open the new bot and sign in to a provider there; a provider can be on another account in each workspace. The web app shows one workspace at a time, that of the bot you open it from at first, and another one chosen at the top. Whoever is no admin of a bot of `.env` sees that one alone. Wirebot knows you by your account in the messenger: with only a Telegram bot in `.env`, the Slack bot of another workspace shows you that workspace, and all of them once `.env` has a Slack bot that lets you in too.
 
 On a workspace's page you also choose what it takes from the others:
 
-- **Skills from the main workspace** — turned on, a skill stays the main one's and changes with it. A workspace's own are in its `shared/skills`, and one of those wins over the main one's of the same name.
-- **MCP servers of any other** — turned on, a server is copied with its keys. To use another account, change the copy in that workspace's **MCP servers**.
+- **Skills** — turned on, a skill stays that of its workspace and changes with it. A workspace's own are in its `shared/skills`, and one of those wins over another's of the same name.
+- **MCP servers** — turned on, a server is copied with its keys. To use another account, change the copy in that workspace's **MCP servers**.
 
-A workspace beside the main one is a folder in `/data/workspaces`, such as `work-3fa29c`, with `workspace`, `home`, `shared`, `services`, `codex-home`, `claude-home` and the rest of what `/data` holds. Deleting the workspace deletes the folder. In common are the programs, in the system, `/usr/local` and Homebrew, and the variables of `.env`: a `GH_TOKEN` there is every workspace's, so sign in with `gh auth login` in each instead. `ssh` looks for keys in the main workspace's home wherever it runs; `git` is told of the right one, and by hand it is `ssh -F ~/.ssh/config`.
+The first workspace has its files in `/data` itself. Each other one is a folder in `/data/workspaces`, such as `work-3fa29c`, with `workspace`, `home`, `shared`, `services`, `codex-home`, `claude-home` and the rest of what `/data` holds. Deleting the workspace deletes the folder; the first one stays, for the bots of `.env`. In common are the programs, in the system, `/usr/local` and Homebrew, and the variables of `.env`: a `GH_TOKEN` there is every workspace's, so sign in with `gh auth login` in each instead. `ssh` looks for keys in the first workspace's home wherever it runs; `git` is told of the right one, and by hand it is `ssh -F ~/.ssh/config`.
 
 A new workspace and its first bots interrupt nobody. To change the bots of one that has any, or to delete it, Wirebot ends and Docker starts it again, as `restart: unless-stopped` in `compose.yaml` has it do; started by hand, it is yours to start again. That takes up to a minute, and what the agents were doing goes on after it. Open the web app from the bot again then: its browser sign-ins have ended, and without a `PUBLIC_URL` it is at a new address.
 
 Each bot connects by itself: a messenger that is down, or refuses its bot, holds up nothing in the others. The workspace's page says which bot does not work, and why; its settings open all the same, as they do before it has a bot. If you put a bot of another workspace into `.env`, nobody can write to that workspace until it has one of its own again.
 
-The bots' tokens are encrypted in `/data/workspaces.db` under the tokens of the main workspace's bots, each of which opens them. So with several there, you can replace one at a time; once all are others, enter the other workspaces' again.
+The tokens of the bots you connect in the web app are encrypted in `/data/workspaces.db` under those of the bots of `.env`, each of which opens them. So with several there, you can replace one at a time; once all are others, enter the rest again.
 
 ### What a workspace does not keep apart
 

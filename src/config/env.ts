@@ -3,7 +3,7 @@ import { z } from "zod";
 import { BridgeError } from "../shared/errors.js";
 import type { LogLevel } from "../shared/logger.js";
 
-/** The bots: the main workspace's come from the environment, another's from the web app, by the same names. */
+/** The bots: those of the environment and those entered in the web app go by the same names. */
 const messengerSchema = z.object({
   TELEGRAM_BOT_TOKEN: z.string().min(20).optional(),
   TELEGRAM_ALLOWED_USER_IDS: z

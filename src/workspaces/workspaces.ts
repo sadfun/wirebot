@@ -1,9 +1,10 @@
 /**
- * All workspaces of this Wirebot, each running with bots of its own. The main
- * one has the environment's bots and is there as long as Wirebot is; the
- * others people make in the web app or from Telegram, and one that cannot run
- * says why there, while the rest go on. The web app shows and changes each,
- * whatever its bots do and before it has any.
+ * All workspaces of this Wirebot, each running with bots of its own. The
+ * environment's bots are the first one's, which is therefore always there, and
+ * their admins manage all workspaces, whichever bot they come by. People make
+ * the others in the web app or from Telegram, and one that cannot run says why
+ * there, while the rest go on. The web app shows and changes each, whatever
+ * its bots do and before it has any.
  *
  * One with bots starts at most once while Wirebot runs. For what would stop it,
  * as another bot or its deletion, all of Wirebot ends and is started again
@@ -21,7 +22,7 @@ import {
   messengerTokenKeys,
 } from "../config/env.js";
 import type { WorkspaceAnswer } from "../core/bridge.js";
-import type { MadeBot, ProviderReference } from "../core/channel.js";
+import type { MadeBot, MessagingChannel, ProviderReference } from "../core/channel.js";
 import type { McpServerSetting } from "../core/settings-store.js";
 import type { MiniAppBot } from "../miniapp/auth.js";
 import { BrowserAuth } from "../miniapp/browser-auth.js";
@@ -34,7 +35,7 @@ import type { Database } from "../storage/database.js";
 import { workspaceConfig, workspaceFolder } from "./config.js";
 import {
   type BotVariables,
-  mainWorkspaceId,
+  firstWorkspaceId,
   type StoredWorkspace,
   type WorkspaceChanges,
   WorkspaceStore,
@@ -50,6 +51,8 @@ import {
 
 export interface WorkspaceBot {
   readonly messenger: string;
+  /** The environment sets it, and alone can change it. */
+  readonly isFromEnvironment: boolean;
   readonly name?: string | undefined;
   /** Why it does not work while others of the workspace do. */
   readonly problem?: string | undefined;
@@ -59,18 +62,17 @@ export interface WorkspaceBot {
 export interface WorkspaceView {
   readonly id: string;
   readonly name: string;
-  readonly isMain: boolean;
   /** Where everything of it is. */
   readonly folder: string;
   /** Whether one can write to it: without a bot it is `idle`. */
   readonly state: "running" | "starting" | "failed" | "idle";
-  /** Why it has `failed`: it could not start, or none of its bots could connect. */
+  /** Why it has `failed`, or what is wrong with it while it runs. */
   readonly problem?: string | undefined;
   readonly bots: readonly WorkspaceBot[];
-  /** Its bots' variables as `.env` would name them; of a secret one, that it is there. */
+  /** The variables of the bots entered for it, as `.env` would name them; of a secret one, that it is there. */
   readonly variables: Readonly<Partial<Record<MessengerVariable, string | true>>>;
-  /** The skills of the main workspace that it has too. */
-  readonly skills: readonly string[];
+  /** The skills of others that it has too: by the name of each, the id of the workspace it is of. */
+  readonly skills: Readonly<Record<string, string>>;
   /** Undefined until it is up. */
   readonly mcpServers: readonly McpServerSetting[] | undefined;
 }
@@ -90,6 +92,9 @@ interface Run {
 
 /** What Wirebot is ended with to be started again, by Docker's restart policy: EX_TEMPFAIL. */
 export const restartStatus = 75;
+
+const sealedText =
+  "The bots entered here were kept under the tokens of those in .env, which are all others now. Enter all of them again: the first you enter replaces them.";
 
 /** How long a request of the web app waits for a workspace that is starting. */
 const patienceMs = 15_000;
@@ -187,6 +192,15 @@ export class Workspaces {
     for (const workspace of this.workspaces()) workspace.announce();
   }
 
+  /** Whether a person may see and change all workspaces: an admin of a bot of the environment. */
+  public async manages(person: ProviderReference): Promise<boolean> {
+    const { provider } = person;
+    return (
+      this.isFromEnvironment(firstWorkspaceId, provider) &&
+      (await this.isAdmin(person, firstWorkspaceId))
+    );
+  }
+
   public list(): readonly WorkspaceView[] {
     return this.#store.list().map((stored) => this.view(stored));
   }
@@ -200,7 +214,7 @@ export class Workspaces {
     const taken = new Set(this.#store.list().map((stored) => stored.slot));
     let slot = 0;
     while (taken.has(slot)) slot += 1;
-    const made = this.changed({ id: newId(name), name, skills: [], slot, bots: null }, changes);
+    const made = this.changed({ id: newId(name), name, skills: {}, slot, bots: null }, changes);
     this.#store.add(made);
     this.run(made.id);
     await this.started(made.id);
@@ -209,12 +223,6 @@ export class Workspaces {
 
   public async update(id: string, changes: WorkspaceChanges): Promise<void> {
     const stored = this.stored(id);
-    if (id === mainWorkspaceId && (changes.bots ?? changes.skills) !== undefined) {
-      throw new BridgeError(
-        "The main workspace has the bots of the environment, and skills of its own.",
-        "MAIN_WORKSPACE",
-      );
-    }
     this.#store.change(this.changed(stored, changes));
     // Whatever else changed, it reads as it goes.
     if (changes.bots === undefined) return;
@@ -225,8 +233,8 @@ export class Workspaces {
 
   /** Delete a workspace with all its files: those of one that runs, as Wirebot starts again. */
   public async delete(id: string): Promise<void> {
-    if (id === mainWorkspaceId) {
-      throw new BridgeError("The main workspace stays.", "MAIN_WORKSPACE");
+    if (id === firstWorkspaceId) {
+      throw new BridgeError("The bots set in .env work in it, so it stays.", "WORKSPACE_STAYS");
     }
     const stored = this.stored(id);
     const { name } = stored;
@@ -246,13 +254,16 @@ export class Workspaces {
     });
   }
 
-  /** A link by which a person makes a Telegram bot for the workspace of this name, or a new one. */
+  /**
+   * A link by which a person makes a Telegram bot for the workspace of this
+   * name, or a new one. All are made through the environment's: it is there
+   * for good, and lets in those who manage the workspaces.
+   */
   public async newBotLink(name: string): Promise<string> {
-    const main = await this.started(mainWorkspaceId);
-    const maker = main?.connected.get("telegram");
+    const maker = await this.botMaker();
     if (maker?.newBotLink === undefined) {
       throw new BridgeError(
-        "Only the main workspace's Telegram bot can make another, and it has none. Make one with @BotFather and give its token.",
+        "Telegram makes a bot through one that is set in .env, and there is none now. Make one with @BotFather and give its token.",
         "NO_BOT_MANAGEMENT",
       );
     }
@@ -261,6 +272,11 @@ export class Workspaces {
       patienceMs,
       "Telegram does not answer. Try again later.",
     );
+  }
+
+  private async botMaker(): Promise<MessagingChannel | undefined> {
+    if (!this.isFromEnvironment(firstWorkspaceId, "telegram")) return undefined;
+    return (await this.started(firstWorkspaceId))?.connected.get("telegram");
   }
 
   private workspaces(): readonly Workspace[] {
@@ -304,7 +320,7 @@ export class Workspaces {
   /** Start a workspace, in place of its run without a bot if it has had one. */
   private run(id: string): void {
     if (this.isEnding) return;
-    const logger = id === mainWorkspaceId ? this.#logger : this.#logger.child({ workspace: id });
+    const logger = this.#logger.child({ workspace: id });
     const before = this.#runs.get(id);
     const resources: Stoppable[] = [];
     let messengers = messengersFrom({});
@@ -357,12 +373,7 @@ export class Workspaces {
   /** The bots a workspace is to connect; throws when it cannot have them. */
   private botsOf(stored: StoredWorkspace): Messengers {
     const messengers = this.messengers(stored);
-    if (messengers === undefined) {
-      throw new BridgeError(
-        "Its bots' tokens were kept under those of the main workspace's bots, which are all others now. Enter all of them again: the first you enter replaces them.",
-        "SEALED_BOTS",
-      );
-    }
+    if (messengers === undefined) throw new BridgeError(sealedText, "SEALED_BOTS");
     // Known only here of a bot that the environment has since: the earlier one keeps it.
     const all = this.#store.list();
     this.refuseTaken(
@@ -381,16 +392,20 @@ export class Workspaces {
     resources: Stoppable[],
     logger: Logger,
   ): Promise<Workspace> {
-    const isMain = id === mainWorkspaceId;
-    const stored = (): StoredWorkspace => this.stored(id);
-    const config = await workspaceConfig(this.#config, { stored, messengers });
+    const config = await workspaceConfig(this.#config, {
+      stored: () => this.stored(id),
+      hasOthers: () => this.#store.list().length > 1,
+      messengers,
+    });
     return await startWorkspace(
       config,
       {
         webApp: this.#web,
         browserAuth: this.browserAuth,
-        workspaceCommand: async (name, messenger) => await this.answer(id, name, messenger),
-        ...(isMain ? { botMade: async (bot) => await this.botMade(bot) } : {}),
+        workspaceCommand: async (name, person) => await this.answer(id, name, person),
+        ...(this.isFromEnvironment(id, "telegram")
+          ? { botMade: async (bot) => await this.botMade(bot) }
+          : {}),
         ending: this.#ending.signal,
       },
       resources,
@@ -399,20 +414,47 @@ export class Workspaces {
     );
   }
 
-  /** The bots of a workspace; undefined when they were sealed with another token. */
+  /**
+   * The bots of a workspace, the environment's before any entered for the same
+   * messenger; undefined when it has only such as were sealed with another token.
+   */
   private messengers(stored: StoredWorkspace): Messengers | undefined {
-    if (stored.id === mainWorkspaceId) return this.#config;
     const bots = this.#store.bots(stored);
-    return bots === undefined ? undefined : messengersFrom(bots);
+    const entered = bots && messengersFrom(bots);
+    if (stored.id !== firstWorkspaceId) return entered;
+    const { telegram, slack, discord } = this.#config;
+    return {
+      telegram: telegram ?? entered?.telegram,
+      slack: slack ?? entered?.slack,
+      discord: discord ?? entered?.discord,
+    };
+  }
+
+  private isFromEnvironment(id: string, messenger: string): boolean {
+    const { telegram, slack, discord } = this.#config;
+    const bots: Readonly<Record<string, unknown>> = { telegram, slack, discord };
+    return id === firstWorkspaceId && bots[messenger] !== undefined;
   }
 
   private changed(stored: StoredWorkspace, changes: WorkspaceChanges): StoredWorkspace {
-    const { name = stored.name, skills = stored.skills } = changes;
+    const { name = stored.name } = changes;
     if (this.#store.list().some((other) => other.id !== stored.id && isSameName(other, name))) {
       throw new BridgeError(`There is a workspace “${name}” already.`, "WORKSPACE_NAME");
     }
-    let { bots } = stored;
+    let { bots, skills } = stored;
+    if (changes.skills !== undefined) {
+      const others = new Set(this.#store.list().map(({ id }) => id));
+      others.delete(stored.id);
+      // One that is deleted has none any more.
+      const there = Object.entries(changes.skills).filter(([, from]) => others.has(from));
+      skills = Object.fromEntries(there);
+    }
     if (changes.bots !== undefined) {
+      for (const variable of Object.keys(changes.bots)) {
+        const [messenger = ""] = variable.toLowerCase().split("_");
+        if (!this.isFromEnvironment(stored.id, messenger)) continue;
+        throw new BridgeError("This bot is set in .env: change it there.", "BOT_SET");
+      }
       const variables = Object.entries({ ...this.#store.bots(stored), ...changes.bots });
       const next = Object.fromEntries(variables.filter(([, value]) => value !== ""));
       const others = this.#store.list().filter((other) => other.id !== stored.id);
@@ -444,26 +486,27 @@ export class Workspaces {
     const { id, name, skills } = stored;
     const { workspace, problem }: Partial<Run> = this.#runs.get(id) ?? {};
     const { telegram, slack, discord } = this.messengers(stored) ?? {};
+    const entered = this.#store.bots(stored);
     const state = this.stateOf(stored);
     return {
       id,
       name,
-      isMain: id === mainWorkspaceId,
       folder: workspaceFolder(this.#config, id),
       state,
-      problem: state === "failed" ? problem : undefined,
+      problem: state === "failed" ? problem : entered === undefined ? sealedText : undefined,
       bots: Object.entries({ telegram, slack, discord }).flatMap(([messenger, bot]) =>
         bot === undefined
           ? []
           : [
               {
                 messenger,
+                isFromEnvironment: this.isFromEnvironment(id, messenger),
                 name: workspace?.connected.get(messenger)?.botName,
                 problem: workspace?.problems.get(messenger),
               },
             ],
       ),
-      variables: withoutSecrets(this.#store.bots(stored) ?? {}),
+      variables: withoutSecrets(entered ?? {}),
       skills,
       mcpServers: workspace?.controller.mcpServers,
     };
@@ -482,17 +525,21 @@ export class Workspaces {
     return (await channel?.isAuthorizedAdmin?.(person)) ?? false;
   }
 
-  /** `/workspace`: in which one the chat is, and in the main one the others, and how to make one. */
-  private async answer(id: string, name: string, messenger: string): Promise<WorkspaceAnswer> {
-    if (id !== mainWorkspaceId) {
-      return {
-        text: `This bot works in “${this.stored(id).name}”, which has files, accounts and settings of its own. The main workspace's bot makes others and lists them all.`,
-      };
+  /** `/workspace`: in which one the chat is, and for who manages them the others, and how to make one. */
+  private async answer(
+    id: string,
+    name: string,
+    person: ProviderReference,
+  ): Promise<WorkspaceAnswer> {
+    const { provider: messenger } = person;
+    const here = `This bot works in “${this.stored(id).name}”.`;
+    if (!(await this.manages(person))) {
+      return { text: `${here} It has files, accounts and settings of its own.` };
     }
     if (name.length === 0 || messenger !== "telegram") {
       return {
         text: [
-          "Each workspace has its own bot, files, accounts and settings:",
+          `${here} Each workspace has its own bot, files, accounts and settings:`,
           this.list().map(listed).join("\n"),
           messenger === "telegram"
             ? "To make another, send /workspace with its name. To change them, open Settings → Workspaces in the web app."
@@ -503,13 +550,15 @@ export class Workspaces {
     const known = this.list().find((workspace) => isSameName(workspace, name));
     if (known?.bots.some((bot) => bot.messenger === messenger))
       return { text: `It is there already, with a bot of its own:\n\n${listed(known)}` };
+    const url = await this.newBotLink(name);
+    const maker = (await this.botMaker())?.botName;
     return {
-      text: `Press the button and Telegram makes the bot. Its name there is the workspace's, so leave “${name}” as it is. I'll set the workspace up as soon as the bot is there.`,
-      button: { label: "Make the bot", kind: "url", url: await this.newBotLink(name) },
+      text: `Press the button and Telegram makes the bot. Its name there is the workspace's, so leave “${name}” as it is. ${maker} sets the workspace up as soon as the bot is there, and writes to you.`,
+      button: { label: "Make the bot", kind: "url", url },
     };
   }
 
-  /** Somebody made a bot by a link of the main one, or one made so got another token. */
+  /** Somebody made a bot by a link of ours, or one made so got another token. */
   private async botMade({ name, username, token, ownerId }: MadeBot): Promise<string | undefined> {
     const bots = { TELEGRAM_BOT_TOKEN: token, TELEGRAM_ALLOWED_USER_IDS: ownerId };
     const holder = this.holderOf(messengersFrom(bots), this.#store.list());
@@ -536,9 +585,9 @@ export class Workspaces {
   }
 }
 
-/** The main one's are the environment's, which the store does not have. */
+/** The first one has the environment's, which the store does not. */
 function hasBots({ id, bots }: StoredWorkspace): boolean {
-  return id === mainWorkspaceId || bots !== null;
+  return id === firstWorkspaceId || bots !== null;
 }
 
 function listed({ name, bots, state, problem }: WorkspaceView): string {

@@ -52,8 +52,11 @@ export interface WorkspaceAnswer extends SendOptions {
   readonly text: string;
 }
 
-/** Answers `/workspace` with the name that followed it, or none, in a chat of this messenger. */
-export type WorkspaceCommand = (name: string, messenger: string) => Promise<WorkspaceAnswer>;
+/** Answers a person's `/workspace` with the name that followed it, or none. */
+export type WorkspaceCommand = (
+  name: string,
+  person: ProviderReference,
+) => Promise<WorkspaceAnswer>;
 
 export interface BridgeOptions {
   /** The id of the workspace whose chats these are. */
@@ -322,8 +325,8 @@ export class Bridge implements Inbox {
         return;
       case "workspace": {
         const { workspaceCommand } = this.#options;
-        const { channel } = message.address;
-        const { text, ...options } = await workspaceCommand(command.args.trim(), channel);
+        const person = messageOwner(message);
+        const { text, ...options } = await workspaceCommand(command.args.trim(), person);
         await message.responder.sendText(text, options);
         return;
       }

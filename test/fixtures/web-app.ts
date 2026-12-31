@@ -51,12 +51,11 @@ export const settingsView: SettingsView = {
 export const workspaces: readonly WorkspaceView[] = ["main", "work"].map((id) => ({
   id,
   name: id,
-  isMain: id === "main",
   folder: `/data/${id}`,
   state: "running",
-  bots: [{ messenger: "slack", name: `@${id}` }],
+  bots: [{ messenger: "slack", name: `@${id}`, isFromEnvironment: id === "main" }],
   variables: {},
-  skills: [],
+  skills: {},
   mcpServers: [],
 }));
 
@@ -184,6 +183,7 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
       browserAuth: auth,
       busy: false,
       isEnding: false,
+      manages: async ({ id }) => id === testPrincipal.owner.id,
       list: () => workspaces,
       get: (id) => {
         const known = workspaces.find((workspace) => workspace.id === id);

@@ -5,7 +5,7 @@ description: Explain Wirebot's container filesystem and persistence boundaries. 
 
 # Wirebot Runtime
 
-Apply these boundaries when working inside a Wirebot image. The paths are the main workspace's. When your instructions name another workspace, its folder is `/data/workspaces/<id>`: read `/data/home` as `home` in it, and so `services`, `shared`, `codex-home` and `claude-home`; its files are in `workspace`. The system, `/usr/local` and `/home/linuxbrew` are common to all.
+Apply these boundaries when working inside a Wirebot image. The paths are those of a workspace whose folder is `/data`. When your instructions say that yours is `/data/workspaces/<id>`, read `/data/home` as `home` in it, and so `services`, `shared`, `codex-home` and `claude-home`; its files are in `workspace`. The system, `/usr/local` and `/home/linuxbrew` are common to all.
 
 - Store user work in the workspace, `/data/workspace/default`.
 - Treat `/data`, `/data/home`, `/usr/local`, and `/home/linuxbrew` as persistent. The latter two paths are backed by the `/data` volume.

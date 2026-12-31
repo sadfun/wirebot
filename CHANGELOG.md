@@ -2,6 +2,16 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- **Workspaces** are all alike; there is no main one any more. What differs is only where a bot is set:
+  - Admins of the bots of `.env` see and change every workspace from any bot, in the web app and with `/workspace`. Before, only from a bot of the main workspace.
+  - The workspace with the bots of `.env` takes more bots in **Settings → Workspaces**, as any other. Those of `.env` are marked there, and changed in `.env`.
+  - A workspace takes skills of any other, not only of the main one. What you had turned on stays on.
+  - Agents of the first workspace are told of the others, and to keep out of their files.
+
 ## [0.7.0-beta2] - 2026-12-31
 
 ### Changed

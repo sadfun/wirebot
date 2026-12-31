@@ -9,19 +9,20 @@ import { errorMessage } from "../shared/errors.js";
 import { Logger } from "../shared/logger.js";
 import { closeOwnMemory } from "../shared/own-memory.js";
 import { workspaceConfig } from "../workspaces/config.js";
-import { mainWorkspace } from "../workspaces/store.js";
+import { firstWorkspace } from "../workspaces/store.js";
 import { createAgents } from "../workspaces/workspace.js";
 
 export async function checkAgents(): Promise<number> {
   const config = loadAppConfig();
   if (config.container) closeOwnMemory();
-  const main = await workspaceConfig(config, {
-    stored: () => mainWorkspace,
+  const first = await workspaceConfig(config, {
+    stored: () => firstWorkspace,
+    hasOthers: () => false,
     messengers: config,
   });
   // No messenger is connected, so the agents are given none of their APIs.
   const logger = new Logger("warn", { service: "wirebot" });
-  const agents = await createAgents(main, logger, main.environment);
+  const agents = await createAgents(first, logger, first.environment);
   try {
     const results = await Promise.all(
       agents.list().map(async (agent) => {

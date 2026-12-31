@@ -14,7 +14,7 @@ import {
 } from "../channels/telegram/references.js";
 import { BridgeError } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
-import { mainWorkspaceId, workspaceChangesSchema } from "../workspaces/store.js";
+import { workspaceChangesSchema } from "../workspaces/store.js";
 import type { Workspaces, WorkspaceView } from "../workspaces/workspaces.js";
 import { type TelegramInitDataUser, validateTelegramInitData } from "./auth.js";
 import { type AppPrincipal, sessionLifetimeMs } from "./browser-auth.js";
@@ -74,7 +74,7 @@ export type MiniAppWorkspaces = Omit<
   running(id: string): Promise<MiniAppWorkspace | undefined>;
 };
 
-/** The workspaces as a person sees them: all of them, for an admin of the main one's bots. */
+/** The workspaces as a person sees them: all of them, for an admin of a bot that `.env` sets. */
 export interface WorkspacesView {
   /** The workspace whose bot the person came by. */
   readonly own: string;
@@ -360,7 +360,7 @@ export class MiniAppServer {
     this.methodNotAllowed(response, "PATCH, DELETE");
   }
 
-  /** Which workspaces there are; an admin of the main one's bots makes, changes and deletes them. */
+  /** Which workspaces there are; those who manage them make, change and delete them. */
   private async handleWorkspaces(
     request: IncomingMessage,
     response: ServerResponse,
@@ -370,21 +370,21 @@ export class MiniAppServer {
     const { workspaces } = this.options;
     if (pathname === "/api/workspaces") {
       if (request.method === "GET") {
-        this.sendJson(response, 200, this.workspacesView(scope));
+        this.sendJson(response, 200, await this.workspacesView(scope));
         return;
       }
       if (request.method === "POST") {
-        requireManager(scope);
+        await this.requireManager(scope);
         const changes = workspaceChangesSchema.parse(await this.readJson(request));
         const id = await workspaces.create(changes);
-        this.sendJson(response, 201, { id, ...this.workspacesView(scope) });
+        this.sendJson(response, 201, { id, ...(await this.workspacesView(scope)) });
         return;
       }
       this.methodNotAllowed(response, "GET, POST");
       return;
     }
 
-    requireManager(scope);
+    await this.requireManager(scope);
     const [id = "", action, ...rest] = pathname.slice("/api/workspaces/".length).split("/");
     const { name } = workspaces.get(id);
     if (rest.length > 0) throw new HttpError(404, "Not found");
@@ -404,7 +404,7 @@ export class MiniAppServer {
       // Answered without its settings, for which its providers would have to start.
       const { controller } = await this.workspace(id);
       await controller.updateWirebot(await this.readJson(request));
-      this.sendJson(response, 200, this.workspacesView(scope));
+      this.sendJson(response, 200, await this.workspacesView(scope));
       return;
     }
     if (action !== undefined) throw new HttpError(404, "Not found");
@@ -416,7 +416,7 @@ export class MiniAppServer {
       this.methodNotAllowed(response, "PATCH, DELETE");
       return;
     }
-    this.sendJson(response, 200, this.workspacesView(scope));
+    this.sendJson(response, 200, await this.workspacesView(scope));
   }
 
   /** Wirebot restarts, perhaps for a change of who may see this: from then on that is for its next start to say. */
@@ -425,10 +425,10 @@ export class MiniAppServer {
     throw new BridgeError("Wirebot restarts. Open this page again from the bot.", "RESTARTING");
   }
 
-  private workspacesView(scope: AppPrincipal): WorkspacesView {
-    this.refuseWhileEnding();
+  private async workspacesView(scope: AppPrincipal): Promise<WorkspacesView> {
     const { workspaces } = this.options;
-    const manages = isManager(scope);
+    const manages = await workspaces.manages(scope.owner);
+    this.refuseWhileEnding();
     const all = workspaces.list();
     return {
       own: scope.workspace,
@@ -445,9 +445,14 @@ export class MiniAppServer {
     const named = request.headers["x-wirebot-workspace"];
     const id = typeof named === "string" ? named : scope.workspace;
     const isOwn = id === scope.workspace;
-    if (!isOwn) requireManager(scope);
+    if (!isOwn) await this.requireManager(scope);
     const { controller, schedules } = await this.workspace(id);
     return { controller, schedules, isOwn };
+  }
+
+  private async requireManager(scope: AppPrincipal): Promise<void> {
+    if (await this.options.workspaces.manages(scope.owner)) return;
+    throw new HttpError(403, "Only an admin of a bot that is set in .env can do this.");
   }
 
   private async workspace(id: string): Promise<MiniAppWorkspace> {
@@ -626,16 +631,6 @@ export class MiniAppServer {
     }
     this.sendError(response, 500, "Internal server error");
   }
-}
-
-/** The people of the main workspace's bots run this Wirebot: the others are theirs to change. */
-function isManager(scope: AppPrincipal): boolean {
-  return scope.workspace === mainWorkspaceId;
-}
-
-function requireManager(scope: AppPrincipal): void {
-  if (isManager(scope)) return;
-  throw new HttpError(403, "Open Wirebot from the main workspace's bot to do this.");
 }
 
 function telegramScope({ id: userId, workspace }: TelegramInitDataUser): AppPrincipal {

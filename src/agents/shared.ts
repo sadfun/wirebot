@@ -11,19 +11,21 @@ import { ensureDirectory, isPathWithin, readFileIfExists } from "../shared/fs.js
 import type { Logger } from "../shared/logger.js";
 import type { AgentProfile } from "./profiles.js";
 
-/** Whose a skill is: Wirebot's, the workspace's, or the main workspace's, which this one has too. */
-export type SkillOrigin = "built-in" | "own" | "main";
+/** Whose a skill is: Wirebot's, the workspace's, or another workspace's, which this one has too. */
+export type SkillOrigin = "built-in" | "own" | "other";
 
 export interface SkillFolder {
   readonly origin: SkillOrigin;
   readonly path: string;
-  /** Which of its skills are taken now, by name; all when undefined. */
-  readonly taken?: () => readonly string[];
+  /** Which of its skills are taken, by name; all when undefined. */
+  readonly taken?: readonly string[];
 }
 
 export interface SharedResources {
-  /** Where the skills are: of two of the same name, the first folder's is the one. */
+  /** Where the skills are now: of two of the same name, the first folder's is the one. */
   readonly skills: readonly SkillFolder[];
+  /** Whether a link leads to a workspace's skill, which may be taken no longer, or gone with its workspace. */
+  readonly isWorkspaceSkill: (path: string) => boolean;
   /** The user's instructions for every agent, in one file. */
   readonly instructions: string;
 }
@@ -68,10 +70,13 @@ async function linkSkills(
   target: string,
   logger: Logger,
 ): Promise<void> {
+  const folders = shared.skills;
   for (const entry of await readdir(target)) {
     const path = join(target, entry);
     const link = await linkTarget(path);
-    const ours = link !== undefined && shared.skills.some(({ path }) => isPathWithin(path, link));
+    const ours =
+      link !== undefined &&
+      (shared.isWorkspaceSkill(link) || folders.some(({ path }) => isPathWithin(path, link)));
     if (ours && wanted.get(entry) !== link) await rm(path, { force: true });
     if (!ours && wanted.has(entry)) {
       logger.warn("An agent's own skill shadows a shared one", { skill: entry });
@@ -94,13 +99,11 @@ async function skillFolders(shared: SharedResources): Promise<ReadonlyMap<string
 }
 
 async function skillNames({ path, taken }: SkillFolder): Promise<readonly string[]> {
-  const wanted = taken?.();
-  if (wanted?.length === 0) return [];
   const entries = await readdir(path, { withFileTypes: true }).catch(() => []);
   const names: string[] = [];
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-    if (wanted?.includes(entry.name) === false) continue;
+    if (taken?.includes(entry.name) === false) continue;
     if (await isFile(join(path, entry.name, "SKILL.md"))) names.push(entry.name);
   }
   return names;

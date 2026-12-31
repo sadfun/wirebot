@@ -161,11 +161,16 @@ describe("Browser HTTP app", () => {
     expect(app.schedulePeople.at(-1)).toEqual(discord.owner);
   });
 
-  test("shows and changes other workspaces for admins of the main one alone", async () => {
+  test("shows and changes all workspaces for those who manage them, whichever bot they come by", async () => {
     app = await startTestApp();
-    const asked = async (workspace: string, path: string, init?: RequestInit) => {
+    const asked = async (
+      workspace: string,
+      path: string,
+      init?: RequestInit,
+      owner = testPrincipal.owner,
+    ) => {
       const session = await app.auth.exchange(
-        await app.auth.issue({ ...testPrincipal, workspace }),
+        await app.auth.issue({ ...testPrincipal, workspace, owner }),
       );
       const headers = { ...browserHeaders, Cookie: `__Host-wirebot_session=${session}` };
       return await request(path, { ...init, headers: { ...headers, ...init?.headers } });
@@ -185,14 +190,19 @@ describe("Browser HTTP app", () => {
     expect((await asked("work", "/api/schedules")).status).toBe(200);
     expect(app.schedulePeople.at(-1)).toEqual(testPrincipal.owner);
     expect(app.opened).toEqual(["work", "work", "work"]);
-    expect((await asked("work", "/api/settings", inMain)).status).toBe(403);
-    expect(app.opened).toHaveLength(3);
+    expect((await asked("work", "/api/settings", inMain)).status).toBe(200);
+    const other = { ...testPrincipal.owner, id: "U_OTHER" };
+    expect((await asked("work", "/api/settings", inMain, other)).status).toBe(403);
+    expect(app.opened).toEqual(["work", "work", "work", "main"]);
 
-    const listed = async (workspace: string) =>
-      (await (await asked(workspace, "/api/workspaces")).json()) as WorkspacesView;
-    expect((await listed("main")).workspaces).toEqual(workspaces);
-    expect(await listed("work")).toMatchObject({ own: "work", manages: false });
-    expect((await listed("work")).workspaces.map(({ id }) => id)).toEqual(["work"]);
+    const listed = async (workspace: string, owner?: typeof other) =>
+      (await (
+        await asked(workspace, "/api/workspaces", undefined, owner)
+      ).json()) as WorkspacesView;
+    for (const own of ["main", "work"])
+      expect(await listed(own)).toEqual({ own, manages: true, workspaces });
+    expect(await listed("work", other)).toMatchObject({ own: "work", manages: false });
+    expect((await listed("work", other)).workspaces.map(({ id }) => id)).toEqual(["work"]);
 
     const changes: readonly (readonly [string, string, unknown?])[] = [
       ["POST", "/api/workspaces", { name: "Home" }],
@@ -203,8 +213,8 @@ describe("Browser HTTP app", () => {
     ];
     for (const [method, path, body] of changes) {
       const init = { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) };
-      expect((await asked("work", path, init)).status).toBe(403);
-      expect((await asked("main", path, init)).ok).toBe(true);
+      expect((await asked("work", path, init, other)).status).toBe(403);
+      expect((await asked("work", path, init)).ok).toBe(true);
     }
     expect(app.workspaceChanges).toEqual([
       ["create", { name: "Home" }],
