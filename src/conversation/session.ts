@@ -160,6 +160,9 @@ export class LiveSession implements SessionListener {
     this.#ownCheckAnswer = ownCheckAnswer;
   }
 
+  /** Whether the agent's process ended in the middle of something. */
+  public cutShort = false;
+
   /** Whether the agent is working on something shown here, or its reply is still on its way. */
   public get busy(): boolean {
     return this.#view !== undefined || this.#pending.length > 0 || this.#delivering > 0;
@@ -347,6 +350,7 @@ export class LiveSession implements SessionListener {
     this.#state = "unknown";
     this.#background = false;
     this.#owesReport = false;
+    this.cutShort = this.#view !== undefined || this.#pending.length > 0;
     const view = this.#view;
     this.#view = undefined;
     const reply = view?.fail(error);

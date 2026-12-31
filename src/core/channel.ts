@@ -1,5 +1,3 @@
-import { z } from "zod";
-
 export interface ConversationAddress {
   readonly channel: string;
   readonly key: string;
@@ -29,16 +27,6 @@ export interface ProviderReference {
   readonly resource: "conversation" | "destination" | "user";
   readonly id: string;
 }
-
-/**
- * An opaque provider-owned address. Wirebot core never parses `id`; an adapter may
- * use formats such as `chat:123:topic:7` or `channel:C123:thread:456`.
- */
-export const providerReferenceSchema: z.ZodType<ProviderReference> = z.strictObject({
-  provider: z.string().trim().min(1).max(256),
-  resource: z.enum(["conversation", "destination", "user"]),
-  id: z.string().min(1).max(2_048),
-});
 
 export function sameReference(left: ProviderReference, right: ProviderReference): boolean {
   return (

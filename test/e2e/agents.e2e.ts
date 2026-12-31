@@ -11,7 +11,10 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { AutomationStore } from "../../src/automations/store.js";
+import type { AutomationDefinition } from "../../src/automations/types.js";
 import type { AppConfig } from "../../src/config/env.js";
+import { Tasks } from "../../src/conversation/tasks.js";
 import { startWirebot, type Wirebot } from "../../src/index.js";
 import type { LogLevel } from "../../src/shared/logger.js";
 import { Logger } from "../../src/shared/logger.js";
@@ -110,14 +113,6 @@ async function until(condition: () => boolean, timeoutMs: number): Promise<void>
   }
 }
 
-async function untilAsync(condition: () => Promise<boolean>, timeoutMs: number): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!(await condition())) {
-    if (Date.now() > deadline) throw new Error("Timed out waiting.");
-    await sleep(1_000);
-  }
-}
-
 /** Whether a command runs on this computer, by its whole command line. */
 function runs(command: string): boolean {
   return Bun.spawnSync(["pgrep", "-fx", command]).exitCode === 0;
@@ -157,19 +152,13 @@ done
 `;
 
 /** How the tasks handed over in a chat stand, in their order. */
-async function taskStates(chat: string): Promise<readonly string[]> {
-  const stored: { tasks: { state: string; from: { chat: string } }[] } = JSON.parse(
-    await readFile(join(data, "tasks.json"), "utf8"),
-  );
-  return stored.tasks.filter(({ from }) => from.chat === chat).map(({ state }) => state);
+function taskStates(chat: string): readonly string[] {
+  return new Tasks(main.storage).from(chat).map(({ state }) => state);
 }
 
-/** The schedules on file, as the engine keeps them. */
-async function automations(): Promise<
-  { readonly name: string; readonly nextRunAt: string | null; readonly lastRunAt: string | null }[]
-> {
-  const stored = JSON.parse(await readFile(join(data, "automations.json"), "utf8"));
-  return Object.values(stored.automations);
+/** The schedules there are, as the engine keeps them. */
+function automations(): readonly AutomationDefinition[] {
+  return new AutomationStore(main.storage).listAutomations();
 }
 
 /** How many replies of these exchanges say a word: a task's result may come within its giver's turn, or after it. */
@@ -427,8 +416,7 @@ describe("Wirebot with the real agents", () => {
       );
       await until(() => timesTold("782", next, later) > 0, minute);
       console.log(report(next), report(later));
-      const stored = JSON.parse(await readFile(join(data, "tasks.json"), "utf8"));
-      expect(stored.tasks.length).toBe(2);
+      expect(main.storage.all("select id from tasks").length).toBe(2);
 
       // The chat's tasks are the one, though another chat has handed over its own.
       const listed = await chat.say(
@@ -474,6 +462,8 @@ describe("Wirebot with the real agents", () => {
         await writeFile(join(workspace, `first-${agent}.word`), "KINGFISHER\n");
         await writeFile(join(workspace, `own-${agent}.word`), "NIGHTJAR\n");
       });
+      // Otherwise the end of its process does.
+      main.storage.close();
       await start();
       await withEach(async (agent, other) => {
         const own = channel.exchangeIn(`works-${agent}`);
@@ -493,7 +483,7 @@ describe("Wirebot with the real agents", () => {
         );
         console.log(report(asked));
         expect(asked.replies.join("\n")).toContain("STOPPED");
-        expect(await taskStates(key)).toEqual(["done", "stopped"]);
+        expect(taskStates(key)).toEqual(["done", "stopped"]);
       });
     },
     10 * minute,
@@ -652,7 +642,7 @@ describe("Wirebot with the real agents", () => {
         `In two minutes, check whether the file ${missing} exists, and tell me only if it does. Schedule it with the automation_update tool.`,
       );
       console.log(report(silent));
-      const schedules = await automations();
+      const schedules = automations();
       expect(schedules.length).toBe(2);
       const due = Math.min(...schedules.map((schedule) => Date.parse(schedule.nextRunAt ?? "")));
       expect(due - asked).toBeGreaterThan(minute);
@@ -661,16 +651,14 @@ describe("Wirebot with the real agents", () => {
       expect(sent().map((p) => p.target.id)).toEqual(["scheduled"]);
       expect(sent()[0]?.at).toBeGreaterThanOrEqual(due);
       // Both rules end at their one run, or the runs deleted their schedules.
-      const ended = async () => (await automations()).every((each) => each.nextRunAt === null);
-      const runs = async () => {
-        const stored = JSON.parse(await readFile(join(data, "automations.json"), "utf8"));
-        return Object.values(stored.runs).map((run) => (run as { status: string }).status);
-      };
-      await untilAsync(
-        async () => (await ended()) && (await runs()).filter((s) => s === "succeeded").length === 2,
+      const ended = () => automations().every((each) => each.nextRunAt === null);
+      const runs = () =>
+        main.storage.all<{ status: string }>("select status from runs").map((run) => run.status);
+      await until(
+        () => ended() && runs().filter((status) => status === "succeeded").length === 2,
         4 * minute,
       );
-      expect((await runs()).filter((status) => status !== "succeeded")).toEqual([]);
+      expect(runs().filter((status) => status !== "succeeded")).toEqual([]);
       expect(channel.published.filter((p) => p.target.id === "quiet")).toEqual([]);
     },
     9 * minute,

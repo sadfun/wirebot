@@ -51,18 +51,24 @@ export class RunMessages {
   }
 
   /**
-   * Post a run's answer, once its turn has ended by itself. A run that did
+   * Post a run's answer, once its turn has ended by itself. Returns what puts
+   * it in the chat's record, for whoever keeps with it that the run is over: a
+   * run whose answer is there is not worked again. A run that did
    * not get to its end throws: its turn was stopped or cut short, `signal`
    * stopped it before the answer went, or the answer could not go.
    */
-  public async answer(place: RunPlace, answer: RunAnswer, signal: AbortSignal): Promise<void> {
+  public async answer(
+    place: RunPlace,
+    answer: RunAnswer,
+    signal: AbortSignal,
+  ): Promise<() => void> {
     const { reply } = answer;
     if (reply.ended === "stopped") throw runStopped();
     // Cut short, it may not have said what it had to: it fails, which its chat is told.
     const reason = cutShort(reply);
     if (reason !== undefined) throw new Error(reason);
     const words = reply.text.trim();
-    if (words.length === 0 || words === nothingToSay) return;
+    if (words.length === 0 || words === nothingToSay) return () => undefined;
     const { text, paths } = takeAttachments(words);
     const staging = join(this.#options.outboundDirectory, crypto.randomUUID());
     try {
@@ -78,9 +84,9 @@ export class RunMessages {
       };
       if (signal.aborted) throw runStopped();
       const lost = await this.publish(place.target, message);
-      await this.record(place, answer, message.text, delivered(files, lost));
+      return () => this.record(place, answer, message.text, delivered(files, lost));
     } finally {
-      await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+      void rm(staging, { recursive: true, force: true }).catch(() => undefined);
     }
   }
 
@@ -109,32 +115,21 @@ export class RunMessages {
     }
   }
 
-  /** Posted, the answer is the run's whatever the record makes of it: a failure here only logs. */
-  private async record(
+  private record(
     place: RunPlace,
     { agent, model, sessionId }: RunAnswer,
     text: string,
     files: readonly string[],
-  ): Promise<void> {
-    try {
-      await this.#options.transcripts.append(place.chat, {
-        at: new Date().toISOString(),
-        role: "agent",
-        agent,
-        ...(model === undefined ? {} : { model }),
-        session: sessionId,
-        ...(files.length === 0 ? {} : { files }),
-        text,
-      });
-    } catch (error) {
-      this.#options.logger.error(
-        "Could not keep a scheduled run's answer in its chat's record",
-        error,
-        {
-          runId: place.runId,
-        },
-      );
-    }
+  ): void {
+    this.#options.transcripts.append(place.chat, {
+      at: new Date().toISOString(),
+      role: "agent",
+      agent,
+      ...(model === undefined ? {} : { model }),
+      session: sessionId,
+      ...(files.length === 0 ? {} : { files }),
+      text,
+    });
   }
 
   private async publish(

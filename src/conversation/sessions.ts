@@ -30,6 +30,7 @@ import type { Agents } from "../agents/registry.js";
 import type { WirebotSettings } from "../core/settings-store.js";
 import { BridgeError } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
+import type { Atomic } from "../storage/database.js";
 import { sessionInstructions, type WorkspacePlace } from "./context.js";
 import type { Invocation } from "./invocation.js";
 import type { AgentFolders } from "./output-files.js";
@@ -61,7 +62,7 @@ export interface OpenRequest extends SessionOrigin {
 
 type OptionValues = Readonly<Record<string, OptionValue | undefined>>;
 
-/** Hears how each reply in a session ended, once it is on its way to the chat's record. */
+/** Hears how each reply in a session ended. */
 export type ReplyListener = (
   session: LiveSession,
   reply: FinishedReply,
@@ -69,6 +70,7 @@ export type ReplyListener = (
 ) => void;
 
 export interface SessionsOptions {
+  readonly storage: Atomic;
   readonly agents: Agents;
   readonly tools: ToolAccess;
   readonly transcripts: Transcripts;
@@ -132,12 +134,19 @@ export class Sessions {
    * they were. Kept as long as a quiet session is: past that the chat is quiet anyway.
    */
   readonly #letGo = new Map<string, number>();
+  readonly #replyKeepers: ReplyListener[] = [];
   readonly #replyListeners: ReplyListener[] = [];
 
   public constructor(options: SessionsOptions) {
     this.#options = options;
   }
 
+  /** Hear of each reply as it goes on the chat's record: what `keeper` writes is kept with it, or neither is. */
+  public whileKept(keeper: ReplyListener): void {
+    this.#replyKeepers.push(keeper);
+  }
+
+  /** Hear of each reply after that, whether it could be kept or not. */
   public onReply(listener: ReplyListener): void {
     this.#replyListeners.push(listener);
   }
@@ -191,7 +200,7 @@ export class Sessions {
       opened(session, response);
       session.titled = false;
       session.unused = true;
-      if (given !== undefined) await this.instructed(session, given);
+      if (given !== undefined) this.instructed(session, given);
       await this.applyOptions(session, request.options ?? {}).catch(async (error: unknown) => {
         await this.discard(session);
         throw error;
@@ -315,7 +324,7 @@ export class Sessions {
     if (entry?.session === session) this.forget(entry);
     const { sessionId } = session.ref;
     await this.quietly(sessionId, async () => await session.agent.discard(sessionId));
-    await this.#options.records.forget(session.ref);
+    this.#options.records.forget(session.ref);
   }
 
   /**
@@ -384,8 +393,8 @@ export class Sessions {
   }
 
   /** The session was given these instructions. */
-  public async instructed(session: LiveSession, text: string): Promise<void> {
-    await this.#options.records.noteInstructions(session, text);
+  public instructed(session: LiveSession, text: string): void {
+    this.#options.records.noteInstructions(session, text);
   }
 
   /** Open a session the agent keeps, on the settings as they are. */
@@ -463,13 +472,18 @@ export class Sessions {
     request: OpenRequest,
     grant: Grant,
   ): LiveEntry {
+    /** Work goes on when what it says cannot be kept, as on a full disk. */
+    const keeping = (write: () => void): void => {
+      try {
+        this.#options.storage.transaction(write);
+      } catch (error) {
+        this.#options.logger.error("Could not keep what a session said", error);
+      }
+    };
     const keep = (entry: Omit<TranscriptEntry, "at">): void => {
       if (request.guest === true) return;
-      void this.#options.transcripts
-        .append(request.conversationKey, { at: new Date().toISOString(), ...entry })
-        .catch((error: unknown) =>
-          this.#options.logger.warn("Could not record the chat", { error }),
-        );
+      const at = new Date().toISOString();
+      this.#options.transcripts.append(request.conversationKey, { at, ...entry });
     };
     const record = (
       invocation: Invocation,
@@ -492,30 +506,30 @@ export class Sessions {
         logger: this.#options.logger,
       },
       {
-        accepted: (said, invocation) => record(invocation, said),
+        accepted: (said, invocation) => keeping(() => record(invocation, said)),
         answered: (exchanges, invocation) => {
           const { ownerName: name } = invocation;
-          for (const { question, answer } of exchanges) {
-            record(invocation, {
-              role: "user",
-              ...(name === undefined ? {} : { name }),
-              text: `Asked: ${question}\nAnswered: ${answer}`,
-            });
-          }
+          keeping(() => {
+            for (const { question, answer } of exchanges) {
+              record(invocation, {
+                role: "user",
+                ...(name === undefined ? {} : { name }),
+                text: `Asked: ${question}\nAnswered: ${answer}`,
+              });
+            }
+          });
         },
         replied: (reply, invocation) => {
-          const entry = replyEntry(reply);
-          if (entry !== undefined) record(invocation, entry);
-          if (reply.unattached !== undefined) note(reply.unattached);
+          keeping(() => {
+            const entry = replyEntry(reply);
+            if (entry !== undefined) record(invocation, entry);
+            if (reply.unattached !== undefined) note(reply.unattached);
+            for (const keeper of this.#replyKeepers) keeper(session, reply, invocation);
+          });
           for (const listener of this.#replyListeners) listener(session, reply, invocation);
         },
         configured: () => {
-          if (session.lent) return;
-          void this.#options.records
-            .noteOptions(session)
-            .catch((error: unknown) =>
-              this.#options.logger.warn("Could not note a session's options", { error }),
-            );
+          if (!session.lent) keeping(() => this.#options.records.noteOptions(session));
         },
         // Let go now, as after a quiet while: its next use resumes it.
         ended: () => void this.close(entry),

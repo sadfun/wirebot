@@ -1,65 +1,35 @@
 /**
- * The workspaces, in workspaces.json: what each is called, its bots, and the
- * skills it takes from the main one. The main workspace is always there and
- * has the bots of the environment. Agents can read the file, so the others'
- * bots are sealed in it, with keys made of tokens that only Wirebot has.
+ * The workspaces: what each is called, its bots, and the skills it takes from
+ * the main one. The main workspace is always there and has the bots of the
+ * environment. Agents can read the file, so the others' bots are sealed in it,
+ * with keys made of tokens that only Wirebot has.
  */
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { type MessengerVariable, messengerVariables } from "../config/env.js";
-import { JsonStore } from "../shared/json-store.js";
-import type { Logger } from "../shared/logger.js";
+import { BridgeError } from "../shared/errors.js";
+import type { Database } from "../storage/database.js";
 
 export const mainWorkspaceId = "main";
 
-/** What a workspace may be called: whatever a Telegram bot may. */
-const nameSchema = z.string().trim().min(1, "Give it a name.").max(64);
+/** Each has ports of its own, by its slot. */
+const mostWorkspaces = 50;
 
-/** The name of its folder too. */
-const idSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/u);
-
-const workspaceSchema = z.strictObject({
-  id: idSchema,
-  name: nameSchema,
+export interface StoredWorkspace {
+  /** The name of its folder too. */
+  readonly id: string;
+  readonly name: string;
   /** The skills of the main workspace that this one has too. */
-  skills: z.array(z.string().min(1).max(200)).max(500),
+  readonly skills: readonly string[];
   /** Its number, which gives it ports of its own; the main one's is 0. */
-  slot: z.number().int().nonnegative(),
+  readonly slot: number;
   /**
    * Its bots' variables, sealed with each token of the main one's bots: any of
    * them opens this. Null when it has none, as the main one, whose are the
    * environment's.
    */
-  bots: z.array(z.string()).min(1).nullable(),
-});
-
-export type StoredWorkspace = z.infer<typeof workspaceSchema>;
-
-const storedSchema = z
-  .strictObject({
-    version: z.literal(1),
-    /** The kernel keeps each workspace's agents from the others' files. */
-    isolated: z.boolean(),
-    /** Those deleted whose files are still there. */
-    deleted: z.array(idSchema).default([]),
-    workspaces: z
-      .array(workspaceSchema)
-      .max(50)
-      .refine(
-        (workspaces) => workspaces[0]?.id === mainWorkspaceId,
-        "The main workspace comes first.",
-      ),
-  })
-  .refine(({ workspaces, deleted }) => {
-    const ids = [...workspaces.map(({ id }) => id), ...deleted];
-    return new Set(ids).size === ids.length;
-  }, "Each workspace needs its own id, and none of them may be a deleted one's.")
-  .refine(
-    ({ workspaces }) => new Set(workspaces.map(({ slot }) => slot)).size === workspaces.length,
-    "Each workspace needs its own slot.",
-  );
-
-type Stored = z.infer<typeof storedSchema>;
+  readonly bots: readonly string[] | null;
+}
 
 /** The main workspace before anybody names it. */
 export const mainWorkspace: StoredWorkspace = {
@@ -80,84 +50,87 @@ const botVariablesSchema = z.partialRecord(
 
 /** What the web app and the bots change of a workspace; an empty variable is taken away. */
 export const workspaceChangesSchema = z.strictObject({
-  name: nameSchema.optional(),
-  skills: workspaceSchema.shape.skills.optional(),
+  /** Whatever a Telegram bot may be called. */
+  name: z.string().trim().min(1, "Give it a name.").max(64).optional(),
+  skills: z.array(z.string().min(1).max(200)).max(500).optional(),
   bots: botVariablesSchema.optional(),
 });
 
 export type WorkspaceChanges = z.infer<typeof workspaceChangesSchema>;
 
-export class WorkspaceStore extends JsonStore<Stored> {
+export class WorkspaceStore {
+  readonly #database: Database;
   readonly #keys: readonly Buffer[];
 
-  /** `secrets` are the tokens of the main workspace's bots. Once all are others, the sealed bots are lost. */
-  public constructor(path: string, secrets: readonly string[], logger: Logger) {
-    super(
-      path,
-      storedSchema,
-      { version: 1, isolated: false, deleted: [], workspaces: [mainWorkspace] },
-      logger,
-      "Could not read the workspaces",
-      // Written over, the other workspaces' bots would be lost.
-      "throw",
-    );
+  /**
+   * `secrets` are the tokens of the main workspace's bots, which may have got
+   * or lost one since: from here on those of today open the others' bots. Once
+   * all are others, the sealed bots are lost.
+   */
+  public constructor(database: Database, secrets: readonly string[]) {
+    this.#database = database;
     this.#keys = secrets.map((secret) =>
       createHmac("sha256", secret).update("wirebot workspaces").digest(),
     );
-  }
-
-  /** The main workspace may have got or lost a bot since: from here on those of today open the others'. */
-  public override async load(): Promise<void> {
-    await super.load();
-    if (this.list().every(({ bots }) => bots === null)) return;
-    const workspaces = this.list().map((stored) => {
-      const bots = this.bots(stored);
-      return bots === undefined ? stored : { ...stored, bots: this.seal(bots) };
+    database.transaction(() => {
+      for (const workspace of this.list()) {
+        const bots = this.bots(workspace);
+        if (bots !== undefined) this.change({ ...workspace, bots: this.seal(bots) });
+      }
     });
-    await this.persist({ ...this.state, workspaces });
   }
 
   public get isolated(): boolean {
-    return this.state.isolated;
+    return this.#database.get("select 1 from isolation where is_on") !== undefined;
   }
 
+  public setIsolated(isolated: boolean): void {
+    this.#database.run("update isolation set is_on = $isOn", { isOn: Number(isolated) });
+  }
+
+  /** The main one first, then in the order they were made. */
   public list(): readonly StoredWorkspace[] {
-    return this.state.workspaces;
+    return this.#database.documents(
+      "select workspace from workspaces where workspace is not null order by number",
+    );
   }
 
   public get(id: string): StoredWorkspace | undefined {
-    return this.state.workspaces.find((workspace) => workspace.id === id);
+    return this.list().find((workspace) => workspace.id === id);
   }
 
-  public async setIsolated(isolated: boolean): Promise<void> {
-    await this.persist({ ...this.state, isolated });
-  }
-
-  public async add(workspace: StoredWorkspace): Promise<void> {
-    await this.replace([...this.state.workspaces, workspace]);
+  public add(workspace: StoredWorkspace): void {
+    if (this.list().length >= mostWorkspaces) {
+      throw new BridgeError(`There can be ${mostWorkspaces} workspaces.`, "TOO_MANY_WORKSPACES");
+    }
+    this.#database.run("insert into workspaces (id, workspace) values ($id, $workspace)", {
+      id: workspace.id,
+      workspace: JSON.stringify(workspace),
+    });
   }
 
   /** Put a workspace in the place of the one with its id. */
-  public async change(workspace: StoredWorkspace): Promise<void> {
-    await this.replace(
-      this.state.workspaces.map((other) => (other.id === workspace.id ? workspace : other)),
-    );
+  public change(workspace: StoredWorkspace): void {
+    this.#database.run("update workspaces set workspace = $workspace where id = $id", {
+      id: workspace.id,
+      workspace: JSON.stringify(workspace),
+    });
+  }
+
+  public remove(id: string): void {
+    this.#database.run("update workspaces set workspace = null where id = $id", { id });
   }
 
   /** Those deleted whose files are still there. */
   public get deleted(): readonly string[] {
-    return this.state.deleted;
-  }
-
-  public async remove(id: string): Promise<void> {
-    const workspaces = this.state.workspaces.filter((workspace) => workspace.id !== id);
-    await this.persist({ ...this.state, workspaces, deleted: [...this.state.deleted, id] });
+    return this.#database
+      .all<{ readonly id: string }>("select id from workspaces where workspace is null")
+      .map(({ id }) => id);
   }
 
   /** The files of a deleted workspace are gone too. */
-  public async forget(id: string): Promise<void> {
-    const deleted = this.state.deleted.filter((other) => other !== id);
-    await this.persist({ ...this.state, deleted });
+  public forget(id: string): void {
+    this.#database.run("delete from workspaces where id = $id and workspace is null", { id });
   }
 
   /** The variables of a workspace's bots; undefined when they were sealed with other tokens. */
@@ -172,12 +145,8 @@ export class WorkspaceStore extends JsonStore<Stored> {
     return undefined;
   }
 
-  private async replace(workspaces: readonly StoredWorkspace[]): Promise<void> {
-    await this.persist(storedSchema.parse({ ...this.state, workspaces }));
-  }
-
   /** The variables of a workspace's bots as it keeps them. */
-  public seal(bots: BotVariables): string[] | null {
+  public seal(bots: BotVariables): readonly string[] | null {
     if (Object.keys(bots).length === 0) return null;
     return this.#keys.map((key) => sealed(JSON.stringify(bots), key));
   }

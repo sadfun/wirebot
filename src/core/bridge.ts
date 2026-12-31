@@ -100,9 +100,11 @@ export class Bridge implements Inbox {
   private async receive(message: InboundMessage, received: Date): Promise<void> {
     const { command } = message;
     // Noted first: whatever the message is, the chat is one Wirebot has talked in.
-    await this.#options.chats.seen(message).catch((error: unknown) => {
+    try {
+      this.#options.chats.seen(message);
+    } catch (error) {
       this.#options.logger.warn("Could not note a chat", { error });
-    });
+    }
     // Taken back while it was read: a stop or a new session has said so in the chat.
     if (message.arrival?.signal.aborted === true) return;
     if (this.#options.signIn.takeCode(message)) return;

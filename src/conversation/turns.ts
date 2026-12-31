@@ -1,50 +1,41 @@
 /**
- * The turns under way, on disk: for whom and where each is, and what was sent
- * to it. One is taken off as it ends or is stopped, so those left when Wirebot
- * starts are what its last stop cut short, however it stopped, and each goes
- * on in its own session.
+ * The turns under way: for whom and where each is, and what was sent to it.
+ * One is taken off as it ends or is stopped, so those left when Wirebot starts
+ * are what its last stop cut short, however it stopped, and each goes on in
+ * its own session.
  */
-import { z } from "zod";
-import { type ProviderReference, providerReferenceSchema } from "../core/channel.js";
-import { JsonStore } from "../shared/json-store.js";
-import type { Logger } from "../shared/logger.js";
+import type { ProviderReference } from "../core/channel.js";
+import type { Database } from "../storage/database.js";
+import type { SessionRef } from "./session.js";
 
-const turnSchema = z.strictObject({
+export interface Turn {
   /** `turnOf` the person, the run's id, or one of its own. */
-  key: z.string().min(1),
-  chat: z.string().min(1),
-  connector: z.string().min(1),
-  owner: providerReferenceSchema,
+  readonly key: string;
+  readonly chat: string;
+  readonly connector: string;
+  readonly owner: ProviderReference;
   /** Where in the chat the bot writes. */
-  target: providerReferenceSchema,
+  readonly target: ProviderReference;
   /** Whom it was with, and alone goes on with it. */
-  agent: z.string().min(1),
+  readonly agent: string;
   /** The scheduled run whose turn it is, and its session, which may not be the chat's. */
-  run: z
-    .strictObject({
-      id: z.string().min(1),
-      name: z.string(),
-      apart: z.boolean(),
-      agent: z.string().min(1),
-      sessionId: z.string().min(1),
-    })
-    .optional(),
+  readonly run?: (SessionRef & { id: string; name: string; apart: boolean }) | undefined;
   /** What was sent to it: its agent may not have it all. */
-  words: z.array(z.string()),
+  readonly words: readonly string[];
   /** How many restarts in a row have cut it short. */
-  restarts: z.number().int().nonnegative(),
-});
+  readonly restarts: number;
+}
 
-export type Turn = Readonly<z.infer<typeof turnSchema>>;
+/** What is known of a turn before anything is sent to it. */
+export type NewTurn = Omit<Turn, "words" | "restarts">;
 
-const storedSchema = z.strictObject({
-  version: z.literal(1),
-  turns: z.array(turnSchema),
-});
-type Stored = z.infer<typeof storedSchema>;
+/** One whose words are still to go to its agent: the last stop cut it short, or others work there first. */
+export interface WaitingTurn extends Turn {
+  readonly id: number;
+}
 
-/** A turn that restarts cut short more often in a row is left: it may be what stops Wirebot. */
-const restartLimit = 3;
+/** A turn that restarts cut short this often in a row does not go on: it may be what stops Wirebot. */
+export const restartLimit = 3;
 
 const goOn =
   "[Wirebot] Wirebot restarted and cut your turn short: go on where you left off. A command or other action you had started may have finished or may still be running, so before you repeat one that changes state, confirm that it did not. If you were done already, only give your last message again. This is what you were sent for that turn, some of which may not have reached you:";
@@ -62,91 +53,74 @@ export function goOnText({ words }: Turn): string {
   return [goOn, ...words].join("\n\n");
 }
 
-export class Turns extends JsonStore<Stored> {
-  readonly #logger: Logger;
-  /** Those the last stop cut short, until each is taken to go on, or stopped. */
-  readonly #cutShort = new Map<string, Turn>();
+/**
+ * A turn is `waiting` until its words are on their way to its agent, and then
+ * `working`. A stop of Wirebot has it wait again, for the words that have it go
+ * on. Messages that come before those begin a turn beside it, whose end is not
+ * its own.
+ */
+export class Turns {
+  readonly #database: Database;
+  /** Those that the last stop of Wirebot cut short. */
+  public readonly cutShort: readonly WaitingTurn[];
 
-  public constructor(path: string, logger: Logger) {
-    super(path, storedSchema, { version: 1, turns: [] }, logger, "Ignoring invalid turns");
-    this.#logger = logger;
-  }
-
-  public override async load(): Promise<void> {
-    await super.load();
-    for (const turn of this.state.turns) {
-      if (turn.restarts < restartLimit) {
-        this.#cutShort.set(turn.key, turn);
-      } else {
-        this.#logger.warn("Left a turn alone that restarts kept cutting short", {
-          chat: turn.chat,
-        });
-      }
-    }
-    await this.put([...this.#cutShort.values()]);
-  }
-
-  /** Those that were cut short and wait to go on. */
-  public get cutShort(): readonly Turn[] {
-    return [...this.#cutShort.values()];
+  public constructor(database: Database) {
+    this.#database = database;
+    database.run("update turns set state = 'waiting'");
+    this.cutShort = database.documents("select json_set(turn, '$.id', id) from turns order by id");
   }
 
   /**
-   * Take a turn that was cut short, to go on with it: undefined when it was
-   * stopped since. Only this counts as a restart, as a start that failed does
-   * not.
+   * Set about going on with a turn: false when it was stopped since. Only this
+   * counts as a restart, as a start that failed does not.
    */
-  public async take(key: string): Promise<Turn | undefined> {
-    const turn = this.#cutShort.get(key);
-    if (turn === undefined) return undefined;
-    this.#cutShort.delete(key);
-    await this.put(
-      this.state.turns.map((one) =>
-        one.key === key ? { ...one, restarts: turn.restarts + 1 } : one,
-      ),
+  public take({ id }: WaitingTurn): boolean {
+    return this.#database.run(
+      `update turns set turn = json_set(turn, '$.restarts', (turn ->> 'restarts') + 1)
+       where id = $id`,
+      { id },
     );
-    return turn;
+  }
+
+  /** The words of a waiting turn are on their way. False when it was stopped. */
+  public goesOn({ id }: WaitingTurn): boolean {
+    return this.#database.run("update turns set state = 'working' where id = $id", { id });
+  }
+
+  /** Give up a turn that waits. */
+  public giveUp({ id }: WaitingTurn): void {
+    this.#database.run("delete from turns where id = $id", { id });
   }
 
   public has(key: string): boolean {
-    return this.state.turns.some((turn) => turn.key === key);
+    return this.#database.get("select 1 from turns where key = $key", { key }) !== undefined;
   }
 
-  /** Words are on their way to a turn, which begins with them or takes them in; resolves once that is on disk. */
-  public async sent(turn: Omit<Turn, "words" | "restarts">, words: string): Promise<void> {
-    const others = this.state.turns.filter(({ key }) => key !== turn.key);
-    const before = this.state.turns.find(({ key }) => key === turn.key);
-    // Told to go on, it is told all it had been sent.
-    const isTold = before !== undefined && words.startsWith(goOn);
-    await this.put([
-      ...others,
-      {
-        ...turn,
-        words: isTold ? before.words : [...(before?.words ?? []), words],
-        restarts: before?.restarts ?? 0,
-      },
-    ]);
+  /** Put a turn on record ahead of its words' going out: a restart then sends them, and a stop takes them back. */
+  public wait(turn: NewTurn, words: string): WaitingTurn {
+    const waiting: Turn = { ...turn, words: [words], restarts: 0 };
+    const [added] = this.#database.documents<number>(
+      "insert into turns (turn, state) values ($turn, 'waiting') returning id",
+      { turn: JSON.stringify(waiting) },
+    );
+    return { ...waiting, id: added as number };
   }
 
-  /** A turn has ended. One that was cut short and has not gone on yet still does: a message came before it. */
-  public async end(key: string): Promise<void> {
-    await this.drop((turn) => turn.key === key);
+  /** Words are on their way to a turn, which begins with them or takes them in. */
+  public sent(turn: NewTurn, words: string): void {
+    const takesIn = `update turns set turn = json_insert(turn, '$.words[#]', $words)
+      where id = (select max(id) from turns where key = $key and state = 'working')`;
+    if (this.#database.run(takesIn, { key: turn.key, words })) return;
+    this.goesOn(this.wait(turn, words));
+  }
+
+  /** A turn has ended. One that waits still goes on: a message came before it. */
+  public end(key: string): void {
+    this.#database.run("delete from turns where key = $key and state = 'working'", { key });
   }
 
   /** Someone stopped all turns of a chat; false when there were none. */
-  public async endIn(chat: string): Promise<boolean> {
-    for (const [key, turn] of this.#cutShort) if (turn.chat === chat) this.#cutShort.delete(key);
-    return await this.drop((turn) => turn.chat === chat);
-  }
-
-  private async drop(isOver: (turn: Turn) => boolean): Promise<boolean> {
-    const left = this.state.turns.filter((turn) => !isOver(turn));
-    if (left.length === this.state.turns.length) return false;
-    await this.put(left);
-    return true;
-  }
-
-  private async put(turns: Stored["turns"]): Promise<void> {
-    await this.persist({ version: 1, turns });
+  public endIn(chat: string): boolean {
+    return this.#database.run("delete from turns where chat = $chat", { chat });
   }
 }

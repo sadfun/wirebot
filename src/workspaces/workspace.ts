@@ -4,7 +4,7 @@
  * any others side by side, and nothing here is shared between them but what
  * `WorkspaceHost` has.
  */
-import { realpath, rename } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { Agents } from "../agents/registry.js";
 import { AgentSettings } from "../agents/settings.js";
@@ -32,6 +32,7 @@ import { Turns } from "../conversation/turns.js";
 import { Bridge, type WorkspaceCommand } from "../core/bridge.js";
 import type { MadeBot, MessagingChannel, ProviderReference } from "../core/channel.js";
 import { Chats } from "../core/chats.js";
+import { chatsTool } from "../core/chats-tool.js";
 import { ConversationStore } from "../core/conversation-store.js";
 import { Questions } from "../core/questions.js";
 import { WirebotSettingsStore } from "../core/settings-store.js";
@@ -46,6 +47,8 @@ import { unlessAborted } from "../shared/async.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import { ensureDirectory } from "../shared/fs.js";
 import type { Logger } from "../shared/logger.js";
+import type { Database } from "../storage/database.js";
+import { openWorkspaceData } from "../storage/schema.js";
 import type { WorkspaceConfig } from "./config.js";
 
 /** Where the web app is, for the messengers' buttons and links to it. */
@@ -79,6 +82,8 @@ export interface Stoppable {
 }
 
 export interface Workspace {
+  /** What it keeps. Nothing else can open it while it runs. */
+  readonly storage: Database;
   /** Its bots that have connected, by their connectors: only these say who may do what. */
   readonly connected: ReadonlyMap<string, MessagingChannel>;
   readonly conversations: Conversations;
@@ -106,7 +111,9 @@ export async function startWorkspace(
   const data = config.dataDirectory;
   const outboundDirectory = join(data, "outbound");
 
-  await ensureDirectory(outboundDirectory);
+  await Promise.all([outboundDirectory, eventsDirectory(data)].map(ensureDirectory));
+  // Closed by the end of Wirebot: an answer on its way to a messenger is kept after the last stop.
+  const storage = openWorkspaceData(data, logger.child({ component: "storage" }));
   const environment = await startNativeAccess(config, logger, resources);
   const agents = await createAgents(config, logger, environment);
   resources.push(agents);
@@ -116,33 +123,20 @@ export async function startWorkspace(
     temporary: await realpath(config.place.temporary),
   };
 
-  const store = new ConversationStore(
-    join(data, "conversations.json"),
-    logger.child({ component: "conversation-store" }),
-  );
-  const settings = new WirebotSettingsStore(
-    join(data, "settings.json"),
-    logger.child({ component: "settings-store" }),
-  );
-  const automations = new AutomationStore(
-    join(data, "automations.json"),
-    logger.child({ component: "automation-store" }),
-  );
-  const records = new SessionRecords(
-    join(data, "sessions.json"),
-    logger.child({ component: "session-records" }),
-  );
-  const tasks = new Tasks(join(data, "tasks.json"), logger.child({ component: "task-store" }));
-  const turns = new Turns(join(data, "turns.json"), logger.child({ component: "turn-store" }));
-  const stores = [store, settings, automations, records, tasks, turns];
-  await Promise.all(stores.map(async (stored) => await stored.load()));
+  const store = new ConversationStore(storage);
+  const settings = new WirebotSettingsStore(storage);
+  const automations = new AutomationStore(storage);
+  const records = new SessionRecords(storage);
+  const tasks = new Tasks(storage);
+  const turns = new Turns(storage);
+  const transcripts = new Transcripts(storage, join(data, "records"));
 
   const mcp = new WirebotMcpServer(logger.child({ component: "mcp" }));
   resources.push(mcp);
-  const transcripts = new Transcripts(join(data, "transcripts"));
   // The connectors, by name, once they are made below.
   const connectors = new Map<string, MessagingChannel>();
   const sessions = new Sessions({
+    storage,
     agents,
     tools: mcp,
     transcripts,
@@ -157,6 +151,7 @@ export async function startWorkspace(
     logger: logger.child({ component: "sessions" }),
   });
   const conversations = new Conversations({
+    storage,
     agents,
     sessions,
     store,
@@ -179,8 +174,7 @@ export async function startWorkspace(
   for (const channel of channels) connectors.set(channel.name, channel);
   // One that has not started yet may have timers to stop already.
   resources.push(...channels);
-  const chats = new Chats(await chatsFile(data), channels, logger.child({ component: "chats" }));
-  await chats.load();
+  const chats = new Chats(storage, channels, logger.child({ component: "chats" }));
 
   const runMessages = new RunMessages({
     channels,
@@ -197,6 +191,7 @@ export async function startWorkspace(
       logger,
     );
   const scheduledRuns = new ScheduledRunsEngine({
+    storage,
     store: automations,
     conversations,
     turns,
@@ -208,6 +203,7 @@ export async function startWorkspace(
   const schedules = new Schedules({ store: automations, conversations, channels, chats });
   const questions = new Questions();
   const delegations = new Delegations({
+    storage,
     agents,
     sessions,
     conversations,
@@ -221,7 +217,7 @@ export async function startWorkspace(
     startingOptions: (agent) => settings.read().agentOptions[agent] ?? {},
     logger: logger.child({ component: "delegation" }),
   });
-  mcp.start([...delegationTools(delegations, agents), automationTool(schedules)]);
+  mcp.start([...delegationTools(delegations, agents), automationTool(schedules), chatsTool(chats)]);
 
   const bridge = new Bridge({
     workspace: config.id,
@@ -257,12 +253,10 @@ export async function startWorkspace(
     });
   };
   /** What the last stop cut short in a messenger's chats goes on: scheduled runs first, and then all the rest. */
-  const goOn = async (connector: string): Promise<void> => {
-    // What could not be written keeps nothing else from going on.
-    await scheduledRuns.start(connector).catch((error: unknown) => {
-      logger.error("Could not go on with scheduled runs after a restart", error);
-    });
-    if (!host.ending.aborted) delegations.start(connector);
+  const goOn = (connector: string): void => {
+    if (host.ending.aborted) return;
+    const cutShort = turns.cutShort.filter((turn) => turn.connector === connector);
+    delegations.start(connector, scheduledRuns.start(connector, cutShort));
   };
   const problems = new Map<string, string>();
   const connect = async (channel: MessagingChannel): Promise<void> => {
@@ -277,26 +271,18 @@ export async function startWorkspace(
     }
     connected.set(channel.name, channel);
     announce();
-    void goOn(channel.name);
+    goOn(channel.name);
   };
   host.ending.throwIfAborted();
   // A messenger whose bot was taken away has nothing to wait for: what is left there ends.
-  for (const name of connectorNames) if (!connectors.has(name)) void goOn(name);
+  for (const name of connectorNames) if (!connectors.has(name)) goOn(name);
   if (host.botMade !== undefined) for (const channel of channels) channel.onBotMade?.(host.botMade);
   await Promise.any(channels.map(connect)).catch(() => {
     host.ending.throwIfAborted();
     const reasons = [...problems].map(([name, why]) => `${connectorDisplayName(name)}: ${why}`);
     throw new BridgeError(reasons.join("\n"), "NO_BOT_CONNECTED");
   });
-  return { connected, conversations, controller, schedules, problems, announce };
-}
-
-/** Beside the events, where the agents read both. Up to 0.6 it was beside Wirebot's own files. */
-async function chatsFile(data: string): Promise<string> {
-  const path = join(eventsDirectory(data), "chats.json");
-  await ensureDirectory(eventsDirectory(data));
-  await rename(join(data, "chats.json"), path).catch(() => undefined);
-  return path;
+  return { storage, connected, conversations, controller, schedules, problems, announce };
 }
 
 /**

@@ -99,12 +99,12 @@ export function delegationTools(delegations: Delegations, agents: Agents): reado
     }),
     wirebotTool({
       name: "task_status",
-      description: `Without task_id, the tasks handed over in this chat: all that work, and the latest that have ended. With one, that task: whether it is working, done, stopped or failed, when that work began, its latest steps while it works, each with when it began, and its whole last message once it has ended. Its end comes to you by itself: read this when the person asks how far it is, or to see what a stopped task had said. All that was said in the task, and each turn's work once the turn has ended, is in the file its \`record\` names: ${recordFormat}.`,
+      description: `Without task_id, the tasks handed over in this chat: all that work, and the latest that have ended. With one, that task: whether it is working, done, stopped or failed, when that work began, its latest steps while it works, each with when it began, and its whole last message once it has ended. Its end comes to you by itself: read this when the person asks how far it is, or to see what a stopped task had said. All that was said in the task up to this call, with the work of each turn that has ended, is in the file its \`record\` names: ${recordFormat}.`,
       inputSchema: z.strictObject({ task_id: taskId.optional() }),
       execute: async (input, session) =>
         input.task_id === undefined
           ? delegations.list(session)
-          : await delegations.status(session, input.task_id),
+          : delegations.status(session, input.task_id),
     }),
     wirebotTool({
       name: "task_cancel",

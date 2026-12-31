@@ -6,6 +6,7 @@ import { errorMessage } from "./shared/errors.js";
 import { Logger } from "./shared/logger.js";
 import { closeOwnMemory } from "./shared/own-memory.js";
 import { wirebotVersion } from "./shared/version.js";
+import { openRegistry } from "./storage/schema.js";
 import { type ChannelFactory, type Stoppable, stopAll } from "./workspaces/workspace.js";
 import { restartStatus, Workspaces } from "./workspaces/workspaces.js";
 
@@ -69,8 +70,9 @@ export async function startWirebot(
   const resources: Stoppable[] = [];
   const stop = async (): Promise<void> => await stopAll(resources, logger);
   try {
-    const workspaces = new Workspaces(config, logger, ending, channelsFor);
-    await workspaces.load();
+    const registry = openRegistry(config.dataDirectory);
+    resources.push({ stop: async () => registry.close() });
+    const workspaces = new Workspaces(config, registry, logger, ending, channelsFor);
     // The same HTTP application serves browsers and the Telegram Mini App.
     const miniApp = new MiniAppServer({
       host: config.host,

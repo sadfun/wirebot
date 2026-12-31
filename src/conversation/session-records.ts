@@ -5,88 +5,61 @@
  * opening one again gives them back.
  */
 import { createHash } from "node:crypto";
-import { z } from "zod";
 import { isKnown, type OptionValue } from "../acp/options.js";
-import { JsonStore } from "../shared/json-store.js";
-import type { Logger } from "../shared/logger.js";
+import type { Database } from "../storage/database.js";
 import { type LiveSession, type SessionRef, sessionKey } from "./session.js";
 
-const recordSchema = z.strictObject({
-  /** In the order the agent lists them: a model decides which efforts there are. */
-  options: z.array(z.tuple([z.string(), z.union([z.string(), z.boolean()])])),
-  /** A digest of Wirebot's and the user's instructions the session was given. */
-  instructions: z.string().optional(),
-  usedAt: z.string(),
-});
+/** By id, in the order the agent lists them, the model first: it decides which efforts there are. */
+type Options = readonly (readonly [string, OptionValue])[];
 
-type SessionRecord = z.infer<typeof recordSchema>;
+export class SessionRecords {
+  readonly #database: Database;
 
-const storedSchema = z.strictObject({
-  version: z.literal(1),
-  sessions: z.record(z.string(), recordSchema),
-});
-
-type Stored = z.infer<typeof storedSchema>;
-
-/**
- * How many sessions are kept, the latest used; one past that opens as its agent
- * remembers it. More than the tasks kept, whose modes must not widen unseen.
- */
-const keptSessions = 1_500;
-
-export class SessionRecords extends JsonStore<Stored> {
-  public constructor(path: string, logger: Logger) {
-    super(path, storedSchema, { version: 1, sessions: {} }, logger, "Ignoring invalid sessions");
+  public constructor(database: Database) {
+    this.#database = database;
   }
 
   /** The option values the session last had, the model first. */
-  public options(ref: SessionRef): readonly (readonly [string, OptionValue])[] {
-    return this.state.sessions[sessionKey(ref)]?.options ?? [];
+  public options(ref: SessionRef): Options {
+    const [options] = this.#database.documents<Options>(
+      "select options from sessions where key = $key",
+      { key: sessionKey(ref) },
+    );
+    return options ?? [];
   }
 
   /** Whether the session was given these instructions. */
   public hasInstructions(ref: SessionRef, text: string): boolean {
-    const given = this.state.sessions[sessionKey(ref)]?.instructions;
-    return given === undefined ? text.length === 0 : given === digest(text);
+    const given = this.#database.get<{ readonly instructions: string | null }>(
+      "select instructions from sessions where key = $key",
+      { key: sessionKey(ref) },
+    );
+    return (given?.instructions ?? digest("")) === digest(text);
   }
 
   /** Note the options the session has now. */
-  public async noteOptions(session: LiveSession): Promise<void> {
-    const options = session.configOptions
+  public noteOptions(session: LiveSession): void {
+    const options: Options = session.configOptions
       .filter(isKnown)
       .toSorted((left, right) => Number(isModel(right)) - Number(isModel(left)))
-      .map((option): [string, OptionValue] => [option.configId, option.currentValue]);
-    const before = this.state.sessions[sessionKey(session.ref)];
-    // Written once a day when nothing changed, to tell the sessions still in use.
-    const today = new Date().toISOString().slice(0, 10);
-    if (
-      before?.usedAt.startsWith(today) !== true ||
-      JSON.stringify(before.options) !== JSON.stringify(options)
-    ) {
-      await this.note(session, { options });
-    }
+      .map((option) => [option.configId, option.currentValue]);
+    this.#database.run(
+      `insert into sessions (key, options) values ($key, $options)
+       on conflict do update set options = $options where options <> $options`,
+      { key: sessionKey(session.ref), options: JSON.stringify(options) },
+    );
   }
 
-  public async noteInstructions(session: LiveSession, text: string): Promise<void> {
-    await this.note(session, { instructions: digest(text) });
+  public noteInstructions(session: LiveSession, text: string): void {
+    this.#database.run(
+      `insert into sessions values ($key, '[]', $instructions)
+       on conflict do update set instructions = $instructions`,
+      { key: sessionKey(session.ref), instructions: digest(text) },
+    );
   }
 
-  public async forget(ref: SessionRef): Promise<void> {
-    const { [sessionKey(ref)]: forgotten, ...sessions } = this.state.sessions;
-    if (forgotten !== undefined) await this.persist({ version: 1, sessions });
-  }
-
-  private async note(session: LiveSession, change: Partial<SessionRecord>): Promise<void> {
-    const key = sessionKey(session.ref);
-    const record: SessionRecord = {
-      ...(this.state.sessions[key] ?? { options: [] }),
-      ...change,
-      usedAt: new Date().toISOString(),
-    };
-    await this.persist({
-      version: 1,
-      sessions: latest({ ...this.state.sessions, [key]: record }),
-    });
+  public forget(ref: SessionRef): void {
+    this.#database.run("delete from sessions where key = $key", { key: sessionKey(ref) });
   }
 }
 
@@ -96,14 +69,4 @@ function isModel(option: { readonly category?: string | null | undefined }): boo
 
 function digest(text: string): string {
   return createHash("sha256").update(text).digest("hex").slice(0, 32);
-}
-
-function latest(sessions: Stored["sessions"]): Stored["sessions"] {
-  const entries = Object.entries(sessions);
-  if (entries.length <= keptSessions) return sessions;
-  return Object.fromEntries(
-    entries
-      .toSorted(([, left], [, right]) => right.usedAt.localeCompare(left.usedAt))
-      .slice(0, keptSessions),
-  );
 }
