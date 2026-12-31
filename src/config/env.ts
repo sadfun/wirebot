@@ -42,8 +42,6 @@ const envSchema = messengerSchema.extend({
   WIREBOT_WORKSPACE: z.string().min(1).optional(),
   /** The workspace's name before Wirebot ran several agents. */
   CODEX_WORKSPACE: z.string().min(1).optional(),
-  /** Whether the kernel keeps each workspace's agents from the others' files; the web app decides when unset. */
-  WIREBOT_ISOLATION: z.enum(["on", "off"]).optional(),
   HOST: z.string().min(1).default("127.0.0.1"),
   PORT: z.coerce.number().int().min(1).max(65_535).default(8787),
   /** Telegram's API for agents listens here, Slack's on the next port and Discord's on the one after. */
@@ -80,7 +78,6 @@ export const bridgeOnlyEnvironmentKeys: ReadonlySet<string> = new Set([
   "PUBLIC_URL",
   "TELEGRAM_API_BASE",
   "TELEGRAM_POLL_TIMEOUT",
-  "WIREBOT_ISOLATION",
   // What src/native tells agents: inherited, they are those of the Wirebot that started this one.
   "SVDIR",
   "WIREBOT_DISCORD_API",
@@ -132,8 +129,6 @@ export interface AppConfig extends Messengers {
   readonly skillsDirectory: string | undefined;
   readonly agents: readonly string[] | undefined;
   readonly workspace: string;
-  /** Undefined: as the web app has it. */
-  readonly isolation: "on" | "off" | undefined;
   readonly host: string;
   readonly port: number;
   /** The first port of the messengers' APIs for agents (see `src/native`). */
@@ -157,7 +152,6 @@ export function loadAppConfig(environment: NodeJS.ProcessEnv = process.env): App
       .map((id) => id.trim().toLowerCase())
       .filter((id) => id.length > 0),
     workspace: resolve(parsed.WIREBOT_WORKSPACE ?? parsed.CODEX_WORKSPACE ?? ".wirebot/workspace"),
-    isolation: parsed.WIREBOT_ISOLATION,
     host: parsed.HOST,
     port: parsed.PORT,
     apiPort: parsed.WIREBOT_API_PORT,

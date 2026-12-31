@@ -11,7 +11,6 @@ import type {
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { AcpAgent } from "../acp/agent.js";
 import { findOption } from "../acp/options.js";
-import type { AgentCommand } from "../acp/process.js";
 import { KeyedSerialQueue } from "../shared/async.js";
 import { BridgeError } from "../shared/errors.js";
 import { ensureDirectory, readFileIfExists } from "../shared/fs.js";
@@ -33,8 +32,6 @@ export interface AgentsConfig {
   readonly shared: SharedResources;
   /** What every agent's process gets besides its own: the messengers' APIs and their events. */
   readonly environment: Readonly<Record<string, string>>;
-  /** What every agent's process is started with, when the workspace is isolated: empty otherwise. */
-  readonly isolating: readonly string[];
 }
 
 /** The end of a read-only twin's id; the rest is its provider's. */
@@ -64,16 +61,13 @@ export class Agents {
 
   public static async create(config: AgentsConfig, logger: Logger): Promise<Agents> {
     const profiles = selectProfiles(config.enabled);
-    const { container, isolating, shared, stay } = config;
+    const { container, environment, stay, workspace } = config;
     const agents = await Promise.all(
       profiles.map(async (profile) => {
         const home = config.home(profile);
         await ensureDirectory(home);
-        await profile.prepare?.(home, container, shared.isolated);
-        const command = startedWith(
-          isolating,
-          adapterCommand(profile, home, config.workspace, container, config.environment),
-        );
+        await profile.prepare?.(home, container);
+        const command = adapterCommand(profile, home, workspace, container, environment);
         const agent = new AcpAgent(
           profile.id,
           profile.name,
@@ -87,7 +81,11 @@ export class Agents {
         const own: Entry = { agent, profile, home };
         if (!container) return [own];
         const id = `${profile.id}${readOnlyMark}`;
-        const locked = startedWith(["read-only", home], command);
+        const locked = {
+          ...command,
+          command: "read-only",
+          args: [home, command.command, ...command.args],
+        };
         const twin = new AcpAgent(id, profile.name, locked, logger.child({ agent: id }), {
           endsUnusedMs: spareIdleMs,
         });
@@ -117,8 +115,7 @@ export class Agents {
   /** The user's instructions for every agent, as they are now; empty when there are none. */
   public async sharedInstructions(): Promise<string> {
     try {
-      const { instructions, isolated } = this.#shared;
-      return ((await readFileIfExists(instructions, isolated)) ?? "").trim();
+      return ((await readFileIfExists(this.#shared.instructions)) ?? "").trim();
     } catch (error) {
       this.#logger.warn("Could not read the shared instructions", { error });
       return "";
@@ -222,7 +219,7 @@ export class Agents {
   /** Voice messages, through the first agent that can transcribe them. */
   public transcriber(): VoiceTranscriber | undefined {
     for (const { agent, profile, home } of this.#entries.values()) {
-      const transcriber = profile.transcriber?.(agent, home, this.#shared.isolated);
+      const transcriber = profile.transcriber?.(agent, home);
       if (transcriber !== undefined) return transcriber;
     }
     return undefined;
@@ -243,12 +240,6 @@ export class Agents {
     }
     return entry;
   }
-}
-
-/** The same command, started by another with its arguments. */
-function startedWith(prefix: readonly string[], command: AgentCommand): AgentCommand {
-  const [program = command.command, ...args] = [...prefix, command.command, ...command.args];
-  return { ...command, command: program, args };
 }
 
 function selectProfiles(enabled: readonly string[] | undefined): readonly AgentProfile[] {

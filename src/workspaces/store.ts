@@ -80,14 +80,6 @@ export class WorkspaceStore {
     });
   }
 
-  public get isolated(): boolean {
-    return this.#database.get("select 1 from isolation where is_on") !== undefined;
-  }
-
-  public setIsolated(isolated: boolean): void {
-    this.#database.run("update isolation set is_on = $isOn", { isOn: Number(isolated) });
-  }
-
   /** The main one first, then in the order they were made. */
   public list(): readonly StoredWorkspace[] {
     return this.#database.documents(

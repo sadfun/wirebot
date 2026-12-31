@@ -183,7 +183,6 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
     workspaces: {
       browserAuth: auth,
       busy: false,
-      isolation: { on: false, fixed: false },
       isEnding: false,
       list: () => workspaces,
       get: (id) => {
@@ -211,7 +210,6 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
       },
       update: async (id, changes) => await change("update", id, changes),
       delete: async (id) => await change("delete", id),
-      setIsolated: async (on) => await change("isolated", on),
       newBotLink: async (name) => `https://t.me/newbot/${name}`,
     },
     logger: new Logger("error"),

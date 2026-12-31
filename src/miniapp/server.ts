@@ -15,7 +15,7 @@ import {
 import { BridgeError } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { mainWorkspaceId, workspaceChangesSchema } from "../workspaces/store.js";
-import type { IsolationView, Workspaces, WorkspaceView } from "../workspaces/workspaces.js";
+import type { Workspaces, WorkspaceView } from "../workspaces/workspaces.js";
 import { type TelegramInitDataUser, validateTelegramInitData } from "./auth.js";
 import { type AppPrincipal, sessionLifetimeMs } from "./browser-auth.js";
 import type { MiniAppController } from "./controller.js";
@@ -61,7 +61,7 @@ export interface MiniAppServerOptions {
   readonly assetDirectory?: string;
 }
 
-/** What the web app shows and changes of a workspace that runs. */
+/** What the web app shows and changes of a workspace, whatever its bots do. */
 export interface MiniAppWorkspace {
   readonly controller: MiniAppController;
   readonly schedules: Pick<Schedules, "list" | "create" | "update" | "delete">;
@@ -80,7 +80,6 @@ export interface WorkspacesView {
   readonly own: string;
   /** The person may change them, and look into each. */
   readonly manages: boolean;
-  readonly isolation: IsolationView;
   readonly workspaces: readonly WorkspaceView[];
 }
 
@@ -233,18 +232,6 @@ export class MiniAppServer {
 
     if (url.pathname === "/api/workspaces" || url.pathname.startsWith("/api/workspaces/")) {
       await this.handleWorkspaces(request, response, scope, url.pathname);
-      return;
-    }
-
-    if (url.pathname === "/api/isolation") {
-      if (request.method === "PUT") {
-        requireManager(scope);
-        const { on } = z.strictObject({ on: z.boolean() }).parse(await this.readJson(request));
-        await this.options.workspaces.setIsolated(on);
-        this.sendJson(response, 200, this.workspacesView(scope));
-        return;
-      }
-      this.methodNotAllowed(response, "PUT");
       return;
     }
 
@@ -446,7 +433,6 @@ export class MiniAppServer {
     return {
       own: scope.workspace,
       manages,
-      isolation: workspaces.isolation,
       workspaces: manages ? all : all.filter(({ id }) => id === scope.workspace),
     };
   }
@@ -468,9 +454,8 @@ export class MiniAppServer {
     const { workspaces } = this.options;
     const workspace = await workspaces.running(id);
     if (workspace !== undefined) return workspace;
-    const { state, problem = "This workspace is still starting. Try again soon." } =
-      workspaces.get(id);
-    throw new HttpError(503, state === "idle" ? "This workspace has no bot yet." : problem);
+    const { problem = "This workspace is still starting. Try again soon." } = workspaces.get(id);
+    throw new HttpError(503, problem);
   }
 
   private async authenticate(request: IncomingMessage): Promise<AppPrincipal> {

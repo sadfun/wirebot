@@ -80,6 +80,10 @@ export function openRegistry(folder: string): Database {
       database.run(`insert into workspaces (id, workspace) values
         ('main', '{"id":"main","name":"Main","skills":[],"slot":0,"bots":null}')`);
     },
+    // In 0.7.0-beta1 the kernel could keep the workspaces apart.
+    (database) => {
+      database.run("drop table isolation");
+    },
   ];
   return new Database(join(folder, "workspaces.db"), migrations);
 }

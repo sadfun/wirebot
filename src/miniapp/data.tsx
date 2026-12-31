@@ -177,7 +177,7 @@ export function AppDataProvider(props: AppDataProviderProps): ReactElement {
   const skillsLoad = useAsync(() => requestSkills(), [skillsAttempt]);
   const schedulesLoad = useAsync(requestSchedules, [schedulesAttempt]);
   const isRunning = useWorkspaces().opened?.state === "running";
-  // Before the workspace ran it had none of this, so what failed then is asked for again.
+  // Before the workspace was up it had none of this, so what failed then is asked for again.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, as it begins to run.
   useEffect(() => {
     if (!isRunning) return;

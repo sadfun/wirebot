@@ -18,7 +18,6 @@ export async function checkAgents(): Promise<number> {
   const main = await workspaceConfig(config, {
     stored: () => mainWorkspace,
     messengers: config,
-    isolated: config.isolation === "on",
   });
   // No messenger is connected, so the agents are given none of their APIs.
   const logger = new Logger("warn", { service: "wirebot" });

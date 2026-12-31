@@ -8,7 +8,7 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { takeAttachments } from "../conversation/attachments.js";
-import { type AgentFolders, delivered, stageFiles } from "../conversation/output-files.js";
+import { delivered, stageFiles } from "../conversation/output-files.js";
 import { cutShort } from "../conversation/reply.js";
 import { type RunAnswer, runStopped, wasStopped } from "../conversation/service.js";
 import type { Transcripts } from "../conversation/transcript.js";
@@ -36,9 +36,11 @@ export interface RunPlace {
   readonly chat: string;
 }
 
-export interface RunMessagesOptions extends AgentFolders {
+export interface RunMessagesOptions {
   readonly channels: readonly MessagingChannel[];
   readonly transcripts: Transcripts;
+  /** The workspace, which paths of attached files start from. */
+  readonly workspace: string;
   readonly outboundDirectory: string;
   readonly logger: Logger;
 }
@@ -72,9 +74,8 @@ export class RunMessages {
     const { text, paths } = takeAttachments(words);
     const staging = join(this.#options.outboundDirectory, crypto.randomUUID());
     try {
-      const { workspace, temporary } = this.#options;
-      const outgoing = { workspace, temporary, attached: paths };
-      const { files, unattached } = await stageFiles(outgoing, staging);
+      const { workspace } = this.#options;
+      const { files, unattached } = await stageFiles({ workspace, attached: paths }, staging);
       const message: OutboundMessage = {
         text: [`⏱ ${place.name}`, text, unattached && `⚠️ ${unattached}`]
           .filter(Boolean)

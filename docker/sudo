@@ -6,12 +6,6 @@ real=/usr/bin/sudo.real
 [ "${0##*/}" != sudoedit ] || set -- -e "$@"
 if [ $UID = 0 ] || ! grep -q '^NoNewPrivs:.1' /proc/self/status; then exec $real "$@"; fi
 
-# The programs of an isolated workspace have no capabilities (src/workspaces/isolation.ts).
-if grep -q '^CapEff:.0*$' /proc/self/status; then
-  echo "sudo: this workspace is isolated from the others: its programs change nothing of the system." >&2
-  exit 1
-fi
-
 # Scripts give files back to the user named here; run by root, the real one would name root. When it
 # edits a file, it takes no variables.
 case " $* " in

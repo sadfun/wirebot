@@ -3,21 +3,16 @@
  * agent may change or remove its own while the messenger takes them.
  */
 import { createWriteStream } from "node:fs";
-import { type FileHandle, mkdir, rm } from "node:fs/promises";
+import { type FileHandle, mkdir, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { LostFile, OutboundAttachment } from "../core/channel.js";
 import { openWithin } from "../shared/fs.js";
 
-/** The folders agents attach files from, by their true paths: what a link leads to is in neither. */
-export interface AgentFolders {
-  /** Paths of attached files start from it. */
+export interface OutgoingFiles {
+  /** The workspace, which attached files live in, unless they are temporary ones. */
   readonly workspace: string;
-  /** Where their temporary files are. */
-  readonly temporary: string;
-}
-
-export interface OutgoingFiles extends AgentFolders {
   /** Files the agent attached, as paths from the workspace. */
   readonly attached: readonly string[];
   /** Files the turn generated, such as the images in its reply, wherever they are. */
@@ -58,13 +53,16 @@ export async function stageFiles(outgoing: OutgoingFiles, directory: string): Pr
     return { files: [], unattached: undefined };
   }
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const { workspace, temporary } = outgoing;
+  // A read-only session can write its files in the temporary folder alone.
+  const places = await Promise.all(
+    [outgoing.workspace, tmpdir()].map(async (folder) => await realpath(folder)),
+  );
   const files: OutboundAttachment[] = [];
   const unavailable = new Set<string>();
   const seen = new Set<string>();
   const stage = async (path: string, within?: readonly string[]): Promise<void> => {
     const filename = attachmentName(path);
-    const isStaged = await openWithin(path, within, async ({ handle, real }) => {
+    const isStaged = await openWithin(path, within, async (handle, real) => {
       if (seen.has(real)) return true;
       const number = String(files.length + 1).padStart(2, "0");
       const copy = join(directory, `${number}-${filename}`);
@@ -76,13 +74,11 @@ export async function stageFiles(outgoing: OutgoingFiles, directory: string): Pr
     if (isStaged !== true) unavailable.add(filename);
   };
   for (const path of generated) await stage(path);
-  // A read-only session can write its files in the temporary folder alone.
-  const places = [workspace, temporary];
-  for (const path of outgoing.attached) await stage(resolve(workspace, path), places);
+  for (const path of outgoing.attached) await stage(resolve(outgoing.workspace, path), places);
   const unattached =
     unavailable.size === 0
       ? undefined
-      : `Could not attach ${[...unavailable].join(", ")}: there is no such file in the workspace or ${temporary}, and only files there attach.`;
+      : `Could not attach ${[...unavailable].join(", ")}: there is no such file in the workspace or ${tmpdir()}, and only files there attach.`;
   return { files, unattached };
 }
 

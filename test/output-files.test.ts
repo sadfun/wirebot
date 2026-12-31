@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { takeAttachments } from "../src/conversation/attachments.js";
@@ -15,8 +15,7 @@ afterEach(async () => {
 
 describe("a reply's files", () => {
   it("are the ones its attach lines name, and only from the workspace and the temporary folder", async () => {
-    const temporary = await realpath(tmpdir());
-    const root = await mkdtemp(join(temporary, "wirebot-output-files-"));
+    const root = await mkdtemp(join(tmpdir(), "wirebot-output-files-"));
     temporaryDirectories.push(root);
     const workspace = join(root, "workspace");
     await mkdir(join(workspace, "out"), { recursive: true });
@@ -41,10 +40,7 @@ describe("a reply's files", () => {
         'Attach a file with `<attach path="main.ts"/>`.',
       ].join("\n"),
     );
-    const staged = await stageFiles(
-      { workspace, temporary, attached: paths },
-      join(root, "staging"),
-    );
+    const staged = await stageFiles({ workspace, attached: paths }, join(root, "staging"));
 
     expect(text).toBe(
       'The report is done, see [main.ts](main.ts).\n\nAttach a file with `<attach path="main.ts"/>`.',

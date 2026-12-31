@@ -7,8 +7,6 @@ description: Explain Wirebot's container filesystem and persistence boundaries. 
 
 Apply these boundaries when working inside a Wirebot image. The paths are the main workspace's. When your instructions name another workspace, its folder is `/data/workspaces/<id>`: read `/data/home` as `home` in it, and so `services`, `shared`, `codex-home` and `claude-home`; its files are in `workspace`. The system, `/usr/local` and `/home/linuxbrew` are common to all.
 
-When they say that the kernel keeps you to your workspace, you have no `sudo`: what is said of it below is not for you, and neither `/usr/local`, `/home/linuxbrew` nor `/tmp` can be written. Install programs in `$HOME` (`~/.local`, whose `bin` is on the `PATH`, `npm install -g --prefix ~/.local`, `python3 -m venv`), and put temporary files in `$TMPDIR`. What needs more, the person does: `docker compose exec wirebot as-agent bash`.
-
 - Store user work in the workspace, `/data/workspace/default`.
 - Treat `/data`, `/data/home`, `/usr/local`, and `/home/linuxbrew` as persistent. The latter two paths are backed by the `/data` volume.
 - Treat the rest of the filesystem as image-owned. Package installs made with `apt` disappear when the container is recreated from a newer image.

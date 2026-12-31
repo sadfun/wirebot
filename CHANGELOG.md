@@ -2,6 +2,16 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [Unreleased]
+
+### Removed
+
+- **Docker**: **Isolate workspaces** and `WIREBOT_ISOLATION`. Workspaces share one system, and an agent that may change it, with `sudo`, can get at the files of any of them, so isolation either took `sudo` away or did not hold. If you had it on, agents have `sudo` and `/tmp` again, and can read the files of the other workspaces. To keep something from them, run a second Wirebot: see [What a workspace does not keep apart](README.md#what-a-workspace-does-not-keep-apart).
+
+### Fixed
+
+- The web app opens the settings, skills, schedules and usage of a workspace that has no bot yet, or whose bots do not work. MCP servers can be added there before the first bot.
+
 ## [0.7.0-beta1] - 2026-12-31
 
 ### Added

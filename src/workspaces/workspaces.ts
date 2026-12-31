@@ -2,12 +2,14 @@
  * All workspaces of this Wirebot, each running with bots of its own. The main
  * one has the environment's bots and is there as long as Wirebot is; the
  * others people make in the web app or from Telegram, and one that cannot run
- * says why there, while the rest go on.
+ * says why there, while the rest go on. The web app shows and changes each,
+ * whatever its bots do and before it has any.
  *
- * Each starts at most once while Wirebot runs: with its first bot. For what
- * would stop one, as another bot or its deletion, all of Wirebot ends and is
- * started again (`restartStatus`), so that no workspace meets what is left of its
- * last run, and each goes on after a change as it does after any other stop.
+ * One with bots starts at most once while Wirebot runs. For what would stop it,
+ * as another bot or its deletion, all of Wirebot ends and is started again
+ * (`restartStatus`), so that no workspace meets what is left of its last run, and
+ * each goes on after a change as it does after any other stop. In one without a
+ * bot nobody has work going: it alone ends for its first, or as it is deleted.
  */
 import { randomBytes } from "node:crypto";
 import { rm } from "node:fs/promises";
@@ -29,7 +31,7 @@ import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { capitalize, latinWords } from "../shared/text.js";
 import type { Database } from "../storage/database.js";
-import { ownTemporary, whyNotIsolated, workspaceConfig, workspaceFolder } from "./config.js";
+import { workspaceConfig, workspaceFolder } from "./config.js";
 import {
   type BotVariables,
   mainWorkspaceId,
@@ -60,33 +62,29 @@ export interface WorkspaceView {
   readonly isMain: boolean;
   /** Where everything of it is. */
   readonly folder: string;
-  /** Without a bot it does not run, and is `idle`. */
+  /** Whether one can write to it: without a bot it is `idle`. */
   readonly state: "running" | "starting" | "failed" | "idle";
-  /** Why it does not run. */
+  /** Why it has `failed`: it could not start, or none of its bots could connect. */
   readonly problem?: string | undefined;
   readonly bots: readonly WorkspaceBot[];
   /** Its bots' variables as `.env` would name them; of a secret one, that it is there. */
   readonly variables: Readonly<Partial<Record<MessengerVariable, string | true>>>;
   /** The skills of the main workspace that it has too. */
   readonly skills: readonly string[];
-  readonly mcpServers: readonly McpServerSetting[];
+  /** Undefined until it is up. */
+  readonly mcpServers: readonly McpServerSetting[] | undefined;
 }
 
-export interface IsolationView {
-  readonly on: boolean;
-  /** The environment says so, and the web app cannot change it. */
-  readonly fixed: boolean;
-  /** Why it cannot be turned on. */
-  readonly problem?: string | undefined;
-}
-
-/** A workspace since its start: it is starting until it has one or the other. */
+/** A workspace since its start. */
 interface Run {
   /** What of it a stop ends. */
   readonly resources: Stoppable[];
-  /** Settles once it has; whether it could is known here before. */
-  started: Promise<void>;
+  /** It is there, for the web app too, with its bots yet to connect. */
+  readonly up: Promise<Workspace>;
+  /** One of its bots has connected, if it has any; settles after what is known of it here. */
+  readonly started: Promise<void>;
   workspace?: Workspace;
+  isStarted?: boolean;
   problem?: string;
 }
 
@@ -139,7 +137,10 @@ export class Workspaces {
       });
     }
     for (const { id } of this.#store.list()) this.run(id);
-    const runs = [...this.#runs.values()];
+    const runs = this.#store.list().flatMap((stored) => {
+      const run = hasBots(stored) ? this.#runs.get(stored.id) : undefined;
+      return run ?? [];
+    });
     await Promise.any(runs.map(({ started }) => started)).catch(() => {
       this.#ending.signal.throwIfAborted();
       throw new BridgeError(runs.map(({ problem }) => problem).join("\n"), "NO_WORKSPACE_RUNS");
@@ -158,13 +159,9 @@ export class Workspaces {
     );
   }
 
-  /** A workspace that runs, once it has started if it is about to. */
+  /** A workspace that is up, whether its bots work or not, once it is if it is about to be. */
   public async running(id: string): Promise<Workspace | undefined> {
-    const run = this.#runs.get(id);
-    // No longer than a person waits for a page.
-    if (run !== undefined && !this.isEnding)
-      await withTimeout(run.started, patienceMs, "It is still starting.").catch(() => undefined);
-    return run?.workspace;
+    return await this.once("up", id);
   }
 
   /** Wirebot ends, to be started again as the workspaces are stored by then. */
@@ -198,15 +195,6 @@ export class Workspaces {
     return this.view(this.stored(id));
   }
 
-  public get isolation(): IsolationView {
-    const { isolation } = this.#config;
-    return {
-      on: this.isolated,
-      fixed: isolation !== undefined,
-      problem: whyNotIsolated(this.#config),
-    };
-  }
-
   public async create(changes: WorkspaceChanges): Promise<string> {
     const name = changes.name ?? "Workspace";
     const taken = new Set(this.#store.list().map((stored) => stored.slot));
@@ -215,7 +203,7 @@ export class Workspaces {
     const made = this.changed({ id: newId(name), name, skills: [], slot, bots: null }, changes);
     this.#store.add(made);
     this.run(made.id);
-    await this.running(made.id);
+    await this.started(made.id);
     return made.id;
   }
 
@@ -229,9 +217,10 @@ export class Workspaces {
     }
     this.#store.change(this.changed(stored, changes));
     // Whatever else changed, it reads as it goes.
-    if (changes.bots !== undefined && this.#runs.has(id)) this.restart();
-    this.run(id);
-    if (changes.bots !== undefined) await this.running(id);
+    if (changes.bots === undefined) return;
+    if (hasBots(stored)) this.restart();
+    else this.run(id);
+    await this.started(id);
   }
 
   /** Delete a workspace with all its files: those of one that runs, as Wirebot starts again. */
@@ -239,12 +228,16 @@ export class Workspaces {
     if (id === mainWorkspaceId) {
       throw new BridgeError("The main workspace stays.", "MAIN_WORKSPACE");
     }
-    const { name } = this.stored(id);
+    const stored = this.stored(id);
+    const { name } = stored;
     this.#store.remove(id);
-    if (this.#runs.has(id)) {
+    if (hasBots(stored)) {
       this.restart();
       return;
     }
+    const run = this.#runs.get(id);
+    this.#runs.delete(id);
+    await this.end(run);
     await this.deleteFiles(id).catch((error: unknown) => {
       throw new BridgeError(
         `“${name}” is deleted, but some of its files are still there: ${errorMessage(error)}. Wirebot tries again at its next start.`,
@@ -253,19 +246,9 @@ export class Workspaces {
     });
   }
 
-  /** Keep the workspaces' agents to their own files, or stop doing so. */
-  public async setIsolated(on: boolean): Promise<void> {
-    const { fixed, problem } = this.isolation;
-    if (fixed) throw new BridgeError("WIREBOT_ISOLATION decides on this.", "NO_ISOLATION");
-    if (on && problem !== undefined) throw new BridgeError(problem, "NO_ISOLATION");
-    if (on === this.isolated) return;
-    this.#store.setIsolated(on);
-    this.restart();
-  }
-
   /** A link by which a person makes a Telegram bot for the workspace of this name, or a new one. */
   public async newBotLink(name: string): Promise<string> {
-    const main = await this.running(mainWorkspaceId);
+    const main = await this.started(mainWorkspaceId);
     const maker = main?.connected.get("telegram");
     if (maker?.newBotLink === undefined) {
       throw new BridgeError(
@@ -278,11 +261,6 @@ export class Workspaces {
       patienceMs,
       "Telegram does not answer. Try again later.",
     );
-  }
-
-  private get isolated(): boolean {
-    const { isolation } = this.#config;
-    return isolation === undefined ? this.#store.isolated : isolation === "on";
   }
 
   private workspaces(): readonly Workspace[] {
@@ -303,39 +281,82 @@ export class Workspaces {
 
   /** Delete what a deleted workspace has left. */
   private async deleteFiles(id: string): Promise<void> {
-    for (const folder of [workspaceFolder(this.#config, id), ownTemporary(id)])
-      await rm(folder, { recursive: true, force: true, maxRetries: 3 });
+    const folder = workspaceFolder(this.#config, id);
+    await rm(folder, { recursive: true, force: true, maxRetries: 3 });
     this.#store.forget(id);
   }
 
-  /** Start a workspace, unless it has started before, has no bot or is deleted by now. */
-  private run(id: string): void {
-    const stored = this.#store.get(id);
-    if (this.isEnding || this.#runs.has(id) || stored === undefined || !hasBots(stored)) return;
-    const logger = id === mainWorkspaceId ? this.#logger : this.#logger.child({ workspace: id });
-    const run: Run = { resources: [], started: Promise.resolve() };
-    this.#runs.set(id, run);
-    run.started = this.launch(id, run.resources, logger).then(
-      (workspace) => {
-        run.workspace = workspace;
-      },
-      async (error: unknown) => {
-        // What came up of it, the stop stops.
-        if (this.isEnding) throw error;
-        await stopAll(run.resources.splice(0), logger);
-        run.problem = errorMessage(error);
-        logger.error("A workspace could not start", error);
-        throw error;
-      },
-    );
-    // For whoever does not wait for it.
-    run.started.catch(() => undefined);
+  /** A workspace that is up, once one of its bots has connected or none could. */
+  private async started(id: string): Promise<Workspace | undefined> {
+    return await this.once("started", id);
   }
 
-  private async launch(id: string, resources: Stoppable[], logger: Logger): Promise<Workspace> {
-    const isMain = id === mainWorkspaceId;
-    const stored = (): StoredWorkspace => this.stored(id);
-    const messengers = this.messengers(stored());
+  private async once(what: "up" | "started", id: string): Promise<Workspace | undefined> {
+    const run = this.#runs.get(id);
+    // No longer than a person waits for a page.
+    if (run !== undefined && !this.isEnding)
+      await withTimeout<unknown>(run[what], patienceMs, "It is still starting.").catch(
+        () => undefined,
+      );
+    return run?.workspace;
+  }
+
+  /** Start a workspace, in place of its run without a bot if it has had one. */
+  private run(id: string): void {
+    if (this.isEnding) return;
+    const logger = id === mainWorkspaceId ? this.#logger : this.#logger.child({ workspace: id });
+    const before = this.#runs.get(id);
+    const resources: Stoppable[] = [];
+    let messengers = messengersFrom({});
+    let refused: unknown;
+    try {
+      messengers = this.botsOf(this.stored(id));
+    } catch (error) {
+      refused = error;
+    }
+    const up = this.end(before)
+      .then(async () => await this.launch(id, messengers, resources, logger))
+      .then(
+        (workspace) => {
+          run.workspace = workspace;
+          return workspace;
+        },
+        async (error: unknown) => {
+          // What came up of it, the stop stops.
+          if (!this.isEnding) await stopAll(resources.splice(0), logger);
+          throw error;
+        },
+      );
+    const started = up
+      .then(async (workspace) => {
+        if (refused !== undefined) throw refused;
+        await workspace.connect();
+        run.isStarted = true;
+      })
+      .catch((error: unknown) => {
+        if (!this.isEnding) {
+          run.problem = errorMessage(error);
+          logger.error("A workspace could not start", error);
+        }
+        throw error;
+      });
+    const run: Run = { resources, up, started };
+    this.#runs.set(id, run);
+    // For whoever does not wait for it.
+    started.catch(() => undefined);
+  }
+
+  /** End a run without a bot. What is still on its way in it can write no more. */
+  private async end(run: Run | undefined): Promise<void> {
+    if (run === undefined) return;
+    const workspace = await run.up.catch(() => undefined);
+    await stopAll(run.resources, this.#logger);
+    workspace?.storage.close();
+  }
+
+  /** The bots a workspace is to connect; throws when it cannot have them. */
+  private botsOf(stored: StoredWorkspace): Messengers {
+    const messengers = this.messengers(stored);
     if (messengers === undefined) {
       throw new BridgeError(
         "Its bots' tokens were kept under those of the main workspace's bots, which are all others now. Enter all of them again: the first you enter replaces them.",
@@ -348,14 +369,21 @@ export class Workspaces {
       messengers,
       all.slice(
         0,
-        all.findIndex((other) => other.id === id),
+        all.findIndex((other) => other.id === stored.id),
       ),
     );
-    const config = await workspaceConfig(this.#config, {
-      stored,
-      messengers,
-      isolated: this.isolated,
-    });
+    return messengers;
+  }
+
+  private async launch(
+    id: string,
+    messengers: Messengers,
+    resources: Stoppable[],
+    logger: Logger,
+  ): Promise<Workspace> {
+    const isMain = id === mainWorkspaceId;
+    const stored = (): StoredWorkspace => this.stored(id);
+    const config = await workspaceConfig(this.#config, { stored, messengers });
     return await startWorkspace(
       config,
       {
@@ -437,19 +465,19 @@ export class Workspaces {
       ),
       variables: withoutSecrets(this.#store.bots(stored) ?? {}),
       skills,
-      mcpServers: workspace?.controller.mcpServers ?? [],
+      mcpServers: workspace?.controller.mcpServers,
     };
   }
 
   private stateOf(stored: StoredWorkspace): WorkspaceView["state"] {
+    const { isStarted, problem }: Partial<Run> = this.#runs.get(stored.id) ?? {};
+    if (problem !== undefined) return "failed";
     if (!hasBots(stored)) return "idle";
-    const { workspace, problem }: Partial<Run> = this.#runs.get(stored.id) ?? {};
-    if ((workspace ?? problem) === undefined) return "starting";
-    return workspace === undefined ? "failed" : "running";
+    return isStarted ? "running" : "starting";
   }
 
   private async isAdmin(person: ProviderReference, id: string): Promise<boolean> {
-    const workspace = await this.running(id);
+    const workspace = await this.started(id);
     const channel = workspace?.connected.get(person.provider);
     return (await channel?.isAuthorizedAdmin?.(person)) ?? false;
   }
@@ -502,7 +530,7 @@ export class Workspaces {
     if (isFree) await this.update(id, { bots });
     const { name: called, state, problem } = this.get(id);
     if (state === "failed")
-      return `“${called}” has the bot @${username} now, but does not run: ${problem}`;
+      return `“${called}” has the bot @${username} now, but does not work: ${problem}`;
     const isReady = state === "running" ? "is ready" : "is starting";
     return `“${called}” ${isReady}: open @${username} and press Start. It has files, accounts and settings of its own, so sign in to a provider there first.`;
   }
@@ -515,7 +543,7 @@ function hasBots({ id, bots }: StoredWorkspace): boolean {
 
 function listed({ name, bots, state, problem }: WorkspaceView): string {
   const called = bots.map((bot) => bot.name ?? capitalize(bot.messenger)).join(", ");
-  const trouble = state === "failed" ? ` — it does not run: ${problem}` : "";
+  const trouble = state === "failed" ? ` — it does not work: ${problem}` : "";
   return `• ${name}: ${called.length === 0 ? "no bot yet" : called}${trouble}`;
 }
 

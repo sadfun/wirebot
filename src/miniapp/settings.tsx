@@ -150,7 +150,7 @@ export function settingsRailPages(
 
 function workspacesSummary({ workspaces }: WorkspacesView): string {
   const failed = workspaces.filter(({ state }) => state === "failed").length;
-  return failed === 0 ? String(workspaces.length) : `${failed} not running`;
+  return failed === 0 ? String(workspaces.length) : `${failed} not working`;
 }
 
 function providersSummary(settings: SettingsView): string {

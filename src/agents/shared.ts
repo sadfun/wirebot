@@ -6,8 +6,8 @@
  * agent's own instructions file is left to it.
  */
 import { lstat, readdir, readlink, realpath, rm, stat, symlink } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
-import { ensureDirectory, isPathWithin, openWithin } from "../shared/fs.js";
+import { join } from "node:path";
+import { ensureDirectory, isPathWithin, readFileIfExists } from "../shared/fs.js";
 import type { Logger } from "../shared/logger.js";
 import type { AgentProfile } from "./profiles.js";
 
@@ -26,8 +26,6 @@ export interface SharedResources {
   readonly skills: readonly SkillFolder[];
   /** The user's instructions for every agent, in one file. */
   readonly instructions: string;
-  /** The agents reach less than Wirebot, which then follows no link of theirs. */
-  readonly isolated: boolean;
 }
 
 export interface SharedSkill {
@@ -42,22 +40,9 @@ export interface SharedSkill {
 export async function sharedSkills(shared: SharedResources): Promise<readonly SharedSkill[]> {
   const skills: SharedSkill[] = [];
   for (const [name, { origin, path }] of await skillFolders(shared)) {
-    // The folder of all skills an agent could put a link in place of, but not what it is in.
-    const all = shared.isolated
-      ? join(await realpath(dirname(path)), basename(path))
-      : await realpath(path);
-    const folder = join(all, name);
-    const read = openWithin(
-      join(folder, "SKILL.md"),
-      [folder],
-      async ({ handle }) => await handle.readFile("utf8"),
-    );
-    skills.push({
-      name,
-      description: frontmatterField((await read) ?? "", "description"),
-      origin,
-      folder,
-    });
+    const folder = join(await realpath(path), name);
+    const text = (await readFileIfExists(join(folder, "SKILL.md"))) ?? "";
+    skills.push({ name, description: frontmatterField(text, "description"), origin, folder });
   }
   return skills.sort((left, right) => left.name.localeCompare(right.name));
 }
@@ -74,12 +59,7 @@ export async function shareWithAgent(
   const wanted = new Map<string, string>();
   for (const [name, folder] of await skillFolders(shared))
     wanted.set(name, join(folder.path, name));
-  const within = shared.isolated ? [await realpath(home)] : undefined;
-  const isDone = await openWithin(target, within, async ({ path }) => {
-    await linkSkills(shared, wanted, path, logger);
-    return true;
-  });
-  if (isDone !== true) logger.warn("An agent's skills folder leads out of its home", { target });
+  await linkSkills(shared, wanted, target, logger);
 }
 
 async function linkSkills(
