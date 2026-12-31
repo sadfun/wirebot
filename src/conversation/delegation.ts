@@ -655,7 +655,7 @@ export class Delegations {
       if (told || conversations.startsOver(chat)) reported();
       else noted();
     } catch (error) {
-      if (this.#stopping) return;
+      if (this.#stopping || isSettled()) return;
       this.#options.logger.warn("Could not tell a session how its task ended", {
         task: task.id,
         error,
