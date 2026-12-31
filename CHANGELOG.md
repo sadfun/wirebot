@@ -22,6 +22,7 @@ All notable changes to Wirebot are documented in this file.
 
 - After a restart, work goes on that used to be lost:
   - a turn whose messenger could not be reached at a few starts, or could not say who its person is;
+  - a message sent while the answer before it was still on its way;
   - a schedule's run that was due just as Wirebot stopped. A one-off used to be paused without having run.
 - A handed-over task that ended just as Wirebot stopped is told of as done, not as failed.
 - A task you stopped is not set going again after a restart by the end of one it had handed on.

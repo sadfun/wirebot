@@ -58,13 +58,14 @@ export class Chats {
    * first, with the ids the messenger's own API knows them by.
    */
   public find(words: string, limit: number): readonly object[] {
-    const sought = words.toLowerCase();
+    // Not to lower case, where a letter may depend on its place in the word.
+    const sought = words.toUpperCase();
     return this.#database
       .documents<KnownChat & { readonly key: string }>(
         "select json_set(chat, '$.key', key) from chats order by chat ->> 'lastActive' desc",
       )
       .filter(({ key, title = "", people }) =>
-        [key, title, ...people].some((text) => text.toLowerCase().includes(sought)),
+        [key, title, ...people].some((text) => text.toUpperCase().includes(sought)),
       )
       .slice(0, limit)
       .map(({ key, channel, title, direct, people, lastActive }) => {

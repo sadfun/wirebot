@@ -91,8 +91,11 @@ export type ChatRequest = Pick<OpenRequest, "conversationKey" | "connector" | "u
 
 /** What is on record of words from when they are on their way. */
 export interface OnRecord {
-  /** Writes something with them, once a restart would bring them again. */
-  readonly kept?: (() => void) | undefined;
+  /**
+   * Writes something with them, once a restart would bring them again. False
+   * when they are not to be sent: what they are of was stopped while they waited.
+   */
+  readonly kept?: (() => boolean) | undefined;
   /** The turn that they have go on, with the agent it was with alone. */
   readonly goesOn?: CutShortTurn | undefined;
 }
@@ -281,8 +284,9 @@ export class Conversations {
       // A run's turn ends once its answer is posted, which is for whoever posts it to say.
       const isChats = this.isCurrent(session.origin.conversationKey, session.ref);
       if (session.busy || !isChats || invocation.run !== undefined) return;
-      // Cut short by the shutdown, it goes on after.
-      if (!this.#stopping || reply.ended === undefined) this.over(session, invocation);
+      // Cut short by the shutdown, be it after this reply, it goes on after.
+      const isWhole = reply.ended === undefined && !session.cutShort;
+      if (!this.#stopping || isWhole) this.over(session, invocation);
     });
   }
 
@@ -706,7 +710,8 @@ export class Conversations {
   /**
    * Send the chat's agent words that no person wrote there, such as how a task
    * it handed over ended: into its work for the same person, or as a turn of
-   * its own. False when a stop came before the agent took them in.
+   * its own. False when a stop came before the agent took them in, or `kept`
+   * says so.
    */
   public async tell(
     request: ChatRequest,
@@ -804,16 +809,19 @@ export class Conversations {
   private async runIn(session: LiveSession, turn: ScheduledTurn): Promise<RunAnswer> {
     await this.#sessions.title(session, turn.title);
     const prompt = await this.promptOf(session, { role: "wirebot", text: turn.prompt });
-    if (turn.signal.aborted) {
+    // On record before the agent hears of it: whatever it may have done, no restart begins it anew.
+    const kept = (): boolean => {
+      turn.started(session.ref);
+      return true;
+    };
+    const { goesOn, invocation } = turn;
+    if (turn.signal.aborted || !this.underWay(session, { ...prompt, kept, goesOn }, invocation)) {
       // Nothing was said: a cron run's new session is not kept.
       if (turn.session === undefined) await this.#sessions.discard(session);
       throw runStopped();
     }
-    // On record before the agent hears of it: whatever it may have done, no restart begins it anew.
-    const kept = (): void => turn.started(session.ref);
-    this.underWay(session, { ...prompt, kept, goesOn: turn.goesOn }, turn.invocation);
     // Nobody watches it work: its last message is posted once it is done, or why it is not.
-    return answerOf(session, await this.promptAlone(session, prompt, turn.invocation));
+    return answerOf(session, await this.promptAlone(session, prompt, invocation));
   }
 
   /** Stop what the chat's sessions do, for someone: from now on none of it goes on after a restart. */
@@ -1003,14 +1011,20 @@ export class Conversations {
     }
   }
 
-  /** Send a prompt, and keep that it is under way; should that fail, as on a full disk, the person still gets an answer. */
+  /**
+   * Send a prompt, and keep that it is under way, unless it is not to be sent
+   * any more. Should that fail, as on a full disk, the person still gets an
+   * answer.
+   */
   private async dispatch(
     session: LiveSession,
     prompt: Prompt,
     invocation: Invocation,
   ): Promise<Sent> {
     try {
-      this.underWay(session, prompt, invocation);
+      if (!this.underWay(session, prompt, invocation)) {
+        return { view: undefined, taken: Promise.resolve(false) };
+      }
     } catch (error) {
       this.#logger.error("Could not keep a turn under way", error);
     }
@@ -1054,12 +1068,12 @@ export class Conversations {
   }
 
   /**
-   * Keep what is on its way to a session. A guest's message is for nobody
-   * Wirebot could write to later.
+   * Keep what is on its way to a session; false when it is not to be sent. A
+   * guest's message is for nobody Wirebot could write to later.
    */
-  private underWay(session: LiveSession, prompt: Prompt, invocation: Invocation): void {
+  private underWay(session: LiveSession, prompt: Prompt, invocation: Invocation): boolean {
     const { owner, deliveryTarget: target, run } = invocation;
-    if (owner === undefined || target === undefined) return;
+    if (owner === undefined || target === undefined) return true;
     const { conversationKey: chat, connector } = session.origin;
     const { agent } = session.ref;
     const turn = {
@@ -1071,10 +1085,11 @@ export class Conversations {
       target,
       ...(run === undefined ? {} : { run: { ...run, ...session.ref } }),
     };
-    this.#storage.transaction(() => {
-      if (prompt.goesOn === undefined) this.#turns.sent(turn, prompt.said.text);
-      else this.#turns.goesOn(prompt.goesOn);
-      prompt.kept?.();
+    return this.#storage.transaction(() => {
+      if (prompt.kept?.() === false) return false;
+      if (prompt.goesOn !== undefined) return this.#turns.goesOn(prompt.goesOn);
+      this.#turns.sent(turn, prompt.said.text);
+      return true;
     });
   }
 

@@ -108,8 +108,11 @@ export class ScheduledRunsEngine {
   }
 
   /** A run that a restart cut short does not go on. */
-  private interrupt(runId: string): void {
-    const interrupted = this.#store.interruptRun(runId);
+  private interrupt(runId: string, turn?: CutShortTurn): void {
+    const interrupted = this.#storage.transaction(() => {
+      if (turn !== undefined) this.#turns.giveUp(turn);
+      return this.#store.interruptRun(runId);
+    });
     if (interrupted === undefined) return;
     this.#logger.warn("A restart interrupted a scheduled run", { runId });
     const { automation, run } = interrupted;
@@ -195,9 +198,8 @@ export class ScheduledRunsEngine {
     const { automation, run, turn } = one;
     const isAllowed = await this.#mayGoOn(turn.owner);
     if (!isAllowed || turn.restarts >= restartLimit) {
-      this.interrupt(run.id);
+      this.interrupt(run.id, turn);
       this.#cutShort = this.#cutShort.filter((other) => other !== one);
-      this.#turns.giveUp(turn);
       return;
     }
     // What a task it handed over found waits for the same lane.

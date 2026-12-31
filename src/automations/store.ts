@@ -5,8 +5,9 @@ import type { AutomationDefinition, AutomationRun } from "./types.js";
 
 /** How many ended runs are kept of a schedule, the latest: one may run every minute. */
 const keptRuns = 100;
-/** The longest reason why a schedule waits, or was paused, that is kept. */
+/** The longest reason and the longest error that are kept. */
 const maximumReason = 1_000;
+const maximumError = 20_000;
 
 /** The start of a run: the schedule moves on to its next, or to none. */
 export interface AutomationRunClaim {
@@ -160,7 +161,7 @@ export class AutomationStore {
         ...run,
         status: outcome.status,
         finishedAt: new Date().toISOString(),
-        error: outcome.status === "succeeded" ? null : outcome.error,
+        error: outcome.status === "succeeded" ? null : truncate(outcome.error, maximumError),
       });
       if (automation.schedule.type === "recurring") {
         if (automation.status !== "active" || automation.nextRunAt !== null) return;

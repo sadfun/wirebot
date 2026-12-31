@@ -83,9 +83,9 @@ export class Turns {
     );
   }
 
-  /** The words that have a turn go on are on their way: they are all it had been sent. */
-  public goesOn({ id }: CutShortTurn): void {
-    this.#database.run("update turns set state = 'working' where id = $id", { id });
+  /** The words that have a turn go on are on their way: they are all it had been sent. False when it was stopped. */
+  public goesOn({ id }: CutShortTurn): boolean {
+    return this.#database.run("update turns set state = 'working' where id = $id", { id });
   }
 
   /** Give up a turn that was to go on. */
