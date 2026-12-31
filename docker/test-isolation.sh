@@ -107,7 +107,9 @@ if docker exec "$name" bash -c 'ls -A /data/outside | grep -q .'; then
   echo "Wirebot linked skills where a link of an agent's led" >&2
   status=1
 fi
-if ! docker logs "$name" 2>&1 | grep -q "linked/home is behind a link"; then
+# Not `grep -q`: it ends at the first match, and `docker logs`, cut off with lines left to write, then
+# fails the pipe although the line is there.
+if ! docker logs "$name" 2>&1 | grep "linked/home is behind a link" >/dev/null; then
   echo "A workspace started with a link to another one's home" >&2
   status=1
 fi
