@@ -117,7 +117,7 @@ Anything with access to the container has access to everything in it, including 
 
 ### What the agents cannot reach
 
-An agent has root in the container and may do there what it likes, except for two things: it cannot read the messengers' tokens, and it cannot change Wirebot itself, which is in `/wirebot`. The kernel's [Landlock](https://landlock.io) sees to it, with `sudo` too. Wirebot itself runs on nothing of the system, which the agents can change: it has its own libraries, and trusts only the certificate authorities built into it. Everything in `/data` is open to the agents: the providers' sign-ins, and what Wirebot keeps. So is the bot, through [its API](#the-messengers-own-apis). With several workspaces you can [keep the agents of each to its own files](#keeping-workspaces-apart).
+An agent has root in the container and may do there what it likes, except for two things: it cannot read the messengers' tokens, and it cannot change Wirebot itself, which is in `/wirebot`. The kernel's [Landlock](https://landlock.io) sees to it, with `sudo` too. Wirebot itself runs on nothing of the system, which the agents can change: it has its own libraries, and trusts only the certificate authorities built into it. Everything in `/data` is open to the agents: the providers' sign-ins, and what Wirebot keeps. So is the bot, through [its API](#the-messengers-own-apis). That goes for [every workspace](#what-a-workspace-does-not-keep-apart).
 
 - **It needs** Linux 5.19 and Docker 23, or newer. Without them, as on Ubuntu 22.04 with its original kernel or in Docker Desktop, Wirebot works all the same and says on the first line of its log that nothing keeps the agents from either.
 - **To enter the container**, run `docker compose exec wirebot as-agent bash`: you are the agents' user there, with their rights. A plain `docker compose exec wirebot bash` has the tokens in its environment, and runs programs an agent may have changed.
@@ -175,7 +175,6 @@ Without `PUBLIC_URL`, Wirebot opens a [TryCloudflare quick tunnel](https://devel
 | `WIREBOT_AGENTS`            | every provider             | The providers to run, such as `claude,codex` |
 | `WIREBOT_DATA_DIR`          | `/data` (container)        | Where Wirebot keeps its state            |
 | `WIREBOT_WORKSPACE`         | `/data/workspace/default`  | The agents' working directory            |
-| `WIREBOT_ISOLATION`         | as the web app has it      | `on` or `off`: whether the kernel [keeps the workspaces apart](#keeping-workspaces-apart) |
 | `WIREBOT_API_PORT`          | `8788`                     | First of the messengers' API ports for agents: Telegram, Slack, Discord, and three more for each further workspace |
 | `CODEX_API_KEY`             | unset                      | OpenAI API key instead of a ChatGPT plan |
 | `ANTHROPIC_API_KEY`         | unset                      | Anthropic API key instead of a Claude plan |
@@ -270,29 +269,15 @@ On a workspace's page you also choose what it takes from the others:
 
 A workspace beside the main one is a folder in `/data/workspaces`, such as `work-3fa29c`, with `workspace`, `home`, `shared`, `services`, `codex-home`, `claude-home` and the rest of what `/data` holds. Deleting the workspace deletes the folder. In common are the programs, in the system, `/usr/local` and Homebrew, and the variables of `.env`: a `GH_TOKEN` there is every workspace's, so sign in with `gh auth login` in each instead. `ssh` looks for keys in the main workspace's home wherever it runs; `git` is told of the right one, and by hand it is `ssh -F ~/.ssh/config`.
 
-A new workspace and its first bots interrupt nobody. To change the bots of one that runs, or to delete it, Wirebot ends and Docker starts it again, as `restart: unless-stopped` in `compose.yaml` has it do; started by hand, it is yours to start again. That takes up to a minute, and what the agents were doing goes on after it. Open the web app from the bot again then: its browser sign-ins have ended, and without a `PUBLIC_URL` it is at a new address.
+A new workspace and its first bots interrupt nobody. To change the bots of one that has any, or to delete it, Wirebot ends and Docker starts it again, as `restart: unless-stopped` in `compose.yaml` has it do; started by hand, it is yours to start again. That takes up to a minute, and what the agents were doing goes on after it. Open the web app from the bot again then: its browser sign-ins have ended, and without a `PUBLIC_URL` it is at a new address.
 
-Each bot connects by itself: a messenger that is down, or refuses its bot, holds up nothing in the others. The workspace's page says which bot does not work, and why. If you put a bot of another workspace into `.env`, that workspace does not run until it has one of its own again.
+Each bot connects by itself: a messenger that is down, or refuses its bot, holds up nothing in the others. The workspace's page says which bot does not work, and why; its settings open all the same, as they do before it has a bot. If you put a bot of another workspace into `.env`, nobody can write to that workspace until it has one of its own again.
 
 The bots' tokens are encrypted in `/data/workspaces.db` under the tokens of the main workspace's bots, each of which opens them. So with several there, you can replace one at a time; once all are others, enter the other workspaces' again.
 
-### Keeping workspaces apart
+### What a workspace does not keep apart
 
-By default an agent is told to keep to its workspace, and nothing more keeps it there: all are one user's. **Settings → Workspaces → Isolate workspaces**, or `WIREBOT_ISOLATION=on`, has the kernel see to it with [Landlock](https://landlock.io): the agents of each workspace, the main one too, and all they start, open only its files. It needs Linux 6.2 and Docker 23, or newer. A container runs on its host's kernel, so it is the host you update; until then the web app does not let you turn it on. With `WIREBOT_ISOLATION=on` where it cannot work, or with a folder of a workspace behind a link, the workspaces do not start, and say why. Turning it on or off restarts Wirebot too.
-
-It costs the agents something:
-
-- **No `sudo`**, and no writing to the system, `/usr/local` or Homebrew. They install programs in the workspace's home, such as `~/.local`, whose `bin` is on their path. Install for all of them yourself: `docker compose exec wirebot as-agent bash`.
-- **No `/tmp`** — each workspace has its own folder for temporary files, in `$TMPDIR`. A program that insists on `/tmp` or `/dev/shm` fails, as Python's `multiprocessing` locks do.
-- **Folders you mount** outside `/data` can be read by all workspaces and written by none.
-- **Files you send** are saved in the workspace's `attachments`, not in the folder it works in, and agents can only read them.
-
-It is about files, against an agent that is careless or was talked into something. What stays open:
-
-- The workspaces share a user, a network and a list of processes: an agent can see the others' command lines, end their programs, change the dates and permissions of files it cannot open, and reach what listens on `localhost` or on a Unix socket.
-- The main workspace manages the others. Its agents can read what its bot sends, sign-in links to the web app among it, so give risky work to another workspace. The others can read the main one's own skills.
-
-For anything stronger, run a second Wirebot.
+An agent is told to keep to its workspace, and nothing more keeps it there: all agents are one user of one container, with `sudo`, and any of them can read the files and accounts of every workspace. So workspaces keep your things in order, not secret from each other. Where that is not enough, as for work whose files no other agent may see, run a second Wirebot with a volume of its own.
 
 ## Talking to an agent
 
@@ -310,7 +295,7 @@ A question waits for as long as you need. `/stop`, `/new` and moving the chat to
 
 ### Files
 
-Files you send are saved under `.wirebot/attachments` in the workspace (an [isolated](#keeping-workspaces-apart) one has them beside it) and named to the agent; images go as images to an agent that takes them.
+Files you send are saved under `.wirebot/attachments` in the workspace and named to the agent; images go as images to an agent that takes them.
 
 An agent sends files as part of its reply: it names each on a line of its own, `<attach path="artifacts/report.pdf"/>`, which you do not see, and the reply arrives with its files, in one message wherever the messenger can show them so. A scheduled run's answer attaches files the same way. A path or a link in the text sends nothing. Only files in the workspace and in `/tmp` can be attached; images the agent generates come with a chat's reply by themselves, not with a scheduled run's answer. When a file could not be attached, you are told which and why; of a chat's reply, the agent is told too, with the next message.
 
@@ -430,7 +415,7 @@ docker build .     # the release image
 
 Source runs keep the agents' own sandboxes on — Codex's `workspace-write` and Claude's `acceptEdits` mode — and store state under `./.wirebot`. There a command that reaches a messenger's API may need an approval (Claude asks for one; Codex's Auto review grants most itself), and nobody answers a scheduled run's, so such a run may be unable to use the API, to read as to write; Wirebot still posts its last message. `bun install` brings the agents' adapters and CLIs. Compiled, `dist/wirebot` runs the adapters beside it, `dist/codex-acp` and `dist/claude-agent-acp`, and `CODEX_PATH` and `CLAUDE_CODE_EXECUTABLE` tell them where the CLIs are, as in the image. cloudflared and curl-impersonate come from PATH: without cloudflared or `PUBLIC_URL` there is no web address, and without curl-impersonate voice messages are not transcribed. `wirebot check` starts every agent and says whether it is signed in.
 
-In the image, `docker/as-agent` keeps the agents from Wirebot: the container starts Wirebot with it, and so all that Wirebot starts. `docker/sudo` is the agents' `sudo`, and `docker/start` prepares `/data` at each start. `docker/test-agents.sh <image>` tries to get through, and `docker/test-isolation.sh <image>` from one isolated workspace into another.
+In the image, `docker/as-agent` keeps the agents from Wirebot: the container starts Wirebot with it, and so all that Wirebot starts. `docker/sudo` is the agents' `sudo`, and `docker/start` prepares `/data` at each start. `docker/test-agents.sh <image>` tries to get through.
 
 `src/workspaces` runs the workspaces: `workspaces.ts` holds them all, and `workspace.ts` starts one, with connectors, agents and state of its own.
 

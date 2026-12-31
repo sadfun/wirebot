@@ -4,7 +4,6 @@
  * any others side by side, and nothing here is shared between them but what
  * `WorkspaceHost` has.
  */
-import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { Agents } from "../agents/registry.js";
 import { AgentSettings } from "../agents/settings.js";
@@ -22,7 +21,6 @@ import type { Messengers } from "../config/env.js";
 import { connectorDisplayName } from "../conversation/context.js";
 import { Delegations } from "../conversation/delegation.js";
 import { delegationTools } from "../conversation/delegation-tools.js";
-import type { AgentFolders } from "../conversation/output-files.js";
 import { Conversations } from "../conversation/service.js";
 import { SessionRecords } from "../conversation/session-records.js";
 import { Sessions } from "../conversation/sessions.js";
@@ -89,16 +87,21 @@ export interface Workspace {
   readonly conversations: Conversations;
   readonly controller: MiniAppController;
   readonly schedules: Schedules;
-  /** Why a bot does not work while others of the workspace do, by its connector. */
+  /** Why a bot does not work, by its connector. */
   readonly problems: ReadonlyMap<string, string>;
+  /**
+   * Connect its bots, each by itself, so that a messenger that is down, or
+   * refuses its bot, holds up no other. Over once one has connected; fails when
+   * none could, which leaves the workspace up.
+   */
+  connect(): Promise<void>;
   /** Tell the messengers that keep a button to the web app where it is now. */
   announce(): void;
 }
 
 /**
- * Start a workspace. It has started once one of its bots has connected: each
- * does by itself, so that a messenger that is down, or refuses its bot, holds
- * up no other. What of it is to be stopped goes to `resources` as it comes up,
+ * Start a workspace, all but its bots: what the web app shows and changes of it
+ * needs none. What of it is to be stopped goes to `resources` as it comes up,
  * also when the start fails.
  */
 export async function startWorkspace(
@@ -117,11 +120,6 @@ export async function startWorkspace(
   const environment = await startNativeAccess(config, logger, resources);
   const agents = await createAgents(config, logger, environment);
   resources.push(agents);
-  // As they are before an agent runs, which could put a link in place of its workspace.
-  const folders: AgentFolders = {
-    workspace: await realpath(config.workspace),
-    temporary: await realpath(config.place.temporary),
-  };
 
   const store = new ConversationStore(storage);
   const settings = new WirebotSettingsStore(storage);
@@ -145,7 +143,6 @@ export async function startWorkspace(
     chatIds: (origin) => connectors.get(origin.connector)?.idsOf?.(origin.conversationKey),
     workspace: config.workspace,
     place: config.place,
-    folders,
     outboundDirectory,
     container: config.container,
     logger: logger.child({ component: "sessions" }),
@@ -179,7 +176,7 @@ export async function startWorkspace(
   const runMessages = new RunMessages({
     channels,
     transcripts,
-    ...folders,
+    workspace: config.workspace,
     outboundDirectory,
     logger: logger.child({ component: "scheduled-runs" }),
   });
@@ -259,7 +256,7 @@ export async function startWorkspace(
     delegations.start(connector, scheduledRuns.start(connector, cutShort));
   };
   const problems = new Map<string, string>();
-  const connect = async (channel: MessagingChannel): Promise<void> => {
+  const connectOne = async (channel: MessagingChannel): Promise<void> => {
     try {
       await unlessAborted(host.ending, channel.start(bridge, host.ending));
     } catch (error) {
@@ -273,16 +270,21 @@ export async function startWorkspace(
     announce();
     goOn(channel.name);
   };
-  host.ending.throwIfAborted();
-  // A messenger whose bot was taken away has nothing to wait for: what is left there ends.
-  for (const name of connectorNames) if (!connectors.has(name)) goOn(name);
-  if (host.botMade !== undefined) for (const channel of channels) channel.onBotMade?.(host.botMade);
-  await Promise.any(channels.map(connect)).catch(() => {
+  const connect = async (): Promise<void> => {
     host.ending.throwIfAborted();
-    const reasons = [...problems].map(([name, why]) => `${connectorDisplayName(name)}: ${why}`);
-    throw new BridgeError(reasons.join("\n"), "NO_BOT_CONNECTED");
-  });
-  return { storage, connected, conversations, controller, schedules, problems, announce };
+    // Without any bot, all that is left waits for the next.
+    if (channels.length === 0) return;
+    // A messenger whose bot was taken away has nothing to wait for: what is left there ends.
+    for (const name of connectorNames) if (!connectors.has(name)) goOn(name);
+    if (host.botMade !== undefined)
+      for (const channel of channels) channel.onBotMade?.(host.botMade);
+    await Promise.any(channels.map(connectOne)).catch(() => {
+      host.ending.throwIfAborted();
+      const reasons = [...problems].map(([name, why]) => `${connectorDisplayName(name)}: ${why}`);
+      throw new BridgeError(reasons.join("\n"), "NO_BOT_CONNECTED");
+    });
+  };
+  return { storage, connected, conversations, controller, schedules, problems, connect, announce };
 }
 
 /**
@@ -301,7 +303,6 @@ async function startNativeAccess(
   const environment = { ...agentEnvironment(config, apis.listening), ...config.environment };
   const services = await Services.start(
     config.dataDirectory,
-    config.isolating,
     environment,
     logger.child({ component: "services" }),
   );
@@ -331,7 +332,6 @@ export async function createAgents(
       container: config.container,
       shared,
       environment,
-      isolating: config.isolating,
     },
     logger.child({ component: "agents" }),
   );
@@ -344,7 +344,7 @@ function createChannels(
   chatSettings: AgentSettings | undefined,
   logger: Logger,
 ): MessagingChannel[] {
-  const { attachments } = config;
+  const attachments = join(config.workspace, ".wirebot", "attachments");
   const journal = (name: string): Journal =>
     new Journal(
       join(eventsDirectory(config.dataDirectory), `${name}.jsonl`),

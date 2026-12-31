@@ -64,7 +64,6 @@ describe("Browser HTTP app", () => {
       "/api/schedules/test",
       "/api/agents/restart",
       "/api/workspaces",
-      "/api/isolation",
       "/api/unknown",
     ]) {
       expect((await request(path, { method: "POST", headers: browserHeaders })).status).toBe(401);
@@ -199,7 +198,6 @@ describe("Browser HTTP app", () => {
       ["POST", "/api/workspaces", { name: "Home" }],
       ["PATCH", "/api/workspaces/work", { bots: { TELEGRAM_BOT_TOKEN: "" } }],
       ["PUT", "/api/workspaces/work/settings", { mcpServers: [] }],
-      ["PUT", "/api/isolation", { on: true }],
       ["DELETE", "/api/workspaces/work"],
       ["POST", "/api/workspaces/work/telegram-bot"],
     ];
@@ -211,7 +209,6 @@ describe("Browser HTTP app", () => {
     expect(app.workspaceChanges).toEqual([
       ["create", { name: "Home" }],
       ["update", "work", { bots: { TELEGRAM_BOT_TOKEN: "" } }],
-      ["isolated", true],
       ["delete", "work"],
     ]);
     expect(app.wirebotUpdates).toEqual([{ mcpServers: [] }]);

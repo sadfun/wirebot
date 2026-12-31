@@ -205,13 +205,6 @@ export async function requestTelegramBotLink(id: string): Promise<string> {
   return (value as { readonly url: string }).url;
 }
 
-export async function requestIsolation(on: boolean): Promise<WorkspacesView> {
-  return (await requestChange("/api/isolation", {
-    method: "PUT",
-    ...jsonBody({ on }),
-  })) as WorkspacesView;
-}
-
 export async function requestSession(): Promise<{ readonly provider: string }> {
   return (await requestJson("/api/auth/session", { method: "GET" })) as {
     readonly provider: string;

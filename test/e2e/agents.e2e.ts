@@ -73,7 +73,6 @@ function config(directory: string): AppConfig {
     skillsDirectory: undefined,
     agents: undefined,
     workspace: join(directory, "workspace"),
-    isolation: undefined,
     host: "127.0.0.1",
     port: 0,
     // No messenger is connected here, so nothing listens on it.

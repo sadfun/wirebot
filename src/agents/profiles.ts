@@ -48,10 +48,10 @@ export interface AgentProfile {
   readonly ownCheck?: { readonly reason: RegExp; readonly answer: string };
   /** The adapter reads the account's quota only through an open session. */
   readonly quotaThroughSession?: boolean;
-  /** Seed the agent's own configuration in a fresh home; `isolated`, the agent reaches less than Wirebot. */
-  prepare?(home: string, container: boolean, isolated: boolean): Promise<void>;
+  /** Seed the agent's own configuration in a fresh home. */
+  prepare?(home: string, container: boolean): Promise<void>;
   /** Transcribe voice messages through the agent's sign-in, for an agent whose provider can. */
-  transcriber?(agent: AcpAgent, home: string, isolated: boolean): VoiceTranscriber;
+  transcriber?(agent: AcpAgent, home: string): VoiceTranscriber;
 }
 
 const codex: AgentProfile = {
@@ -75,12 +75,12 @@ const codex: AgentProfile = {
     // that mode's sandbox cannot start in the container either.
     ...(container ? { INITIAL_AGENT_MODE: "agent-full-access" } : {}),
   }),
-  prepare: async (home, container, isolated) => {
-    await ensureCodexConfig(join(home, "config.toml"), container, isolated);
+  prepare: async (home, container) => {
+    await ensureCodexConfig(join(home, "config.toml"), container);
   },
   // Codex's ChatGPT sign-in also pays for ChatGPT's own transcription.
-  transcriber: (agent, home, isolated) =>
-    new ChatGptVoiceTranscriber(agent, home, isolated, new CurlImpersonateTransport()),
+  transcriber: (agent, home) =>
+    new ChatGptVoiceTranscriber(agent, home, new CurlImpersonateTransport()),
 };
 
 const claude: AgentProfile = {
@@ -151,12 +151,8 @@ project_root_markers = []
 }
 
 /** Keep Codex's credentials in its home and its project root at the workspace. */
-async function ensureCodexConfig(
-  path: string,
-  container: boolean,
-  isolated: boolean,
-): Promise<void> {
-  const contents = await readFileIfExists(path, isolated);
+async function ensureCodexConfig(path: string, container: boolean): Promise<void> {
+  const contents = await readFileIfExists(path);
   if (contents === undefined) {
     atomicWriteFile(path, codexConfig(container));
     return;

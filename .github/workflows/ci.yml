@@ -44,5 +44,3 @@ jobs:
           docker run --rm wirebot:ci check
       - name: The agents reach neither the messengers' tokens nor Wirebot
         run: docker/test-agents.sh wirebot:ci
-      - name: Isolated workspaces reach nothing of each other
-        run: docker/test-isolation.sh wirebot:ci

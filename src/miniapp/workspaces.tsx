@@ -1,12 +1,12 @@
 /**
- * The Workspaces pages of Settings: the list, where one is made and all are
- * kept apart, and a page for each with its name, its bots, and the skills and
- * MCP servers it takes from the others. Each change saves at once and answers
+ * The Workspaces pages of Settings: the list, where one is made, and a page for
+ * each with its name, its bots, and the skills and MCP servers it takes from
+ * the others. Each change saves at once and answers
  * with all the workspaces again; both pages also ask for them every few
  * seconds, as a bot made in Telegram connects by itself. What a workspace that
  * runs cannot take on restarts Wirebot, and the app says so (`SettingsApp`).
  */
-import { BookOpen, Layers, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { BookOpen, Layers, Plus, Trash2 } from "lucide-react";
 import { type FormEvent, type ReactElement, useId, useState } from "react";
 import type { MessengerVariable } from "../config/env.js";
 import type { McpServerSetting } from "../core/settings-store.js";
@@ -17,7 +17,6 @@ import {
   ApiError,
   requestCreateWorkspace,
   requestDeleteWorkspace,
-  requestIsolation,
   requestSkills,
   requestTelegramBotLink,
   requestUpdateWorkspace,
@@ -159,7 +158,6 @@ function WorkspacesPage({ view }: { readonly view: WorkspacesView }): ReactEleme
           bot you write to decides which one works for you.
         </Hint>
       </section>
-      <Isolation {...view.isolation} />
       {creating ? <NewWorkspace onClose={() => setCreating(false)} /> : undefined}
     </>
   );
@@ -178,53 +176,9 @@ function WorkspaceState({
 }): ReactElement | undefined {
   if (state === "running" || state === "idle") return undefined;
   return state === "failed" ? (
-    <StatusPill tone="danger">Not running</StatusPill>
+    <StatusPill tone="danger">Not working</StatusPill>
   ) : (
     <StatusPill tone="neutral">Starting</StatusPill>
-  );
-}
-
-function Isolation({ on, fixed, problem }: WorkspacesView["isolation"]): ReactElement {
-  const { busy, message, clear, run } = useChange();
-  const [wanted, setWanted] = useState<boolean>();
-  const close = (): void => {
-    setWanted(undefined);
-    clear();
-  };
-  const change = async (next: boolean): Promise<void> => {
-    if (await run("isolation", () => requestIsolation(next))) close();
-  };
-  return (
-    <section className="section">
-      <Group>
-        <ToggleRow
-          id="wirebot-isolation"
-          before={<IconTile icon={ShieldCheck} tone="green" />}
-          label="Isolate workspaces"
-          detail={fixed ? "Set by WIREBOT_ISOLATION in the environment." : problem}
-          checked={on}
-          disabled={fixed || (problem !== undefined && !on)}
-          busy={busy !== undefined}
-          onChange={setWanted}
-        />
-      </Group>
-      <Hint>
-        The system then keeps each workspace’s programs to its own files. They also lose sudo, so
-        what they install goes to the workspace’s home folder.
-      </Hint>
-      {wanted === undefined ? undefined : (
-        <ConfirmDialog
-          title={wanted ? "Isolate the workspaces?" : "Stop isolating the workspaces?"}
-          description="Wirebot restarts now, which takes up to a minute. What is running goes on after that."
-          error={message}
-          busy={busy !== undefined}
-          variant="primary"
-          confirmLabel={wanted ? "Isolate" : "Stop isolating"}
-          onCancel={close}
-          onConfirm={() => void change(wanted)}
-        />
-      )}
-    </section>
   );
 }
 
@@ -293,15 +247,16 @@ function WorkspacePage({ workspace, workspaces }: WorkspacePageProps): ReactElem
   const main = workspaces.find(({ isMain }) => isMain);
   return (
     <>
-      {workspace.problem === undefined ? undefined : (
-        <Notice tone="error">It does not run: {workspace.problem}</Notice>
-      )}
-      {workspace.bots.map(({ messenger, problem }) =>
-        problem === undefined ? undefined : (
-          <Notice key={messenger} tone="error">
-            Its {capitalize(messenger)} bot does not work: {problem}
-          </Notice>
-        ),
+      {workspace.problem === undefined ? (
+        workspace.bots.map(({ messenger, problem }) =>
+          problem === undefined ? undefined : (
+            <Notice key={messenger} tone="error">
+              Its {capitalize(messenger)} bot does not work: {problem}
+            </Notice>
+          ),
+        )
+      ) : (
+        <Notice tone="error">It does not work: {workspace.problem}</Notice>
       )}
       <WorkspaceName workspace={workspace} />
       <Bots workspace={workspace} />
@@ -700,11 +655,11 @@ function WorkspaceMcpServers({ workspace, others }: WorkspaceMcpServersProps): R
   const { reloadSettings } = useAppData();
   const { busy, message, clear, run } = useChange();
   const [removing, setRemoving] = useState<McpServerSetting>();
-  const own = workspace.mcpServers;
+  const { mcpServers: own = [] } = workspace;
   const isOn = ({ name }: McpServerSetting): boolean => own.some((server) => server.name === name);
   /** Each server of the others, and the name of a workspace that has it. */
   const offered = new Map(
-    others.flatMap(({ name, mcpServers }) =>
+    others.flatMap(({ name, mcpServers = [] }) =>
       mcpServers.map((server) => [keyOf(server), { server, from: name }]),
     ),
   );
@@ -736,8 +691,8 @@ function WorkspaceMcpServers({ workspace, others }: WorkspaceMcpServersProps): R
     <section className="section">
       <SectionLabel>MCP servers</SectionLabel>
       {removing === undefined ? <ErrorNotice message={message} /> : undefined}
-      {workspace.state !== "running" ? (
-        <Hint>They can be changed once the workspace has a bot and runs.</Hint>
+      {workspace.mcpServers === undefined ? (
+        <Hint>They can be changed once the workspace has started.</Hint>
       ) : servers.length === 0 ? (
         <Hint>No workspace has one yet. Add it in MCP servers, then turn it on here.</Hint>
       ) : (

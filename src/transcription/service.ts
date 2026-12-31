@@ -3,11 +3,11 @@
  * in with. Wirebot reads Codex's stored sign-in; when it has expired, asking
  * Codex to sign in again refreshes it without asking the user anything.
  */
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { AcpAgent } from "../acp/agent.js";
 import { BridgeError } from "../shared/errors.js";
-import { readFileIfExists } from "../shared/fs.js";
 import { jwtPayload } from "../shared/text.js";
 import type { TranscriptionTransport } from "./transport.js";
 
@@ -38,20 +38,12 @@ export interface VoiceTranscriber {
 
 export class ChatGptVoiceTranscriber implements VoiceTranscriber {
   readonly #authPath: string;
-  readonly #isolated: boolean;
   readonly #transport: TranscriptionTransport;
   readonly #codex: AcpAgent;
   #refreshPromise: Promise<void> | undefined;
 
-  /** `isolated`: the agent, whose home it is, reaches less than Wirebot. */
-  public constructor(
-    codex: AcpAgent,
-    codexHome: string,
-    isolated: boolean,
-    transport: TranscriptionTransport,
-  ) {
+  public constructor(codex: AcpAgent, codexHome: string, transport: TranscriptionTransport) {
     this.#codex = codex;
-    this.#isolated = isolated;
     this.#authPath = join(codexHome, "auth.json");
     this.#transport = transport;
   }
@@ -96,8 +88,7 @@ export class ChatGptVoiceTranscriber implements VoiceTranscriber {
   private async readCredentials(): Promise<ChatGptCredentials> {
     let auth: z.infer<typeof authSchema>;
     try {
-      const stored = await readFileIfExists(this.#authPath, this.#isolated);
-      auth = authSchema.parse(JSON.parse(stored ?? ""));
+      auth = authSchema.parse(JSON.parse(await readFile(this.#authPath, "utf8")));
     } catch (error) {
       throw new BridgeError(
         "Voice transcription needs Codex signed in with a ChatGPT subscription (/login codex)",

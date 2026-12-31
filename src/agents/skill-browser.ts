@@ -1,6 +1,6 @@
-import { readdir, realpath, stat } from "node:fs/promises";
+import { type FileHandle, readdir, realpath, stat } from "node:fs/promises";
 import { extname, isAbsolute, relative, resolve } from "node:path";
-import { isPathWithin, type Opened, openWithin } from "../shared/fs.js";
+import { isPathWithin, openWithin } from "../shared/fs.js";
 
 const MAX_SKILL_FILE_BYTES = 2 * 1_024 * 1_024;
 const MAX_DIRECTORY_ENTRIES = 1_000;
@@ -52,7 +52,7 @@ export async function readSkillResource(
   const resource = await openWithin(
     resolve(root, requestedPath || "."),
     [root],
-    async (opened) => await readOpened(root, opened, requestedPath),
+    async (handle, real) => await readOpened(root, handle, real, requestedPath),
   );
   if (resource === undefined) {
     throw new SkillBrowserError("The requested skill file was not found.", "not_found");
@@ -62,11 +62,12 @@ export async function readSkillResource(
 
 async function readOpened(
   root: string,
-  { handle, real, path }: Opened,
+  handle: FileHandle,
+  real: string,
   requestedPath: string,
 ): Promise<SkillResource> {
   const details = await handle.stat();
-  if (details.isDirectory()) return await readDirectory(root, path, requestedPath);
+  if (details.isDirectory()) return await readDirectory(root, real, requestedPath);
   if (!details.isFile()) {
     throw new SkillBrowserError("The requested skill resource is unavailable.", "not_found");
   }
