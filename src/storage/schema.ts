@@ -34,7 +34,7 @@ const workspaceTables = [
     -- Whoever goes on with a turn holds its number for a while: it never comes to name another.
     id integer primary key autoincrement,
     turn text not null,
-    state text not null check (state in ('working', 'cut short')),
+    state text not null check (state in ('waiting', 'working')),
     key text not null as (turn ->> 'key'),
     chat text not null as (turn ->> 'chat')
   ) strict`,

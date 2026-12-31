@@ -45,7 +45,9 @@ export function endedText(
       ? "The person has not seen it: they hear of it from you."
       : `It ran in “${task.opened.title}”, where the person sees it and can go on with it.`,
   ];
-  const words = message === undefined ? "It left no message." : `Its last message:\n\n${message}`;
+  const none =
+    task.state === "stopped" ? "task_status shows what it had said." : "It left no message.";
+  const words = message === undefined ? none : `Its last message:\n\n${message}`;
   return `${facts.filter(Boolean).join(" ")} ${words}`;
 }
 

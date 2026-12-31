@@ -12,7 +12,7 @@ import {
   runStopped,
 } from "../conversation/service.js";
 import { parseSessionKey, sessionKey } from "../conversation/session.js";
-import { type CutShortTurn, goOnText, restartLimit, type Turns } from "../conversation/turns.js";
+import { goOnText, restartLimit, type Turns, type WaitingTurn } from "../conversation/turns.js";
 import type { ProviderReference } from "../core/channel.js";
 import { errorMessage } from "../shared/errors.js";
 import { ensureDirectory } from "../shared/fs.js";
@@ -48,7 +48,7 @@ export interface ScheduledRunsEngineOptions {
 
 /** A run a restart cut short, and its turn, which goes on. */
 interface CutShort extends RunOfSchedule {
-  readonly turn: CutShortTurn;
+  readonly turn: WaitingTurn;
 }
 
 export class ScheduledRunsEngine {
@@ -87,7 +87,7 @@ export class ScheduledRunsEngine {
    * what is due starts. Of the turns that were cut short in its chats, answers
    * with those that are of no schedule's run.
    */
-  public start(connector: string, turns: readonly CutShortTurn[]): readonly CutShortTurn[] {
+  public start(connector: string, turns: readonly WaitingTurn[]): readonly WaitingTurn[] {
     const underWay = this.#store
       .runsUnderWay()
       .filter(({ automation }) => automation.conversation.provider === connector);
@@ -108,7 +108,7 @@ export class ScheduledRunsEngine {
   }
 
   /** A run that a restart cut short does not go on. */
-  private interrupt(runId: string, turn?: CutShortTurn): void {
+  private interrupt(runId: string, turn?: WaitingTurn): void {
     const interrupted = this.#storage.transaction(() => {
       if (turn !== undefined) this.#turns.giveUp(turn);
       return this.#store.interruptRun(runId);
@@ -247,7 +247,7 @@ export class ScheduledRunsEngine {
     automation: AutomationDefinition,
     run: AutomationRun,
     signal: AbortSignal,
-    turn?: CutShortTurn,
+    turn?: WaitingTurn,
   ): Promise<void> {
     const place = placeOf(automation, run);
     try {
@@ -255,8 +255,8 @@ export class ScheduledRunsEngine {
       if (turn !== undefined && !this.#turns.take(turn)) throw runStopped();
       const answer = await this.runAgent(automation, run, signal, turn);
       // An answer that could not be posted is a run that failed: nobody heard of it.
-      await this.#messages.answer(place, answer, signal);
-      this.record(run, { status: "succeeded" }, turn);
+      const kept = await this.#messages.answer(place, answer, signal);
+      this.record(run, { status: "succeeded" }, turn, kept);
     } catch (error) {
       if (endedByShutdown(signal)) return;
       const reason = await this.#messages.failed(place, error, signal);
@@ -265,9 +265,15 @@ export class ScheduledRunsEngine {
   }
 
   /** Its turn ends with it, also one (`turn`) that did not get to go on. */
-  private record(run: AutomationRun, outcome: AutomationRunOutcome, turn?: CutShortTurn): void {
+  private record(
+    run: AutomationRun,
+    outcome: AutomationRunOutcome,
+    turn?: WaitingTurn,
+    kept?: () => void,
+  ): void {
     try {
       this.#storage.transaction(() => {
+        kept?.();
         if (turn !== undefined) this.#turns.giveUp(turn);
         this.#turns.end(run.id);
         this.#store.completeRun(run.id, outcome);
@@ -285,7 +291,7 @@ export class ScheduledRunsEngine {
     automation: AutomationDefinition,
     run: AutomationRun,
     signal: AbortSignal,
-    turn: CutShortTurn | undefined,
+    turn: WaitingTurn | undefined,
   ): Promise<RunAnswer> {
     const memoryPath = await this.ensureMemoryFile(automation.id);
     const { threadId } = automation;

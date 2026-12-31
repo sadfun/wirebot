@@ -41,12 +41,12 @@ import {
 import { chatOf, type Task, type Tasks } from "./tasks.js";
 import type { Incoming, Transcripts } from "./transcript.js";
 import {
-  type CutShortTurn,
   goOnText,
   restartLimit,
   type Turn,
   type Turns,
   turnOf,
+  type WaitingTurn,
 } from "./turns.js";
 
 /** A guest's mention is work for nobody: it reaches no chat but the one it came from. */
@@ -121,7 +121,7 @@ export class Delegations {
    * a chat's or a task's, and with telling whoever handed them over of the
    * tasks that had ended.
    */
-  public start(connector: string, turns: readonly CutShortTurn[]): void {
+  public start(connector: string, turns: readonly WaitingTurn[]): void {
     const { turns: onRecord } = this.#options;
     const tasks = this.#before.filter(
       (task) => task.from.connector === connector && this.goesOn(task),
@@ -158,7 +158,7 @@ export class Delegations {
   }
 
   /** Send a turn that the restart cut short on, in the session it was in, while its owner may use Wirebot. */
-  private async goOn(turn: CutShortTurn): Promise<void> {
+  private async goOn(turn: WaitingTurn): Promise<void> {
     const { turns, mayGoOn, storage, logger } = this.#options;
     const isAllowed = await mayGoOn(turn.owner);
     // Stopped while that was asked.
@@ -307,6 +307,7 @@ export class Delegations {
       await this.show(task, `🤝 ${from.agent.name} wrote to this task:\n\n${text}`);
     }
     refuseStopped(signal);
+    const said: Incoming = { role: "user", name: giverName(from), text };
     // As the list has it now: it may have ended or been stopped while the above was awaited.
     const now = this.#tasks.find(task.id) ?? task;
     const given: Task = {
@@ -317,8 +318,12 @@ export class Delegations {
       reason: undefined,
       reported: false,
     };
-    this.#tasks.change(task.id, given);
-    this.onItsWay(task.id, this.send(given, { role: "user", name: giverName(from), text }));
+    const { conversations, storage } = this.#options;
+    const turn = storage.transaction(() => {
+      this.#tasks.change(task.id, given);
+      return conversations.waiting(requestOf(given), said, this.invocationOf(given));
+    });
+    this.onItsWay(task.id, this.send(given, said, turn));
     return this.told(given);
   }
 
@@ -358,20 +363,23 @@ export class Delegations {
   }
 
   /**
-   * Stop every task handed over in a chat, with the chat's own work. A chat
-   * that starts over leaves all of them behind (`forGood`).
+   * Stop every task handed over in a chat, with the chat's own work, and the
+   * task that the chat itself is. A chat that starts over leaves all of them
+   * behind (`forGood`).
    */
   public async stopAll(chat: string, forGood = false): Promise<boolean> {
-    // The chat's own task, when it only waits for others, has no turn whose stop would end it.
     const own = this.#tasks.at(chat);
-    const waits =
-      own?.state === "working" &&
-      !this.#sending.has(own.id) &&
-      !this.#options.conversations.worksIn(chat);
-    const stopped = await this.halt(this.under(chat), () => this.letGo(chat, forGood));
+    const isWorking = own?.state === "working";
+    const end = { state: "stopped", endedAt: new Date().toISOString(), reported: false } as const;
+    const stopped = await this.halt(this.under(chat), () => {
+      if (isWorking) this.#tasks.change(own.id, end);
+      this.letGo(chat, forGood);
+    });
     // Not waited for: whoever is told of it may be busy.
-    if (waits) this.inBackground(this.ended(own, { state: "stopped", reason: undefined }));
-    return waits || stopped;
+    if (isWorking) {
+      this.inBackground(this.onGiversWay(own.from.chat, this.report({ ...own, ...end })));
+    }
+    return isWorking || stopped;
   }
 
   /** The agents a task can go to from this session, and what it can set for each. */
@@ -402,7 +410,7 @@ export class Delegations {
     options: Readonly<Record<string, OptionValue>>,
     signal: AbortSignal,
   ): Promise<Task> {
-    const { conversations, storage } = this.#options;
+    const { conversations } = this.#options;
     this.#tasks.add(task);
     let session: LiveSession;
     try {
@@ -420,31 +428,32 @@ export class Delegations {
         invocation: this.invocationOf(task),
       });
     } catch (error) {
-      storage.transaction(() => {
-        conversations.forget(chatOf(task));
-        this.#tasks.remove(task.id);
-      });
+      this.#tasks.remove(task.id);
       const shown = error instanceof BridgeError && error.code === "REPORTED";
       if (!shown) await this.show(task, `Error: ${errorMessage(error)}`);
       throw error;
     }
     const { model } = modelOf(session.configOptions);
-    return this.#tasks.change(task.id, model === undefined ? {} : { model }) ?? task;
+    // It is under way, whatever becomes of this.
+    this.inBackground((async () => void this.#tasks.change(task.id, { model }))());
+    return { ...(this.#tasks.find(task.id) ?? task), model };
   }
 
   /**
    * Whether a task goes on as `task`, which the list held, had it: nobody
-   * stopped or ended it since, nor set it working again after that. A stop
-   * and an end write its `endedAt`, which nothing writes back, and working
-   * again its `state`; more words for the same work are no change of its course.
+   * stopped or ended it since, nor set it working again after that. An end
+   * writes its `endedAt`, which nothing writes back, and working again its
+   * `state`; more words for the same work are no change of its course, and
+   * neither is the reply that a stop cut short, which comes after it.
    */
   private goesOn(task: Task): boolean {
     const now = this.#tasks.find(task.id);
-    return now?.state === task.state && now.endedAt === task.endedAt;
+    if (now?.state !== task.state) return false;
+    return task.state === "stopped" || now.endedAt === task.endedAt;
   }
 
-  /** Send words to a task's session, or a turn (`goesOn`) on in it. Should they not get there, that is the task's end. */
-  private async send(task: Task, said: Incoming, goesOn?: CutShortTurn): Promise<void> {
+  /** Send a task's session words, those of a turn (`goesOn`) that is on record. Should they not get there, that is the task's end. */
+  private async send(task: Task, said: Incoming, goesOn?: WaitingTurn): Promise<void> {
     const { conversations, turns } = this.#options;
     try {
       const invocation = this.invocationOf(task);
@@ -609,9 +618,11 @@ export class Delegations {
    */
   private async report(task: Task, runsOn = false): Promise<void> {
     const text = endedText(task, this.nameOf(task), this.lastMessage(task), runsOn);
-    // Shutting down: the next start tells it. Or since this end it was stopped, went on, or its
-    // giver was stopped or left it behind.
-    if (this.#stopping || !this.goesOn(task) || this.#tasks.find(task.id)?.reported) return;
+    let isOnRecord = false;
+    /** Whether its giver was stopped, which settled this too. */
+    const isSettled = (): boolean => !isOnRecord && this.#tasks.find(task.id)?.reported === true;
+    // Shutting down: the next start tells it. Or since this end it was stopped, or went on.
+    if (this.#stopping || !this.goesOn(task) || isSettled()) return;
     const { chat } = task.from;
     const giver = this.#tasks.at(chat);
     const { conversations, storage } = this.#options;
@@ -621,9 +632,9 @@ export class Delegations {
       if (this.goesOn(task)) this.#tasks.change(task.id, { reported: true });
     };
     const kept = (): boolean => {
-      // Its giver was stopped while this waited for it.
-      if (this.#tasks.find(task.id)?.reported) return false;
+      if (isSettled()) return false;
       reported();
+      isOnRecord = true;
       return true;
     };
     /** For the giver's next message to bring. */
@@ -638,7 +649,7 @@ export class Delegations {
         giver?.opened === undefined && (giver?.state === "stopped" || giver?.state === "failed");
       const said: Incoming = { role: "wirebot", text };
       const told = !isOver && (await this.tellAt(task.from, giver, said, { kept }));
-      if (this.#stopping) return;
+      if (this.#stopping || isSettled()) return;
       // Stopped by the person before the agent read it: the next message brings it, unless
       // the chat started over.
       if (told || conversations.startsOver(chat)) reported();
@@ -707,14 +718,16 @@ export class Delegations {
     signal: AbortSignal,
     turn: string,
   ): Promise<void> {
-    const { runMessages, turns } = this.#options;
-    try {
-      await runMessages.answer(place, answer, signal);
-    } catch (error) {
-      if (this.#stopping) return;
-      await runMessages.failed(place, error, signal);
-    }
-    turns.end(turn);
+    const { runMessages, turns, storage } = this.#options;
+    const kept = await runMessages.answer(place, answer, signal).catch(async (error: unknown) => {
+      if (!this.#stopping) await runMessages.failed(place, error, signal);
+      return undefined;
+    });
+    if (kept === undefined && this.#stopping) return;
+    storage.transaction(() => {
+      kept?.();
+      turns.end(turn);
+    });
   }
 
   /** Tell the person themselves: the agent they asked cannot. */

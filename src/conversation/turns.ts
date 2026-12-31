@@ -26,8 +26,11 @@ export interface Turn {
   readonly restarts: number;
 }
 
-/** One that the last stop cut short. */
-export interface CutShortTurn extends Turn {
+/** What is known of a turn before anything is sent to it. */
+export type NewTurn = Omit<Turn, "words" | "restarts">;
+
+/** One whose words are still to go to its agent: the last stop cut it short, or others work there first. */
+export interface WaitingTurn extends Turn {
   readonly id: number;
 }
 
@@ -51,31 +54,27 @@ export function goOnText({ words }: Turn): string {
 }
 
 /**
- * A turn is `working` until a stop of Wirebot leaves it `cut short`, and again
- * from the words that have it go on. Messages that come before those begin a
- * turn beside it, whose end is not its own.
+ * A turn is `waiting` until its words are on their way to its agent, and then
+ * `working`. A stop of Wirebot has it wait again, for the words that have it go
+ * on. Messages that come before those begin a turn beside it, whose end is not
+ * its own.
  */
 export class Turns {
   readonly #database: Database;
+  /** Those that the last stop of Wirebot cut short. */
+  public readonly cutShort: readonly WaitingTurn[];
 
-  /** As Wirebot starts: what is there, its last stop cut short. */
   public constructor(database: Database) {
     this.#database = database;
-    database.run("update turns set state = 'cut short'");
-  }
-
-  /** Those that were cut short and wait to go on. */
-  public get cutShort(): readonly CutShortTurn[] {
-    return this.#database.documents(
-      "select json_set(turn, '$.id', id) from turns where state = 'cut short' order by id",
-    );
+    database.run("update turns set state = 'waiting'");
+    this.cutShort = database.documents("select json_set(turn, '$.id', id) from turns order by id");
   }
 
   /**
    * Set about going on with a turn: false when it was stopped since. Only this
    * counts as a restart, as a start that failed does not.
    */
-  public take({ id }: CutShortTurn): boolean {
+  public take({ id }: WaitingTurn): boolean {
     return this.#database.run(
       `update turns set turn = json_set(turn, '$.restarts', (turn ->> 'restarts') + 1)
        where id = $id`,
@@ -83,13 +82,13 @@ export class Turns {
     );
   }
 
-  /** The words that have a turn go on are on their way: they are all it had been sent. False when it was stopped. */
-  public goesOn({ id }: CutShortTurn): boolean {
+  /** The words of a waiting turn are on their way. False when it was stopped. */
+  public goesOn({ id }: WaitingTurn): boolean {
     return this.#database.run("update turns set state = 'working' where id = $id", { id });
   }
 
-  /** Give up a turn that was to go on. */
-  public giveUp({ id }: CutShortTurn): void {
+  /** Give up a turn that waits. */
+  public giveUp({ id }: WaitingTurn): void {
     this.#database.run("delete from turns where id = $id", { id });
   }
 
@@ -97,18 +96,25 @@ export class Turns {
     return this.#database.get("select 1 from turns where key = $key", { key }) !== undefined;
   }
 
+  /** Put a turn on record ahead of its words' going out: a restart then sends them, and a stop takes them back. */
+  public wait(turn: NewTurn, words: string): WaitingTurn {
+    const waiting: Turn = { ...turn, words: [words], restarts: 0 };
+    const [added] = this.#database.documents<number>(
+      "insert into turns (turn, state) values ($turn, 'waiting') returning id",
+      { turn: JSON.stringify(waiting) },
+    );
+    return { ...waiting, id: added as number };
+  }
+
   /** Words are on their way to a turn, which begins with them or takes them in. */
-  public sent(turn: Omit<Turn, "words" | "restarts">, words: string): void {
+  public sent(turn: NewTurn, words: string): void {
     const takesIn = `update turns set turn = json_insert(turn, '$.words[#]', $words)
       where id = (select max(id) from turns where key = $key and state = 'working')`;
     if (this.#database.run(takesIn, { key: turn.key, words })) return;
-    const begun: Turn = { ...turn, words: [words], restarts: 0 };
-    this.#database.run("insert into turns (turn, state) values ($turn, 'working')", {
-      turn: JSON.stringify(begun),
-    });
+    this.goesOn(this.wait(turn, words));
   }
 
-  /** A turn has ended. One that was cut short and has not gone on yet still does: a message came before it. */
+  /** A turn has ended. One that waits still goes on: a message came before it. */
   public end(key: string): void {
     this.#database.run("delete from turns where key = $key and state = 'working'", { key });
   }

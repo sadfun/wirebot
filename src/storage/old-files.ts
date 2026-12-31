@@ -38,22 +38,22 @@ interface OldSchedule {
 const lineEnd = /\r?\n|[\r\u2028\u2029]/u;
 
 export function takeOver(folder: string, database: Database, logger: Logger): void {
-  /** Put in what a file of one of these versions holds. */
+  /** Put in what a file of one of these versions holds, whole or not at all. */
   const take = <Old>(name: string, versions: readonly number[], put: (old: Old) => void): void => {
     const path = join(folder, name);
     const text = unlessMissing(() => readFileSync(path, "utf8"));
     if (text === undefined) return;
-    let old: Old & { readonly version: number };
     try {
-      old = JSON.parse(text);
+      const old = JSON.parse(text) as Old & { readonly version: number };
       if (!versions.includes(old.version)) throw new Error("It is of no version known here.");
+      database.transaction(() => put(old));
     } catch (error) {
+      // A disk that fails says nothing of the file: the next start tries again.
+      if (/^SQLITE_(?!CONSTRAINT)/u.test((error as { code?: string }).code ?? "")) throw error;
       // Without its schedules Wirebot would look well and do nothing.
       if (name === "automations.json") throw new Error(`Could not read ${path}.`, { cause: error });
       logger.warn("Left out a file of an older Wirebot that could not be read", { path, error });
-      return;
     }
-    put(old);
   };
 
   take<{ readonly version: number }>("settings.json", [1, 2], ({ version: _, ...settings }) => {
