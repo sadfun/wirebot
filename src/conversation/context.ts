@@ -88,7 +88,7 @@ function messengerContext(
 
 /** Identifies the official Wirebot container; detailed guidance lives in its bundled skill. */
 const containerContext =
-  "This session runs inside Wirebot's Ubuntu container, a dedicated machine for this user with passwordless sudo and the standard Wirebot toolset. It is yours to change, except for Wirebot itself, in /wirebot. No new folder can be made directly in /. To have Wirebot do something new, build on what it gives you: its tools, the messengers' APIs and events, services, skills and shared instructions (the wirebot-runtime skill has the details).";
+  "This session runs inside Wirebot's Ubuntu container, a dedicated machine for this user with passwordless sudo and the standard Wirebot toolset. It is yours to change, except for Wirebot itself, in /wirebot, and what it keeps in /data/wirebot: its settings, and who may use it, only its owner changes, in the web app. Nothing new can be made directly in / or /data. To have Wirebot do something new, build on what it gives you: its tools, the messengers' APIs and events, services, skills and shared instructions (the wirebot-runtime skill has the details).";
 
 /** Told, since an agent otherwise takes the refusals for a sandbox of its own, and tries to switch it off. */
 function readOnlyContext(isChat: boolean): string {
