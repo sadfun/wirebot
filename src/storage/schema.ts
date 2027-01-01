@@ -1,11 +1,13 @@
 /**
- * What Wirebot keeps, in the wirebot.db of its data folder. Most tables hold
- * things whole, as JSON, beside what they are looked up by, which SQLite reads
- * out of it itself: a new optional field takes no step here.
+ * What Wirebot keeps, in wirebot/wirebot.db of its data folder: a folder of its
+ * own, which agents read and cannot change (docker/apart), as the settings and
+ * whom the owner let in are there. Most tables hold things whole, as JSON,
+ * beside what they are looked up by, which SQLite reads out of it itself: a new
+ * optional field takes no step here.
  */
 import { join } from "node:path";
 import type { Logger } from "../shared/logger.js";
-import { Database, type Migration } from "./database.js";
+import { Database, type Migration, moveDatabase } from "./database.js";
 import { takeOver } from "./old-files.js";
 
 const tables = [
@@ -63,6 +65,22 @@ const tables = [
   "create table chats (key text primary key, chat text not null) strict",
 ];
 
+/** Whom the bots met and the owner has not let in: see `Access`. */
+const met = `create table met (
+  messenger text not null,
+  kind text not null,
+  id text not null,
+  name text not null,
+  detail text,
+  at text not null,
+  primary key (messenger, kind, id)
+) strict`;
+
+/** Where Wirebot keeps what nobody else may change, in its data folder. */
+export function ownFolder(folder: string): string {
+  return join(folder, "wirebot");
+}
+
 /** Open what Wirebot keeps in its data folder; the first time, with what it kept there up to 0.6. */
 export function openStorage(folder: string, logger: Logger): Database {
   const migrations: readonly Migration[] = [
@@ -70,6 +88,11 @@ export function openStorage(folder: string, logger: Logger): Database {
       for (const table of tables) database.run(table);
       takeOver(folder, database, logger);
     },
+    (database) => {
+      database.run(met);
+    },
   ];
-  return new Database(join(folder, "wirebot.db"), migrations);
+  const path = join(ownFolder(folder), "wirebot.db");
+  moveDatabase(join(folder, "wirebot.db"), path);
+  return new Database(path, migrations);
 }

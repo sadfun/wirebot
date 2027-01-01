@@ -7,7 +7,16 @@
  * Only the stores speak SQL. What changes several of them at once has `Atomic`.
  */
 import { Database as Sqlite } from "bun:sqlite";
-import { chmodSync, mkdirSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { dirname } from "node:path";
 
 /**
@@ -24,6 +33,40 @@ export type Atomic = Pick<Database, "transaction">;
 
 /** How long to wait for the file while another Wirebot has it, as one that is ending does. */
 const waitMs = 5_000;
+
+/**
+ * Move a file to where it is kept from now on, once. What goes there is a copy:
+ * whoever could write beside the old file may hold another link to it.
+ */
+export function moveDatabase(old: string, path: string): void {
+  if (existsSync(path) || !existsSync(old)) return;
+  mkdirSync(dirname(path), { recursive: true });
+  const copy = `${path}.new`;
+  rmSync(copy, { force: true });
+  const sqlite = new Sqlite(old, { readwrite: true, strict: true });
+  try {
+    sqlite.query(`pragma busy_timeout = ${waitMs}`).run({});
+    sqlite.query("vacuum into $copy").run({ copy });
+  } catch (error) {
+    throw new Error(`Could not move ${old} to ${path}.`, { cause: error });
+  } finally {
+    sqlite.close();
+  }
+  // The old file goes once a power cut cannot undo the new one.
+  sync(copy);
+  renameSync(copy, path);
+  sync(dirname(path));
+  for (const end of ["", "-wal", "-shm"]) rmSync(`${old}${end}`, { force: true });
+}
+
+function sync(path: string): void {
+  const file = openSync(path, "r");
+  try {
+    fsyncSync(file);
+  } finally {
+    closeSync(file);
+  }
+}
 
 export class Database {
   readonly #sqlite: Sqlite;

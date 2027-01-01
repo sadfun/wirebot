@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { deferred } from "../shared/async.js";
-import { externalProcessEnvironment } from "../shared/environment.js";
+import { trustedEnvironment } from "../shared/environment.js";
 import { BridgeError } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { terminateChild } from "../shared/process.js";
@@ -153,7 +153,7 @@ export class QuickTunnel {
         origin,
       ],
       {
-        env: externalProcessEnvironment(),
+        env: trustedEnvironment(),
         stdio: ["ignore", "pipe", "pipe"],
         shell: false,
       },

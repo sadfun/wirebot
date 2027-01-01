@@ -52,6 +52,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential pkg-config \
       ffmpeg imagemagick \
     && rm -rf /var/lib/apt/lists/* \
+    # It pings without NET_RAW too, which no agent has (docker/as-agent) and a file that asks for it needs.
+    # Its package asks again at each update, for the file that it is told here: there is none.
+    && setcap -r /usr/bin/ping \
+    && dpkg-divert --local --no-rename --divert /bin/ping.raw --add /bin/ping \
     && locale-gen en_US.UTF-8
 
 # Pinned quick-tunnel and voice-transcription binaries, verified against
@@ -105,7 +109,7 @@ COPY --from=build /app/agents /wirebot/agents
 COPY capabilities/skills /wirebot/skills
 COPY --from=boot /boot /wirebot/boot
 COPY docker/start /wirebot/boot/start
-COPY docker/as-agent docker/read-only docker/sudo /wirebot/bin/
+COPY docker/as-agent docker/apart docker/read-only docker/sudo /wirebot/bin/
 RUN chmod 0755 /wirebot/bin/* /wirebot/boot/start \
     # The build runs as root; the agents' user only needs to read and execute.
     && chmod -R a+rX /wirebot/agents /wirebot/skills /wirebot/miniapp /wirebot/seed
@@ -116,6 +120,8 @@ RUN mkdir /wirebot/lib \
     && ldd /wirebot/bin/wirebot | grep -o '/[^ ]*' | xargs cp -Lt /wirebot/lib \
     && mv /wirebot/lib/ld-linux-* /wirebot/lib/ld.so \
     && LC_ALL=C sed -i -E 's#/(usr|lib|var)/#/non/#g; s#/etc/(ld\.so|nss)#/non/\1#g' /wirebot/lib/*
+# The certificate authorities of the image, for what Wirebot starts for itself (src/shared/environment.ts).
+RUN mkdir /wirebot/authorities && cp /etc/ssl/certs/ca-certificates.crt /wirebot/authorities/
 
 # The workspace keeps its old variable here, so a deployment that set CODEX_WORKSPACE
 # keeps its directory and WIREBOT_WORKSPACE still wins over both.

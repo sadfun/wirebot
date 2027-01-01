@@ -7,7 +7,7 @@
  */
 import { lstat, readdir, readlink, realpath, rm, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
-import { ensureDirectory, isPathWithin, readFileIfExists } from "../shared/fs.js";
+import { ensureDirectory, insideFolder, isPathWithin, readFileIfExists } from "../shared/fs.js";
 import type { Logger } from "../shared/logger.js";
 import type { AgentProfile } from "./profiles.js";
 
@@ -18,6 +18,8 @@ export interface SharedResources {
   readonly skills: string;
   /** The user's instructions for every agent, in one file. */
   readonly instructions: string;
+  /** Wirebot's own folders: an agent that makes its skills folder a link to one gets no skills there. */
+  readonly closed: readonly string[];
 }
 
 export interface SharedSkill {
@@ -50,7 +52,15 @@ export async function shareWithAgent(
   logger: Logger,
 ): Promise<void> {
   await ensureDirectory(shared.skills);
-  await linkSkills(skillSources(shared), join(home, profile.skills), logger);
+  const target = join(home, profile.skills);
+  await ensureDirectory(target);
+  await insideFolder(target, async (folder, real) => {
+    if (shared.closed.some((own) => isPathWithin(own, real))) {
+      logger.warn("An agent's skills folder leads to one of Wirebot's own", { target, real });
+      return;
+    }
+    await linkSkills(skillSources(shared), folder, logger);
+  });
 }
 
 async function linkSkills(
@@ -58,7 +68,6 @@ async function linkSkills(
   target: string,
   logger: Logger,
 ): Promise<void> {
-  await ensureDirectory(target);
   const wanted = new Map<string, string>();
   for (const source of sources) {
     for (const name of await skillNames(source)) {
