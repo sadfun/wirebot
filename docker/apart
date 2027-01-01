@@ -1,6 +1,7 @@
 #!/wirebot/boot/sh
 # apart <command>: runs a command that cannot change /data/wirebot, the database with Wirebot's
-# settings and whom its owner let in, with sudo neither. What starts here cannot shake it off.
+# settings and whom its owner let in, nor the events, the chats' records and the files on their way
+# to a messenger, with sudo neither. What starts here cannot shake it off.
 # Wirebot starts the agents (src/agents/registry.ts) and their services (src/native/services.ts) so.
 set -eu
 
@@ -16,7 +17,10 @@ done
 
 # As in as-agent: what gets no rule is closed, and so is /data itself, where no folder can be made later.
 for entry in /* /data/* /data/.[!.]*; do
-  case $entry in /wirebot | /data | /data/wirebot | /data/.wirebot-initialized) continue ;; esac
+  case $entry in
+    /wirebot | /data | /data/wirebot | /data/.wirebot-initialized) continue ;;
+    /data/events | /data/records | /data/outbound) continue ;;
+  esac
   [ -e "$entry" ] && [ ! -L "$entry" ] || continue
   changes=$file
   [ ! -d "$entry" ] || changes=$file,$folder

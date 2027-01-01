@@ -103,7 +103,8 @@ if sudo setpriv --bounding-set +sys_ptrace grep -q '^CapBnd.*[89a-f].\{4\}$' /pr
 test -s /data/wirebot/wirebot.db || fail "the database is not where this test looks for it"
 for change in "cp /bin/true /wirebot/bin/wirebot" "rm /wirebot/boot/start" "mv /wirebot /opt/gone" \
   "tee -a /data/wirebot/wirebot.db" "truncate -s 0 /data/wirebot/wirebot.db" "mv /data/wirebot /data/home/" \
-  "rm /data/wirebot/wirebot.db" "touch /data/wirebot/new" "ln /data/wirebot/wirebot.db /data/home/db"; do
+  "rm /data/wirebot/wirebot.db" "touch /data/wirebot/new" "ln /data/wirebot/wirebot.db /data/home/db" \
+  "touch /data/events/new" "mkdir -p /data/records/new" "touch /data/outbound/new"; do
   if sudo $change </dev/null 2>/dev/null; then fail "$change"; fi
 done
 if sudo mkdir /non 2>/dev/null; then fail "a folder can be made in /"; fi
