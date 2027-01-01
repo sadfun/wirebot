@@ -196,7 +196,7 @@ Without `PUBLIC_URL`, Wirebot opens a [TryCloudflare quick tunnel](https://devel
 | `WIREBOT_TUNNEL`            | `auto`                     | `off` disables the quick-tunnel fallback |
 | `TELEGRAM_API_BASE`         | `https://api.telegram.org` | Alternate Bot API server for large files |
 | `WIREBOT_AGENTS`            | every provider             | The providers to run, such as `claude,codex` |
-| `WIREBOT_DATA_DIR`          | `/data` (container)        | Where Wirebot keeps its state            |
+| `WIREBOT_DATA_DIR`          | `/data` (container)        | Where Wirebot keeps its state; leave it as it is in the container: [what the agents cannot reach](#what-the-agents-cannot-reach) is there |
 | `WIREBOT_WORKSPACE`         | `/data/workspace`          | The agents' working directory            |
 | `WIREBOT_API_PORT`          | `8788`                     | First of the messengers' API ports for agents (Telegram, then Slack, Discord) |
 | `CODEX_API_KEY`             | unset                      | OpenAI API key instead of a ChatGPT plan |

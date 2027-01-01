@@ -493,8 +493,10 @@ prepare_dir() {
 
 pull_image() {
   SPIN_HINT=pull_hint
-  spin "Downloading the Wirebot image" docker pull "$IMAGE" ||
-    docker image inspect "$IMAGE" >/dev/null 2>&1 || die "Could not pull $IMAGE."
+  # The compose file, with Wirebot alone in it so far, may name the image by a variable.
+  image=$(docker compose config --images 2>/dev/null) || image=$IMAGE
+  spin "Downloading the Wirebot image" docker pull "$image" ||
+    docker image inspect "$image" >/dev/null 2>&1 || die "Could not pull $image."
   SPIN_HINT=''
 }
 

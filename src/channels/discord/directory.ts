@@ -35,8 +35,14 @@ export class DiscordDirectory implements Directory {
   public async search(words: string): Promise<readonly Known[]> {
     const { guilds, channels } = this.#client;
     const places = [...guilds.cache.map(knownServer), ...channels.cache.map(knownChannel)];
-    const found = places.filter((known) => known !== undefined);
-    return [...(await this.people(words.replace(/^@/u, ""))), ...matching(found, words)];
+    const known = places.filter((place) => place !== undefined);
+    const found = matching(known, words);
+    const people = await this.people(words.replace(/^@/u, "")).catch((error: unknown) => {
+      // The servers and channels are known here, whether Discord answers or not.
+      if (found.length === 0) throw error;
+      return [];
+    });
+    return [...people, ...found];
   }
 
   public async lookUp({ kind, id }: Subject): Promise<Known | undefined> {
