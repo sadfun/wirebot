@@ -78,7 +78,12 @@ export class Bridge implements Inbox {
     const arrival = message.arrival ?? this.arriving(message.address.key);
     try {
       const { address, sender } = message;
-      const role = this.#options.access.role(address.channel, sender.id, sender.places);
+      const { access } = this.#options;
+      let role = access.role(address.channel, sender.id, sender.places);
+      if (!role && sender.lookupPlaces) {
+        const places = await sender.lookupPlaces();
+        role = access.role(address.channel, sender.id, places);
+      }
       if (role === undefined) return;
       await this.receive({ ...message, arrival, role }, new Date());
     } catch (error) {

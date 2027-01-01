@@ -189,9 +189,9 @@ export class DiscordInteractions {
     command: InboundCommand,
   ): Promise<void> {
     const { channelId, user, message } = interaction;
-    // The button has done its work, and goes.
+    // Acknowledge now. Leave Continue available if the queued command never runs.
     const chat = interaction
-      .update({ components: [] })
+      .deferUpdate()
       .then(() => ({ channelId, userId: user.id, replyToMessageId: message.id }));
     await this.run(interaction, command, chat);
   }

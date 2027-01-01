@@ -42,15 +42,20 @@ export class SlackAuthorization {
     userId: string,
     channel: string,
   ): Promise<{ role: Role; places: Places } | undefined> {
+    const direct = this.#admission.role(userId);
+    if (direct) return { role: direct, places: [] };
+    const places = await this.livePlaces(userId, channel);
+    const role = this.#admission.role(userId, places);
+    return role && { role, places };
+  }
+
+  /** A live message can only use confirmed membership. Scheduled work retries lookup errors. */
+  public async livePlaces(userId: string, channel: string): Promise<Places> {
     try {
-      const direct = this.#admission.role(userId);
-      if (direct) return { role: direct, places: [] };
-      const places = await this.places(userId, channel);
-      const role = this.#admission.role(userId, places);
-      return role && { role, places };
+      return await this.places(userId, channel);
     } catch (error) {
       this.#logger.debug("Slack membership lookup failed", { userId, error: errorMessage(error) });
-      return undefined;
+      return [];
     }
   }
 

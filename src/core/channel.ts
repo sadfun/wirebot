@@ -38,6 +38,8 @@ export function sameReference(left: ProviderReference, right: ProviderReference)
 
 export interface SenderIdentity {
   readonly places: Places;
+  /** A lookup skipped at arrival because a personal rule was enough. */
+  readonly lookupPlaces?: () => Promise<Places>;
   readonly id: string;
   readonly displayName: string;
 }

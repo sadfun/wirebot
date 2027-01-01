@@ -15,6 +15,7 @@ import { type CommandReading, readCommand } from "../../core/commands.js";
 import type { Logger } from "../../shared/logger.js";
 import { nativeIds } from "../native-ids.js";
 import type { SlackApi, SlackPlace } from "./api.js";
+import type { SlackAuthorization } from "./authorization.js";
 import { attachedTo, attachmentWords, plainWords } from "./content.js";
 import type { SlackDirectory } from "./directory.js";
 import { receiveFiles } from "./file.js";
@@ -32,6 +33,7 @@ interface SlackReading {
   readonly api: SlackApi;
   readonly web: WebClient;
   readonly directory: SlackDirectory;
+  readonly authorization: SlackAuthorization;
   readonly botToken: string;
   /** Files go into a directory of their own in it, for each message. */
   readonly attachmentDirectory: string;
@@ -125,7 +127,7 @@ export class SlackInbound {
     isDirect: boolean,
     places: Places,
   ): Promise<Pick<InboundMessage, "address" | "sender">> {
-    const { directory } = this.#reading;
+    const { directory, authorization } = this.#reading;
     const displayName = await directory.personName(userId);
     const title = isDirect ? displayName : await this.threadTitle(channel);
     return {
@@ -142,7 +144,14 @@ export class SlackInbound {
             }
           : {}),
       },
-      sender: { id: userId, displayName, places },
+      sender: {
+        id: userId,
+        displayName,
+        places,
+        ...(places.length === 0
+          ? { lookupPlaces: () => authorization.livePlaces(userId, channel) }
+          : {}),
+      },
     };
   }
 

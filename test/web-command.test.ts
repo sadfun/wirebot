@@ -76,10 +76,15 @@ function setup(provider: string, command: string, isOwner = true, isPrivate = tr
 
 test("the bridge rechecks access before opening native settings", async () => {
   const { bridge, message, role, openSettings, sendText } = setup("slack", "config");
-  role.mockReturnValueOnce(undefined).mockReturnValueOnce("member");
+  role.mockReturnValueOnce(undefined);
   await bridge.received(message);
   expect(sendText).not.toHaveBeenCalled();
-  await bridge.received(message);
+  // Losing personal access can still leave a workspace rule.
+  const places = [{ kind: "workspace", id: "T1" }] as const;
+  const sender = { ...message.sender, lookupPlaces: async () => places };
+  role.mockReturnValueOnce(undefined).mockReturnValueOnce("member");
+  await bridge.received({ ...message, sender });
+  expect(role).toHaveBeenLastCalledWith("slack", sender.id, places);
   expect(openSettings).not.toHaveBeenCalled();
   openSettings.mockImplementationOnce(async () => undefined);
   await bridge.received(message);
