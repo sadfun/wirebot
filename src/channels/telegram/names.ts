@@ -13,6 +13,11 @@ export function userName(user: User): string {
   return user.username ? `${name} (@${user.username})` : name;
 }
 
+/** A username as the detail that tells someone or someplace from others of the name. */
+export function handle(username: string | undefined): { readonly detail?: string } {
+  return username === undefined ? {} : { detail: `@${username}` };
+}
+
 /** What people call the chat a message is in: the person, the group, or one of its topics. */
 export function telegramChatTitle(
   message: Message,

@@ -83,8 +83,8 @@ export interface DelegationsOptions {
   readonly tasks: Tasks;
   readonly turns: Turns;
   readonly chats: Chats;
-  /** Whether a person whose work a restart cut short may still use Wirebot; asked until it is known. */
-  readonly mayGoOn: (person: ProviderReference) => Promise<boolean>;
+  /** Whether a person whose work a restart cut short is still let in to its chat; asked until it is known. */
+  readonly mayGoOn: (person: ProviderReference, target: ProviderReference) => Promise<boolean>;
   readonly questions: Questions;
   /** Where a scheduled run that goes on once a task it handed over ended posts its answer. */
   readonly runMessages: RunMessages;
@@ -160,7 +160,7 @@ export class Delegations {
   /** Send a turn that the restart cut short on, in the session it was in, while its owner may use Wirebot. */
   private async goOn(turn: WaitingTurn): Promise<void> {
     const { turns, mayGoOn, storage, logger } = this.#options;
-    const isAllowed = await mayGoOn(turn.owner);
+    const isAllowed = await mayGoOn(turn.owner, turn.target);
     // Stopped while that was asked.
     if (!turns.take(turn)) return;
     const said: Incoming = { role: "wirebot", text: goOnText(turn) };
@@ -208,8 +208,8 @@ export class Delegations {
 
   /** Its giver goes on with it only while its owner may use Wirebot; a later start looks again. */
   private async tellAfterRestart(task: Task): Promise<void> {
-    const { owner, chat } = task.from;
-    if (await this.#options.mayGoOn(owner)) {
+    const { owner, chat, target } = task.from;
+    if (target !== undefined && (await this.#options.mayGoOn(owner, target))) {
       await this.onGiversWay(chat, this.report(task));
       return;
     }
@@ -882,7 +882,7 @@ export class Delegations {
       `login ${agent.id}`,
     );
     throw new BridgeError(
-      `${agent.name} isn't signed in. The person can sign in with ${command} in a private chat with the bot.`,
+      `${agent.name} isn't signed in. Wirebot's owner can sign it in with ${command} in a private chat with the bot.`,
       "NOT_SIGNED_IN",
     );
   }

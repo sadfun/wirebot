@@ -2,11 +2,14 @@ import { z } from "zod";
 import type { ProviderReference } from "../../core/channel.js";
 import { decodeBase64UrlJson, encodeBase64UrlJson } from "../../shared/text.js";
 
-const snowflake = z.string().regex(/^\d{15,20}$/u);
+/** Whether it is an id of Discord's. */
+export function isSnowflake(id: string): boolean {
+  return /^\d{15,20}$/u.test(id);
+}
 
 const destinationSchema = z.object({
   version: z.literal(1),
-  channelId: snowflake,
+  channelId: z.string().refine(isSnowflake),
 });
 
 export function discordDeliveryTarget(channelId: string): ProviderReference {

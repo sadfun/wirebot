@@ -1,12 +1,13 @@
 /** Fetching the files people send, into the workspace where an agent reads them. */
 import { constants, createWriteStream } from "node:fs";
-import { chmod, copyFile, mkdir, unlink } from "node:fs/promises";
+import { chmod, copyFile, unlink } from "node:fs/promises";
 import { basename, extname, isAbsolute, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Api } from "grammy";
 import type { InboundAttachment } from "../../core/channel.js";
 import { errorMessage } from "../../shared/errors.js";
+import { insideNewFolder } from "../../shared/fs.js";
 import type { Logger } from "../../shared/logger.js";
 import { describeTelegramFile, type TelegramFileReference } from "./carried-files.js";
 import { isTelegramCloud } from "./limits.js";
@@ -34,59 +35,65 @@ type Download =
   /** The note the agent gets in the file's place. */
   | { readonly failure: string };
 
-/** The files of a message or an album: each is fetched once, from the moment it is known. */
-export class InboundFiles {
-  readonly #source: FileSource;
-  readonly #directory: string;
-  readonly #logger: Logger;
-  readonly #seen = new Set<string>();
-  readonly #downloads: Promise<Download>[] = [];
+/**
+ * Fetch the files of a message or an album into a new folder; resolves once
+ * each has come or failed, and keeps their order.
+ */
+export async function fetchFiles(
+  files: readonly TelegramFileReference[],
+  source: FileSource,
+  logger: Logger,
+): Promise<SettledFiles> {
+  const directory = join(source.directory, crypto.randomUUID());
+  const downloads = await insideNewFolder(
+    directory,
+    async (folder) =>
+      await Promise.all(
+        files.map(async (file, index) => await fetchFile(file, index, folder, source, logger)),
+      ),
+  ).catch((error: unknown): Download[] => {
+    logger.warn("Could not make a folder for Telegram attachments", { error: errorMessage(error) });
+    return files.map((file) => notAttached(file, "Wirebot could not make a folder for it"));
+  });
+  return {
+    attachments: downloads.flatMap((done) =>
+      // By its own address: the one it was written by is for as long as its folder was open.
+      "attachment" in done
+        ? [{ ...done.attachment, path: join(directory, basename(done.attachment.path)) }]
+        : [],
+    ),
+    failures: downloads.flatMap((done) => ("failure" in done ? [done.failure] : [])),
+  };
+}
 
-  public constructor(source: FileSource, logger: Logger) {
-    this.#source = source;
-    this.#directory = join(source.directory, crypto.randomUUID());
-    this.#logger = logger;
+async function fetchFile(
+  file: TelegramFileReference,
+  index: number,
+  folder: string,
+  source: FileSource,
+  logger: Logger,
+): Promise<Download> {
+  const description = describeTelegramFile(file);
+  try {
+    const path = await downloadTelegramFile(file, source, folder, index);
+    const kind = file.nativeImage ? "image" : file.voiceMessage === true ? "voice" : "file";
+    return { attachment: { kind, path, description } };
+  } catch (error) {
+    logger.warn("Could not download Telegram attachment", {
+      description,
+      error: errorMessage(error).replaceAll(source.botToken, "<redacted>"),
+    });
+    return notAttached(
+      file,
+      error instanceof TelegramFileDownloadError
+        ? error.userMessage
+        : "Telegram could not download it; the cloud Bot API's 20 MB limit may apply",
+    );
   }
+}
 
-  public add(files: readonly TelegramFileReference[]): void {
-    for (const file of files) {
-      if (this.#seen.has(file.uniqueId)) continue;
-      this.#seen.add(file.uniqueId);
-      this.#downloads.push(this.download(file, this.#downloads.length));
-    }
-  }
-
-  public get isEmpty(): boolean {
-    return this.#downloads.length === 0;
-  }
-
-  /** The files once each has come or failed, in the order they were added. */
-  public async settled(): Promise<SettledFiles> {
-    const downloads = await Promise.all(this.#downloads);
-    return {
-      attachments: downloads.flatMap((done) => ("attachment" in done ? [done.attachment] : [])),
-      failures: downloads.flatMap((done) => ("failure" in done ? [done.failure] : [])),
-    };
-  }
-
-  private async download(file: TelegramFileReference, index: number): Promise<Download> {
-    const description = describeTelegramFile(file);
-    try {
-      const path = await downloadTelegramFile(file, this.#source, this.#directory, index);
-      const kind = file.nativeImage ? "image" : file.voiceMessage === true ? "voice" : "file";
-      return { attachment: { kind, path, description } };
-    } catch (error) {
-      this.#logger.warn("Could not download Telegram attachment", {
-        description,
-        error: errorMessage(error).replaceAll(this.#source.botToken, "<redacted>"),
-      });
-      const reason =
-        error instanceof TelegramFileDownloadError
-          ? error.userMessage
-          : "Telegram could not download it; the cloud Bot API's 20 MB limit may apply";
-      return { failure: `[${description} was not attached: ${reason}.]` };
-    }
-  }
+function notAttached(file: TelegramFileReference, reason: string): { readonly failure: string } {
+  return { failure: `[${describeTelegramFile(file)} was not attached: ${reason}.]` };
 }
 
 class TelegramFileDownloadError extends Error {
@@ -102,7 +109,7 @@ class TelegramFileDownloadError extends Error {
 async function downloadTelegramFile(
   reference: TelegramFileReference,
   source: FileSource,
-  directory: string,
+  folder: string,
   index: number,
 ): Promise<string> {
   if (isTelegramCloud(source.apiRoot) && (reference.size ?? 0) > cloudDownloadLimit) {
@@ -120,9 +127,8 @@ async function downloadTelegramFile(
     );
   }
 
-  await mkdir(directory, { recursive: true, mode: 0o700 });
   const target = join(
-    directory,
+    folder,
     `${String(index + 1).padStart(2, "0")}-${safeName(reference.suggestedName, file.file_path)}`,
   );
 
@@ -132,7 +138,7 @@ async function downloadTelegramFile(
     return target;
   }
 
-  const url = `${source.apiRoot}/file/bot${source.botToken}/${encodeFilePath(file.file_path)}`;
+  const url = telegramFileUrl(source, file.file_path);
   let response: Response;
   try {
     response = await fetch(url, { signal: AbortSignal.timeout(downloadTimeoutMs) });
@@ -173,6 +179,10 @@ function safeName(suggestedName: string, filePath: string): string {
   return withExtension.slice(-120);
 }
 
-function encodeFilePath(filePath: string): string {
-  return filePath.split("/").map(encodeURIComponent).join("/");
+/** Where a file is fetched from, by the path getFile gave. The bot's token is in it: it is for Wirebot alone. */
+export function telegramFileUrl(
+  { apiRoot, botToken }: Pick<FileSource, "apiRoot" | "botToken">,
+  filePath: string,
+): string {
+  return `${apiRoot}/file/bot${botToken}/${filePath.split("/").map(encodeURIComponent).join("/")}`;
 }

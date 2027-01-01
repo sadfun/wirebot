@@ -17,6 +17,8 @@ interface DispatchData {
   readonly id?: string;
   readonly channel_id?: string;
   readonly author?: { readonly id?: string };
+  /** An interaction's, to answer it with. */
+  readonly token?: string;
   /** READY's: the servers whose state follows, each in a GUILD_CREATE. */
   readonly guilds?: readonly { readonly id?: string }[];
 }
@@ -89,7 +91,7 @@ export class DiscordDispatches {
     if (typeof t !== "string" || leftOut.has(t) || this.isBotsOwn(t, d) || this.cameBefore(t, d)) {
       return;
     }
-    const decide = this.#journal.hold({ t, d });
+    const decide = this.hold(t, d);
     const id = d?.id;
     if (!decidedOn.has(t) || id === undefined) {
       decide(false);
@@ -99,6 +101,18 @@ export class DiscordDispatches {
     // Once the client is ready, discord.js hands the connector the dispatch before this runs;
     // before, it keeps the dispatch until it is.
     if (this.#client.isReady()) queueMicrotask(() => this.decided(id, false));
+  }
+
+  /**
+   * Wirebot's own interactions go without their token: with it an agent would
+   * read the answers that are for one person alone, and give others.
+   */
+  private hold(t: string, d: DispatchData | undefined): Decide {
+    const asItCame = this.#journal.hold({ t, d });
+    if (t !== "INTERACTION_CREATE" || d === undefined) return asItCame;
+    const { token: _token, ...tokenless } = d;
+    const own = this.#journal.hold({ t, d: tokenless });
+    return (toWirebot) => (toWirebot ? own : asItCame)(toWirebot);
   }
 
   private wait(id: string, decide: Decide): void {

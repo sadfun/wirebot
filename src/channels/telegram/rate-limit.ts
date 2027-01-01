@@ -21,6 +21,7 @@ const passing = new Set([
   // The bot works without its menus, and must not start late for them.
   "getMyCommands",
   "setMyCommands",
+  "deleteMyCommands",
   "setChatMenuButton",
 ]);
 

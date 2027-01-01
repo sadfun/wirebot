@@ -3,7 +3,7 @@
  * chat's agent is signed in. The agent says which sign-in methods it has and
  * whether it is signed in; Wirebot relays its sign-in page and, for a method
  * that asks for one, the code the user pastes back. Signing in changes the
- * account everyone shares, so only an admin does it, in a private chat.
+ * account everyone shares, so only the owner does it, in a private chat.
  *
  * A message held for a sign-in is always answered with what it waits for. On
  * a first start, when no agent is signed in, the person picks the agent they
@@ -19,6 +19,7 @@ import type { Conversations } from "../conversation/service.js";
 import { deferred } from "../shared/async.js";
 import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
+import type { Access } from "./access.js";
 import {
   askChoice,
   type ChoiceOption,
@@ -53,6 +54,7 @@ export interface SignInOptions {
   readonly conversations: Conversations;
   /** To make the agent picked on a first start the one new chats use. */
   readonly settings: AgentSettings;
+  readonly access: Access;
   readonly logger: Logger;
 }
 
@@ -60,6 +62,7 @@ export class SignIn {
   readonly #agents: Agents;
   readonly #conversations: Conversations;
   readonly #settings: AgentSettings;
+  readonly #access: Access;
   readonly #logger: Logger;
   /** Sign-ins waiting for a pasted code, by chat and sender. */
   readonly #codes = new Map<string, (code: string) => void>();
@@ -70,6 +73,7 @@ export class SignIn {
     this.#agents = options.agents;
     this.#conversations = options.conversations;
     this.#settings = options.settings;
+    this.#access = options.access;
     this.#logger = options.logger;
   }
 
@@ -94,7 +98,7 @@ export class SignIn {
 
   public async gate(agentId: string, message: InboundMessage): Promise<SignInGate> {
     const agent = this.#agents.get(agentId);
-    const maySignIn = message.isAdmin && isPrivate(message);
+    const maySignIn = this.isOwners(message) && isPrivate(message);
     // Until a sign-in under way has ended, the messages that could start one wait for it, in order.
     const running = this.#running.get(agent.id);
     if (maySignIn && running !== undefined) return await this.hold(running, message);
@@ -103,7 +107,7 @@ export class SignIn {
     if (status?.state !== "unauthenticated") return { state: "ready" };
     if (!maySignIn) {
       await message.responder.sendText(
-        `${agent.name} isn't signed in yet. A Wirebot admin can sign it in with ${commandText({ ...message.address, isPrivate: true }, `login ${agent.id}`)} in a private chat with me. Send your message again then.`,
+        `${agent.name} isn't signed in yet. Wirebot's owner can sign it in with ${commandText({ ...message.address, isPrivate: true }, `login ${agent.id}`)} in a private chat with me. Send your message again then.`,
       );
       return { state: "refused" };
     }
@@ -153,9 +157,9 @@ export class SignIn {
     );
   }
 
-  /** A line per agent, for `/status` and `/start`; which account only to an admin in private. */
+  /** A line per agent, for `/status` and `/start`; which account only to the owner in private. */
   public async statusLines(message: InboundMessage): Promise<readonly string[]> {
-    const detailed = message.isAdmin && isPrivate(message);
+    const detailed = this.isOwners(message) && isPrivate(message);
     return await Promise.all(
       this.#agents.list().map(async (agent) => {
         try {
@@ -169,6 +173,10 @@ export class SignIn {
         }
       }),
     );
+  }
+
+  private isOwners({ address, sender }: InboundMessage): boolean {
+    return this.#access.isOwner({ provider: address.channel, resource: "user", id: sender.id });
   }
 
   /**
@@ -379,7 +387,7 @@ export class SignIn {
   private presenter(responder: MessageResponder, key: string): LoginPresenter {
     return {
       openUrl: async (text, url) => {
-        await responder.sendText(text, { button: { label: "Open sign-in", kind: "url", url } });
+        await responder.sendText(text, { button: { label: "Open sign-in", url } });
       },
       pastedCode: async (signal) => {
         if (signal.aborted) return undefined;

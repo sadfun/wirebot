@@ -4,7 +4,8 @@
  * names the local token where the Bot API has the bot's, in
  * `/bot<token>/<method>` or `/file/bot<token>/<path>`, and goes on to the
  * configured Bot API with the real token in its place and the rest of its
- * path as it is.
+ * path as it is. The menu button is kept from agents: its address holds the
+ * key to the settings (`miniAppKey`).
  */
 import type { NativeApi } from "./apis.js";
 import { forward, forwardedHeaders } from "./forward.js";
@@ -26,7 +27,10 @@ export function telegramApi(botToken: string, apiBase: string, port: number): Na
       const match = route.exec(url.pathname);
       if (match === null) return new Response("Not Found\n", { status: 404 });
       const [, file = "", token = "", rest = ""] = match;
-      if (!isLocalToken(decoded(token), local)) return unauthorized();
+      if (!isLocalToken(decoded(token), local)) return refused(401, "Unauthorized");
+      if (file === "" && isOnMenuButton(rest)) {
+        return refused(403, "Forbidden: the menu button is Wirebot's own");
+      }
       const upstream = new URL(`${apiBase}${file}/bot${botToken}${rest}${url.search}`);
       const answer = await forward(
         request,
@@ -60,9 +64,14 @@ function decoded(segment: string): string {
   }
 }
 
-function unauthorized(): Response {
-  return Response.json(
-    { ok: false, error_code: 401, description: "Unauthorized" },
-    { status: 401 },
+/** Whether a path names getChatMenuButton or setChatMenuButton: the Bot API reads a method in any case, and escaped. */
+function isOnMenuButton(path: string): boolean {
+  const read = path.replaceAll(/%([0-9a-f]{2})/giu, (_, code: string) =>
+    String.fromCharCode(Number.parseInt(code, 16)),
   );
+  return /chatmenubutton/iu.test(read);
+}
+
+function refused(code: number, description: string): Response {
+  return Response.json({ ok: false, error_code: code, description }, { status: code });
 }

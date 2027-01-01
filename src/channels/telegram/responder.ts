@@ -1,8 +1,6 @@
 /** Answering a person in a Telegram chat: streamed replies, short texts and questions. */
 import type { Api } from "grammy";
-import type { InlineKeyboardMarkup } from "grammy/types";
 import type {
-  ActionButton,
   MessageResponder,
   OutboundStream,
   Question,
@@ -28,6 +26,7 @@ export interface TelegramAnswering {
   readonly logger: Logger;
 }
 
+/** It has no `tellAlone`: the agents act as the bot, and can read whatever it sends to a chat. */
 export class TelegramResponder implements MessageResponder {
   readonly #answering: TelegramAnswering;
   readonly #person: AskedPerson;
@@ -49,9 +48,10 @@ export class TelegramResponder implements MessageResponder {
     const { place } = this.#person;
     const parameters = telegramSendParameters(place);
     if (options?.button !== undefined) {
+      const { label, url } = options.button;
       await api.sendMessage(place.chatId, truncate(text, plainTextLimit), {
         ...parameters,
-        reply_markup: keyboard(options.button),
+        reply_markup: { inline_keyboard: [[{ text: label, url }]] },
       });
       return;
     }
@@ -66,16 +66,4 @@ export class TelegramResponder implements MessageResponder {
   ): Promise<readonly string[] | undefined> {
     return await this.#answering.questions.ask(this.#person, question, signal);
   }
-}
-
-function keyboard(button: ActionButton): InlineKeyboardMarkup {
-  return {
-    inline_keyboard: [
-      [
-        button.kind === "webApp"
-          ? { text: button.label, web_app: { url: button.url } }
-          : { text: button.label, url: button.url },
-      ],
-    ],
-  };
 }

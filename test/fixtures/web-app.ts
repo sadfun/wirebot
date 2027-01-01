@@ -1,17 +1,48 @@
+import { createHmac } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ZodError } from "zod";
 import { ScheduleError } from "../../src/automations/schedules.js";
-import type { ProviderReference } from "../../src/core/channel.js";
+import {
+  Access,
+  type ConfiguredAccess,
+  type Directory,
+  isSame,
+  type Known,
+} from "../../src/core/access.js";
+import type { MessagingChannel } from "../../src/core/channel.js";
+import { WirebotSettingsStore } from "../../src/core/settings-store.js";
+import { AccessController } from "../../src/miniapp/access.js";
+import { miniAppKey } from "../../src/miniapp/auth.js";
 import { type AppPrincipal, BrowserAuth } from "../../src/miniapp/browser-auth.js";
 import type { MiniAppController, SettingsView } from "../../src/miniapp/controller.js";
 import { MiniAppServer, type MiniAppServerOptions } from "../../src/miniapp/server.js";
 import { Logger } from "../../src/shared/logger.js";
+import { openStorage } from "../../src/storage/schema.js";
+
+const botToken = "123456:TEST_BOT_TOKEN";
+
+/** What a page sends that a bot opened for someone in Telegram, which signs who they are. */
+export function signedInitData(userId: number, age = 0): { readonly Authorization: string } {
+  const data = new URLSearchParams({
+    auth_date: String(Math.floor(Date.now() / 1_000) - age),
+    user: JSON.stringify({ id: userId }),
+  });
+  const secret = createHmac("sha256", "WebAppData").update(botToken).digest();
+  const fields = [...data].map(([key, value]) => `${key}=${value}`).sort();
+  data.set("hash", createHmac("sha256", secret).update(fields.join("\n")).digest("hex"));
+  return { Authorization: `tma ${data}` };
+}
+
+/** What the Mini App sends that `telegram`'s owner opened with their button. */
+export function ownerButtonHeaders() {
+  return { ...signedInitData(42), "X-Wirebot-Key": miniAppKey(botToken, "42") };
+}
 
 export const testPrincipal: AppPrincipal = {
-  owner: { provider: "slack", resource: "user", id: "U_ADMIN" },
-  conversation: { provider: "slack", resource: "conversation", id: "slack:D_ADMIN" },
+  owner: { provider: "slack", resource: "user", id: "U_OWNER" },
+  conversation: { provider: "slack", resource: "conversation", id: "slack:D_OWNER" },
   deliveryTarget: { provider: "slack", resource: "destination", id: "private-dm-target" },
 };
 
@@ -57,15 +88,72 @@ type ControllerSurface = Pick<
   | "restartAgents"
 >;
 
-/** Exercises the real HTTP server; only the agents and messengers are local fakes. */
-export async function startTestApp(assetDirectory?: string, includeTelegram = false) {
-  let admin = true;
-  const auth = new BrowserAuth(
-    (owner) => admin && (owner.provider !== "telegram" || owner.id === "42"),
-  );
-  const assets = assetDirectory ?? (await mkdtemp(join(tmpdir(), "wirebot-browser-test-")));
-  const ownedDirectory = assetDirectory === undefined ? assets : undefined;
-  if (ownedDirectory !== undefined) {
+/** A messenger for the Access page: whom it knows, and whom its configuration lets in. */
+export interface TestMessenger extends ConfiguredAccess {
+  readonly name: string;
+  readonly kinds: Directory["kinds"];
+  readonly known: readonly Known[];
+  /** What its own app needs to ask the owner whom to let in; it cannot ask without. */
+  readonly request?: string;
+  readonly isDown?: boolean;
+}
+
+export interface TestAppOptions {
+  /** The built web app; an empty one serves for its HTTP. */
+  readonly assets?: string;
+  readonly messengers?: readonly TestMessenger[];
+  readonly guarded?: boolean;
+  /** A moment the messengers take to answer. */
+  readonly delayMs?: number;
+}
+
+export const slack: TestMessenger = {
+  name: "slack",
+  owner: "U_OWNER",
+  letIn: [],
+  kinds: ["person", "channel", "workspace"],
+  known: [{ kind: "person", id: "U_OWNER", name: "Olga Owner", detail: "@olga" }],
+};
+
+/** One whose owner is the person 42. */
+export const telegram: TestMessenger = {
+  name: "telegram",
+  owner: "42",
+  letIn: [],
+  kinds: ["person", "chat"],
+  known: [{ kind: "person", id: "42", name: "Olga Owner", detail: "@olga" }],
+  request: "prepared-request",
+};
+
+function channelOf(messenger: TestMessenger, delayMs: number): MessagingChannel {
+  const { name, kinds, known, request } = messenger;
+  const answer = async <T>(value: T): Promise<T> => {
+    await Bun.sleep(delayMs);
+    if (messenger.isDown) throw new Error("Not connected");
+    return value;
+  };
+  const directory: Directory = {
+    kinds,
+    search: async (words) =>
+      await answer(
+        known.filter((one) =>
+          [one.name, one.detail ?? "", one.id].some((text) =>
+            text.toLowerCase().includes(words.toLowerCase()),
+          ),
+        ),
+      ),
+    lookUp: async (subject) => await answer(known.find((one) => isSame(one, subject))),
+    ...(request === undefined ? {} : { ask: async () => await answer(request) }),
+  };
+  return { name, directory } as MessagingChannel;
+}
+
+/** Exercises the real HTTP server and the real rules; only the agents and messengers are local fakes. */
+export async function startTestApp(options: TestAppOptions = {}) {
+  const { messengers = [slack], guarded = true, delayMs = 0 } = options;
+  const folder = await mkdtemp(join(tmpdir(), "wirebot-browser-test-"));
+  const assets = options.assets ?? folder;
+  if (options.assets === undefined) {
     await Promise.all(
       ["index.html", "app.js", "app.css", "favicon.ico"].map((name) =>
         Bun.write(
@@ -75,10 +163,19 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
       ),
     );
   }
+  const logger = new Logger("error");
+  const storage = openStorage(folder, logger);
+  const access = new Access(
+    storage,
+    new WirebotSettingsStore(storage),
+    new Map(messengers.map((messenger) => [messenger.name, messenger])),
+  );
+  let hasOwner = true;
+  const auth = new BrowserAuth((person) => hasOwner && access.isOwner(person));
+  const telegramOwner = messengers.find(({ name }) => name === "telegram")?.owner;
   const fieldUpdates: unknown[] = [];
   const wirebotUpdates: unknown[] = [];
-  /** Who asked for schedules, and where a schedule of theirs would speak. */
-  const schedulePeople: ProviderReference[] = [];
+  /** Whose schedules would be made, and where they would speak. */
   const scheduleBindings: unknown[] = [];
   let restarts = 0;
   const controller: ControllerSurface = {
@@ -132,47 +229,50 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
     port: 0,
     browserAuth: auth,
     assetDirectory: assets,
-    telegramBotToken: includeTelegram ? "123456:TEST_BOT_TOKEN" : undefined,
+    telegram: telegramOwner === undefined ? undefined : { botToken, owner: telegramOwner },
+    access: new AccessController({
+      access,
+      channels: messengers.map((messenger) => channelOf(messenger, delayMs)),
+      isConnected: (name) => messengers.some((one) => one.name === name && !one.isDown),
+      guarded,
+      logger,
+    }),
     // The server reaches the controller only through this surface; the class's
     // private state (agents, stores) is what the fake stands in for.
     controller: controller as unknown as MiniAppController,
     schedules: {
-      list: async (person) => {
-        schedulePeople.push(person);
-        return [];
-      },
-      create: async (_input, binding) => {
-        schedulePeople.push(binding.owner);
+      list: () => [],
+      create: (_input, binding) => {
         scheduleBindings.push(binding);
         throw new ScheduleError("invalid", "Captured binding");
       },
-      update: async (person) => {
-        schedulePeople.push(person);
+      update: () => {
         throw new ScheduleError("not_found", "Schedule not found");
       },
-      delete: async (person) => {
-        schedulePeople.push(person);
+      delete: () => {
         throw new ScheduleError("not_found", "Schedule not found");
       },
     },
-    logger: new Logger("error"),
+    logger,
   } satisfies MiniAppServerOptions);
   const url = await server.start();
   return {
     server,
     url,
     auth,
-    schedulePeople,
+    access,
     scheduleBindings,
     fieldUpdates,
     wirebotUpdates,
     restarts: () => restarts,
-    setAdmin: (value: boolean) => {
-      admin = value;
+    /** The configuration names another owner. */
+    dropOwner: () => {
+      hasOwner = false;
     },
     close: async () => {
       await server.stop();
-      if (ownedDirectory !== undefined) await rm(ownedDirectory, { recursive: true, force: true });
+      storage.close();
+      await rm(folder, { recursive: true, force: true });
     },
   };
 }

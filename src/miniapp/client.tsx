@@ -17,7 +17,7 @@ if (loginToken === null && launch.has("tgWebAppData")) {
   });
 }
 // These modules read Telegram's SDK at import time.
-const { SettingsApp, SignIn } = await import("./app.js");
+const { Refused, SettingsApp, SignIn } = await import("./app.js");
 const { ApiError, exchangeLogin, logoutBrowser, requestSession } = await import("./api.js");
 const { paintTelegramChrome, webApp } = await import("./telegram.js");
 const element = document.getElementById("root");
@@ -80,6 +80,12 @@ window.addEventListener("hashchange", () => {
 
 if (webApp !== undefined) {
   showApp("telegram");
+  // The app asks for what it shows meanwhile; one that is not the owner's own gets none of it.
+  void requestSession().catch((error: unknown) => {
+    if (error instanceof ApiError && [401, 403].includes(error.status)) {
+      root.render(<Refused reason={error.message} />);
+    }
+  });
 } else {
   root.render(
     <div className="loadingState loadingState-full">

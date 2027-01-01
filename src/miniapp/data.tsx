@@ -1,8 +1,10 @@
 /**
- * App-wide data: the settings view, the skill and schedule lists, and usage.
+ * App-wide data: the settings view, whom the owner lets in, the skill and
+ * schedule lists, and usage.
  * Loaded once when the app opens so that tabs, the desktop rail, and the
  * Settings pages share one copy; usage is asked for while the Usage tab is
- * open, and kept between visits.
+ * open, and who is let in each time the Access page is opened, and both are
+ * kept between visits.
  */
 import {
   createContext,
@@ -16,7 +18,14 @@ import {
 } from "react";
 import type { SharedSkill } from "../agents/shared.js";
 import type { ManagedSchedule } from "../automations/schedules.js";
-import { requestSchedules, requestSettings, requestSkills, requestUsage } from "./api.js";
+import type { AccessView } from "./access.js";
+import {
+  requestAccess,
+  requestSchedules,
+  requestSettings,
+  requestSkills,
+  requestUsage,
+} from "./api.js";
 import type { AgentUsage, SettingsView } from "./controller.js";
 import { type AsyncState, messageOf, useAsync } from "./shared.js";
 
@@ -36,6 +45,11 @@ export interface AppData {
   /** Every settings change answers with the whole view; this keeps it. */
   readonly setSettings: (settings: SettingsView) => void;
   readonly reloadSettings: () => void;
+  readonly access: AccessView | undefined;
+  readonly accessError: string | undefined;
+  /** Every change of whom is let in answers with the whole view; this keeps it. */
+  readonly setAccess: (access: AccessView) => void;
+  readonly reloadAccess: () => void;
   readonly skills: readonly SharedSkill[] | undefined;
   readonly skillsError: string | undefined;
   readonly reloadSkills: () => void;
@@ -66,23 +80,31 @@ interface AppDataProviderProps {
 
 export function AppDataProvider(props: AppDataProviderProps): ReactElement {
   const [settingsAttempt, setSettingsAttempt] = useState(0);
+  const [accessAttempt, setAccessAttempt] = useState(0);
   const [skillsAttempt, setSkillsAttempt] = useState(0);
   const [schedulesAttempt, setSchedulesAttempt] = useState(0);
   const settingsLoad = useAsync(requestSettings, [settingsAttempt]);
+  const accessLoad = useAsync(requestAccess, [accessAttempt]);
   const skillsLoad = useAsync(requestSkills, [skillsAttempt]);
   const schedulesLoad = useAsync(requestSchedules, [schedulesAttempt]);
   // Local edits win over the load they were based on; a reload replaces them.
   const [settingsOverride, setSettingsOverride] = useState<Override<SettingsView>>();
+  const [accessOverride, setAccessOverride] = useState<Override<AccessView>>();
   const [schedulesOverride, setSchedulesOverride] =
     useState<Override<readonly ManagedSchedule[]>>();
   const usage = useUsage();
   const signOutState = useSignOut(props.onSignOut);
 
   const settings = current(settingsOverride, settingsLoad.value);
+  const access = current(accessOverride, accessLoad.value);
   const schedules = current(schedulesOverride, schedulesLoad.value);
   const setSettings = useCallback(
     (value: SettingsView): void => setSettingsOverride({ base: settingsLoad.value, value }),
     [settingsLoad.value],
+  );
+  const setAccess = useCallback(
+    (value: AccessView): void => setAccessOverride({ base: accessLoad.value, value }),
+    [accessLoad.value],
   );
   const updateSchedules = useCallback(
     (updater: (current: readonly ManagedSchedule[]) => readonly ManagedSchedule[]): void => {
@@ -104,6 +126,10 @@ export function AppDataProvider(props: AppDataProviderProps): ReactElement {
       settingsError: settingsLoad.error,
       setSettings,
       reloadSettings: () => setSettingsAttempt((attempt) => attempt + 1),
+      access,
+      accessError: accessLoad.error,
+      setAccess,
+      reloadAccess: () => setAccessAttempt((attempt) => attempt + 1),
       skills: skillsLoad.value,
       skillsError: skillsLoad.error,
       reloadSkills: () => setSkillsAttempt((attempt) => attempt + 1),
@@ -119,6 +145,9 @@ export function AppDataProvider(props: AppDataProviderProps): ReactElement {
       settings,
       settingsLoad.error,
       setSettings,
+      access,
+      accessLoad.error,
+      setAccess,
       skillsLoad,
       schedules,
       schedulesLoad.error,

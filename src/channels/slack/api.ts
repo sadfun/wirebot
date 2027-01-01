@@ -54,13 +54,24 @@ export interface SlackApi {
 
 const callTimeoutMs = 30_000;
 const callRetries = 3;
+const webhookTimeoutMs = 10_000;
+
+const clientOptions = {
+  logLevel: LogLevel.ERROR,
+  timeout: callTimeoutMs,
+  retryConfig: { retries: callRetries },
+};
 
 export function slackWebClient(botToken: string): WebClient {
-  return new WebClient(botToken, {
-    logLevel: LogLevel.ERROR,
-    timeout: callTimeoutMs,
-    retryConfig: { retries: callRetries },
-  });
+  return new WebClient(botToken, clientOptions);
+}
+
+/**
+ * A client for Slack's long lists. Called too often, it says so at once: the
+ * bot's own holds back all it has to say until Slack takes calls again.
+ */
+export function slackListClient(botToken: string): WebClient {
+  return new WebClient(botToken, { ...clientOptions, rejectRateLimitedCalls: true });
 }
 
 export function webSlackApi(web: WebClient): SlackApi {
@@ -137,6 +148,34 @@ export function webSlackApi(web: WebClient): SlackApi {
       return { ...file, id } as SlackFile;
     },
   };
+}
+
+/**
+ * Answer a command or a press at the address that came with it, so that its
+ * person alone sees it; `replacing` the message pressed, when that is one they
+ * alone see too. False when Slack does not take it: it does for half an hour.
+ */
+export async function answeredAtUrl(
+  url: string | undefined,
+  body: SlackBody,
+  replacing = false,
+): Promise<boolean> {
+  if (url === undefined) return false;
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        response_type: "ephemeral",
+        ...(replacing ? { replace_original: true } : {}),
+        ...body,
+      }),
+      signal: AbortSignal.timeout(webhookTimeoutMs),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
 }
 
 /** The error Slack's Web API answered with, such as `missing_scope`; none when it gave no answer. */
