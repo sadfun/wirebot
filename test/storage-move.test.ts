@@ -117,6 +117,23 @@ describe("A database from where the agents could write", () => {
     expect(readFileSync(old, "utf8")).toBe("An agent put this here.");
   });
 
+  test("is moved whole by whichever of several that start at once comes first", async () => {
+    const source = new URL("../src/storage/database.ts", import.meta.url).pathname;
+    const move = `import { moveDatabase } from ${JSON.stringify(source)};
+      moveDatabase(${JSON.stringify(old)}, ${JSON.stringify(path)});`;
+    const all = Array.from({ length: 300 }, (_, chat) => `telegram:${1_000 + chat}`);
+    for (let round = 0; round < 5; round += 1) {
+      rmSync(ownFolder(data), { recursive: true, force: true });
+      leaveOldDatabase(all);
+      const movers = Array.from({ length: 4 }, () => Bun.spawn([process.execPath, "-e", move]));
+      const exits = await Promise.all(movers.map((mover) => mover.exited));
+      expect(exits).toEqual([0, 0, 0, 0]);
+      expect(readdirSync(ownFolder(data))).toEqual(["wirebot.db"]);
+      expect(opened(chats)).toEqual(all);
+      expect(existsSync(old)).toBe(false);
+    }
+  });
+
   test("is no matter where there is none", () => {
     moveDatabase(old, path);
     expect(existsSync(path)).toBe(false);
