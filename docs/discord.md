@@ -43,35 +43,48 @@ permission requests reach the conversation. When you ask to watch it, it gets a 
 its own in a text channel, with the same two thread permissions; a DM has no threads, so name a
 channel there.
 
-## 3. Copy allowed user IDs
+## 3. Name the owner
 
-Wirebot authorizes people by Discord user snowflake, never by mutable username or server role.
-Enable **Developer Mode** in Discord's advanced settings, right-click each allowed user, and choose
-**Copy User ID**.
+The bot answers one person, its owner, until the owner lets others in. Wirebot knows you by your
+Discord user ID, a number that stays the same whatever you call yourself. Enable **Developer Mode**
+in Discord's advanced settings, right-click yourself, and choose **Copy User ID**.
 
 Add the connector to `.env`:
 
 ```dotenv
 DISCORD_BOT_TOKEN=replace-me
-DISCORD_ALLOWED_USER_IDS=123456789012345678,234567890123456789
+DISCORD_OWNER_ID=123456789012345678
 ```
 
-Every listed user may talk to the agents and answer their questions. Nobody else can give the bot
-work or press its buttons. To restrict instance-wide commands such as login, logout, restart, and
-settings while still letting a broader set use the agents, add:
+Until 0.7.0 is released, the image `latest` is 0.6.1, which needs the same ID in
+`DISCORD_ALLOWED_USER_IDS` too.
 
-```dotenv
-DISCORD_ADMIN_USER_IDS=123456789012345678
-```
+Only the owner can open Wirebot's settings, sign the providers in and out, and restart them. All
+Discord connector variables are stripped from the environments of the agents, cloudflared, and other
+child processes.
 
-When `DISCORD_ADMIN_USER_IDS` is unset, every allowed user is an admin. All Discord connector
-variables are stripped from the environments of the agents, cloudflared, and other child
-processes.
+### Let others in
 
-All allowed Discord users operate the same Wirebot installation: they share its agents' accounts,
-workspace, and instance settings. An allowed user ID is authorized anywhere the bot is installed,
-not only in one server, so keep both the allowlist and the bot's server membership intentionally
-small.
+Once Wirebot runs, pick `/web` from the menu of commands in a direct message to the bot, open the link
+and go to **Settings → Access**. Begin to type a name there, and it suggests whom you may mean:
+
+- **A person** may write to the bot wherever it is, in a direct message too. People are found by the
+  beginning of their username or of their name in a server the bot is in. Anyone else you find by
+  their user ID, or by their name once they have written to the bot.
+- **A server**: everyone in it, in all its channels.
+- **A channel**: everyone who can write in it, its threads and a forum's posts included.
+
+A server or a channel lets nobody write to the bot in a direct message. Bots and webhooks are never
+let in, and Discord's server roles mean nothing to Wirebot.
+
+Everyone let in works with the same Wirebot as you: the same agents and accounts, workspace, skills
+and schedules, and the history of every chat, yours among them. Let in only those you trust with that
+([who may use it](../README.md#who-may-use-it)).
+
+`DISCORD_ALLOWED_USER_IDS` lets people in from `.env`, by user IDs with commas between them. The Access
+page shows them, and only `.env` changes them. An `.env` from before there were owners works as it is:
+the owner is then the first of these people, or where `DISCORD_ADMIN_USER_IDS` is set, the first of
+those who is also let in.
 
 ## 4. Start and use it
 
@@ -92,8 +105,10 @@ thread or the channel around one itself when that would help: so you can discuss
 then write `@Wirebot what do you think?`. When you reply to a message, the agent gets that message
 with its files.
 
-People who are not on the allowlist cannot give the bot work, but the agent can read what they write
-where the bot can read.
+People who are not let in cannot give the bot work, but the agent can read what they write where the
+bot can read. When one of them writes to the bot directly, runs a command or presses a button, the bot
+tells them alone that its owner decides who may; to a mention in a server it says nothing. Either way
+you then find them on the Access page.
 
 ### Commands
 
@@ -110,7 +125,7 @@ Wirebot's commands are in Discord's own menu: type `/` and pick one.
 | `/status`    | Check the providers and their sign-in                           |
 | `/help`      | Show the commands                                               |
 | `/start`     | Show setup and sign-in help                                     |
-| `/login`     | Sign a provider in (direct messages only, as are the ones below) |
+| `/login`     | Sign a provider in (for the owner, in direct messages only, as are the ones below) |
 | `/logout`    | Sign a provider out                                             |
 | `/config`    | Open Wirebot settings                                           |
 | `/web`       | Get a private link to Wirebot in a browser                      |
@@ -129,10 +144,14 @@ In a server each thread is its own conversation, so commands about a conversatio
 the thread sees the answers of `/new`, `/stop`, `/model` and `/agent`; the answers of the others are
 for you alone.
 
-`/config` and `/web` give bot admins a private browser sign-in link. It expires after 5 minutes and
-works once; the browser session lasts 12 hours. Set `PUBLIC_URL` to an HTTPS origin or use the
-automatic quick tunnel. Without either, `/config` opens a settings menu in the chat. Browser access
-follows `DISCORD_ADMIN_USER_IDS`, not Discord's server roles.
+`/config` and `/web` give the owner a link that signs a browser in to Wirebot. Pick them from the
+menu: the answer is then for your eyes alone, while a message in the chat can be read by every agent,
+so a typed `/web` gets no link. The link works once and expires after 5 minutes; the browser session
+lasts 12 hours. Set `PUBLIC_URL` to an HTTPS origin or use the automatic quick tunnel. Without either,
+`/config` opens a settings menu in its answer, and others are let in from `.env` alone.
+
+Discord shows everyone the same commands, the owner's among them. It is Wirebot that refuses these to
+the others.
 
 ### Questions and approvals
 
@@ -159,7 +178,7 @@ messages. A file that is too large, or that the bot may not attach, is named und
 
 ### Scheduled runs
 
-The schedules are the same list for everyone allowed; new ones made in the web app speak in the
+The schedules are the same list for everyone let in; new ones made in the web app speak in the
 private chat you asked for the link in. A run's answer is posted in the direct message or thread it
 was made in, and a run with nothing to tell posts nothing. A run whose prompt names other chats or
 people writes to them through Discord's own API. **Continue this run** switches the chat to the
@@ -187,5 +206,5 @@ run's session without changing where the runs write.
 - If a mention gets a warning about threads, grant **Create Public Threads** and **Send Messages in
   Threads**. Wirebot does not run a task in the shared channel itself.
 - If the menu still shows the old `/wirebot`, or none of the new commands, reload Discord (Ctrl+R, or
-  ⌘R on a Mac). Commands typed as messages work meanwhile.
+  ⌘R on a Mac). Commands typed as messages work meanwhile, all but `/web` and `/config`.
 - Forum and media channels take no messages themselves: mention Wirebot inside a post.

@@ -85,7 +85,7 @@ export async function answerElicitation(
   const request = known(received, "mode");
   if (request.mode === "url") {
     await asks.sendText(request.message, {
-      button: { label: "Open", kind: "url", url: request.url },
+      button: { label: "Open", url: request.url },
     });
     return { action: "accept" };
   }

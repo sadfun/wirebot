@@ -1,13 +1,21 @@
+/**
+ * The settings in a direct chat, where there is no web app: menus in the
+ * hidden answer to `/config`, which the owner alone sees. A press counts only
+ * on a menu that was sent from here. An agent can send others, as the bot.
+ */
 import {
   ActionRowBuilder,
   ButtonBuilder,
+  type ButtonInteraction,
   ButtonStyle,
+  type ChatInputCommandInteraction,
   type MessageActionRowComponentBuilder,
+  MessageFlags,
   StringSelectMenuBuilder,
+  type StringSelectMenuInteraction,
 } from "discord.js";
 import type { SettingsSnapshot } from "../../agents/settings.js";
-import { errorMessage } from "../../shared/errors.js";
-import type { Logger } from "../../shared/logger.js";
+import { trimInsertionOrdered } from "../../shared/collections.js";
 import {
   applyConfigValue,
   type ConfigPickerModel,
@@ -16,72 +24,67 @@ import {
   pickerModel,
   type SettingsAccess,
 } from "../config-fields.js";
-import type { DiscordActionRow, DiscordMessagingApi } from "./api.js";
+import type { DiscordActionRow } from "./api.js";
 
 export type { SettingsAccess } from "../config-fields.js";
 
 export const discordConfigActionPrefix = "wirebot_cfg";
+
+/** Said to a typed `/config`: an agent could change a message's menus under the owner's hand. */
+export const settingsInMenuText =
+  "Pick `/config` from the menu of commands: its answer is for your eyes alone, and a message here is not.";
+/** Said to a press on a menu of before a restart, or of somebody else's. */
+export const closedSettingsText = "These settings are closed. Pick `/config` again.";
+
+const menuLimit = 100;
 
 interface DiscordConfigScreen {
   readonly content: string;
   readonly components: readonly DiscordActionRow[];
 }
 
-/** Compact select-menu settings UI for Discord direct messages. */
 export class DiscordConfigUi {
-  readonly #api: DiscordMessagingApi;
   readonly #config: SettingsAccess;
-  readonly #logger: Logger;
+  /** The messages that are its menus. */
+  readonly #menus = new Set<string>();
 
-  public constructor(api: DiscordMessagingApi, config: SettingsAccess, logger: Logger) {
-    this.#api = api;
+  public constructor(config: SettingsAccess) {
     this.#config = config;
-    this.#logger = logger;
   }
 
-  public async open(channelId: string): Promise<string> {
-    const screen = overviewScreen(await this.#config.read());
-    return await this.#api.postMessage({ channelId, ...screen });
+  public async open(interaction: ChatInputCommandInteraction): Promise<void> {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const { id } = await interaction.editReply(overviewScreen(await this.#config.read()));
+    this.#menus.add(id);
+    trimInsertionOrdered(this.#menus, menuLimit);
   }
 
-  public async handleField(channelId: string, messageId: string, rawField: string): Promise<void> {
-    const field = findField(await this.#config.read(), rawField);
-    if (field === undefined) return;
-    await this.replace(channelId, messageId, pickerScreen(pickerModel(field)));
+  public isMenu(messageId: string): boolean {
+    return this.#menus.has(messageId);
   }
 
-  public async handleValue(
-    channelId: string,
-    messageId: string,
-    rawField: string,
-    encodedValue: string,
-  ): Promise<void> {
-    const status = await applyConfigValue(this.#config, rawField, encodedValue);
-    await this.showOverview(channelId, messageId, status);
+  public async press(interaction: ButtonInteraction | StringSelectMenuInteraction): Promise<void> {
+    await interaction.deferUpdate();
+    const screen = await this.screenAfter(interaction);
+    if (screen !== undefined) await interaction.editReply(screen);
   }
 
-  public async showOverview(channelId: string, messageId: string, status?: string): Promise<void> {
-    try {
-      await this.replace(channelId, messageId, overviewScreen(await this.#config.read(), status));
-    } catch (error) {
-      this.#logger.warn("Discord config action failed", { error: errorMessage(error) });
-      await this.#api
-        .updateMessage({
-          channelId,
-          messageId,
-          content: `⚠️ ${errorMessage(error)}`.slice(0, 2_000),
-          components: [],
-        })
-        .catch(() => undefined);
+  private async screenAfter(
+    interaction: ButtonInteraction | StringSelectMenuInteraction,
+  ): Promise<DiscordConfigScreen | undefined> {
+    const { customId } = interaction;
+    if (customId === `${discordConfigActionPrefix}:back`) {
+      return overviewScreen(await this.#config.read());
     }
-  }
-
-  private async replace(
-    channelId: string,
-    messageId: string,
-    screen: DiscordConfigScreen,
-  ): Promise<void> {
-    await this.#api.updateMessage({ channelId, messageId, ...screen });
+    const picked = interaction.isStringSelectMenu() ? interaction.values[0] : undefined;
+    if (picked === undefined) return undefined;
+    if (customId === `${discordConfigActionPrefix}:field`) {
+      const field = findField(await this.#config.read(), picked);
+      return field === undefined ? undefined : pickerScreen(pickerModel(field));
+    }
+    const field = customId.slice(`${discordConfigActionPrefix}:value:`.length);
+    const status = await applyConfigValue(this.#config, field, picked);
+    return overviewScreen(await this.#config.read(), status);
   }
 }
 

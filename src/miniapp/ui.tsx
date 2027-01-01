@@ -116,10 +116,14 @@ export function IconTile({
 
 const avatarTones: readonly Tone[] = ["blue", "violet", "amber", "green", "coral", "teal"];
 
-/**
- * A provider's mark, or its monogram for one without: the monogram's tint follows
- * the provider's id, so it is the same on every page.
- */
+/** The tint of what has no picture: it follows the id, so it is the same on every page. */
+export function toneOf(id: string): Tone {
+  let sum = 0;
+  for (const character of id) sum += character.charCodeAt(0);
+  return avatarTones[sum % avatarTones.length] ?? "blue";
+}
+
+/** A provider's mark, or its monogram for one without. */
 export function Avatar({
   id,
   name,
@@ -137,11 +141,11 @@ export function Avatar({
       </span>
     );
   }
-  let sum = 0;
-  for (const character of id) sum += character.charCodeAt(0);
-  const tone = avatarTones[sum % avatarTones.length] ?? "blue";
   return (
-    <span className={cn("avatar", `tone-${tone}`, size === "l" && "avatar-l")} aria-hidden="true">
+    <span
+      className={cn("avatar", `tone-${toneOf(id)}`, size === "l" && "avatar-l")}
+      aria-hidden="true"
+    >
       {monogram(name)}
     </span>
   );

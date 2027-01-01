@@ -1,8 +1,8 @@
 /**
  * The bridge between chats and agents: a message goes to its chat's agent,
  * a Wirebot command is answered here, and any other command goes to the
- * agent as written. Connectors parse commands and decide who is an admin;
- * the bridge enforces it.
+ * agent as written. Connectors parse commands and bring those alone who are
+ * let in; what is the owner's alone, the bridge keeps to them.
  */
 import type { AvailableCommand } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { Agents } from "../agents/registry.js";
@@ -15,6 +15,7 @@ import { withTimeout } from "../shared/async.js";
 import { localTimeZone } from "../shared/environment.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
+import type { Access } from "./access.js";
 import type {
   Arrival,
   ConversationAddress,
@@ -29,10 +30,10 @@ import { commandText } from "./command-text.js";
 import {
   agentCommandName,
   helpText,
-  instanceAdminCommands,
-  instanceAdminOnlyText,
   isPrivateCommand,
   isWirebotCommand,
+  ownerCommands,
+  ownerOnlyText,
   privateChatOnlyText,
   takesBack,
 } from "./commands.js";
@@ -54,6 +55,7 @@ export interface BridgeOptions {
   readonly delegations: Delegations;
   readonly questions: Questions;
   readonly chats: Chats;
+  readonly access: Access;
   /** The web app's address now: a quick tunnel opened again has another. */
   readonly publicUrl: () => string | undefined;
   readonly browserAuth: BrowserAuth;
@@ -215,8 +217,9 @@ export class Bridge implements Inbox {
   ): Promise<void> {
     // Nothing of any other command is on its way to an agent, for a stop to end.
     if (!takesBack(command)) message.arrival?.done();
-    if (instanceAdminCommands.has(command.name) && !message.isAdmin) {
-      await message.responder.sendText(instanceAdminOnlyText);
+    const isOwner = this.#options.access.isOwner(messageOwner(message));
+    if (ownerCommands.has(command.name) && !isOwner) {
+      await message.responder.sendText(this.ownerOnly(message));
       return;
     }
     if (isPrivateCommand(command.name) && !isPrivate(message)) {
@@ -230,7 +233,7 @@ export class Bridge implements Inbox {
     switch (command.name) {
       case "start":
         await reply(
-          `${introText}\n\n${(await signIn.statusLines(message)).join("\n")}\n\n${helpText(address, [])}`,
+          `${introText}\n\n${(await signIn.statusLines(message)).join("\n")}\n\n${helpText(address, [], isOwner)}`,
         );
         return;
       case "help":
@@ -239,6 +242,7 @@ export class Bridge implements Inbox {
             address,
             // The agent's own commands, as far as it can tell them now.
             (await conversations.commands(key).catch(() => [])).map((entry) => entry.name),
+            isOwner,
           ),
         );
         return;
@@ -375,7 +379,7 @@ export class Bridge implements Inbox {
 
   private async listSchedules(message: InboundMessage): Promise<void> {
     const { address, responder } = message;
-    const schedules = await this.#options.schedules.list(messageOwner(message));
+    const schedules = this.#options.schedules.list();
     await responder.sendText(listingText(schedules, address.key));
   }
 
@@ -389,11 +393,7 @@ export class Bridge implements Inbox {
     const { conversations } = this.#options;
     const { key } = message.address;
     const before = conversations.isReadOnly(key);
-    const result = await this.#options.schedules.continueRun(
-      messageOwner(message),
-      messageConversation(message),
-      runId,
-    );
+    const result = await this.#options.schedules.continueRun(messageConversation(message), runId);
     const now = conversations.isReadOnly(key);
     const rights = now ? " It is read-only." : " It is not read-only: it can change files.";
     await message.responder.sendText(
@@ -403,42 +403,47 @@ export class Bridge implements Inbox {
     );
   }
 
+  /** Why a command of the owner's is refused; where nobody is the owner yet, how to become it. */
+  private ownerOnly({ address, sender }: InboundMessage): string {
+    if (this.#options.access.ownerOf(address.channel) !== undefined) return ownerOnlyText;
+    const variable = `${address.channel.toUpperCase()}_OWNER_ID`;
+    return `Nobody is this Wirebot's owner here yet, and only its owner can do this. To be it, set ${variable}=${sender.id} in Wirebot's .env and restart it.`;
+  }
+
   private async openSettings(message: InboundMessage): Promise<void> {
     if (message.address.channel !== "telegram") {
       await this.openBrowserApp(message);
       return;
     }
-    const publicUrl = this.#options.publicUrl();
-    if (publicUrl === undefined) {
-      await message.responder.sendText(noWebAppText);
-      return;
-    }
-    await message.responder.sendText("Open the Mini App to change Wirebot's settings.", {
-      button: { label: "Open settings", kind: "webApp", url: `${publicUrl}/miniapp` },
-    });
+    await message.responder.sendText(
+      this.#options.publicUrl() === undefined
+        ? noWebAppText
+        : "Open the settings with the Settings button beside the message field.",
+    );
   }
 
+  /** Give the owner a link that signs a browser in, where no agent can read it. */
   private async openBrowserApp(message: InboundMessage): Promise<void> {
-    const { browserAuth } = this.#options;
+    const { address, responder } = message;
     const publicUrl = this.#options.publicUrl();
     if (publicUrl === undefined) {
-      await message.responder.sendText(noWebAppText);
+      await responder.sendText(noWebAppText);
       return;
     }
-    const deliveryTarget = message.address.deliveryTarget;
-    if (deliveryTarget === undefined) {
-      await message.responder.sendText("This messenger does not support browser sign-in yet.");
+    const { deliveryTarget } = address;
+    if (responder.tellAlone === undefined || deliveryTarget === undefined) {
+      await responder.sendText(linkElsewhereText(address));
       return;
     }
-    const token = await browserAuth.issue({
+    const token = this.#options.browserAuth.issue({
       owner: messageOwner(message),
       conversation: messageConversation(message),
       deliveryTarget,
     });
     // Fragments are left out of HTTP requests, link previews included.
-    await message.responder.sendText(
-      "Sign in to Wirebot in your browser. This private link works once and expires in 5 minutes. Your browser session lasts 12 hours.",
-      { button: { label: "Open Wirebot", kind: "url", url: `${publicUrl}/app#login=${token}` } },
+    await responder.tellAlone(
+      "Sign in to Wirebot in your browser. Only you see this link. It works once and expires in 5 minutes. Your browser session lasts 12 hours.",
+      { button: { label: "Open Wirebot", url: `${publicUrl}/app#login=${token}` } },
     );
   }
 
@@ -451,6 +456,16 @@ export class Bridge implements Inbox {
     });
     await message.responder.sendText(`Error: ${errorMessage(error)}`).catch(() => undefined);
   }
+}
+
+/**
+ * Where to get a link that signs a browser in, when it cannot be given in the
+ * chat: a message there is open to the agents, who read it as the bot.
+ */
+function linkElsewhereText(address: ConversationAddress): string {
+  return address.channel === "telegram"
+    ? "Open the settings with the Settings button beside the message field. From there, “Open in a browser” signs your browser in."
+    : `Pick ${commandText(address, "web")} from the menu of commands: its answer is for your eyes alone, and a message here is not.`;
 }
 
 /** What came with a command, as the message it is; undefined when nothing did. */

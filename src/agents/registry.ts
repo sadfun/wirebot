@@ -12,6 +12,7 @@ import type {
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { AcpAgent } from "../acp/agent.js";
 import { findOption } from "../acp/options.js";
+import { apart } from "../shared/apart.js";
 import { KeyedSerialQueue } from "../shared/async.js";
 import { BridgeError } from "../shared/errors.js";
 import { ensureDirectory, readFileIfExists } from "../shared/fs.js";
@@ -72,7 +73,7 @@ export class Agents {
         const agent = new AcpAgent(
           profile.id,
           profile.name,
-          command,
+          { ...command, ...apart(container, command.command, command.args) },
           logger.child({ agent: profile.id }),
           { quotaThroughSession: profile.quotaThroughSession === true },
         );

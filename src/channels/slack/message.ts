@@ -69,6 +69,9 @@ export interface SlackEvent extends Partial<SlackMessage> {
   readonly type: string;
   readonly message?: SlackMessage;
   readonly previous_message?: SlackMessage;
+  /** Of `channel_id_changed`, as when a private channel is shared with another workspace. */
+  readonly old_channel_id?: string;
+  readonly new_channel_id?: string;
 }
 
 /** Who the bot is in Slack, as a person and as an app: its own messages carry either. */
@@ -76,6 +79,9 @@ export interface BotIdentity {
   readonly userId: string;
   readonly botId: string | undefined;
 }
+
+/** Slack's own bot, which Slack does not call one. */
+export const slackbot = "USLACKBOT";
 
 const personSubtypes: ReadonlySet<string | undefined> = new Set([
   undefined,
@@ -122,7 +128,7 @@ function isFromPerson(message: SlackMessage, botUserId: string): boolean {
     personSubtypes.has(message.subtype) &&
     message.bot_id === undefined &&
     message.user !== undefined &&
-    message.user !== botUserId
+    ![botUserId, slackbot].includes(message.user)
   );
 }
 

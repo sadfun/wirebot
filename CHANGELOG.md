@@ -2,6 +2,35 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.7.0-beta4] - 2027-01-01
+
+From beta3, in this order:
+
+1. If you may want to go back, copy the volume first: the database moves, and an older version does not find it.
+2. Run the installer, for each Wirebot that is not in `/opt/wirebot` with its `--dir`: `curl -fsSL https://raw.githubusercontent.com/sadfun/wirebot/main/install.sh | sudo sh -s -- --image ghcr.io/sadfun/wirebot:0.7.0-beta4`. It names the owner in `.env`, and asks you where your old settings leave it open. By hand: in `.env`, set `TELEGRAM_OWNER_ID`, `SLACK_OWNER_ID` and `DISCORD_OWNER_ID`, for the messengers you use, to your own ID there; in `docker-compose.yml`, name that image; then `docker compose up -d`.
+3. Look over **Settings → Access**: those in `…_ALLOWED_USER_IDS` are still let in, and no longer reach the settings. You open these in Telegram with the **Settings** button beside the message field, in Slack with `/wirebot web` and in Discord with `/web`.
+4. In Slack, give the app the manifest of [docs/slack.md](docs/slack.md) again. Its new event, `channel_id_changed`, keeps a private channel let in when it is shared with another workspace; all else works without it.
+
+### Added
+
+- **Access**: each messenger's bot has one owner and answers them alone, until they let others in under **Settings → Access**: a person, everyone in a Telegram group, in a Slack channel or the whole workspace, on a Discord server or in one of its channels. People and places come up by name as you type. [Who may use it](README.md#who-may-use-it) says what those let in share with you, and what nothing keeps from them.
+- Whoever writes to the bot and is not let in comes up in that search, and is told so where only they see it.
+- **Telegram**: **Open in a browser** in the Mini App signs your browser in to the web app.
+- The installer asks for your own ID in each messenger, or takes it as `--telegram-owner-id`, `--slack-owner-id` and `--discord-owner-id`.
+
+### Changed
+
+- Only the owner reaches the settings: the web app, `/config`, `/web`, `/login`, `/logout` and `/restart`. Before, everyone let in did, or every admin. Where `.env` names no owner, it is the first of `SLACK_ADMIN_USER_IDS` or `DISCORD_ADMIN_USER_IDS`, which mean nothing else now, or of `…_ALLOWED_USER_IDS`, and Wirebot's log says who.
+- **Telegram**: `/config` and `/web` send no button or link any more: the **Settings** button, which only the owner has, opens the settings.
+- **Slack** and **Discord**: the sign-in link comes in an answer only you see, as the agents can read every message of the chat. In Discord, pick the command from the menu: typed as a message it gets no link. Without a web app, the settings menu in the chat answers until Wirebot restarts, and then you open a new one.
+- **Docker**: the agents can no longer change what Wirebot keeps for itself, with `sudo` neither: its database, now in `/data/wirebot`, and `/data/events`, `/data/records` and `/data/outbound`. They still read them. So nobody you let in can have an agent change the settings, or who may use Wirebot. It needs Linux 5.19 and Docker 23, as what keeps the messengers' tokens does; before Linux 6.2, an agent can still empty these files.
+- **Docker**: the agents cannot make a file or a folder directly in `/data` any more, and get no raw sockets (`NET_RAW`): `ping` works, `tcpdump` and `arping` do not.
+- The agents' address of Telegram's API refuses `getChatMenuButton` and `setChatMenuButton`. Of the commands and presses that are Wirebot's own, the copy in `/data/events` leaves out what answers them: Slack's `response_url`, `response_urls` and `trigger_id`, the pressed `message` and the button's `url`, and a Discord interaction's `token`.
+
+### Fixed
+
+- The installer, run again, keeps the version it finds until you name another with `--image`. It used to go back to `latest`, which is older than a beta.
+
 ## [0.7.0-beta3] - 2027-01-01
 
 ### Added

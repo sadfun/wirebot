@@ -129,6 +129,16 @@ export class DiscordResponder implements MessageResponder {
     }
   }
 
+  /** In the hidden answer to a command from the menu, while that is to come: agents read all else the bot writes. */
+  public get tellAlone(): MessageResponder["tellAlone"] {
+    const { answer } = this.#options;
+    if (answer?.isForOneAlone !== true) return undefined;
+    return async (text, options) => {
+      if (await answer.text(nonEmptyChunks(text), linkRows(options))) return;
+      throw new Error("Discord did not take the answer. Pick the command again.");
+    };
+  }
+
   public async ask(
     question: Question,
     signal?: AbortSignal,

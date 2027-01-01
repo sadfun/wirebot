@@ -28,12 +28,13 @@ async function manage(
   operation: AutomationOperation,
   session: LiveSession,
 ): Promise<unknown> {
-  const { owner: person } = session.invocation;
+  const { owner: person, deliveryTarget } = session.invocation;
   if (person === undefined) throw new Error("Scheduled runs need a user to belong to.");
+  await schedules.requireAllowed(person, deliveryTarget);
   switch (operation.mode) {
     case "view": {
-      if (operation.id !== undefined) return await schedules.find(person, operation.id);
-      return { schedules: (await schedules.list(person)).map((each) => listed(each, session)) };
+      if (operation.id !== undefined) return schedules.find(operation.id);
+      return { schedules: schedules.list().map((each) => listed(each, session)) };
     }
     case "create": {
       const { mode: _, kind, ...input } = operation;
@@ -44,14 +45,14 @@ async function manage(
         );
       }
       const continued = kind === "heartbeat" ? { session: sessionKey(session.ref) } : {};
-      return { created: await schedules.create(input, { ...here(session), ...continued }) };
+      return { created: schedules.create(input, { ...here(session), ...continued }) };
     }
     case "update": {
       const { mode: _, id, ...changes } = operation;
-      return { updated: await schedules.update(person, id, changes) };
+      return { updated: schedules.update(id, changes) };
     }
     case "delete":
-      await schedules.delete(person, operation.id);
+      schedules.delete(operation.id);
       return { deleted: operation.id };
   }
 }

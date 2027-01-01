@@ -1,3 +1,5 @@
+import type { Directory } from "./access.js";
+
 export interface ConversationAddress {
   readonly channel: string;
   readonly key: string;
@@ -62,9 +64,9 @@ export interface LostFile {
   readonly reason?: string;
 }
 
+/** A button that opens a page. */
 export interface ActionButton {
   readonly label: string;
-  readonly kind: "url" | "webApp";
   readonly url: string;
 }
 
@@ -159,6 +161,12 @@ export interface MessageResponder {
   createStream(): OutboundStream;
   sendText(text: string, options?: SendOptions): Promise<void>;
   /**
+   * Say something so that the person alone sees it: a message in the chat is
+   * open to every agent, which reads the chat as the bot. Absent where the
+   * messenger has no way to.
+   */
+  readonly tellAlone?: ((text: string, options?: SendOptions) => Promise<void>) | undefined;
+  /**
    * Ask the person the responder answers, and nobody else, and wait for as
    * long as it takes. Resolves with the ids of the options picked, or with
    * undefined when they passed on it or `signal` aborted: the question was
@@ -200,11 +208,6 @@ export interface InboundMessage {
   readonly attachments: readonly InboundAttachment[];
   /** What the agent should know with the message that the sender did not write, such as the message it replies to. */
   readonly context?: MessageContext;
-  /**
-   * Whether the sender may run instance-admin commands. Connectors compute it
-   * from their admin configuration; the bridge enforces it once.
-   */
-  readonly isAdmin: boolean;
   readonly responder: MessageResponder;
   /** The message's own, from a connector that took a while to read it: the core ends it. */
   readonly arrival?: Arrival;
@@ -261,10 +264,16 @@ export interface OpenedChat {
 
 export interface MessagingChannel {
   readonly name: string;
-  /** Re-check a persisted provider principal before unattended work executes. */
-  isAuthorized(principal: ProviderReference): boolean | Promise<boolean>;
-  /** Re-check bot-admin access before issuing or using a browser session. Fail closed if absent. */
-  isAuthorizedAdmin?(principal: ProviderReference): boolean | Promise<boolean>;
+  /**
+   * Whether work may go on unattended for a person in a chat, `target` being
+   * where the bot writes there: for the owner, and whoever a rule lets in (see
+   * `Access`). One whom the place's rule alone lets in must still be there.
+   * Messages and presses the connector lets in by itself. Throws while the
+   * messenger cannot say.
+   */
+  admits(person: ProviderReference, target: ProviderReference): boolean | Promise<boolean>;
+  /** The messenger's people and places, for the owner to let in. */
+  readonly directory?: Directory;
   /** Connect, however long the network takes to come up, unless `ending` is aborted before. */
   start(inbox: Inbox, ending: AbortSignal): Promise<void>;
   /** Post a message as the bot, its text and files as one reply's (see `OutboundStream.complete`). */

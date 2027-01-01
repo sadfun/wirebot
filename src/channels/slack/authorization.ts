@@ -1,110 +1,122 @@
-/** Who may use the bot in Slack, and who of them runs its admin commands. */
-import type { SlackConfig } from "../../config/env.js";
+/**
+ * Who may use the bot in Slack: the owner, and whoever a rule lets in. A
+ * channel's rule lets in the workspace's own people who write there, its
+ * guests too; the workspace's its full members, wherever they write.
+ */
+import { type Admission, type Known, ownWorkspace } from "../../core/access.js";
+import { notLetInText } from "../../core/commands.js";
 import { trimInsertionOrderedMap } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
-import { slackErrorCode } from "./api.js";
-import type { SlackDirectory } from "./directory.js";
+import { type SlackDirectory, standingOf } from "./directory.js";
+import { isDirectChat } from "./message.js";
 
-/** Subset of a Slack `users.info` user object relevant to authorization. */
-export interface SlackUserProfileForAuthorization {
-  readonly id?: string;
-  readonly team_id?: string;
-  readonly deleted?: boolean;
-  readonly is_bot?: boolean;
-  readonly is_stranger?: boolean;
-  readonly is_restricted?: boolean;
-  readonly is_ultra_restricted?: boolean;
-}
+/** How far the rules let someone in: wherever they write, or in the one channel by its rule. */
+type Reach = "everywhere" | "here";
 
-const membershipCacheLimit = 1_000;
-/** What Slack says of someone the bot cannot see, such as an outsider of Slack Connect. */
-const unknownPerson = new Set<string | undefined>(["user_not_found", "user_not_visible"]);
-/** Deactivations and role changes must take effect without a restart. */
-const membershipCacheTtlMs = 10 * 60 * 1_000;
-
-type AuthorizationConfig = Pick<
-  SlackConfig,
-  "allowedUserIds" | "allowAllWorkspaceMembers" | "adminUserIds"
->;
+/** Someone who writes again and again is told only once in this time that they are not let in. */
+const toldForMs = 60 * 60_000;
+const toldLimit = 1_000;
+const unansweredText = "Slack did not say who you are just now. Try again in a minute.";
 
 export class SlackAuthorization {
-  readonly #config: AuthorizationConfig;
+  readonly #admission: Admission;
   readonly #directory: SlackDirectory;
   readonly #logger: Logger;
-  readonly #membership = new Map<string, Readonly<{ allowed: boolean; checkedAt: number }>>();
-  #botTeamId: string | undefined;
+  /** When each person was last told that they are not let in. */
+  readonly #told = new Map<string, number>();
 
-  public constructor(config: AuthorizationConfig, directory: SlackDirectory, logger: Logger) {
-    this.#config = config;
+  public constructor(admission: Admission, directory: SlackDirectory, logger: Logger) {
+    this.#admission = admission;
     this.#directory = directory;
     this.#logger = logger;
   }
 
-  /** The bot's workspace, whose members are let in when all of them are. */
-  public signedInTo(teamId: string | undefined): void {
-    if (this.#config.allowAllWorkspaceMembers && teamId === undefined) {
-      throw new Error("Slack auth.test did not identify the workspace for member authorization");
-    }
-    this.#botTeamId = teamId;
+  public isOwner(userId: string): boolean {
+    return userId === this.#admission.owner;
   }
 
-  public get teamId(): string | undefined {
-    return this.#botTeamId;
+  /**
+   * Whether work may go on for someone in a channel they once wrote in: where
+   * its rule alone lets them in, they must still be able to write there.
+   * Throws while Slack cannot say.
+   */
+  public async admits(userId: string, channel: string): Promise<boolean> {
+    const reach = await this.reachOf(userId, channel);
+    if (reach !== "here") return reach === "everywhere";
+    if (!(await this.#directory.mayWrite(userId, channel))) return false;
+    // The rule may have been taken back while Slack was asked.
+    return (await this.reachOf(userId, channel)) !== undefined;
   }
 
-  /** Whether someone who writes now is let in: not while Slack cannot say. */
-  public async isAllowed(userId: string): Promise<boolean> {
+  /**
+   * Whether someone who writes or presses now is let in: not while Slack
+   * cannot say who they are. The owner finds whoever is not among those they
+   * could let in. `tell` tells them, and nobody else, why they get no answer.
+   */
+  public async letsIn(
+    userId: string,
+    channel: string,
+    tell: (text: string) => Promise<void>,
+  ): Promise<boolean> {
     try {
-      return await this.isStillAllowed(userId);
+      if ((await this.reachOf(userId, channel)) !== undefined) return true;
     } catch (error) {
-      this.#logger.debug("Slack membership lookup failed", { userId, error: errorMessage(error) });
+      this.#logger.warn("Slack did not say who someone is, so they are not let in", {
+        userId,
+        error: errorMessage(error),
+      });
+      await this.telling(userId, tell(unansweredText));
       return false;
     }
+    this.#logger.warn("Someone who is not let in turned to the bot", { userId, channel });
+    await this.telling(userId, this.turnAway(userId, tell));
+    return false;
   }
 
-  /** The same of someone whose work was let in before; throws while Slack cannot say. */
-  public isStillAllowed(userId: string): boolean | Promise<boolean> {
-    if (!this.#config.allowAllWorkspaceMembers) return this.#config.allowedUserIds.has(userId);
-    const cached = this.#membership.get(userId);
-    if (cached !== undefined && Date.now() - cached.checkedAt < membershipCacheTtlMs) {
-      return cached.allowed;
-    }
-    return this.checkMembership(userId);
+  /** How far someone is let in, if they write in a channel; throws while Slack cannot say who they are. */
+  private async reachOf(userId: string, channel: string): Promise<Reach | undefined> {
+    if (this.isOwner(userId) || this.#admission.has("person", userId)) return "everywhere";
+    // Slack is asked about nobody whom no rule could let in.
+    if (this.reachAs("member", channel) === undefined) return undefined;
+    const { team } = this.#directory;
+    if (team === undefined) throw new Error("Slack is not connected yet.");
+    const person = await this.#directory.person(userId);
+    return this.reachAs(standingOf(person, team.id), channel);
   }
 
-  public isAdmin(userId: string): boolean {
-    return this.#config.adminUserIds?.has(userId) ?? true;
+  /** The same by the rules for all who have this standing, as the rules are now. */
+  private reachAs(standing: ReturnType<typeof standingOf>, channel: string): Reach | undefined {
+    const workspace = this.#directory.team?.id ?? ownWorkspace;
+    if (standing === "member" && this.#admission.has("workspace", workspace)) return "everywhere";
+    if (standing === undefined || isDirectChat(channel)) return undefined;
+    return this.#admission.has("channel", channel) ? "here" : undefined;
   }
 
-  private async checkMembership(userId: string): Promise<boolean> {
-    if (this.#botTeamId === undefined) throw new Error("Slack is not connected yet.");
-    const user = await this.#directory.lookUp(userId).catch((error: unknown) => {
-      if (unknownPerson.has(slackErrorCode(error))) return undefined;
-      throw error;
+  /** Someone who cannot be told why is not let in all the same. */
+  private async telling(userId: string, told: Promise<void>): Promise<void> {
+    await told.catch((error: unknown) => {
+      this.#logger.warn("Someone was not told why the bot does not answer them", {
+        userId,
+        error: errorMessage(error),
+      });
     });
-    const allowed = isWorkspaceMember(user, this.#botTeamId);
-    this.#membership.delete(userId);
-    this.#membership.set(userId, { allowed, checkedAt: Date.now() });
-    trimInsertionOrderedMap(this.#membership, membershipCacheLimit);
-    return allowed;
   }
-}
 
-/**
- * Decide whether a user counts as a regular member of the bot's workspace.
- *
- * Socket Mode delivers events only for the installed workspace, but shared
- * channels can still surface outsiders: Slack Connect participants belong to
- * a different team, and single/multi-channel guests are not full members.
- * Bots and deactivated accounts never qualify.
- */
-function isWorkspaceMember(
-  user: SlackUserProfileForAuthorization | undefined,
-  botTeamId: string,
-): boolean {
-  if (user === undefined) return false;
-  if (user.deleted === true || user.is_bot === true || user.is_stranger === true) return false;
-  if (user.is_restricted === true || user.is_ultra_restricted === true) return false;
-  return user.team_id === botTeamId;
+  private async turnAway(userId: string, tell: (text: string) => Promise<void>): Promise<void> {
+    const stranger: Known = { kind: "person", id: userId, name: userId };
+    const known = await this.#directory.lookUp(stranger).catch(() => undefined);
+    this.#admission.met(known ?? stranger);
+    const told = this.#told.get(userId);
+    if (told !== undefined && Date.now() - told < toldForMs) return;
+    this.#told.delete(userId);
+    this.#told.set(userId, Date.now());
+    trimInsertionOrderedMap(this.#told, toldLimit);
+    try {
+      await tell(notLetInText);
+    } catch (error) {
+      this.#told.delete(userId);
+      throw error;
+    }
+  }
 }

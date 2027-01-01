@@ -14,7 +14,8 @@ import {
 } from "../channels/telegram/references.js";
 import { BridgeError } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
-import { validateTelegramInitData } from "./auth.js";
+import type { AccessController } from "./access.js";
+import { isMiniAppKey, validateTelegramInitData } from "./auth.js";
 import { type AppPrincipal, type BrowserAuth, sessionLifetimeMs } from "./browser-auth.js";
 import type { MiniAppController } from "./controller.js";
 
@@ -55,9 +56,10 @@ export interface MiniAppServerOptions {
   readonly host: string;
   readonly port: number;
   readonly browserAuth: BrowserAuth;
-  /** The bot whose button opens the Mini App. */
-  readonly telegramBotToken: string | undefined;
+  /** The bot whose button opens the Mini App, and whom it opens it for. */
+  readonly telegram: { readonly botToken: string; readonly owner: string | undefined } | undefined;
   readonly controller: MiniAppController;
+  readonly access: Pick<AccessController, "view" | "search" | "letIn" | "shutOut" | "ask">;
   readonly schedules: Pick<Schedules, "list" | "create" | "update" | "delete">;
   readonly logger: Logger;
   readonly assetDirectory?: string;
@@ -174,7 +176,7 @@ export class MiniAppServer {
       const { token } = z
         .strictObject({ token: z.string().max(128) })
         .parse(await this.readJson(request));
-      const session = await this.options.browserAuth.exchange(token);
+      const session = this.options.browserAuth.exchange(token);
       this.options.browserAuth.revoke(this.sessionCookie(request));
       this.setSessionCookie(response, session);
       this.sendJson(response, 200, { authenticated: true });
@@ -204,6 +206,20 @@ export class MiniAppServer {
       return;
     }
 
+    if (url.pathname === "/api/auth/link") {
+      if (request.method !== "POST") {
+        this.methodNotAllowed(response, "POST");
+        return;
+      }
+      // For a browser beside the Mini App. One that is signed in gets none: its session would never end.
+      if (request.headers.authorization === undefined) {
+        throw new BridgeError("Ask the bot for a sign-in link.", "MINIAPP_FORBIDDEN");
+      }
+      const token = this.options.browserAuth.issue(scope);
+      this.sendJson(response, 200, { path: `/app#login=${token}` });
+      return;
+    }
+
     const controller = this.options.controller;
 
     if (url.pathname === "/api/settings") {
@@ -225,6 +241,11 @@ export class MiniAppServer {
         return;
       }
       this.methodNotAllowed(response, "PUT");
+      return;
+    }
+
+    if (url.pathname === "/api/access" || url.pathname.startsWith("/api/access/")) {
+      await this.handleAccess(request, response, url);
       return;
     }
 
@@ -281,6 +302,44 @@ export class MiniAppServer {
     this.sendError(response, 404, "Not found");
   }
 
+  /** Whom the owner lets in. */
+  private async handleAccess(
+    request: IncomingMessage,
+    response: ServerResponse,
+    { pathname, searchParams }: URL,
+  ): Promise<void> {
+    const { access } = this.options;
+    const { method } = request;
+    if (pathname === "/api/access") {
+      if (method === "GET") this.sendJson(response, 200, await access.view());
+      else this.methodNotAllowed(response, "GET");
+      return;
+    }
+    if (pathname === "/api/access/search") {
+      if (method === "GET") {
+        const [messenger, words] = ["messenger", "query"].map((name) => searchParams.get(name));
+        const found = await access.search(messenger ?? "", (words ?? "").trim().slice(0, 100));
+        this.sendJson(response, 200, { found });
+      } else this.methodNotAllowed(response, "GET");
+      return;
+    }
+    if (pathname === "/api/access/rules") {
+      if (method === "POST") {
+        this.sendJson(response, 200, await access.letIn(await this.readJson(request)));
+      } else if (method === "DELETE") {
+        this.sendJson(response, 200, await access.shutOut(await this.readJson(request)));
+      } else this.methodNotAllowed(response, "POST, DELETE");
+      return;
+    }
+    if (pathname === "/api/access/ask") {
+      if (method === "POST") {
+        this.sendJson(response, 200, await access.ask(await this.readJson(request)));
+      } else this.methodNotAllowed(response, "POST");
+      return;
+    }
+    this.sendError(response, 404, "Not found");
+  }
+
   /** The schedules of every chat; one made here speaks in the person's own chat with the bot. */
   private async handleSchedules(
     request: IncomingMessage,
@@ -291,14 +350,14 @@ export class MiniAppServer {
     const { schedules } = this.options;
     if (pathname === "/api/schedules") {
       if (request.method === "GET") {
-        this.sendJson(response, 200, { schedules: await schedules.list(scope.owner) });
+        this.sendJson(response, 200, { schedules: schedules.list() });
         return;
       }
       if (request.method === "POST") {
         const { idempotency_key: attempt, ...input } = webCreateSchema.parse(
           await this.readJson(request),
         );
-        this.sendJson(response, 201, { schedule: await schedules.create(input, scope, attempt) });
+        this.sendJson(response, 201, { schedule: schedules.create(input, scope, attempt) });
         return;
       }
       this.methodNotAllowed(response, "GET, POST");
@@ -310,12 +369,12 @@ export class MiniAppServer {
       const { expected_revision: revision, ...changes } = webUpdateSchema.parse(
         await this.readJson(request),
       );
-      const schedule = await schedules.update(scope.owner, id, changes, revision);
+      const schedule = schedules.update(id, changes, revision);
       this.sendJson(response, 200, { schedule });
       return;
     }
     if (request.method === "DELETE") {
-      await schedules.delete(scope.owner, id);
+      schedules.delete(id);
       this.sendJson(response, 200, { deleted: true, id });
       return;
     }
@@ -323,22 +382,29 @@ export class MiniAppServer {
   }
 
   private async authenticate(request: IncomingMessage): Promise<AppPrincipal> {
-    const { browserAuth, telegramBotToken } = this.options;
-    const { authorization } = request.headers;
+    const { browserAuth, telegram } = this.options;
+    const { authorization, "x-wirebot-key": key } = request.headers;
     if (authorization !== undefined) {
-      if (telegramBotToken === undefined || !authorization.toLowerCase().startsWith("tma ")) {
+      if (telegram === undefined || !authorization.toLowerCase().startsWith("tma ")) {
         throw new BridgeError("Invalid authorization", "MINIAPP_UNAUTHORIZED");
       }
+      const { botToken, owner } = telegram;
       const user = validateTelegramInitData(authorization.slice(4), {
-        botToken: telegramBotToken,
+        botToken,
         maxAgeSeconds: MAX_AUTH_AGE_SECONDS,
       });
       const scope = telegramScheduleScope(user.id);
-      await browserAuth.requireAdmin(scope);
+      browserAuth.requireOwner(scope);
+      if (owner === undefined || !isMiniAppKey(key, botToken, owner)) {
+        throw new BridgeError(
+          "Open the settings with the Settings button beside the message field.",
+          "MINIAPP_UNAUTHORIZED",
+        );
+      }
       return scope;
     }
     this.requireBrowserRequest(request);
-    return await browserAuth.authenticate(this.sessionCookie(request));
+    return browserAuth.authenticate(this.sessionCookie(request));
   }
 
   private requireBrowserRequest(request: IncomingMessage): void {

@@ -15,73 +15,70 @@ function principal(provider = "discord", id = "123"): AppPrincipal {
 }
 
 describe("Browser credentials", () => {
-  test("links are one-use, including simultaneous exchanges", async () => {
+  test("a link works once, and is no session itself", () => {
     const auth = new BrowserAuth(() => true);
-    const link = await auth.issue(principal());
-    const exchanges = await Promise.allSettled([auth.exchange(link), auth.exchange(link)]);
-    expect(exchanges.filter((value) => value.status === "fulfilled")).toHaveLength(1);
-    expect(exchanges.filter((value) => value.status === "rejected")).toHaveLength(1);
-    const success = exchanges.find((value) => value.status === "fulfilled");
-    if (success?.status !== "fulfilled") throw new Error("No successful exchange");
-    expect(success.value).not.toBe(link);
-    expect(await auth.authenticate(success.value)).toEqual(principal());
-    await expect(auth.authenticate(link)).rejects.toThrow();
-    await expect(auth.exchange(success.value)).rejects.toThrow();
+    const link = auth.issue(principal());
+    const session = auth.exchange(link);
+    expect(() => auth.exchange(link)).toThrow("already used");
+    expect(session).not.toBe(link);
+    expect(auth.authenticate(session)).toEqual(principal());
+    expect(() => auth.authenticate(link)).toThrow();
+    expect(() => auth.exchange(session)).toThrow();
   });
 
-  test("expires both links and sessions at their deadline", async () => {
+  test("expires both links and sessions at their deadline", () => {
     let now = 0;
     const auth = new BrowserAuth(
       () => true,
       () => now,
     );
-    const expired = await auth.issue(principal());
+    const expired = auth.issue(principal());
     now = loginLifetimeMs;
-    await expect(auth.exchange(expired)).rejects.toThrow();
-    const session = await auth.exchange(await auth.issue(principal()));
+    expect(() => auth.exchange(expired)).toThrow();
+    const session = auth.exchange(auth.issue(principal()));
     now += sessionLifetimeMs - 1;
-    expect(await auth.authenticate(session)).toEqual(principal());
+    expect(auth.authenticate(session)).toEqual(principal());
     now += 1;
-    await expect(auth.authenticate(session)).rejects.toThrow();
+    expect(() => auth.authenticate(session)).toThrow();
   });
 
-  test("rechecks admin permission at issuance, redemption, and on each request", async () => {
-    let admin = false;
-    const auth = new BrowserAuth(() => admin);
-    await expect(auth.issue(principal())).rejects.toThrow("admins");
-    admin = true;
-    const link = await auth.issue(principal());
-    const session = await auth.exchange(await auth.issue(principal("slack")));
-    admin = false;
-    await expect(auth.exchange(link)).rejects.toThrow("admins");
-    await expect(auth.authenticate(session)).rejects.toThrow("admins");
+  test("asks who the owner is at issuance, redemption, and on each request", () => {
+    let isOwner = false;
+    const auth = new BrowserAuth(() => isOwner);
+    expect(() => auth.issue(principal())).toThrow("Only Wirebot's owner");
+    isOwner = true;
+    const link = auth.issue(principal());
+    const session = auth.exchange(auth.issue(principal("slack")));
+    isOwner = false;
+    expect(() => auth.exchange(link)).toThrow("Only Wirebot's owner");
+    expect(() => auth.authenticate(session)).toThrow("Only Wirebot's owner");
   });
 
-  test("replaces only the requesting admin's unused link and preserves provider scope", async () => {
+  test("replaces only the unused link of whoever asks for one and preserves provider scope", () => {
     const auth = new BrowserAuth(() => true);
-    const old = await auth.issue(principal());
-    const slack = await auth.issue(principal("slack"));
-    const fresh = await auth.issue(principal());
-    await expect(auth.exchange(old)).rejects.toThrow();
-    expect(await auth.authenticate(await auth.exchange(slack))).toEqual(principal("slack"));
-    expect(await auth.authenticate(await auth.exchange(fresh))).toEqual(principal());
+    const old = auth.issue(principal());
+    const slack = auth.issue(principal("slack"));
+    const fresh = auth.issue(principal());
+    expect(() => auth.exchange(old)).toThrow();
+    expect(auth.authenticate(auth.exchange(slack))).toEqual(principal("slack"));
+    expect(auth.authenticate(auth.exchange(fresh))).toEqual(principal());
   });
 
-  test("logout and process restarts revoke sessions", async () => {
+  test("logout and process restarts revoke sessions", () => {
     const auth = new BrowserAuth(() => true);
-    const session = await auth.exchange(await auth.issue(principal()));
-    await expect(new BrowserAuth(() => true).authenticate(session)).rejects.toThrow();
+    const session = auth.exchange(auth.issue(principal()));
+    expect(() => new BrowserAuth(() => true).authenticate(session)).toThrow();
     auth.revoke(session);
-    await expect(auth.authenticate(session)).rejects.toThrow();
+    expect(() => auth.authenticate(session)).toThrow();
   });
 
-  test("rejects malformed credentials and mixed provider scopes", async () => {
+  test("rejects malformed credentials and mixed provider scopes", () => {
     const auth = new BrowserAuth(() => true);
     for (const token of ["", "a".repeat(42), "!".repeat(43), "a".repeat(10000)]) {
-      await expect(auth.exchange(token)).rejects.toThrow();
+      expect(() => auth.exchange(token)).toThrow();
     }
-    await expect(
+    expect(() =>
       auth.issue({ ...principal(), deliveryTarget: principal("slack").deliveryTarget }),
-    ).rejects.toThrow();
+    ).toThrow();
   });
 });
