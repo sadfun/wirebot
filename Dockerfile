@@ -26,7 +26,7 @@ RUN apk add --no-cache busybox-static tini-static setpriv libcap-ng \
     && mkdir /boot \
     && cp /sbin/tini-static /boot/tini \
     && cp /bin/busybox.static /boot/busybox \
-    && for name in sh true mkdir chown stat find mv touch readlink rm cp date; do \
+    && for name in sh true mkdir rmdir chown find mv ln readlink rm cp date; do \
          ln -s busybox /boot/$name; \
        done \
     && cp /lib/ld-musl-*.so.1 /boot/ld.so \
@@ -121,7 +121,7 @@ RUN mkdir /wirebot/lib \
 # keeps its directory and WIREBOT_WORKSPACE still wins over both.
 ENV WIREBOT_CONTAINER=1 \
     WIREBOT_DATA_DIR=/data \
-    CODEX_WORKSPACE=/data/workspace/default \
+    CODEX_WORKSPACE=/data/workspace \
     CODEX_PATH=/wirebot/agents/codex/bin/codex \
     CLAUDE_CODE_EXECUTABLE=/wirebot/agents/claude \
     WIREBOT_SKILLS_DIR=/wirebot/skills \

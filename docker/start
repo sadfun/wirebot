@@ -9,17 +9,34 @@ PATH=/wirebot/boot
 
 mkdir -p /data/home /data/workspace /data/usr-local /data/linuxbrew
 
-# The agents work in /data/workspace/default. Up to 0.5 it was /data/workspace
-# itself: what that holds moves to `default`, once. A mount cannot be
-# moved and stays where it is. The mark is written last, so that a move cut
-# short goes on at the next start.
+# The agents work in /data/workspace. From 0.6 to 0.7.0-beta2 they did in `default` there, whose
+# files go back up, once, with a link in its place for the full paths written down since. So do
+# Claude's sessions, which it keeps by the folder they work in. What is a mount stays, and so does
+# what has a namesake above. The mark goes last, so that a start goes on with what is left to move.
 default=/data/workspace/default
+claude=/data/claude-home/projects/-data-workspace
 moved=/data/.wirebot-workspaces
-if [ "${WIREBOT_WORKSPACE:-$CODEX_WORKSPACE}" = "$default" ] && [ ! -e "$moved" ]; then
-  mkdir -p "$default"
-  chown "$(stat -c %u:%g /data/workspace)" "$default"
-  find /data/workspace -mindepth 1 -maxdepth 1 ! -name default -exec mv -n -t "$default" {} + || true
-  touch "$moved"
+up() {
+  mkdir -p "$2"
+  find "$1" -mindepth 1 -maxdepth 1 -exec mv -n -t "$2" {} + || true
+  rmdir "$1" 2>/dev/null || echo "Not all of $1 could be moved to $2: see what is left there." >&2
+}
+if [ -e "$moved" ] && [ "${WIREBOT_WORKSPACE:-$CODEX_WORKSPACE}" = /data/workspace ]; then
+  [ ! -d "$claude-default" ] || up "$claude-default" "$claude"
+  mounted=
+  while read -r _ _ _ _ place _; do [ "$place" != "$default" ] || mounted=yes; done </proc/self/mountinfo
+  if [ -n "$mounted" ]; then
+    echo "The agents work in /data/workspace now: mount there what is mounted at $default." >&2
+  else
+    [ -L "$default" ] || [ ! -d "$default" ] || up "$default" /data/workspace
+    # A folder of the host's may be on a disk that has no links.
+    [ -e "$default" ] || ln -s . "$default" || echo "Full paths with $default work no more." >&2
+    [ -d "$default" ] && [ ! -L "$default" ] || rm "$moved"
+  fi
+fi
+if [ -n "$(find /data/workspaces -mindepth 1 -maxdepth 1 -type d 2>/dev/null)" ]; then
+  echo "There are no workspaces any more. What they kept is in /data/workspaces; Wirebot's changelog" \
+    "says how to make a Wirebot of each." >&2
 fi
 
 # Links to the skills of an image that kept them in /opt/wirebot; Wirebot makes new ones.
