@@ -14,9 +14,10 @@ TG_API=${TELEGRAM_API_BASE:-https://api.telegram.org}
 
 # Settings the installer owns in .env. Every other line of an existing .env is
 # preserved. Each can also arrive through the environment or a flag.
-MANAGED="TELEGRAM_BOT_TOKEN TELEGRAM_ALLOWED_USER_IDS SLACK_BOT_TOKEN SLACK_APP_TOKEN
-SLACK_ALLOWED_USER_IDS DISCORD_BOT_TOKEN DISCORD_ALLOWED_USER_IDS PUBLIC_URL CODEX_API_KEY
-ANTHROPIC_API_KEY"
+# The lists of *_ALLOWED_USER_IDS are what images before 0.7 read in the owners' place.
+MANAGED="TELEGRAM_BOT_TOKEN TELEGRAM_OWNER_ID TELEGRAM_ALLOWED_USER_IDS SLACK_BOT_TOKEN
+SLACK_APP_TOKEN SLACK_OWNER_ID SLACK_ALLOWED_USER_IDS DISCORD_BOT_TOKEN DISCORD_OWNER_ID
+DISCORD_ALLOWED_USER_IDS PUBLIC_URL CODEX_API_KEY ANTHROPIC_API_KEY"
 for key in $MANAGED; do eval "$key=\${$key:-}"; done
 
 # Compose would take it before the name in docker-compose.yml, and so another Wirebot.
@@ -48,12 +49,13 @@ Usage: install.sh [options]
 Messengers: at least one with --yes. Every flag also reads the environment
 variable shown, which keeps secrets out of the process list.
       --telegram-token T        TELEGRAM_BOT_TOKEN
-      --telegram-user-ids IDS   TELEGRAM_ALLOWED_USER_IDS  (comma-separated numeric IDs)
+      --telegram-owner-id ID    TELEGRAM_OWNER_ID          (your numeric user ID)
       --slack-bot-token T       SLACK_BOT_TOKEN            (xoxb-…)
       --slack-app-token T       SLACK_APP_TOKEN            (xapp-…)
-      --slack-user-ids IDS      SLACK_ALLOWED_USER_IDS     (member IDs, or * for the workspace)
+      --slack-owner-id ID       SLACK_OWNER_ID             (your member ID)
       --discord-token T         DISCORD_BOT_TOKEN
-      --discord-user-ids IDS    DISCORD_ALLOWED_USER_IDS   (comma-separated snowflakes)
+      --discord-owner-id ID     DISCORD_OWNER_ID           (your user ID)
+The bot answers its owner. Whom else it answers, the owner chooses in its settings.
 
 Agents: Codex and Claude use your ChatGPT and Claude plans. Once Wirebot runs,
 your first message to the bot signs in the chat's agent; /login codex or
@@ -275,7 +277,7 @@ parse_args() {
         ;;
       --dir | --image | --public-url | --codex-api-key | --anthropic-api-key | --telegram-token | \
         --telegram-user-ids | --slack-bot-token | --slack-app-token | --slack-user-ids | \
-        --discord-token | --discord-user-ids)
+        --discord-token | --discord-user-ids | --telegram-owner-id | --slack-owner-id | --discord-owner-id)
         [ $# -ge 2 ] || die "$1 needs a value."
         # shellcheck disable=SC2034 # the API keys reach .env through $MANAGED
         case $1 in
@@ -285,11 +287,14 @@ parse_args() {
           --codex-api-key) CODEX_API_KEY=$2 ;;
           --anthropic-api-key) ANTHROPIC_API_KEY=$2 ;;
           --telegram-token) TELEGRAM_BOT_TOKEN=$2 ;;
+          --telegram-owner-id) TELEGRAM_OWNER_ID=$2 ;;
           --telegram-user-ids) TELEGRAM_ALLOWED_USER_IDS=$2 ;;
           --slack-bot-token) SLACK_BOT_TOKEN=$2 ;;
           --slack-app-token) SLACK_APP_TOKEN=$2 ;;
+          --slack-owner-id) SLACK_OWNER_ID=$2 ;;
           --slack-user-ids) SLACK_ALLOWED_USER_IDS=$2 ;;
           --discord-token) DISCORD_BOT_TOKEN=$2 ;;
+          --discord-owner-id) DISCORD_OWNER_ID=$2 ;;
           --discord-user-ids) DISCORD_ALLOWED_USER_IDS=$2 ;;
         esac
         shift
@@ -514,7 +519,7 @@ check_telegram() {
 detect_telegram_owner() {
   call "$TG_API/bot$TELEGRAM_BOT_TOKEN/deleteWebhook?drop_pending_updates=true"
   printf '\n'
-  say "Only you should be able to use the bot. Open this link and press ${BOLD}Start$RESET"
+  say "The bot will answer only you, its owner. Open this link and press ${BOLD}Start$RESET"
   say "(or send any message if you have chatted with it before):"
   link "https://t.me/$TG_BOT?start=wirebot"
   printf '\n'
@@ -538,7 +543,7 @@ detect_telegram_owner() {
       if confirm "We found ${BOLD}${tg_name:-someone}$RESET (ID $tg_id). That's you?" Y; then
         # The update stays unconfirmed on purpose: Wirebot receives this very
         # message on its first start and greets you.
-        TELEGRAM_ALLOWED_USER_IDS=$tg_id
+        TELEGRAM_OWNER_ID=$tg_id
         return
       fi
     fi
@@ -547,15 +552,15 @@ detect_telegram_owner() {
   warn "No message arrived."
   while :; do
     ask "Your numeric Telegram user ID (@userinfobot tells you)"
-    TELEGRAM_ALLOWED_USER_IDS=$(strip_spaces "$REPLY")
-    ! matches "$TELEGRAM_ALLOWED_USER_IDS" '^[0-9]+(,[0-9]+)*$' || return 0
+    TELEGRAM_OWNER_ID=$(strip_spaces "$REPLY")
+    ! matches "$TELEGRAM_OWNER_ID" '^[0-9]+$' || return 0
     warn "That should be a number like 123456789."
   done
 }
 
 setup_telegram() {
-  [ "$AUTO" != 1 ] || [ -n "$TELEGRAM_ALLOWED_USER_IDS" ] ||
-    die "Telegram needs --telegram-token and --telegram-user-ids together when using --yes."
+  [ "$AUTO" != 1 ] || [ -n "$TELEGRAM_OWNER_ID$TELEGRAM_ALLOWED_USER_IDS" ] ||
+    die "Telegram needs --telegram-token and --telegram-owner-id together when using --yes."
   if [ -z "$TELEGRAM_BOT_TOKEN" ]; then
     say "1. Open ${BOLD}@BotFather$RESET in Telegram: ${CYAN}https://t.me/BotFather$RESET"
     say "2. Send ${BOLD}/newbot$RESET, pick a name and a username."
@@ -572,11 +577,11 @@ setup_telegram() {
     TELEGRAM_BOT_TOKEN=''
   done
   ok "Connected to @$TG_BOT"
-  TELEGRAM_ALLOWED_USER_IDS=$(strip_spaces "$TELEGRAM_ALLOWED_USER_IDS")
-  [ -n "$TELEGRAM_ALLOWED_USER_IDS" ] || detect_telegram_owner
-  matches "$TELEGRAM_ALLOWED_USER_IDS" '^[0-9]+(,[0-9]+)*$' ||
-    die "Telegram user IDs must be comma-separated numbers, got: $TELEGRAM_ALLOWED_USER_IDS"
-  ok "Telegram answers only to $TELEGRAM_ALLOWED_USER_IDS"
+  [ -n "$TELEGRAM_OWNER_ID$TELEGRAM_ALLOWED_USER_IDS" ] || detect_telegram_owner
+  [ -z "$TELEGRAM_OWNER_ID" ] || matches "$TELEGRAM_OWNER_ID" '^[0-9]+$' ||
+    die "The owner's Telegram user ID must be a number, got: $TELEGRAM_OWNER_ID"
+  : "${TELEGRAM_ALLOWED_USER_IDS:=$TELEGRAM_OWNER_ID}"
+  ok "Telegram's owner is ${TELEGRAM_OWNER_ID:-named in .env, as before}"
 }
 
 check_slack_app() {
@@ -622,8 +627,8 @@ check_slack_member() { # one member ID must be a live human in this workspace
 }
 
 setup_slack() {
-  [ "$AUTO" != 1 ] || { [ -n "$SLACK_BOT_TOKEN" ] && [ -n "$SLACK_APP_TOKEN" ] && [ -n "$SLACK_ALLOWED_USER_IDS" ]; } ||
-    die "Slack needs --slack-bot-token, --slack-app-token and --slack-user-ids together when using --yes."
+  [ "$AUTO" != 1 ] || { [ -n "$SLACK_BOT_TOKEN" ] && [ -n "$SLACK_APP_TOKEN" ] && [ -n "$SLACK_OWNER_ID$SLACK_ALLOWED_USER_IDS" ]; } ||
+    die "Slack needs --slack-bot-token, --slack-app-token and --slack-owner-id together when using --yes."
   if [ -z "$SLACK_APP_TOKEN" ] || [ -z "$SLACK_BOT_TOKEN" ]; then
     say "${BOLD}Create the Slack app.$RESET Everything is pre-filled: pick your workspace and click Create."
     link "$SLACK_MANIFEST_URL"
@@ -658,33 +663,29 @@ setup_slack() {
     SLACK_BOT_TOKEN=''
   done
   ok "Connected to the $SLACK_TEAM workspace"
-  if [ -z "$SLACK_ALLOWED_USER_IDS" ]; then
+  if [ -z "$SLACK_OWNER_ID$SLACK_ALLOWED_USER_IDS" ]; then
     printf '\n'
-    say "${BOLD}Who may use it?$RESET In Slack, open your profile > ⋯ > ${BOLD}Copy member ID$RESET (like U0123ABCDEF)."
-    say "Separate several IDs with commas, or enter * for every member of the workspace."
+    say "${BOLD}Who owns it?$RESET In Slack, open your profile > ⋯ > ${BOLD}Copy member ID$RESET (like U0123ABCDEF)."
+    say "The bot answers you alone, until you let in others in its settings."
   fi
-  while :; do
-    [ -n "$SLACK_ALLOWED_USER_IDS" ] || {
+  while [ -n "$SLACK_OWNER_ID" ] || [ -z "$SLACK_ALLOWED_USER_IDS" ]; do
+    [ -n "$SLACK_OWNER_ID" ] || {
       ask "Your Slack member ID"
-      SLACK_ALLOWED_USER_IDS=$REPLY
+      SLACK_OWNER_ID=$(strip_spaces "$REPLY")
     }
-    SLACK_ALLOWED_USER_IDS=$(strip_spaces "$SLACK_ALLOWED_USER_IDS")
-    ERR=''
-    if [ "$SLACK_ALLOWED_USER_IDS" != '*' ]; then
-      matches "$SLACK_ALLOWED_USER_IDS" '^[UW][A-Z0-9]+(,[UW][A-Z0-9]+)*$' ||
-        ERR="Member IDs look like U0123ABCDEF."
-      for slack_member in $(printf '%s' "$SLACK_ALLOWED_USER_IDS" | tr ',' ' '); do
-        [ -n "$ERR" ] || check_slack_member "$slack_member" || {
-          slack_error=$(json_str error)
-          ERR="$slack_member is not a person in the $SLACK_TEAM workspace${slack_error:+ ($slack_error)}."
-        }
-      done
+    if ! matches "$SLACK_OWNER_ID" '^[UW][A-Z0-9]+$'; then
+      ERR="Member IDs look like U0123ABCDEF."
+    elif ! check_slack_member "$SLACK_OWNER_ID"; then
+      slack_error=$(json_str error)
+      ERR="$SLACK_OWNER_ID is not a person in the $SLACK_TEAM workspace${slack_error:+ ($slack_error)}."
+    else
+      break
     fi
-    [ -n "$ERR" ] || break
     retry "$ERR"
-    SLACK_ALLOWED_USER_IDS=''
+    SLACK_OWNER_ID=''
   done
-  ok "Slack answers only to $SLACK_ALLOWED_USER_IDS"
+  : "${SLACK_ALLOWED_USER_IDS:=$SLACK_OWNER_ID}"
+  ok "Slack's owner is ${SLACK_OWNER_ID:-named in .env, as before}"
 }
 
 check_discord() {
@@ -727,8 +728,8 @@ discord_intent_enabled() {
 }
 
 setup_discord() {
-  [ "$AUTO" != 1 ] || [ -n "$DISCORD_ALLOWED_USER_IDS" ] ||
-    die "Discord needs --discord-token and --discord-user-ids together when using --yes."
+  [ "$AUTO" != 1 ] || [ -n "$DISCORD_OWNER_ID$DISCORD_ALLOWED_USER_IDS" ] ||
+    die "Discord needs --discord-token and --discord-owner-id together when using --yes."
   if [ -z "$DISCORD_BOT_TOKEN" ]; then
     say "${BOLD}Create the app.$RESET Name it anything: that is your bot's name."
     link "https://discord.com/developers/applications?new_application=true"
@@ -746,22 +747,23 @@ setup_discord() {
   done
   ok "Connected to the $DISCORD_APP application"
 
-  if [ -z "$DISCORD_ALLOWED_USER_IDS" ]; then
+  if [ -z "$DISCORD_OWNER_ID$DISCORD_ALLOWED_USER_IDS" ]; then
     printf '\n'
-    say "${BOLD}Who may use it?$RESET In Discord: Settings > Advanced > enable Developer Mode,"
-    say "then right-click your profile > ${BOLD}Copy User ID$RESET. Separate several IDs with commas."
+    say "${BOLD}Who owns it?$RESET In Discord: Settings > Advanced > enable Developer Mode,"
+    say "then right-click your profile > ${BOLD}Copy User ID$RESET. The bot answers you alone, until you let in"
+    say "others in its settings."
   fi
-  while :; do
-    [ -n "$DISCORD_ALLOWED_USER_IDS" ] || {
+  while [ -n "$DISCORD_OWNER_ID" ] || [ -z "$DISCORD_ALLOWED_USER_IDS" ]; do
+    [ -n "$DISCORD_OWNER_ID" ] || {
       ask "Your Discord user ID"
-      DISCORD_ALLOWED_USER_IDS=$REPLY
+      DISCORD_OWNER_ID=$(strip_spaces "$REPLY")
     }
-    DISCORD_ALLOWED_USER_IDS=$(strip_spaces "$DISCORD_ALLOWED_USER_IDS")
-    ! matches "$DISCORD_ALLOWED_USER_IDS" '^[0-9]{17,20}(,[0-9]{17,20})*$' || break
+    ! matches "$DISCORD_OWNER_ID" '^[0-9]{17,20}$' || break
     retry "That doesn't look like a Discord user ID (17 to 20 digits)."
-    DISCORD_ALLOWED_USER_IDS=''
+    DISCORD_OWNER_ID=''
   done
-  ok "Discord answers only to $DISCORD_ALLOWED_USER_IDS"
+  : "${DISCORD_ALLOWED_USER_IDS:=$DISCORD_OWNER_ID}"
+  ok "Discord's owner is ${DISCORD_OWNER_ID:-named in .env, as before}"
 
   until discord_intent_enabled; do
     if [ "$AUTO" = 1 ]; then
@@ -1106,7 +1108,7 @@ self_test() {
   token_shaped '123:AAH-x_y.z' || die "self-test: token_shaped accepts"
   ! token_shaped 'a"b' || die "self-test: token_shaped rejects quotes"
   ! token_shaped '' || die "self-test: token_shaped rejects empty"
-  matches 'U0123ABC,W9ZZ' '^[UW][A-Z0-9]+(,[UW][A-Z0-9]+)*$' || die "self-test: slack ids"
+  matches 'U0123ABC' '^[UW][A-Z0-9]+$' || die "self-test: slack ids"
   RESET='' DIM='' GREEN='' G_FULL='#' G_EMPTY='-'
   check bar "$(bar 1 4 8)" '##------'
   echo "self-test passed"
