@@ -9,32 +9,6 @@ PATH=/wirebot/boot
 
 mkdir -p /data/home /data/workspace /data/usr-local /data/linuxbrew
 
-# The agents work in /data/workspace. In 0.6 they did in `default` there, whose files go back up,
-# once, with a link in its place for the full paths written down since. So do Claude's sessions,
-# which it keeps by the folder they work in. What is a mount stays, and so does what has a namesake
-# above. The mark goes last, so that a start goes on with what is left to move.
-default=/data/workspace/default
-claude=/data/claude-home/projects/-data-workspace
-moved=/data/.wirebot-workspaces
-up() {
-  mkdir -p "$2"
-  find "$1" -mindepth 1 -maxdepth 1 -exec mv -n -t "$2" {} + || true
-  rmdir "$1" 2>/dev/null || echo "Not all of $1 could be moved to $2: see what is left there." >&2
-}
-if [ -e "$moved" ] && [ "${WIREBOT_WORKSPACE:-$CODEX_WORKSPACE}" = /data/workspace ]; then
-  [ ! -d "$claude-default" ] || up "$claude-default" "$claude"
-  mounted=
-  while read -r _ _ _ _ place _; do [ "$place" != "$default" ] || mounted=yes; done </proc/self/mountinfo
-  if [ -n "$mounted" ]; then
-    echo "The agents work in /data/workspace now: mount there what is mounted at $default." >&2
-  else
-    [ -L "$default" ] || [ ! -d "$default" ] || up "$default" /data/workspace
-    # A folder of the host's may be on a disk that has no links.
-    [ -e "$default" ] || ln -s . "$default" || echo "Full paths with $default work no more." >&2
-    [ -d "$default" ] && [ ! -L "$default" ] || rm "$moved"
-  fi
-fi
-
 # Links to the skills of an image that kept them in /opt/wirebot; Wirebot makes new ones.
 for link in /data/codex-home/skills/* /data/claude-home/skills/*; do
   case $(readlink "$link") in /opt/wirebot/*) rm "$link" ;; esac

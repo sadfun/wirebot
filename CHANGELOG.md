@@ -10,8 +10,7 @@ All notable changes to Wirebot are documented in this file.
 
 ### Changed
 
-- **Docker**: the agents work in `/data/workspace` again, as before 0.6, and no longer in `/data/workspace/default`. The first start moves the files up, with Claude's sessions and memory of that folder, and leaves a link in its place, so full paths written down since still work. What has a namesake above stays in `default`, and the log says so; the link comes once that is out of the way. A folder of the host's mounted at `default` is to be mounted at `/data/workspace` now. If you set `WIREBOT_WORKSPACE` to another folder, nothing moves.
-- MCP servers that an agent added with `claude mcp add`, and not in the web app, were Claude's for the old folder alone: add them again, best in the web app.
+- **Docker**: the agents work in `/data/workspace`, and no longer in `/data/workspace/default`. Nothing moves by itself: what 0.6 kept there stays there.
 
 ### Removed
 
