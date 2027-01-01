@@ -48,6 +48,10 @@ export class QuickTunnel {
     this.#options = options;
   }
 
+  public static isInstalled(): boolean {
+    return Bun.which(cloudflaredBinary) !== null;
+  }
+
   /** The address the web app has now; undefined while there is none. */
   public get url(): string | undefined {
     return this.#url;
@@ -60,14 +64,11 @@ export class QuickTunnel {
   /**
    * Opens the tunnel and keeps it open until `stop`. Resolves with the first
    * address, or with undefined when the first try got none; the tries go on
-   * either way. Rejects where cloudflared is not installed.
+   * either way.
    */
   public async start(): Promise<string | undefined> {
     if (this.#running !== undefined) {
       throw new BridgeError("Quick tunnel is already started", "TUNNEL_ALREADY_STARTED");
-    }
-    if (Bun.which(cloudflaredBinary) === null) {
-      throw new BridgeError("cloudflared is not installed", "TUNNEL_START_FAILED");
     }
     const first = deferred<string | undefined>();
     this.#running = this.keepOpen(first.resolve).finally(() => first.resolve(undefined));

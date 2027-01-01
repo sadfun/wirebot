@@ -11,7 +11,7 @@ import { forward, forwardedHeaders } from "./forward.js";
 import { isLocalToken, localTelegramToken } from "./tokens.js";
 
 const route = /^(\/file)?\/bot([^/]*)(.*)$/su;
-/** The tokens of the bots this one manages, and who may use them: other workspaces' bots are among them. */
+/** The tokens of the bots this one manages, and who may use them: another Wirebot's may be among them. */
 const ofManagedBots = /managedbot/iu;
 
 export function telegramApi(botToken: string, apiBase: string, port: number): NativeApi {

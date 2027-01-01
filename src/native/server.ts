@@ -14,7 +14,7 @@ export interface ServedApis {
 
 type Server = ReturnType<typeof Bun.serve>;
 
-/** `webPort` is the web app's, which listens already: an API set to it is left out with a word on what to change. */
+/** `webPort` is the web app's, which starts after these and must find its port free. */
 export function serveNativeApis(
   apis: readonly NativeApi[],
   webPort: number,

@@ -5,6 +5,7 @@
  * two for good, so a chat goes read-only as it goes to another provider: to a
  * session there, told what was said meanwhile.
  */
+import { join, resolve } from "node:path";
 import type {
   RequestPermissionRequest,
   SessionConfigOption,
@@ -21,11 +22,8 @@ import { type AgentProfile, agentProfiles, fullAccess } from "./profiles.js";
 import { type SharedResources, shareWithAgent } from "./shared.js";
 
 export interface AgentsConfig {
+  readonly dataDirectory: string;
   readonly workspace: string;
-  /** Where an agent keeps its home. Absolute: its adapter runs in the workspace. */
-  readonly home: (profile: AgentProfile) => string;
-  /** Their processes stay once they have started, though no session is open. */
-  readonly stay: boolean;
   /** Ids of the agents to run, in order; all of them when undefined. */
   readonly enabled: readonly string[] | undefined;
   readonly container: boolean;
@@ -36,8 +34,8 @@ export interface AgentsConfig {
 
 /** The end of a read-only twin's id; the rest is its provider's. */
 const readOnlyMark = ":read-only";
-/** How long a process stays without a session, if not for good: a read-only twin is one more. */
-const spareIdleMs = 5 * 60_000;
+/** How long a twin's process stays without a session: it is a second one beside the provider's own. */
+const twinIdleMs = 5 * 60_000;
 
 interface Entry {
   readonly agent: AcpAgent;
@@ -61,10 +59,13 @@ export class Agents {
 
   public static async create(config: AgentsConfig, logger: Logger): Promise<Agents> {
     const profiles = selectProfiles(config.enabled);
-    const { container, environment, stay, workspace } = config;
+    const { container, dataDirectory, environment, workspace } = config;
     const agents = await Promise.all(
       profiles.map(async (profile) => {
-        const home = config.home(profile);
+        // Absolute: the adapter runs in the workspace, and a relative home would move with it.
+        const home = resolve(
+          process.env[profile.home.variable] ?? join(dataDirectory, profile.home.directory),
+        );
         await ensureDirectory(home);
         await profile.prepare?.(home, container);
         const command = adapterCommand(profile, home, workspace, container, environment);
@@ -73,10 +74,7 @@ export class Agents {
           profile.name,
           command,
           logger.child({ agent: profile.id }),
-          {
-            quotaThroughSession: profile.quotaThroughSession === true,
-            ...(stay ? {} : { endsUnusedMs: spareIdleMs }),
-          },
+          { quotaThroughSession: profile.quotaThroughSession === true },
         );
         const own: Entry = { agent, profile, home };
         if (!container) return [own];
@@ -87,7 +85,7 @@ export class Agents {
           args: [home, command.command, ...command.args],
         };
         const twin = new AcpAgent(id, profile.name, locked, logger.child({ agent: id }), {
-          endsUnusedMs: spareIdleMs,
+          endsUnusedMs: twinIdleMs,
         });
         return [own, { agent: twin, profile, home }];
       }),

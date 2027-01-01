@@ -2,6 +2,48 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- The installer puts several Wirebots on one server: each `--dir` is one of its own, with its own container, volume, updater and port. It used to take the first one's over. See [Several Wirebots](README.md#several-wirebots).
+
+### Changed
+
+- **Docker**: the agents work in `/data/workspace` again, as before 0.6, and no longer in `/data/workspace/default`. The first start moves the files up, with Claude's sessions and memory of that folder, and leaves a link in its place, so full paths written down since still work. What has a namesake above stays in `default`, and the log says so; the link comes once that is out of the way. A folder of the host's mounted at `default` is to be mounted at `/data/workspace` now. If you set `WIREBOT_WORKSPACE` to another folder, nothing moves.
+- MCP servers that an agent added with `claude mcp add`, and not in the web app, were Claude's for the old folder alone: add them again, best in the web app.
+- `~/.local/bin` is no longer put on the path of agents and their services, as it was in the betas; login shells still add it. A service that runs a program from there needs its full path.
+- The log says which bot does not work, and why; there is no page for it in the web app any more.
+
+### Removed
+
+- **Workspaces**, `/workspace` and **Settings → Workspaces**, which came with 0.7.0-beta1. They kept things in order and not apart, for all of one container is open to any agent in it; a second Wirebot does both, and Wirebot itself is simpler without them. The main workspace is what Wirebot has now, and goes on as it was. The bots of the others no longer answer.
+
+### If you made workspaces in the betas
+
+What they kept is not deleted: each is a folder in `/data/workspaces`, in the form of a `/data` of its own. To make a Wirebot of one:
+
+1. Install it as [one more Wirebot](README.md#several-wirebots), here in `/opt/wirebot-work`, with the token of the workspace's bot, which @BotFather, Slack or Discord shows you.
+2. Put the workspace's folder, here `work-3fa29c`, in its volume:
+
+   ```sh
+   cd /opt/wirebot-work && docker compose stop wirebot
+   docker run --rm -i -v wirebot_wirebot-data:/old:ro -v wirebot-work_wirebot-data:/data ubuntu sh -eu <<'EOF'
+   id=work-3fa29c
+   rm -f /data/wirebot.db*
+   cp -a "/old/workspaces/$id/." /data
+   # Full paths written down in it still work, and Claude keeps its memory.
+   mkdir /data/workspaces && ln -s .. "/data/workspaces/$id"
+   cd /data/claude-home/projects 2>/dev/null && [ -d "-data-workspaces-$id-workspace" ] || exit 0
+   mv -T -- "-data-workspaces-$id-workspace" -data-workspace
+   EOF
+   docker compose start wirebot
+   ```
+
+3. Once it works, delete the folder in the first Wirebot, and `/data/workspaces.db`.
+
+Skills it had from the main workspace were links: copy those you want to its `/data/shared/skills`.
+
 ## [0.7.0-beta2] - 2026-12-31
 
 ### Changed
@@ -10,7 +52,7 @@ All notable changes to Wirebot are documented in this file.
 
 ### Removed
 
-- **Docker**: **Isolate workspaces** and `WIREBOT_ISOLATION`. Workspaces share one system, and an agent that may change it, with `sudo`, can get at the files of any of them, so isolation either took `sudo` away or did not hold. If you had it on, agents have `sudo` and `/tmp` again, and can read the files of the other workspaces. To keep something from them, run a second Wirebot: see [What a workspace does not keep apart](README.md#what-a-workspace-does-not-keep-apart).
+- **Docker**: **Isolate workspaces** and `WIREBOT_ISOLATION`. Workspaces share one system, and an agent that may change it, with `sudo`, can get at the files of any of them, so isolation either took `sudo` away or did not hold. If you had it on, agents have `sudo` and `/tmp` again, and can read the files of the other workspaces. To keep something from them, run a second Wirebot: see [Several Wirebots](README.md#several-wirebots).
 
 ### Fixed
 
@@ -20,7 +62,7 @@ All notable changes to Wirebot are documented in this file.
 
 ### Added
 
-- **Workspaces**: keep a job, a project and your personal life apart in one Wirebot. Each workspace has its own bots, files, home folder, accounts, providers' sign-ins, skills, MCP servers, schedules and settings; you switch by writing to another bot. What you have now is the main workspace and stays where it is. See [Workspaces](README.md#workspaces).
+- **Workspaces**: keep a job, a project and your personal life apart in one Wirebot. Each workspace has its own bots, files, home folder, accounts, providers' sign-ins, skills, MCP servers, schedules and settings; you switch by writing to another bot. What you have now is the main workspace and stays where it is. See [Workspaces](https://github.com/sadfun/wirebot/blob/v0.7.0-beta1/README.md#workspaces).
 - `/workspace Work` makes one from Telegram, with a new bot that Telegram makes in a few taps and Wirebot connects by itself. `/workspace` lists them.
 - The web app shows any of the workspaces, and **Settings → Workspaces** makes, changes and deletes them, connects their Telegram, Slack and Discord bots, and gives them skills of the main workspace and MCP servers of the others.
 - **Docker**: **Isolate workspaces** there, or `WIREBOT_ISOLATION=on`, has the kernel keep the agents of each workspace to its own files. They then have no `sudo` and a folder for temporary files of their own. It needs Linux 6.2 on the host, and is off unless you turn it on.

@@ -36,8 +36,6 @@ function setup(provider: string, command: string, admin = true, isPrivate = true
     modelChoice: async () => ({ agentName: "Claude", model: "Opus" }),
   } as unknown as Conversations;
   const bridge = new Bridge({
-    workspace: "main",
-    workspaceCommand: async (name) => ({ text: `Workspace ${name}` }),
     conversations,
     agents,
     signIn: new SignIn({ agents, conversations, settings: {} as AgentSettings, logger }),

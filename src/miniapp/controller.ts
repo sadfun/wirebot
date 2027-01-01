@@ -80,19 +80,16 @@ export class MiniAppController {
     return this.#conversations.wouldInterrupt;
   }
 
-  public get mcpServers(): readonly McpServerSetting[] {
-    return this.#store.read().mcpServers;
-  }
-
   public async view(): Promise<SettingsView> {
     const [agents, snapshot] = await Promise.all([this.agentViews(), this.#settings.read()]);
+    const stored = this.#store.read();
     return {
       wirebotVersion,
       agents,
       fields: snapshot.fields,
       problems: snapshot.problems,
-      remoteClientContext: this.#store.read().remoteClientContext,
-      mcpServers: this.mcpServers,
+      remoteClientContext: stored.remoteClientContext,
+      mcpServers: stored.mcpServers,
     };
   }
 
@@ -102,11 +99,12 @@ export class MiniAppController {
     return await this.view();
   }
 
-  public async updateWirebot(input: unknown): Promise<void> {
+  public async updateWirebot(input: unknown): Promise<SettingsView> {
     const update = wirebotUpdateSchema.parse(input);
     this.#store.update((current) => ({ ...current, ...update }));
     // Open chats take up MCP servers that changed, those at work once they are done.
     this.#sessions.refresh();
+    return await this.view();
   }
 
   public async usage(): Promise<readonly AgentUsage[]> {

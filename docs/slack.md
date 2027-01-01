@@ -148,7 +148,7 @@ directory on the host, and the same conversation state per channel/thread.
 Open it to the whole workspace only if that is acceptable.
 
 Optionally, `SLACK_ADMIN_USER_IDS` (comma-separated member IDs) restricts
-instance-wide commands — `/wirebot config`, `login`, `logout`, `workspace` and
+instance-wide commands — `/wirebot config`, `login`, `logout`, and
 `restart`, plus browser sign-in with `web` — to the listed users. Unset, every
 authorized user may run them. `/wirebot config` opens the web app through a
 private sign-in link. Set `PUBLIC_URL` to an HTTPS origin or use the automatic
@@ -202,9 +202,8 @@ app's slash command run inside a thread. So there are two ways to give one:
   it (`/wirebot new fix the login bug`) are its first message. `stop` stops the
   work, `model` chooses the provider and model, `schedules` lists the scheduled
   runs, `status` shows the providers and their sign-in, and `help` lists
-  everything. `login`, `logout`, `config`, `web`, `workspace` (lists the
-  [workspaces](../README.md#workspaces)) and `restart` work in a direct message
-  only.
+  everything. `login`, `logout`, `config`, `web` and `restart` work in a direct
+  message only.
 - Any other command goes to the chat's provider as written: `/wirebot compact`,
   or `@Wirebot /review` in a thread.
 - A command always has its `/`. A plain "new" or "stop" is a message like any

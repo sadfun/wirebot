@@ -11,19 +11,11 @@ import { ensureDirectory, isPathWithin, readFileIfExists } from "../shared/fs.js
 import type { Logger } from "../shared/logger.js";
 import type { AgentProfile } from "./profiles.js";
 
-/** Whose a skill is: Wirebot's, the workspace's, or the main workspace's, which this one has too. */
-export type SkillOrigin = "built-in" | "own" | "main";
-
-export interface SkillFolder {
-  readonly origin: SkillOrigin;
-  readonly path: string;
-  /** Which of its skills are taken now, by name; all when undefined. */
-  readonly taken?: () => readonly string[];
-}
-
 export interface SharedResources {
-  /** Where the skills are: of two of the same name, the first folder's is the one. */
-  readonly skills: readonly SkillFolder[];
+  /** Skills that come with Wirebot; they win over a user's skill of the same name. */
+  readonly builtInSkills: string | undefined;
+  /** The user's skills. */
+  readonly skills: string;
   /** The user's instructions for every agent, in one file. */
   readonly instructions: string;
 }
@@ -31,47 +23,52 @@ export interface SharedResources {
 export interface SharedSkill {
   readonly name: string;
   readonly description: string;
-  readonly origin: SkillOrigin;
+  readonly builtIn: boolean;
   /** Its own folder, by its true path. */
   readonly folder: string;
 }
 
 /** The skills every agent sees, as `shareWithAgent` links them. */
 export async function sharedSkills(shared: SharedResources): Promise<readonly SharedSkill[]> {
-  const skills: SharedSkill[] = [];
-  for (const [name, { origin, path }] of await skillFolders(shared)) {
-    const folder = join(await realpath(path), name);
-    const text = (await readFileIfExists(join(folder, "SKILL.md"))) ?? "";
-    skills.push({ name, description: frontmatterField(text, "description"), origin, folder });
+  const skills = new Map<string, SharedSkill>();
+  for (const source of skillSources(shared)) {
+    for (const name of await skillNames(source)) {
+      if (skills.has(name)) continue;
+      const folder = join(await realpath(source), name);
+      const text = (await readFileIfExists(join(folder, "SKILL.md"))) ?? "";
+      const description = frontmatterField(text, "description");
+      skills.set(name, { name, description, builtIn: source === shared.builtInSkills, folder });
+    }
   }
-  return skills.sort((left, right) => left.name.localeCompare(right.name));
+  return [...skills.values()].sort((left, right) => left.name.localeCompare(right.name));
 }
 
-/** Link the skills into an agent's home, and take away the links that are no longer wanted. */
 export async function shareWithAgent(
   shared: SharedResources,
   profile: AgentProfile,
   home: string,
   logger: Logger,
 ): Promise<void> {
-  const target = join(home, profile.skills);
-  await ensureDirectory(target);
-  const wanted = new Map<string, string>();
-  for (const [name, folder] of await skillFolders(shared))
-    wanted.set(name, join(folder.path, name));
-  await linkSkills(shared, wanted, target, logger);
+  await ensureDirectory(shared.skills);
+  await linkSkills(skillSources(shared), join(home, profile.skills), logger);
 }
 
 async function linkSkills(
-  shared: SharedResources,
-  wanted: Map<string, string>,
+  sources: readonly string[],
   target: string,
   logger: Logger,
 ): Promise<void> {
+  await ensureDirectory(target);
+  const wanted = new Map<string, string>();
+  for (const source of sources) {
+    for (const name of await skillNames(source)) {
+      if (!wanted.has(name)) wanted.set(name, join(source, name));
+    }
+  }
   for (const entry of await readdir(target)) {
     const path = join(target, entry);
     const link = await linkTarget(path);
-    const ours = link !== undefined && shared.skills.some(({ path }) => isPathWithin(path, link));
+    const ours = link !== undefined && sources.some((source) => isPathWithin(source, link));
     if (ours && wanted.get(entry) !== link) await rm(path, { force: true });
     if (!ours && wanted.has(entry)) {
       logger.warn("An agent's own skill shadows a shared one", { skill: entry });
@@ -84,26 +81,20 @@ async function linkSkills(
   }
 }
 
-/** Each shared skill's name, and the folder it is in. */
-async function skillFolders(shared: SharedResources): Promise<ReadonlyMap<string, SkillFolder>> {
-  const folders = new Map<string, SkillFolder>();
-  for (const folder of shared.skills) {
-    for (const name of await skillNames(folder)) if (!folders.has(name)) folders.set(name, folder);
-  }
-  return folders;
-}
-
-async function skillNames({ path, taken }: SkillFolder): Promise<readonly string[]> {
-  const wanted = taken?.();
-  if (wanted?.length === 0) return [];
-  const entries = await readdir(path, { withFileTypes: true }).catch(() => []);
+async function skillNames(source: string): Promise<readonly string[]> {
+  const entries = await readdir(source, { withFileTypes: true }).catch(() => []);
   const names: string[] = [];
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-    if (wanted?.includes(entry.name) === false) continue;
-    if (await isFile(join(path, entry.name, "SKILL.md"))) names.push(entry.name);
+    if (await isFile(join(source, entry.name, "SKILL.md"))) names.push(entry.name);
   }
   return names;
+}
+
+function skillSources(shared: SharedResources): readonly string[] {
+  return shared.builtInSkills === undefined
+    ? [shared.skills]
+    : [shared.builtInSkills, shared.skills];
 }
 
 function frontmatterField(markdown: string, field: string): string {

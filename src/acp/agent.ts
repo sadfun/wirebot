@@ -347,8 +347,7 @@ export class AcpAgent {
     if (this.#endsUnusedMs === undefined) return;
     clearTimeout(this.#unused);
     this.#unused = setTimeout(() => {
-      const isSigningIn = this.#requestElicitation !== undefined;
-      if (this.#listeners.size > 0 || isSigningIn) this.endOnceUnused();
+      if (this.#listeners.size > 0) this.endOnceUnused();
       else void this.restart();
     }, this.#endsUnusedMs);
     this.#unused.unref();

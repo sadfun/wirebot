@@ -81,7 +81,6 @@ export class SlackChannel implements MessagingChannel {
   readonly #verdicts = new Map<string, Promise<boolean>>();
   #inbox: Inbox | undefined;
   #bot: BotIdentity | undefined;
-  #botName: string | undefined;
 
   public constructor(
     config: SlackConfig,
@@ -137,16 +136,11 @@ export class SlackChannel implements MessagingChannel {
     }
     this.#authorization.signedInTo(auth.team_id);
     this.#bot = { userId: auth.user_id, botId: auth.bot_id };
-    this.#botName = auth.user === undefined ? undefined : `@${auth.user}`;
     await untilAnswered(async () => await this.#socket.start(), isRefusal, ending, this.#logger);
     this.#logger.info("Slack bot connected through Socket Mode", {
       botUserId: auth.user_id,
       team: auth.team ?? "unknown",
     });
-  }
-
-  public get botName(): string | undefined {
-    return this.#botName;
   }
 
   public async stop(): Promise<void> {
