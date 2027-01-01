@@ -19,6 +19,9 @@ SLACK_ALLOWED_USER_IDS DISCORD_BOT_TOKEN DISCORD_ALLOWED_USER_IDS PUBLIC_URL COD
 ANTHROPIC_API_KEY"
 for key in $MANAGED; do eval "$key=\${$key:-}"; done
 
+# Compose would take it before the name in docker-compose.yml, and so another Wirebot.
+unset COMPOSE_PROJECT_NAME
+
 AUTO=0 AUTO_UPDATE=1 CADDY='' SELF_TEST=0
 NAME='' PORT='' STEP=0 STEPS=6 DOMAIN='' PROXIED=0 TG_BOT='' SLACK_TEAM='' DISCORD_APP='' DISCORD_APP_ID=''
 HTTP_CODE='' HTTP_BODY='' REPLY='' ERR='' SPIN_HINT='' SPIN_QUIET=0
