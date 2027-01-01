@@ -13,7 +13,8 @@ import { type SlackStanding, standingOf } from "./authorization.js";
 const rememberedNames = 500;
 /** How long the lists count: a big workspace takes many calls, and Slack allows some twenty a minute. */
 const listsKeptMs = 10 * 60_000;
-const listPage = 1_000;
+/** The most that Slack takes for channels. */
+const listPage = 999;
 
 /** Subset of what Slack says of a person. */
 interface SlackPerson extends SlackStanding {

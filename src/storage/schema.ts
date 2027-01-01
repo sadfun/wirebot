@@ -89,13 +89,17 @@ export function openStorage(folder: string, logger: Logger): Database {
   ];
   const own = join(folder, "wirebot");
   mkdirSync(own, { recursive: true, mode: 0o700 });
-  moveIn(join(folder, "wirebot.db"), join(own, "wirebot.db"));
+  moveIn(join(folder, "wirebot.db"), join(own, "wirebot.db"), logger);
   return new Database(join(own, "wirebot.db"), migrations);
 }
 
 /** Up to 0.7.0-beta3 the database was in the data folder itself. Its log goes first: it is the latest of it. */
-function moveIn(old: string, path: string): void {
-  if (!existsSync(old) || existsSync(path)) return;
+function moveIn(old: string, path: string, logger: Logger): void {
+  if (!existsSync(old)) return;
+  if (existsSync(path)) {
+    logger.warn("An older Wirebot ran since, and what it kept is not taken over", { old });
+    return;
+  }
   if (existsSync(`${old}-wal`)) renameSync(`${old}-wal`, `${path}-wal`);
   renameSync(old, path);
 }

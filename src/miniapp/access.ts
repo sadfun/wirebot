@@ -83,7 +83,10 @@ export class AccessController {
 
   /** Whom the owner could let in besides: of those the messenger finds, and of those the bot met. */
   public async search(messenger: string, words: string): Promise<readonly Known[]> {
-    const met = matching(this.#access.met(messenger), words).slice(0, shownAtOnce);
+    const isNew = (known: Known): boolean =>
+      !this.#access.isLetIn(messenger, known) &&
+      !(known.kind === "person" && known.id === this.#access.ownerOf(messenger));
+    const met = matching(this.#access.met(messenger).filter(isNew), words).slice(0, shownAtOnce);
     const [found, lately] = await Promise.all([
       withTimeout(
         this.directory(messenger).search(words.trim()),
@@ -97,9 +100,7 @@ export class AccessController {
     return [...found, ...lately]
       .filter(
         (known, index, all) =>
-          all.findIndex((other) => isSame(known, other)) === index &&
-          !this.#access.isLetIn(messenger, known) &&
-          !(known.kind === "person" && known.id === this.#access.ownerOf(messenger)),
+          all.findIndex((other) => isSame(known, other)) === index && isNew(known),
       )
       .slice(0, shownAtOnce);
   }

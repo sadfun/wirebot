@@ -119,8 +119,7 @@ export class DiscordResponder implements MessageResponder {
     const replyToMessageId = this.#answered ? undefined : this.#options.replyToMessageId;
     this.#answered = true;
     if ((await answer?.text(chunks, components)) === true) return;
-    if (components !== undefined) {
-      // An agent reads the channel's messages, and a sign-in link is not for it.
+    if (options?.isPrivate === true) {
       await this.sendText("Choose `/web` from the menu of commands: you alone see its answer.");
       return;
     }
@@ -129,6 +128,7 @@ export class DiscordResponder implements MessageResponder {
         channelId,
         content,
         ...(index === 0 ? { replyToMessageId } : {}),
+        ...(index === chunks.length - 1 ? { components } : {}),
       });
     }
   }

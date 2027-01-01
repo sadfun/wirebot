@@ -435,7 +435,10 @@ export class Bridge implements Inbox {
     // Fragments are left out of HTTP requests, link previews included.
     await message.responder.sendText(
       "Sign in to Wirebot in your browser. This private link works once and expires in 5 minutes. Your browser session lasts 12 hours.",
-      { button: { label: "Open Wirebot", kind: "url", url: `${publicUrl}/app#login=${token}` } },
+      {
+        button: { label: "Open Wirebot", kind: "url", url: `${publicUrl}/app#login=${token}` },
+        isPrivate: true,
+      },
     );
   }
 

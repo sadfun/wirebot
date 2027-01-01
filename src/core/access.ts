@@ -142,7 +142,8 @@ export class Access {
   private note(messenger: string, { kind, id, name, detail }: Known): void {
     const key = [messenger, kind, id, name].join(" ");
     if (this.#noted.has(key)) return;
-    this.#noted.add(key);
+    // By then some may be off the list again.
+    if (this.#noted.size >= metLimit) this.#noted.clear();
     this.#database.run(
       "insert or replace into met values ($messenger, $kind, $id, $name, $detail, $at)",
       {
@@ -159,6 +160,7 @@ export class Access {
        (select rowid from met where messenger = $messenger order by at desc limit ${metLimit})`,
       { messenger },
     );
+    this.#noted.add(key);
   }
 }
 

@@ -36,7 +36,7 @@ export class DiscordDirectory implements Directory {
     const { guilds, channels } = this.#client;
     const places = [...guilds.cache.map(knownServer), ...channels.cache.map(knownChannel)];
     const found = places.filter((known) => known !== undefined);
-    return matching([...found, ...(await this.people(words.replace(/^@/u, "")))], words);
+    return [...(await this.people(words.replace(/^@/u, ""))), ...matching(found, words)];
   }
 
   public async lookUp({ kind, id }: Subject): Promise<Known | undefined> {
@@ -60,9 +60,15 @@ export class DiscordDirectory implements Directory {
     const found = await Promise.allSettled(
       this.#client.guilds.cache.first(serversAsked).map(async ({ members }) => {
         const people = await members.search(query);
-        return people.filter(({ user }) => !user.bot).map((member) => knownPerson(member.user));
+        return people
+          .filter(({ user }) => !user.bot)
+          .map(({ user, displayName }) => ({ ...knownPerson(user), name: displayName }));
       }),
     );
+    const failed = found.find((server) => server.status === "rejected");
+    if (failed !== undefined && found.every(({ status }) => status === "rejected")) {
+      throw failed.reason;
+    }
     const people = found.flatMap((server) => (server.status === "fulfilled" ? server.value : []));
     return [...new Map(people.map((known) => [known.id, known])).values()];
   }

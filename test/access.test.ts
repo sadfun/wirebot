@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Channel } from "discord.js";
 import type { Message } from "grammy/types";
+import type { DiscordPostOptions } from "../src/channels/discord/api.js";
 import { isLetIn as isLetInToDiscord } from "../src/channels/discord/chat.js";
+import { DiscordResponder } from "../src/channels/discord/reply.js";
 import { SlackAuthorization, type SlackStanding } from "../src/channels/slack/authorization.js";
 import type { SlackDirectory } from "../src/channels/slack/directory.js";
 import { TelegramReceiver } from "../src/channels/telegram/receiver.js";
@@ -180,6 +182,21 @@ test("Discord lets in by server, and by channel with its threads", () => {
   expect(letIn({ kind: "channel", id: "C" }, "S", "thread", "C")).toBe(true);
   expect(letIn({ kind: "channel", id: "C" }, "S", "thread", "other")).toBe(false);
   expect(letIn({ kind: "person", id: "2" }, null, "DM")).toBe(true);
+});
+
+test("Discord gives a provider's sign-in link in the chat, and Wirebot's own only to who asked", async () => {
+  const posted: DiscordPostOptions[] = [];
+  const responder = new DiscordResponder({
+    api: { postMessage: async (options: DiscordPostOptions) => String(posted.push(options)) },
+    channelId: "DM",
+    logger,
+  } as unknown as ConstructorParameters<typeof DiscordResponder>[0]);
+  const button = { label: "Open", kind: "url", url: "https://example.com/#secret" } as const;
+  await responder.sendText("Sign in", { button });
+  expect(posted.map(({ components }) => components?.length)).toEqual([1]);
+  await responder.sendText("Sign in", { button, isPrivate: true });
+  expect(JSON.stringify(posted[1])).not.toContain("secret");
+  expect(posted[1]?.content).toContain("/web");
 });
 
 test("the Access page shows names as they are now, and offers only whom it can let in", async () => {

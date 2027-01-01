@@ -169,6 +169,8 @@ function LetIn({ access, busy, change }: MessengerSectionProps): ReactElement {
   const { messenger, kinds, rules } = access;
   const [words, setWords] = useState("");
   const [found, setFound] = useState<readonly Known[]>();
+  /** What they were found by: once it is another word, a row is not to be pressed by mistake. */
+  const [foundBy, setFoundBy] = useState("");
   const [error, setError] = useState<string>();
   /** So many people that it takes a second word. */
   const [wide, setWide] = useState<Known>();
@@ -178,6 +180,7 @@ function LetIn({ access, busy, change }: MessengerSectionProps): ReactElement {
     const show = (known: readonly Known[] | undefined, failure?: string): void => {
       if (!isCurrent) return;
       setFound(known);
+      setFoundBy(words);
       setError(failure);
     };
     const search = (): void => {
@@ -217,7 +220,7 @@ function LetIn({ access, busy, change }: MessengerSectionProps): ReactElement {
               label={known.name}
               detail={known.detail}
               after={<UserPlus className="row-chevron" aria-hidden="true" />}
-              disabled={busy}
+              disabled={busy || foundBy !== words}
               onClick={() => {
                 if (known.kind === "server" || known.kind === "workspace") setWide(known);
                 else void letIn(known);

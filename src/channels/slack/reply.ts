@@ -53,9 +53,15 @@ export class SlackResponder implements MessageResponder {
   public async sendText(text: string, options?: SendOptions): Promise<void> {
     const { api, place, userId, logger } = this.options;
     logger.info("Slack reply", { chars: text.length });
-    if (options?.button === undefined) await new SlackPoster(api, place, logger).say(text);
-    // Shown to them alone: an agent reads the chat's messages, and a sign-in link is not for it.
-    else await api.postEphemeral(place, userId, withButton(text, options.button));
+    const button = options?.button;
+    if (button !== undefined && options?.isPrivate === true) {
+      await api.postEphemeral(place, userId, withButton(text, button));
+      return;
+    }
+    await new SlackPoster(api, place, logger).say(
+      text,
+      button === undefined ? [] : [linkButton(button)],
+    );
   }
 
   public async ask(
@@ -105,7 +111,7 @@ export class SlackCommandResponder extends SlackResponder {
   }
 
   public override async sendText(text: string, options?: SendOptions): Promise<void> {
-    if (this.#isDirect && options?.button === undefined) {
+    if (this.#isDirect && options?.isPrivate !== true) {
       try {
         await super.sendText(text, options);
         return;

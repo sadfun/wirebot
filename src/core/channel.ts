@@ -72,6 +72,8 @@ export interface ActionButton {
 
 export interface SendOptions {
   readonly button?: ActionButton;
+  /** For the person alone: the button signs in to Wirebot, and an agent reads the chat's messages. */
+  readonly isPrivate?: boolean;
 }
 
 export interface MessageCommandAction {
