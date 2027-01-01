@@ -7,7 +7,8 @@ import type { LogLevel } from "../shared/logger.js";
 const telegramUserId = z
   .string()
   .trim()
-  .regex(/^[1-9]\d{0,15}$/u, "A Telegram user ID is a number, such as 123456789.");
+  .regex(/^0*[1-9]\d{0,15}$/u, "A Telegram user ID is a number, such as 123456789.")
+  .transform((id) => id.replace(/^0+/u, ""));
 const slackUserId = z
   .string()
   .trim()

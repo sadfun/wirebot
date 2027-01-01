@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadAppConfig } from "../src/config/env.js";
@@ -73,6 +73,60 @@ test.each([
   } finally {
     rmSync(folder, { recursive: true });
   }
+});
+
+const hasCompose = Bun.spawnSync(["sh", "-c", "docker compose version"]).exitCode === 0;
+
+/** Runs the installer's first step where a docker-compose.yml written by hand names this image. */
+function besideOwn(image: string, env: string, before = "") {
+  const folder = mkdtempSync(join(tmpdir(), "wirebot-install-"));
+  const compose = join(folder, "docker-compose.yml");
+  const own = `services:\n  db:\n    image: postgres\n  wirebot:\n    image: ${image}\n    env_file: .env\n`;
+  try {
+    writeFileSync(compose, own);
+    writeFileSync(join(folder, ".env"), env);
+    const said = inInstaller(
+      `namesake() { :; }; free_port() { echo 8787; }; setup_ui; DIR=$1; ${before}
+      (prepare_dir) 2>&1 || echo "stopped"`,
+      folder,
+    );
+    const after = readFileSync(compose, "utf8");
+    return { said, after, untouched: after === own && readdirSync(folder).length === 2 };
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+}
+
+test.skipIf(!hasCompose).each([
+  ["$TAGGED", `TAGGED="${beta}" # mine`, ""],
+  [`"\${TAGGED:-${release}}"`, `TAGGED=${beta}`, ""],
+  [`\${TAGGED:-${beta}}`, "", ""],
+  ["$TAGGED", `TAGGED=${release}`, `export TAGGED=${beta}`],
+])("the installer keeps what %s stands for, with %p in .env, after %p", (image, env, before) => {
+  expect(Bun.YAML.parse(besideOwn(image, env, before).after)).toMatchObject({
+    services: { wirebot: { image: beta } },
+  });
+});
+
+test.skipIf(!hasCompose).each(["$TAGGED", "ghcr.io/sadfun/wirebot:$TAG"])(
+  "the installer asks for an image, and changes nothing, where %s has no value",
+  (image) => {
+    const { said, untouched } = besideOwn(image, "");
+    expect(said).toContain(`names the image as ${image}`);
+    expect(said).toContain("--image");
+    expect(said).toEndWith("stopped\n");
+    expect(untouched).toBe(true);
+  },
+);
+
+test("the installer reads Telegram IDs as Wirebot does", () => {
+  const allowed = " 000123, 0405,6";
+  const { telegram } = loadAppConfig({
+    TELEGRAM_BOT_TOKEN: "123456:0123456789abcdef",
+    TELEGRAM_ALLOWED_USER_IDS: allowed,
+  });
+  expect(inInstaller('ids "$1"', allowed)).toBe("123,405,6");
+  expect(telegram?.access.letIn.map(({ id }) => id)).toEqual(["123", "405", "6"]);
 });
 
 test("the installer's link makes the Slack app of the guide", () => {

@@ -274,8 +274,11 @@ token_shaped() {
 }
 matches() { printf '%s' "$1" | grep -Eq "$2"; }
 strip_spaces() { printf '%s' "$1" | tr -d '[:space:]'; }
-# ids LIST → the same IDs as the program reads them
-ids() { printf '%s' "$1" | tr 'a-z' 'A-Z' | tr -s '[:space:]' ' ' | sed 's/ *, */,/g; s/^ //; s/ $//'; }
+# ids LIST → the same IDs as the program reads them: capital, and with no zeros before a number
+ids() {
+  printf '%s' "$1" | tr 'a-z' 'A-Z' | tr -s '[:space:]' ' ' |
+    sed 's/ *, */,/g; s/^ //; s/ $//; s/^0*\([1-9]\)/\1/; s/,0*\([1-9]\)/,\1/g'
+}
 
 # ── Steps ────────────────────────────────────────────────────────────────────
 
@@ -414,6 +417,20 @@ name_for() {
 compose_image() { # Wirebot's, which may have other services beside it
   sed -n "/^  wirebot:/,/^  [^ #]/s/^ *image: *[\"']\{0,1\}\([^\"' ]*\).*/\1/p" "$1" | head -n 1
 }
+# The image docker-compose.yml names, with any variable in it as Docker Compose resolves it.
+image_here() {
+  image_named=$(compose_image docker-compose.yml 2>/dev/null)
+  case $image_named in
+    *'$'*)
+      image_found=$(docker compose -f docker-compose.yml config wirebot 2>/dev/null | compose_image /dev/stdin)
+      # Where a variable has no value, Compose leaves a gap in the name.
+      matches "$image_found" '^[A-Za-z0-9][A-Za-z0-9._-]*([/:@][A-Za-z0-9_][A-Za-z0-9._-]*)*$' ||
+        die "docker-compose.yml names the image as $image_named, which Docker Compose cannot resolve here. Run this again with --image and the image to run: docker ps shows the one that runs now."
+      image_named=$image_found
+      ;;
+  esac
+  printf '%s' "$image_named"
+}
 compose_name() { sed -n 's/^name: *//p' "$1" | head -n 1; }
 compose_port() { # the host's, however the line is written
   sed -n "s/^ *- *[\"']\{0,1\}\([0-9.]*:\)\{0,1\}\([0-9][0-9]*\):8787\([\"'/ ].*\)\{0,1\}$/\2/p" "$1" | head -n 1
@@ -462,7 +479,7 @@ identify() {
     die "$name_taken already has a Wirebot named $NAME. For one more, pass --dir with another name, like /opt/wirebot-work. If both have a docker-compose.yml, give one of them another name: there."
   PORT=$(compose_port docker-compose.yml 2>/dev/null)
   [ -n "$PORT" ] || PORT=$(free_port) || die "No port from 8787 to 8886 is free for the web app."
-  [ -n "$IMAGE" ] || IMAGE=$(compose_image docker-compose.yml 2>/dev/null)
+  [ -n "$IMAGE" ] || IMAGE=$(image_here) || exit 1
   [ -n "$IMAGE" ] || IMAGE=ghcr.io/sadfun/wirebot:latest
 }
 
@@ -1217,6 +1234,7 @@ self_test() {
   check quoted "$(dotenv '"a # b" # c')" 'a # b'
   check ids "$(ids " u0123abc ,W9ZZ${NL}")" U0123ABC,W9ZZ
   check ids-apart "$(ids '111 222')" '111 222'
+  check ids-zeros "$(ids '000123, 0405,000')" 123,405,000
   check first-owner "$(owner_of 111,222 '')" 111
   check admin-owner "$(owner_of U111,U222 U333,U222)" U222
   check admin-of-all "$(owner_of '*' U333,U222)" U333
@@ -1257,6 +1275,8 @@ self_test() {
     "TELEGRAM_ALLOWED_USER_IDS=9,111,222${NL}TELEGRAM_OWNER_ID=9"
   check run-older "$(run_on "$telegram${NL}TELEGRAM_ALLOWED_USER_IDS=\"111, 222\"")" \
     "TELEGRAM_ALLOWED_USER_IDS=111,222${NL}TELEGRAM_OWNER_ID=111"
+  check run-zeros "$(run_on "$telegram${NL}TELEGRAM_OWNER_ID=000111${NL}TELEGRAM_ALLOWED_USER_IDS=0222,0111")" \
+    "TELEGRAM_ALLOWED_USER_IDS=222,111${NL}TELEGRAM_OWNER_ID=111"
   check run-me "$(run_on "$telegram${NL}TELEGRAM_ALLOWED_USER_IDS=111,222" y)" \
     "TELEGRAM_ALLOWED_USER_IDS=111,222${NL}TELEGRAM_OWNER_ID=111"
   check run-not-me "$(run_on "$telegram${NL}TELEGRAM_ALLOWED_USER_IDS=111,222" 222)" \
@@ -1277,7 +1297,7 @@ self_test() {
     "SLACK_ALLOWED_USER_IDS=*${NL}SLACK_OWNER_ID=U0MINE"
   check run-first "$(run_on "$discord" 333333333333333)" \
     "DISCORD_ALLOWED_USER_IDS=333333333333333${NL}DISCORD_OWNER_ID=333333333333333"
-  for wrong in 'TELEGRAM_OWNER_ID=1,2' 'TELEGRAM_OWNER_ID=@ann' 'TELEGRAM_ALLOWED_USER_IDS=*' 'TELEGRAM_ALLOWED_USER_IDS=1,,2'; do
+  for wrong in 'TELEGRAM_OWNER_ID=1,2' 'TELEGRAM_OWNER_ID=@ann' 'TELEGRAM_OWNER_ID=000' 'TELEGRAM_ALLOWED_USER_IDS=*' 'TELEGRAM_ALLOWED_USER_IDS=1,,2'; do
     ! (run_on "$telegram${NL}$wrong") >/dev/null 2>&1 || die "self-test: took $wrong"
   done
   RESET='' DIM='' GREEN='' G_FULL='#' G_EMPTY='-'

@@ -27,6 +27,15 @@ describe("The owner's variable", () => {
     expect(access("discord", { ...discord, DISCORD_OWNER_ID: ann })).toEqual(alone(ann));
   });
 
+  test("and the lists may have a Telegram ID with zeros before it", () => {
+    const padded = { TELEGRAM_OWNER_ID: "0042", TELEGRAM_ALLOWED_USER_IDS: "000123, 456" };
+    expect(access("telegram", { ...telegram, ...padded })).toEqual({
+      owner: "42",
+      namesOwner: true,
+      letIn: people("123", "456"),
+    });
+  });
+
   test("goes before the lists of older versions, which still let in", () => {
     const configured = access("discord", {
       ...discord,
