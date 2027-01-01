@@ -9,19 +9,6 @@ PATH=/wirebot/boot
 
 mkdir -p /data/home /data/workspace /data/usr-local /data/linuxbrew
 
-# The agents work in /data/workspace/default. Up to 0.5 it was /data/workspace
-# itself: what that holds moves to `default`, once. A mount cannot be
-# moved and stays where it is. The mark is written last, so that a move cut
-# short goes on at the next start.
-default=/data/workspace/default
-moved=/data/.wirebot-workspaces
-if [ "${WIREBOT_WORKSPACE:-$CODEX_WORKSPACE}" = "$default" ] && [ ! -e "$moved" ]; then
-  mkdir -p "$default"
-  chown "$(stat -c %u:%g /data/workspace)" "$default"
-  find /data/workspace -mindepth 1 -maxdepth 1 ! -name default -exec mv -n -t "$default" {} + || true
-  touch "$moved"
-fi
-
 # Links to the skills of an image that kept them in /opt/wirebot; Wirebot makes new ones.
 for link in /data/codex-home/skills/* /data/claude-home/skills/*; do
   case $(readlink "$link") in /opt/wirebot/*) rm "$link" ;; esac

@@ -17,7 +17,7 @@ if (loginToken === null && launch.has("tgWebAppData")) {
   });
 }
 // These modules read Telegram's SDK at import time.
-const { Restarting, SettingsApp, SignIn } = await import("./app.js");
+const { SettingsApp, SignIn } = await import("./app.js");
 const { ApiError, exchangeLogin, logoutBrowser, requestSession } = await import("./api.js");
 const { paintTelegramChrome, webApp } = await import("./telegram.js");
 const element = document.getElementById("root");
@@ -72,10 +72,6 @@ async function signOut(): Promise<void> {
 
 window.addEventListener("wirebot:session-expired", () => {
   showSignIn("Your session ended. Request a fresh sign-in link from the bot.");
-});
-window.addEventListener("wirebot:restarts", () => {
-  element.classList.remove("authenticatedApp");
-  root.render(<Restarting />);
 });
 // A sign-in link opened in an already-open tab can be a same-document navigation.
 window.addEventListener("hashchange", () => {

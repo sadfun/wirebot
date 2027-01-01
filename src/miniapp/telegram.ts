@@ -16,8 +16,6 @@ export interface TelegramWebApp {
   };
   ready(): void;
   expand(): void;
-  /** Bot API 6.1+. */
-  openTelegramLink?(url: string): void;
   /** Bot API 6.1+; older clients warn and ignore it. */
   setHeaderColor?(color: string): void;
   setBackgroundColor?(color: string): void;

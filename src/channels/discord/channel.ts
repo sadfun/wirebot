@@ -240,11 +240,6 @@ export class DiscordChannel implements MessagingChannel {
     return channelId === undefined ? undefined : idList([["channel_id", channelId]]);
   }
 
-  public get botName(): string | undefined {
-    const name = this.#client.user?.username;
-    return name === undefined ? undefined : `@${name}`;
-  }
-
   public async stop(): Promise<void> {
     this.#inbox = undefined;
     await this.#questions.closeAll();

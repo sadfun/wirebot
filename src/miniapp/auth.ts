@@ -9,30 +9,23 @@ const telegramUserSchema = z
   })
   .strip();
 
-/** A bot whose button opens the Mini App. */
-export interface MiniAppBot {
-  readonly workspace: string;
-  readonly botToken: string;
-}
-
 export interface TelegramInitDataOptions {
-  readonly bots: readonly MiniAppBot[];
+  readonly botToken: string;
   readonly maxAgeSeconds: number;
   readonly now?: Date;
 }
 
 export interface TelegramInitDataUser {
   readonly id: number;
-  /** The workspace of the bot that signed the data. */
-  readonly workspace: string;
 }
 
 const MAX_CLOCK_SKEW_SECONDS = 30;
 
 /**
  * Verifies Telegram's raw WebApp.initData and throws unless it is freshly
- * signed by one of the bots, for a human user: whether that user may use the bot, the bot says. The
- * raw string must be passed as-is by the Mini App, not reconstructed client-side.
+ * signed by the bot for a human user: whether that user may use the bot, the
+ * bot says. The raw string must be passed as-is by the Mini App, not
+ * reconstructed client-side.
  */
 export function validateTelegramInitData(
   initData: string,
@@ -61,13 +54,9 @@ export function validateTelegramInitData(
     .map(([key, value]) => `${key}=${value}`)
     .sort()
     .join("\n");
-  const receivedHashBytes = Buffer.from(receivedHash, "hex");
-  const bot = options.bots.find(({ botToken }) => {
-    const secret = createHmac("sha256", "WebAppData").update(botToken).digest();
-    const expected = createHmac("sha256", secret).update(signedFields).digest();
-    return timingSafeEqual(expected, receivedHashBytes);
-  });
-  if (bot === undefined) {
+  const secret = createHmac("sha256", "WebAppData").update(options.botToken).digest();
+  const expectedHash = createHmac("sha256", secret).update(signedFields).digest();
+  if (!timingSafeEqual(expectedHash, Buffer.from(receivedHash, "hex"))) {
     throw new BridgeError("Invalid Telegram initialization signature", "MINIAPP_UNAUTHORIZED");
   }
 
@@ -103,7 +92,7 @@ export function validateTelegramInitData(
   if (user.is_bot === true) {
     throw new BridgeError("This Telegram user is a bot", "MINIAPP_FORBIDDEN");
   }
-  return { id: user.id, workspace: bot.workspace };
+  return { id: user.id };
 }
 
 function parseUnixTimestamp(value: string | null): number {

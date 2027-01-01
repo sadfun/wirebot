@@ -1,13 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
-import type { WorkspacesView } from "../src/miniapp/server.js";
-import {
-  refusedMcpUrl,
-  settingsView,
-  startTestApp,
-  testPrincipal,
-  workspaces,
-} from "./fixtures/web-app.js";
+import { refusedMcpUrl, settingsView, startTestApp, testPrincipal } from "./fixtures/web-app.js";
 
 let app: Awaited<ReturnType<typeof startTestApp>>;
 afterEach(async () => {
@@ -38,7 +31,6 @@ describe("Browser HTTP app", () => {
       "/app/settings",
       "/app/settings/new-chats",
       "/app/settings/mcp",
-      "/app/settings/workspaces/work",
       "/app/skills",
       "/app/schedules",
       "/miniapp",
@@ -63,7 +55,6 @@ describe("Browser HTTP app", () => {
       "/api/schedules",
       "/api/schedules/test",
       "/api/agents/restart",
-      "/api/workspaces",
       "/api/unknown",
     ]) {
       expect((await request(path, { method: "POST", headers: browserHeaders })).status).toBe(401);
@@ -149,7 +140,6 @@ describe("Browser HTTP app", () => {
     expect(app.schedulePeople).toEqual(Array(4).fill(testPrincipal.owner));
     expect(app.scheduleBindings).toEqual([testPrincipal]);
     const discord = {
-      workspace: "main",
       owner: { ...testPrincipal.owner, provider: "discord" },
       conversation: { ...testPrincipal.conversation, provider: "discord" },
       deliveryTarget: { ...testPrincipal.deliveryTarget, provider: "discord" },
@@ -161,67 +151,14 @@ describe("Browser HTTP app", () => {
     expect(app.schedulePeople.at(-1)).toEqual(discord.owner);
   });
 
-  test("shows and changes other workspaces for admins of the main one alone", async () => {
-    app = await startTestApp();
-    const asked = async (workspace: string, path: string, init?: RequestInit) => {
-      const session = await app.auth.exchange(
-        await app.auth.issue({ ...testPrincipal, workspace }),
-      );
-      const headers = { ...browserHeaders, Cookie: `__Host-wirebot_session=${session}` };
-      return await request(path, { ...init, headers: { ...headers, ...init?.headers } });
-    };
-    const inWork = { headers: { "X-Wirebot-Workspace": "work" } };
-    const inMain = { headers: { "X-Wirebot-Workspace": "main" } };
-    expect((await asked("main", "/api/schedules", inWork)).status).toBe(200);
-    expect(app.schedulePeople).toEqual(["admin"]);
-    // A schedule speaks in a chat with the workspace's own bot, and this person came from another's.
-    const made = await asked("main", "/api/schedules", {
-      ...inWork,
-      method: "POST",
-      body: JSON.stringify({ name: "Test", prompt: "Test", rrule: "FREQ=DAILY" }),
-    });
-    expect(made.status).toBe(403);
-    expect(app.scheduleBindings).toEqual([]);
-    expect((await asked("work", "/api/schedules")).status).toBe(200);
-    expect(app.schedulePeople.at(-1)).toEqual(testPrincipal.owner);
-    expect(app.opened).toEqual(["work", "work", "work"]);
-    expect((await asked("work", "/api/settings", inMain)).status).toBe(403);
-    expect(app.opened).toHaveLength(3);
-
-    const listed = async (workspace: string) =>
-      (await (await asked(workspace, "/api/workspaces")).json()) as WorkspacesView;
-    expect((await listed("main")).workspaces).toEqual(workspaces);
-    expect(await listed("work")).toMatchObject({ own: "work", manages: false });
-    expect((await listed("work")).workspaces.map(({ id }) => id)).toEqual(["work"]);
-
-    const changes: readonly (readonly [string, string, unknown?])[] = [
-      ["POST", "/api/workspaces", { name: "Home" }],
-      ["PATCH", "/api/workspaces/work", { bots: { TELEGRAM_BOT_TOKEN: "" } }],
-      ["PUT", "/api/workspaces/work/settings", { mcpServers: [] }],
-      ["DELETE", "/api/workspaces/work"],
-      ["POST", "/api/workspaces/work/telegram-bot"],
-    ];
-    for (const [method, path, body] of changes) {
-      const init = { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) };
-      expect((await asked("work", path, init)).status).toBe(403);
-      expect((await asked("main", path, init)).ok).toBe(true);
-    }
-    expect(app.workspaceChanges).toEqual([
-      ["create", { name: "Home" }],
-      ["update", "work", { bots: { TELEGRAM_BOT_TOKEN: "" } }],
-      ["delete", "work"],
-    ]);
-    expect(app.wirebotUpdates).toEqual([{ mcpServers: [] }]);
-  });
-
   test("keeps Telegram signatures, expiry, allowlists, and who asks for schedules", async () => {
     app = await startTestApp(undefined, true);
-    function signed(userId: number, age = 0, token = "123456:TEST_BOT_TOKEN") {
+    function signed(userId: number, age = 0) {
       const data = new URLSearchParams({
         auth_date: String(Math.floor(Date.now() / 1000) - age),
         user: JSON.stringify({ id: userId }),
       });
-      const secret = createHmac("sha256", "WebAppData").update(token).digest();
+      const secret = createHmac("sha256", "WebAppData").update("123456:TEST_BOT_TOKEN").digest();
       const signature = createHmac("sha256", secret)
         .update(
           [...data]
@@ -241,12 +178,6 @@ describe("Browser HTTP app", () => {
     ).toBe(401);
     await request("/api/schedules", { headers: signed(42) });
     expect(app.schedulePeople).toEqual([{ provider: "telegram", resource: "user", id: "42" }]);
-    // The bot whose button opened the app says which workspace it is, and who may use it.
-    app.opened.length = 0;
-    const work = "654321:WORK_BOT_TOKEN";
-    expect((await request("/api/settings", { headers: signed(43, 0, work) })).status).toBe(200);
-    expect(app.opened).toEqual(["work"]);
-    expect((await request("/api/settings", { headers: signed(42, 0, work) })).status).toBe(403);
   });
 });
 

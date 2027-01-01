@@ -31,7 +31,7 @@ import type { WirebotSettings } from "../core/settings-store.js";
 import { BridgeError } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import type { Atomic } from "../storage/database.js";
-import { sessionInstructions, type WorkspacePlace } from "./context.js";
+import { sessionInstructions } from "./context.js";
 import type { Invocation } from "./invocation.js";
 import type { FinishedReply } from "./reply.js";
 import { LiveSession, type SessionOrigin, type SessionRef, sessionKey } from "./session.js";
@@ -77,9 +77,7 @@ export interface SessionsOptions {
   readonly settings: () => WirebotSettings;
   /** As `MessagingChannel.idsOf` says of the session's chat, which its system prompt names. */
   readonly chatIds: (origin: SessionOrigin) => string | undefined;
-  /** The folder its agents work in, and what they are told of the workspace. */
   readonly workspace: string;
-  readonly place: WorkspacePlace;
   readonly outboundDirectory: string;
   readonly container: boolean;
   readonly logger: Logger;
@@ -632,7 +630,6 @@ export class Sessions {
       remoteClient: this.#options.settings().remoteClientContext,
       container: this.#options.container,
       readOnly: this.#options.agents.isReadOnly(agent.id),
-      workspace: this.#options.place,
       shared: await this.#options.agents.sharedInstructions(),
     });
   }

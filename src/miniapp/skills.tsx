@@ -8,11 +8,11 @@ import { BookOpen, ChevronRight, File, FileText, Folder, Sparkles } from "lucide
 import { type ReactElement, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { SharedSkill, SkillOrigin } from "../agents/shared.js";
+import type { SharedSkill } from "../agents/shared.js";
 import type { SkillDirectory, SkillDirectoryEntry, SkillFile } from "../agents/skill-browser.js";
 import { requestSkillResource } from "./api.js";
 import { cn } from "./cn.js";
-import { useAppData, useWorkspaces } from "./data.js";
+import { useAppData } from "./data.js";
 import { Sheet } from "./dialogs.js";
 import {
   ContentHeader,
@@ -103,7 +103,7 @@ export function SkillsTab(): ReactElement {
                     <span className="listItem-copy">
                       <span className="listItem-name">
                         {skill.name}
-                        <SkillBadge skill={skill} />
+                        {skill.builtIn ? <Badge tone="accent">Built-in</Badge> : undefined}
                       </span>
                       <span className="listItem-detail">{skill.description}</span>
                     </span>
@@ -167,7 +167,7 @@ export function SkillsTab(): ReactElement {
                 label={
                   <>
                     {skill.name}
-                    <SkillBadge skill={skill} />
+                    {skill.builtIn ? <Badge tone="accent">Built-in</Badge> : undefined}
                   </>
                 }
                 detail={skill.description}
@@ -187,37 +187,20 @@ export function SkillsTab(): ReactElement {
 }
 
 function SkillIcon({ skill }: { readonly skill: SharedSkill }): ReactElement {
-  return skill.origin === "built-in" ? (
+  return skill.builtIn ? (
     <IconTile icon={Sparkles} tone="violet" />
   ) : (
     <IconTile icon={BookOpen} tone="blue" />
   );
 }
 
-const originLabels: Readonly<Record<SkillOrigin, string>> = {
-  "built-in": "Built-in",
-  own: "Yours",
-  main: "From the main workspace",
-};
-
-/** Whose skill it is, where it is not simply the person's own. */
-function SkillBadge({
-  skill: { origin },
-}: {
-  readonly skill: SharedSkill;
-}): ReactElement | undefined {
-  if (origin === "own") return undefined;
-  return <Badge tone={origin === "built-in" ? "accent" : "neutral"}>{originLabels[origin]}</Badge>;
-}
-
 /** Where the user's skills and the shared instructions live, and who sees them. */
-function SkillsFolderNote(): ReactElement | undefined {
-  const { opened } = useWorkspaces();
-  if (opened === undefined) return undefined;
+export function SkillsFolderNote(): ReactElement {
   return (
     <>
-      Your skills live in <code>{opened.folder}/shared/skills</code>, which Wirebot uses with every
-      provider. Its instructions are in <code>{opened.folder}/shared/AGENTS.md</code>.
+      Your skills live in <code>&lt;data dir&gt;/shared/skills</code> (
+      <code>/data/shared/skills</code> in Docker), which Wirebot uses with every provider. Its
+      instructions are in <code>&lt;data dir&gt;/shared/AGENTS.md</code>.
     </>
   );
 }
@@ -323,7 +306,7 @@ function SkillDetailMobile({ skill }: { readonly skill: SharedSkill }): ReactEle
       <SubpageHeader
         back={{ label: "Skills", route: skillsRoute }}
         title={skill.name}
-        subtitle={skill.origin === "built-in" ? "Built into Wirebot" : originLabels[skill.origin]}
+        subtitle={skill.builtIn ? "Built into Wirebot" : "Yours"}
       />
       <div className="skillIntro">
         <p className="skillIntro-description">{skill.description}</p>
@@ -484,7 +467,10 @@ function SkillDetailDesktop({ skill }: { readonly skill: SharedSkill }): ReactEl
         ]}
       >
         <span className="contentHeader-status">
-          {[originLabels[skill.origin], count === undefined ? undefined : fileCount(count)]
+          {[
+            skill.builtIn ? "Built-in" : "Yours",
+            count === undefined ? undefined : fileCount(count),
+          ]
             .filter((part) => part !== undefined)
             .join(" · ")}
         </span>

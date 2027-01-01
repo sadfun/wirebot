@@ -18,9 +18,6 @@ export interface NativeApi {
   readonly answer: (request: Request) => Promise<Response>;
 }
 
-/** How many ports they take, from the configured one. */
-export const apiPorts = 3;
-
 /** Telegram's on the configured port, Slack's on the next and Discord's on the one after. */
 export function nativeApis(config: AppConfig): readonly NativeApi[] {
   const { telegram, slack, discord, apiPort } = config;

@@ -14,7 +14,7 @@ import { commandText } from "../core/command-text.js";
 import { requestFieldUpdate } from "./api.js";
 import { cn } from "./cn.js";
 import type { SettingsView } from "./controller.js";
-import { useAppData, useOpenedBot } from "./data.js";
+import { useAppData } from "./data.js";
 import { ChoiceRow } from "./picker.js";
 import { messageOf } from "./shared.js";
 import { notifyHaptic } from "./telegram.js";
@@ -33,8 +33,7 @@ interface Saving {
 
 export function NewChatDefaults({ settings }: { readonly settings: SettingsView }): ReactElement {
   const data = useAppData();
-  const channel = useOpenedBot()?.channel ?? data.provider;
-  const modelCommand = commandText({ channel, isPrivate: true }, "model");
+  const modelCommand = commandText({ channel: data.provider, isPrivate: true }, "model");
   const [saving, setSaving] = useState<Saving>();
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
   const [othersOpen, setOthersOpen] = useState(false);

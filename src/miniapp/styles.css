@@ -313,20 +313,6 @@ fieldset {
     max(16px, env(safe-area-inset-left));
 }
 
-/* Above a tab root; on desktop, in the rail. */
-.workspaceSwitcher {
-  margin: 14px max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
-}
-
-.workspaceSwitcher + .screen {
-  min-height: calc(100dvh - 70px);
-}
-
-.rail .workspaceSwitcher {
-  flex-shrink: 0;
-  margin: 0;
-}
-
 .screen-subpage .screenBody {
   padding-bottom: calc(36px + var(--safe-bottom));
 }
@@ -1304,15 +1290,6 @@ fieldset {
 
 .control-error:focus {
   box-shadow: 0 0 0 4px var(--danger-soft);
-}
-
-.workspaceName {
-  display: flex;
-  gap: 10px;
-}
-
-.workspaceName .control {
-  flex: 1;
 }
 
 .control-textarea {

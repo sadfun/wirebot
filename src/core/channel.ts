@@ -259,19 +259,8 @@ export interface OpenedChat {
   readonly target: ProviderReference;
 }
 
-/** A bot that a person made through Wirebot's own. */
-export interface MadeBot {
-  readonly name: string;
-  readonly username: string;
-  readonly token: string;
-  /** The id of the person, who may use Wirebot. */
-  readonly ownerId: string;
-}
-
 export interface MessagingChannel {
   readonly name: string;
-  /** What people call the bot there, such as @wirebot, once it is connected. */
-  readonly botName?: string | undefined;
   /** Re-check a persisted provider principal before unattended work executes. */
   isAuthorized(principal: ProviderReference): boolean | Promise<boolean>;
   /** Re-check bot-admin access before issuing or using a browser session. Fail closed if absent. */
@@ -316,12 +305,5 @@ export interface MessagingChannel {
     owner: ProviderReference,
     title: string,
   ): Promise<OpenedChat | undefined>;
-  /** A link by which a person makes a bot of their own there, called `name`, of which `onBotMade` hears. */
-  newBotLink?(name: string): Promise<string>;
-  /**
-   * Hear of each bot made so, and of each that got another token. What the
-   * listener answers, the person is told.
-   */
-  onBotMade?(listener: (bot: MadeBot) => Promise<string | undefined>): void;
   stop(): Promise<void>;
 }

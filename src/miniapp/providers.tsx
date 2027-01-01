@@ -9,7 +9,7 @@ import { type ReactElement, useState } from "react";
 import { commandText } from "../core/command-text.js";
 import { requestRestartAgents } from "./api.js";
 import type { AgentView } from "./controller.js";
-import { useOpenedBot } from "./data.js";
+import { useAppData } from "./data.js";
 import { ConfirmDialog } from "./dialogs.js";
 import { messageOf } from "./shared.js";
 import { notifyHaptic } from "./telegram.js";
@@ -28,7 +28,7 @@ import {
 } from "./ui.js";
 
 export function ProvidersPage({ agents }: { readonly agents: readonly AgentView[] }): ReactElement {
-  const bot = useOpenedBot();
+  const { provider } = useAppData();
   const waiting = agents.filter((agent) => !agent.signedIn);
   return (
     <>
@@ -52,21 +52,11 @@ export function ProvidersPage({ agents }: { readonly agents: readonly AgentView[
             ))}
           </Group>
         )}
-        {bot === undefined && waiting.length > 0 ? (
-          <Hint>
-            People sign in through the workspace’s bot, and it has none. Connect one in Workspaces.
-          </Hint>
-        ) : undefined}
-        {(bot === undefined ? [] : waiting).map((agent) => (
+        {waiting.map((agent) => (
           <div key={agent.id} className="callout">
-            <span>
-              To sign in to {agent.name}, send this to {bot?.name ?? "the bot"} in a private chat:
-            </span>
+            <span>To sign in to {agent.name}, send this to the bot in a private chat:</span>
             <CommandChip
-              command={commandText(
-                { channel: bot?.channel ?? "", isPrivate: true },
-                `login ${agent.id}`,
-              )}
+              command={commandText({ channel: provider, isPrivate: true }, `login ${agent.id}`)}
             />
           </div>
         ))}

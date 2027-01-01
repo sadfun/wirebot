@@ -1,15 +1,14 @@
 /**
- * What Wirebot keeps: each workspace in the wirebot.db of its own folder, and
- * which workspaces there are in the workspaces.db of the main one's. Most
- * tables hold things whole, as JSON, beside what they are looked up by, which
- * SQLite reads out of it itself: a new optional field takes no step here.
+ * What Wirebot keeps, in the wirebot.db of its data folder. Most tables hold
+ * things whole, as JSON, beside what they are looked up by, which SQLite reads
+ * out of it itself: a new optional field takes no step here.
  */
 import { join } from "node:path";
 import type { Logger } from "../shared/logger.js";
 import { Database, type Migration } from "./database.js";
 import { takeOver } from "./old-files.js";
 
-const workspaceTables = [
+const tables = [
   "create table settings (id integer primary key check (id = 1), settings text not null) strict",
   // The agent each chat talks to, and where in its record the conversation starts: at the last /new.
   "create table conversations (chat text primary key, active text, start integer not null) strict",
@@ -64,35 +63,11 @@ const workspaceTables = [
   "create table chats (key text primary key, chat text not null) strict",
 ];
 
-/** Open the list of the workspaces. */
-export function openRegistry(folder: string): Database {
+/** Open what Wirebot keeps in its data folder; the first time, with what it kept there up to 0.6. */
+export function openStorage(folder: string, logger: Logger): Database {
   const migrations: readonly Migration[] = [
     (database) => {
-      database.run("create table isolation (is_on integer not null) strict");
-      database.run("insert into isolation values (0)");
-      // One that is deleted has only its id left, until its files are gone too.
-      database.run(`create table workspaces (
-        number integer primary key,
-        id text not null unique,
-        workspace text,
-        slot integer unique as (workspace ->> 'slot')
-      ) strict`);
-      database.run(`insert into workspaces (id, workspace) values
-        ('main', '{"id":"main","name":"Main","skills":[],"slot":0,"bots":null}')`);
-    },
-    // In 0.7.0-beta1 the kernel could keep the workspaces apart.
-    (database) => {
-      database.run("drop table isolation");
-    },
-  ];
-  return new Database(join(folder, "workspaces.db"), migrations);
-}
-
-/** Open what the workspace of this folder keeps; the first time, with what Wirebot up to 0.6 kept there. */
-export function openWorkspaceData(folder: string, logger: Logger): Database {
-  const migrations: readonly Migration[] = [
-    (database) => {
-      for (const table of workspaceTables) database.run(table);
+      for (const table of tables) database.run(table);
       takeOver(folder, database, logger);
     },
   ];

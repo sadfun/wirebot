@@ -11,17 +11,8 @@ export interface SessionContext {
   readonly container: boolean;
   /** The session can change no file (docker/read-only). */
   readonly readOnly: boolean;
-  readonly workspace: WorkspacePlace;
   /** The user's instructions for every agent. */
   readonly shared: string;
-}
-
-/** Where a session works, among the workspaces of this Wirebot. */
-export interface WorkspacePlace {
-  /** What the person calls it; undefined for the main one, whose places are the machine's ordinary ones. */
-  readonly name: string | undefined;
-  /** The folder that has all of it. */
-  readonly folder: string;
 }
 
 export function sessionInstructions(context: SessionContext): string {
@@ -30,9 +21,6 @@ export function sessionInstructions(context: SessionContext): string {
     // Whatever the person turned off of the above: these are the chat's ids and each message's, and its tools.
     messengerContext(connectorDisplayName(context.connector), context.connector, context.chatIds),
     context.container ? containerContext : "",
-    context.workspace.name === undefined
-      ? ""
-      : workspaceContext(context.workspace.name, context.workspace.folder),
     context.readOnly ? readOnlyContext(context.chatIds !== undefined) : "",
     context.shared.length === 0 ? "" : `${sharedHeading}\n\n${context.shared}`,
   ]
@@ -101,11 +89,6 @@ function messengerContext(
 /** Identifies the official Wirebot container; detailed guidance lives in its bundled skill. */
 const containerContext =
   "This session runs inside Wirebot's Ubuntu container, a dedicated machine for this user with passwordless sudo and the standard Wirebot toolset. It is yours to change, except for Wirebot itself, in /wirebot. No new folder can be made directly in /. To have Wirebot do something new, build on what it gives you: its tools, the messengers' APIs and events, services, skills and shared instructions (the wirebot-runtime skill has the details).";
-
-/** Told in every workspace but the main one, whose places are what tools and skills take for granted. */
-function workspaceContext(name: string, folder: string): string {
-  return `The person keeps several workspaces on this machine, each with files, accounts and settings of its own, and this session works in “${name}”. All of it is in ${folder}: \`workspace\` for work, \`home\` ($HOME) for dotfiles and accounts, \`shared\` for skills and instructions, \`services\`. Keep to it: the data beside it is of the other workspaces. ssh takes its keys and settings from the main workspace's home, whatever $HOME says: run \`ssh -F ~/.ssh/config\` in its place, as git here does by itself, and keep this workspace's keys in ~/.ssh.`;
-}
 
 /** Told, since an agent otherwise takes the refusals for a sandbox of its own, and tries to switch it off. */
 function readOnlyContext(isChat: boolean): string {

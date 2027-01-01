@@ -19,8 +19,11 @@ SLACK_ALLOWED_USER_IDS DISCORD_BOT_TOKEN DISCORD_ALLOWED_USER_IDS PUBLIC_URL COD
 ANTHROPIC_API_KEY"
 for key in $MANAGED; do eval "$key=\${$key:-}"; done
 
+# Compose would take it before the name in docker-compose.yml, and so another Wirebot.
+unset COMPOSE_PROJECT_NAME
+
 AUTO=0 AUTO_UPDATE=1 CADDY='' SELF_TEST=0
-STEP=0 STEPS=6 DOMAIN='' PROXIED=0 TG_BOT='' SLACK_TEAM='' DISCORD_APP='' DISCORD_APP_ID=''
+NAME='' PORT='' STEP=0 STEPS=6 DOMAIN='' PROXIED=0 TG_BOT='' SLACK_TEAM='' DISCORD_APP='' DISCORD_APP_ID=''
 HTTP_CODE='' HTTP_BODY='' REPLY='' ERR='' SPIN_HINT='' SPIN_QUIET=0
 BOLD='' DIM='' RED='' GREEN='' YELLOW='' CYAN='' RESET='' FANCY=0 G_FAIL=x
 NL='
@@ -38,7 +41,8 @@ Wirebot installer
 Usage: install.sh [options]
 
   -y, --yes                     Unattended: never prompt, take everything from flags/env
-      --dir DIR                 Install directory (default /opt/wirebot)
+      --dir DIR                 Install directory (default /opt/wirebot). Each directory is a
+                                Wirebot of its own: /opt/wirebot-work adds one beside the first
       --image IMAGE             Image to run (default ghcr.io/sadfun/wirebot:latest)
 
 Messengers: at least one with --yes. Every flag also reads the environment
@@ -358,11 +362,68 @@ write_env() {
   mv .env.new .env
 }
 
+# name_for DIR → what Docker and systemd know this Wirebot by
+name_for() {
+  name_dir=$(basename "$1" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '-')
+  case $name_dir in
+    wirebot*) printf '%s' "$name_dir" ;;
+    *) printf 'wirebot-%s' "$name_dir" ;;
+  esac
+}
+compose_name() { sed -n 's/^name: *//p' "$1" | head -n 1; }
+compose_port() { # the host's, however the line is written
+  sed -n "s/^ *- *[\"']\{0,1\}\([0-9.]*:\)\{0,1\}\([0-9][0-9]*\):8787\([\"'/ ].*\)\{0,1\}$/\2/p" "$1" | head -n 1
+}
+
+# The first port from 8787 that nobody listens on (curl exits with 7) and no container has, stopped ones too.
+free_port() {
+  port_taken=" $(docker ps -aq | xargs docker inspect -f \
+    '{{range .HostConfig.PortBindings}}{{range .}}{{.HostPort}} {{end}}{{end}}' 2>/dev/null | tr '\n' ' ')"
+  port=8787
+  while [ "$port" -lt 8887 ]; do
+    port_rc=0
+    curl -s --noproxy '*' -o /dev/null --max-time 2 "http://127.0.0.1:$port" || port_rc=$?
+    case $port_taken in *" $port "*) port_rc=taken ;; esac
+    [ "$port_rc" != 7 ] || {
+      echo "$port"
+      return
+    }
+    port=$((port + 1))
+  done
+  return 1
+}
+
+# Another directory with a Wirebot of this name: by its containers, or by its updater when it has none.
+namesake() {
+  {
+    docker ps -a --filter "label=com.docker.compose.project=$NAME" \
+      --format '{{.Label "com.docker.compose.project.working_dir"}}'
+    sed -n 's#^ExecStart=/bin/sh \(.*\)/updater\.sh$#\1#p' "/etc/systemd/system/$NAME-updater.service" 2>/dev/null || true
+  } | while read -r name_dir; do
+    name_dir=$(cd "$name_dir" 2>/dev/null && pwd -P) || continue
+    name_there=$(compose_name "$name_dir/docker-compose.yml" 2>/dev/null)
+    [ "$name_dir" = "$DIR" ] || [ "${name_there:-$NAME}" != "$NAME" ] || echo "$name_dir"
+  done | head -n 1
+}
+
+# A Wirebot that is here keeps its name, which its data goes by, and its port.
+identify() {
+  if grep -q '^# Managed by the Wirebot installer' docker-compose.yml 2>/dev/null; then
+    NAME=$(compose_name docker-compose.yml)
+  fi
+  [ -n "$NAME" ] || NAME=$(name_for "$DIR")
+  name_taken=$(namesake)
+  [ -z "$name_taken" ] ||
+    die "$name_taken already has a Wirebot named $NAME. For one more, pass --dir with another name, like /opt/wirebot-work. If both have a docker-compose.yml, give one of them another name: there."
+  PORT=$(compose_port docker-compose.yml 2>/dev/null)
+  [ -n "$PORT" ] || PORT=$(free_port) || die "No port from 8787 to 8886 is free for the web app."
+}
+
 write_compose() {
   {
     cat <<EOF
-# Managed by the Wirebot installer: re-running it rewrites this file.
-name: wirebot
+# Managed by the Wirebot installer: re-running it rewrites this file, but for the name and the port.
+name: $NAME
 services:
   wirebot:
     image: $IMAGE
@@ -372,7 +433,7 @@ services:
       - wirebot-data:/data
     ports:
       # Local only: for a reverse proxy or tunnel on this host.
-      - "127.0.0.1:8787:8787"
+      - "127.0.0.1:$PORT:8787"
 EOF
     [ "$CADDY" != 1 ] || cat <<EOF
   caddy:
@@ -394,6 +455,8 @@ EOF
 prepare_dir() {
   mkdir -p "$DIR"
   cd "$DIR"
+  DIR=$(pwd -P)
+  identify
   load_env
   if [ -f docker-compose.yml ]; then
     if grep -q '^# Managed by the Wirebot installer' docker-compose.yml; then
@@ -826,9 +889,9 @@ offer_caddy() {
     return 0
   elif ports_busy; then
     info "Ports 80/443 are already taken on this server, so Caddy is not an option."
-    say "  Point your existing web server at ${BOLD}127.0.0.1:8787$RESET for $DOMAIN."
+    say "  Point your existing web server at ${BOLD}127.0.0.1:$PORT$RESET for $DOMAIN."
     ! command -v caddy >/dev/null 2>&1 ||
-      say "  Caddyfile:  ${BOLD}$DOMAIN { reverse_proxy 127.0.0.1:8787 }$RESET"
+      say "  Caddyfile:  ${BOLD}$DOMAIN { reverse_proxy 127.0.0.1:$PORT }$RESET"
   elif [ "$AUTO" = 1 ]; then
     info "Nothing serves $DOMAIN on this server. Pass --caddy to have the installer run Caddy."
   elif [ "$PROXIED" = 1 ]; then
@@ -923,7 +986,7 @@ install_updater() {
   fi
   cat >"$DIR/updater.sh" <<'EOF'
 #!/bin/sh
-# Wirebot auto-updater, installed by install.sh and run by wirebot-updater.service.
+# Wirebot auto-updater, installed by install.sh and run by a systemd service.
 # Every hour it pulls the images named in docker-compose.yml. Once a newer one
 # has arrived, it asks Wirebot's /healthz every minute whether work is in
 # flight and recreates the containers after five idle answers in a row.
@@ -969,9 +1032,9 @@ while :; do
 done
 EOF
   chmod 755 "$DIR/updater.sh"
-  cat >/etc/systemd/system/wirebot-updater.service <<EOF
+  cat >"/etc/systemd/system/$NAME-updater.service" <<EOF
 [Unit]
-Description=Wirebot auto-updater
+Description=Wirebot auto-updater ($DIR)
 After=docker.service network-online.target
 Wants=docker.service network-online.target
 
@@ -983,12 +1046,12 @@ RestartSec=60
 [Install]
 WantedBy=multi-user.target
 EOF
-  systemctl daemon-reload && systemctl enable wirebot-updater.service >/dev/null 2>&1 &&
-    systemctl restart wirebot-updater.service || {
-    warn "Could not start wirebot-updater.service; see: systemctl status wirebot-updater"
+  systemctl daemon-reload && systemctl enable "$NAME-updater.service" >/dev/null 2>&1 &&
+    systemctl restart "$NAME-updater.service" || {
+    warn "Could not start $NAME-updater.service; see: systemctl status $NAME-updater"
     return 0
   }
-  ok "wirebot-updater.service checks hourly and updates only while Wirebot is idle."
+  ok "$NAME-updater.service checks hourly and updates only while Wirebot is idle."
 }
 
 summary() {
@@ -1001,7 +1064,7 @@ summary() {
   [ -z "$PUBLIC_URL" ] || say "Web app    $PUBLIC_URL/app"
   say "Files      $DIR (docker-compose.yml, .env)"
   say "Logs       cd $DIR && docker compose logs -f"
-  [ ! -f /etc/systemd/system/wirebot-updater.service ] || say "Updates    automatic: journalctl -u wirebot-updater"
+  [ ! -f "/etc/systemd/system/$NAME-updater.service" ] || say "Updates    automatic: journalctl -u $NAME-updater"
   printf '\n'
 }
 
@@ -1023,6 +1086,19 @@ self_test() {
   check host "$(host_of 'HTTPS://Bot.Example.com:8443/app?x=1')" bot.example.com
   check port "$(port_of 'https://bot.example.com:8443/app')" 8443
   check no-port "$(port_of 'bot.example.com')" ''
+  check name "$(name_for /opt/wirebot)" wirebot
+  check second-name "$(name_for '/srv/Wirebot Work')" wirebot-work
+  check other-name "$(name_for /opt/pets)" wirebot-pets
+  TMP=$(mktemp -d)
+  trap cleanup EXIT
+  NAME=wirebot-pets PORT=8790 CADDY=1
+  (cd "$TMP" && write_compose)
+  check kept-name "$(compose_name "$TMP/docker-compose.yml")" wirebot-pets
+  check kept-port "$(compose_port "$TMP/docker-compose.yml")" 8790
+  printf "      - '0.0.0.0:8800:8787/tcp' # mine\n" >"$TMP/own.yml"
+  check own-port "$(compose_port "$TMP/own.yml")" 8800
+  printf '      - 8801:8787\n' >"$TMP/own.yml"
+  check bare-port "$(compose_port "$TMP/own.yml")" 8801
   message_content_bits 262144 || die "self-test: intent bit 18"
   message_content_bits 8953856 || die "self-test: intent bit 19"
   ! message_content_bits 8388608 || die "self-test: intent off"

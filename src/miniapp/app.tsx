@@ -1,73 +1,26 @@
 /** The signed-in application shell shared by the browser app and the Mini App. */
-import { RefreshCw } from "lucide-react";
 import type { ReactElement } from "react";
-import { AppDataProvider, useAppData, useWorkspaces, WorkspacesProvider } from "./data.js";
+import { AppDataProvider, useAppData } from "./data.js";
 import { Rail, useDesktop } from "./layout.js";
 import { WirebotLogo } from "./logo.js";
-import { ChoiceRow } from "./picker.js";
-import { navigate, useRoute } from "./route.js";
+import { useRoute } from "./route.js";
 import { SchedulesTab } from "./schedules.js";
 import { SettingsTab, settingsRailPages } from "./settings.js";
 import { SkillsTab } from "./skills.js";
-import { navigateWithUnsavedGuard } from "./telegram.js";
-import { Group, Notice, Placeholder } from "./ui.js";
+import { Notice } from "./ui.js";
 import { UsageTab } from "./usage.js";
 
-interface SettingsAppProps {
+export function SettingsApp({
+  provider,
+  onSignOut,
+}: {
   readonly provider: string;
   readonly onSignOut: () => Promise<void>;
-}
-
-export function SettingsApp(props: SettingsAppProps): ReactElement {
+}): ReactElement {
   return (
-    <WorkspacesProvider>
-      <OpenedWorkspace {...props} />
-    </WorkspacesProvider>
-  );
-}
-
-/** Everything the app shows is of one workspace, so another one's starts afresh. */
-function OpenedWorkspace(props: SettingsAppProps): ReactElement {
-  const { openedKey } = useWorkspaces();
-  return (
-    <AppDataProvider key={openedKey} {...props}>
+    <AppDataProvider provider={provider} onSignOut={onSignOut}>
       <Shell />
     </AppDataProvider>
-  );
-}
-
-/** What is left of the page once Wirebot restarts: its next start may have another address, and knows of no sign-in. */
-export function Restarting(): ReactElement {
-  return (
-    <Placeholder
-      icon={RefreshCw}
-      header="Wirebot restarts"
-      description="It takes up to a minute, and then goes on with what it was doing. Open this page again from the bot then."
-    />
-  );
-}
-
-/** Chooses the workspace the app shows; there is nothing to choose for a person of only one. */
-function WorkspaceSwitcher(): ReactElement | undefined {
-  const { view, opened, open } = useWorkspaces();
-  const route = useRoute();
-  if (view === undefined || view.workspaces.length < 2) return undefined;
-  const change = (id: string): void =>
-    navigateWithUnsavedGuard(() => {
-      open(id);
-      // An open skill or schedule is of the workspace before.
-      if (route.tab !== "settings") navigate({ tab: route.tab }, { force: true });
-    });
-  return (
-    <Group className="workspaceSwitcher">
-      <ChoiceRow
-        label="Workspace"
-        description="Each has its own bots, files, accounts and settings."
-        options={view.workspaces.map(({ id, name }) => ({ value: id, label: name }))}
-        value={opened?.id}
-        onChange={change}
-      />
-    </Group>
   );
 }
 
@@ -75,7 +28,6 @@ function Shell(): ReactElement {
   const route = useRoute();
   const desktop = useDesktop();
   const data = useAppData();
-  const { view } = useWorkspaces();
   const content =
     route.tab === "settings" ? (
       <SettingsTab />
@@ -86,21 +38,13 @@ function Shell(): ReactElement {
     ) : (
       <UsageTab />
     );
-  if (!desktop) {
-    return (
-      <>
-        {route.detail === undefined ? <WorkspaceSwitcher /> : undefined}
-        {content}
-      </>
-    );
-  }
+  if (!desktop) return content;
   const activeSchedules = data.schedules?.filter((schedule) => schedule.status === "active").length;
   return (
     <div className="desk">
       <Rail
         route={route}
-        switcher={<WorkspaceSwitcher />}
-        settingsPages={settingsRailPages(data.settings, view)}
+        settingsPages={data.settings === undefined ? [] : settingsRailPages(data.settings)}
         meta={{
           skills: data.skills === undefined ? undefined : String(data.skills.length),
           schedules: activeSchedules === undefined ? undefined : `${activeSchedules} active`,

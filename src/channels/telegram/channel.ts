@@ -1,10 +1,9 @@
 /** The Telegram connector: the bot's connection, and what the core asks of it. */
 import { Bot } from "grammy";
-import type { InlineKeyboardMarkup, ManagedBotUpdated, Message, Update } from "grammy/types";
+import type { InlineKeyboardMarkup, Message, Update } from "grammy/types";
 import type {
   Inbox,
   LostFile,
-  MadeBot,
   MessageCommandAction,
   MessageResponder,
   MessagingChannel,
@@ -23,7 +22,6 @@ import { DraftTraffic } from "./draft-traffic.js";
 import type { FileSource } from "./inbound-files.js";
 import { uploadLimitMegabytes } from "./limits.js";
 import { registerCommands, registerMenuButton } from "./menu.js";
-import { newBotLink } from "./new-bot.js";
 import { isPersonalChat, type TelegramPlace, telegramChatIds } from "./place.js";
 import { TelegramPolling } from "./polling.js";
 import { TelegramPoster } from "./poster.js";
@@ -57,7 +55,6 @@ export class TelegramChannel implements MessagingChannel {
   readonly #seenUpdates = new Set<string>();
   #receiver: TelegramReceiver | undefined;
   #polling: TelegramPolling | undefined;
-  #botMade: ((bot: MadeBot) => Promise<string | undefined>) | undefined;
 
   public constructor(
     token: string,
@@ -122,7 +119,6 @@ export class TelegramChannel implements MessagingChannel {
             "message_reaction",
             "my_chat_member",
             "stopped_message_generation",
-            "managed_bot",
           ],
         },
         retryInterval: "exponential",
@@ -146,18 +142,6 @@ export class TelegramChannel implements MessagingChannel {
 
   public isAuthorizedAdmin(principal: ProviderReference): boolean {
     return this.isAuthorized(principal);
-  }
-
-  public get botName(): string | undefined {
-    return this.#bot.isInited() ? `@${this.#bot.botInfo.username}` : undefined;
-  }
-
-  public async newBotLink(name: string): Promise<string> {
-    return await newBotLink(this.#bot.api, this.#bot.botInfo, name);
-  }
-
-  public onBotMade(listener: (bot: MadeBot) => Promise<string | undefined>): void {
-    this.#botMade = listener;
   }
 
   public async stop(): Promise<void> {
@@ -268,31 +252,11 @@ export class TelegramChannel implements MessagingChannel {
       "stopped_message_generation",
       async (context) => await receiver.generationStopped(context.stoppedMessageGeneration),
     );
-    this.#bot.on("managed_bot", async ({ managedBot }) => await this.botMade(managedBot));
     this.#bot.catch((error) => {
       this.#logger.error("Telegram middleware failed", error.error, {
         updateId: error.ctx.update.update_id,
       });
     });
-  }
-
-  /** Anyone may make a bot by a link to this one: those of people it does not obey stay unused. */
-  private async botMade({ user, bot }: ManagedBotUpdated): Promise<void> {
-    if (this.#botMade === undefined || !this.#allowedUserIds.has(user.id)) return;
-    const made = async (): Promise<string | undefined> =>
-      await this.#botMade?.({
-        name: bot.first_name,
-        username: bot.username ?? String(bot.id),
-        token: await this.#bot.api.getManagedBotToken(bot.id),
-        ownerId: String(user.id),
-      });
-    const told = await made().catch((error: unknown) => {
-      this.#logger.error("Could not take up a new bot", error, { bot: bot.username });
-      return `Could not set up @${bot.username}: ${errorMessage(error)}`;
-    });
-    if (told === undefined) return;
-    const chat: TelegramPlace = { chatId: user.id, destination: { kind: "chat" } };
-    await this.publish(telegramDeliveryTarget(chat), { text: told });
   }
 
   private userId(principal: ProviderReference): number | undefined {
