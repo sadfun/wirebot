@@ -11,8 +11,6 @@ import { forward, forwardedHeaders } from "./forward.js";
 import { isLocalToken, localTelegramToken } from "./tokens.js";
 
 const route = /^(\/file)?\/bot([^/]*)(.*)$/su;
-/** The tokens of the bots this one manages, and who may use them: another Wirebot's may be among them. */
-const ofManagedBots = /managedbot/iu;
 
 export function telegramApi(botToken: string, apiBase: string, port: number): NativeApi {
   const local = localTelegramToken(botToken);
@@ -29,7 +27,6 @@ export function telegramApi(botToken: string, apiBase: string, port: number): Na
       if (match === null) return new Response("Not Found\n", { status: 404 });
       const [, file = "", token = "", rest = ""] = match;
       if (!isLocalToken(decoded(token), local)) return unauthorized();
-      if (ofManagedBots.test(decoded(rest))) return notForAgents();
       const upstream = new URL(`${apiBase}${file}/bot${botToken}${rest}${url.search}`);
       const answer = await forward(
         request,
@@ -61,11 +58,6 @@ function decoded(segment: string): string {
   } catch {
     return segment;
   }
-}
-
-function notForAgents(): Response {
-  const description = "Forbidden: Wirebot keeps the bots that this one manages to itself";
-  return Response.json({ ok: false, error_code: 403, description }, { status: 403 });
 }
 
 function unauthorized(): Response {

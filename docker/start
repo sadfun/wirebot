@@ -9,10 +9,10 @@ PATH=/wirebot/boot
 
 mkdir -p /data/home /data/workspace /data/usr-local /data/linuxbrew
 
-# The agents work in /data/workspace. From 0.6 to 0.7.0-beta2 they did in `default` there, whose
-# files go back up, once, with a link in its place for the full paths written down since. So do
-# Claude's sessions, which it keeps by the folder they work in. What is a mount stays, and so does
-# what has a namesake above. The mark goes last, so that a start goes on with what is left to move.
+# The agents work in /data/workspace. In 0.6 they did in `default` there, whose files go back up,
+# once, with a link in its place for the full paths written down since. So do Claude's sessions,
+# which it keeps by the folder they work in. What is a mount stays, and so does what has a namesake
+# above. The mark goes last, so that a start goes on with what is left to move.
 default=/data/workspace/default
 claude=/data/claude-home/projects/-data-workspace
 moved=/data/.wirebot-workspaces
@@ -33,10 +33,6 @@ if [ -e "$moved" ] && [ "${WIREBOT_WORKSPACE:-$CODEX_WORKSPACE}" = /data/workspa
     [ -e "$default" ] || ln -s . "$default" || echo "Full paths with $default work no more." >&2
     [ -d "$default" ] && [ ! -L "$default" ] || rm "$moved"
   fi
-fi
-if [ -n "$(find /data/workspaces -mindepth 1 -maxdepth 1 -type d 2>/dev/null)" ]; then
-  echo "There are no workspaces any more. What they kept is in /data/workspaces; Wirebot's changelog" \
-    "says how to make a Wirebot of each." >&2
 fi
 
 # Links to the skills of an image that kept them in /opt/wirebot; Wirebot makes new ones.
