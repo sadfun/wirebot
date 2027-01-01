@@ -132,15 +132,24 @@ export class SlackEnvelopes {
   }
 
   private async interaction(payload: SlackInteractivePayload): Promise<void> {
-    const press = readPress(payload);
-    const own = press !== undefined && isWirebotAction(press.actionId);
-    this.#journal.write(payload, own);
-    if (own) await this.#handlers.press(press);
+    const own = payload.actions?.some(({ action_id }) => isWirebotAction(action_id ?? "")) ?? false;
+    this.#journal.write(own ? forJournal(payload) : payload, own);
+    const press = own ? readPress(payload) : undefined;
+    if (press !== undefined) await this.#handlers.press(press);
   }
 
   private async command(payload: SlackSlashCommandPayload): Promise<void> {
     const own = payload.command === wirebotSlashCommand;
-    this.#journal.write(payload, own);
+    this.#journal.write(own ? forJournal(payload) : payload, own);
     if (own) await this.#handlers.slashCommand(payload);
   }
+}
+
+/** Leave out reply credentials and the private sign-in link on a button or its message. */
+function forJournal(payload: SlackInteractivePayload | SlackSlashCommandPayload): object {
+  const omit = ["token", "response_url", "response_urls", "trigger_id", "message"];
+  const event = Object.fromEntries(Object.entries(payload).filter(([key]) => !omit.includes(key)));
+  if ("actions" in payload)
+    event.actions = payload.actions?.map((action) => ({ ...action, url: undefined }));
+  return event;
 }

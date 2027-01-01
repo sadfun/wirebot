@@ -7,6 +7,8 @@ import { slackErrorCode } from "./api.js";
 import type { SlackDirectory } from "./directory.js";
 import { isDirectChat } from "./message.js";
 
+type MembershipDirectory = Pick<SlackDirectory, "signedIn" | "askAbout">;
+
 /** Subset of a Slack user object that says what they are to the bot's workspace. */
 export interface SlackStanding {
   readonly team_id?: string;
@@ -25,11 +27,11 @@ const standingCacheTtlMs = 10 * 60 * 1_000;
 
 export class SlackAuthorization {
   readonly #admission: Admission;
-  readonly #directory: SlackDirectory;
+  readonly #directory: MembershipDirectory;
   readonly #logger: Logger;
   readonly #standings = new Map<string, Readonly<{ standing: Standing; checkedAt: number }>>();
 
-  public constructor(admission: Admission, directory: SlackDirectory, logger: Logger) {
+  public constructor(admission: Admission, directory: MembershipDirectory, logger: Logger) {
     this.#admission = admission;
     this.#directory = directory;
     this.#logger = logger;
@@ -45,18 +47,20 @@ export class SlackAuthorization {
     }
   }
 
-  /**
-   * The same of someone whose work was let in before; throws while Slack cannot
-   * say. A rule for a place is for the bot's own workspace: with a channel also
-   * for its guests there, and never for other companies' people or for bots.
-   */
+  /** A channel includes local guests. The whole workspace only includes full members. */
   public async stillLetsIn(userId: string, channel: string): Promise<boolean> {
-    if (this.isOwner(userId) || this.#admission.has("person", userId)) return true;
-    const byChannel = !isDirectChat(channel) && this.#admission.has("channel", channel);
-    const byWorkspace = this.#admission.has("workspace", this.#directory.signedIn().id);
-    if (!byChannel && !byWorkspace) return false;
+    const person = () => this.isOwner(userId) || this.#admission.has("person", userId);
+    const inChannel = () => !isDirectChat(channel) && this.#admission.has("channel", channel);
+    const inWorkspace = () => this.#admission.has("workspace", this.#directory.signedIn().id);
+    if (person()) return true;
+    if (!inChannel() && !inWorkspace()) return false;
+    // The owner can change any of the three rules while Slack answers.
     const standing = await this.standing(userId);
-    return standing === "member" || (standing === "guest" && byChannel);
+    return (
+      person() ||
+      (standing !== "outsider" && inChannel()) ||
+      (standing === "member" && inWorkspace())
+    );
   }
 
   public isOwner(userId: string): boolean {
@@ -82,11 +86,7 @@ export class SlackAuthorization {
 
 type Standing = "member" | "guest" | "outsider";
 
-/**
- * What someone is to the bot's workspace. Shared channels show outsiders too:
- * Slack Connect's are of a different team. Bots and deactivated accounts count
- * as such.
- */
+/** Slack Connect can include people from other teams. */
 export function standingOf(user: SlackStanding | undefined, teamId: string): Standing {
   if (user === undefined || user.team_id !== teamId) return "outsider";
   if (user.deleted === true || user.is_bot === true || user.is_stranger === true) return "outsider";

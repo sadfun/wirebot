@@ -5,7 +5,7 @@ import { AgentSettings } from "./agents/settings.js";
 import type { SharedResources } from "./agents/shared.js";
 import { RunMessages } from "./automations/answer.js";
 import { ScheduledRunsEngine } from "./automations/engine.js";
-import { isAllowed, Schedules } from "./automations/schedules.js";
+import { Schedules } from "./automations/schedules.js";
 import { AutomationStore } from "./automations/store.js";
 import { automationTool } from "./automations/tool.js";
 import { untilAnswered } from "./channels/connect.js";
@@ -130,7 +130,15 @@ export async function startWirebot(
 
     const store = new ConversationStore(storage);
     const settings = new WirebotSettingsStore(storage);
-    const access = accessFor(config, storage, settings, logger);
+    const configured = new Map<string, ConfiguredAccess>();
+    for (const name of connectorNames) {
+      const policy = config[name]?.access;
+      if (policy === undefined) continue;
+      configured.set(name, policy);
+      if (!policy.owner)
+        logger.warn(`Set ${name.toUpperCase()}_OWNER_ID to manage Wirebot from ${name}`);
+    }
+    const access = new Access(storage, settings, configured);
     const automations = new AutomationStore(storage);
     const records = new SessionRecords(storage);
     const tasks = new Tasks(storage);
@@ -189,12 +197,9 @@ export async function startWirebot(
       outboundDirectory,
       logger: logger.child({ component: "scheduled-runs" }),
     });
-    const mayGoOn = async (
-      person: ProviderReference,
-      target: ProviderReference,
-    ): Promise<boolean> =>
-      await untilAnswered(
-        async () => await isAllowed(channels, person, target),
+    const mayGoOn = (person: ProviderReference, target: ProviderReference) =>
+      untilAnswered(
+        async () => connectors.get(person.provider)?.letsIn(person, target) ?? false,
         () => false,
         ending,
         logger,
@@ -209,7 +214,7 @@ export async function startWirebot(
       workspace: config.workspace,
       logger: logger.child({ component: "scheduled-runs" }),
     });
-    const schedules = new Schedules({ store: automations, conversations, channels, chats });
+    const schedules = new Schedules({ store: automations, conversations, chats });
     const questions = new Questions();
     const delegations = new Delegations({
       storage,
@@ -387,24 +392,6 @@ function sharedResources(config: AppConfig): SharedResources {
     skills: join(config.dataDirectory, "shared", "skills"),
     instructions: join(config.dataDirectory, "shared", "AGENTS.md"),
   };
-}
-
-/** Whom each messenger's configuration names, and the rules the owner made. */
-function accessFor(
-  config: AppConfig,
-  storage: Database,
-  settings: WirebotSettingsStore,
-  logger: Logger,
-): Access {
-  const configured = new Map<string, ConfiguredAccess>();
-  for (const name of connectorNames) {
-    const messenger = config[name];
-    if (messenger === undefined) continue;
-    configured.set(name, messenger.access);
-    if (messenger.access.owner !== undefined) continue;
-    logger.warn(`Nobody can change the settings from ${name}: set ${name.toUpperCase()}_OWNER_ID`);
-  }
-  return new Access(storage, settings, configured);
 }
 
 function createChannels(

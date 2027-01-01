@@ -1,19 +1,12 @@
 /** The Access page: each messenger's owner, whom they let in, and a search for whom to let in besides. */
-import {
-  Building2,
-  Hash,
-  type LucideIcon,
-  MessagesSquare,
-  Server,
-  UserPlus,
-  X,
-} from "lucide-react";
+import { Building2, Hash, MessagesSquare, Server, UserPlus, X } from "lucide-react";
 import { type ReactElement, useEffect, useState } from "react";
 import type { Known, RuleKind } from "../core/access.js";
+import { capitalize } from "../shared/text.js";
 import type { AccessView, MessengerAccess } from "./access.js";
-import { requestAccess, requestAccessSearch, requestLetIn, requestShutOut } from "./api.js";
+import { changeAccess, requestAccess, requestAccessSearch } from "./api.js";
 import { ConfirmDialog } from "./dialogs.js";
-import { messageOf } from "./shared.js";
+import { messageOf, useAsync } from "./shared.js";
 import { notifyHaptic } from "./telegram.js";
 import {
   Avatar,
@@ -31,11 +24,6 @@ import {
   Spinner,
 } from "./ui.js";
 
-const names: Readonly<Record<string, string>> = {
-  telegram: "Telegram",
-  slack: "Slack",
-  discord: "Discord",
-};
 const kindNames: Readonly<Record<RuleKind, string>> = {
   person: "people",
   chat: "groups",
@@ -43,15 +31,11 @@ const kindNames: Readonly<Record<RuleKind, string>> = {
   server: "servers",
   workspace: "the workspace",
 };
-/** Where a search does not find everyone, whom it does. */
 const searchHints: Readonly<Record<string, string>> = {
-  telegram:
-    "Telegram has no search for bots. Here are the people who wrote to yours and the groups it is in; anyone else is found by their numeric ID.",
-  discord:
-    "People are found by how their name begins, on the servers your bot is in, and anyone by their user ID.",
+  telegram: "Search people and groups the bot has seen, or enter a user ID.",
+  discord: "Enter the start of a name on a shared server, or a user ID.",
 };
 
-/** Makes a change and shows what came of it. */
 type Change = (make: () => Promise<AccessView>) => Promise<void>;
 
 export function AccessPage(): ReactElement {
@@ -120,7 +104,7 @@ function MessengerSection({ access, busy, change }: MessengerSectionProps): Reac
           </Button>
         }
       >
-        {names[messenger] ?? messenger}
+        {capitalize(messenger)}
       </SectionLabel>
       {adding ? <LetIn access={access} busy={busy} change={change} /> : undefined}
       <Group>
@@ -152,7 +136,7 @@ function MessengerSection({ access, busy, change }: MessengerSectionProps): Reac
                   size="s"
                   aria-label={`Remove ${rule.name}`}
                   disabled={busy}
-                  onClick={() => void change(() => requestShutOut(messenger, rule))}
+                  onClick={() => void change(() => changeAccess("DELETE", messenger, rule))}
                 >
                   <X aria-hidden="true" />
                 </Button>
@@ -168,32 +152,20 @@ function MessengerSection({ access, busy, change }: MessengerSectionProps): Reac
 function LetIn({ access, busy, change }: MessengerSectionProps): ReactElement {
   const { messenger, kinds, rules } = access;
   const [words, setWords] = useState("");
-  const [found, setFound] = useState<readonly Known[]>();
-  /** What they were found by: once it is another word, a row is not to be pressed by mistake. */
-  const [foundBy, setFoundBy] = useState("");
-  const [error, setError] = useState<string>();
-  /** So many people that it takes a second word. */
+  const [query, setQuery] = useState("");
   const [wide, setWide] = useState<Known>();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: whoever was let in is to go from the list.
   useEffect(() => {
-    let isCurrent = true;
-    const show = (known: readonly Known[] | undefined, failure?: string): void => {
-      if (!isCurrent) return;
-      setFound(known);
-      setFoundBy(words);
-      setError(failure);
-    };
-    const search = (): void => {
-      requestAccessSearch(messenger, words).then(show, (reason) => show([], messageOf(reason)));
-    };
-    const timer = window.setTimeout(search, words === "" ? 0 : 250);
-    return () => {
-      isCurrent = false;
-      window.clearTimeout(timer);
-    };
-  }, [messenger, words, rules]);
+    const timer = window.setTimeout(() => setQuery(words), words === "" ? 0 : 250);
+    return () => window.clearTimeout(timer);
+  }, [words]);
+  // Only show results for the current text and list, including while a new search is pending.
+  const { value, error } = useAsync(
+    async () => ({ query, rules, rows: await requestAccessSearch(messenger, query) }),
+    [messenger, query, rules],
+  );
+  const found = value?.query === words && value.rules === rules ? value.rows : undefined;
   const letIn = async (known: Known): Promise<void> => {
-    await change(() => requestLetIn(messenger, known));
+    await change(() => changeAccess("POST", messenger, known));
     setWide(undefined);
   };
   const sought = new Intl.ListFormat("en", { type: "disjunction" }).format(
@@ -208,8 +180,9 @@ function LetIn({ access, busy, change }: MessengerSectionProps): ReactElement {
         value={words}
         onChange={(event) => setWords(event.target.value)}
       />
-      {error === undefined ? undefined : <Notice tone="error">{error}</Notice>}
-      {found === undefined ? (
+      {error !== undefined && words === query ? (
+        <Notice tone="error">{error}</Notice>
+      ) : found === undefined ? (
         <Spinner />
       ) : found.length === 0 ? undefined : (
         <Group>
@@ -220,7 +193,7 @@ function LetIn({ access, busy, change }: MessengerSectionProps): ReactElement {
               label={known.name}
               detail={known.detail}
               after={<UserPlus className="row-chevron" aria-hidden="true" />}
-              disabled={busy || foundBy !== words}
+              disabled={busy}
               onClick={() => {
                 if (known.kind === "server" || known.kind === "workspace") setWide(known);
                 else void letIn(known);
@@ -249,12 +222,7 @@ function LetIn({ access, busy, change }: MessengerSectionProps): ReactElement {
   );
 }
 
-const placeIcons: Readonly<Record<Exclude<RuleKind, "person">, LucideIcon>> = {
-  chat: MessagesSquare,
-  channel: Hash,
-  server: Server,
-  workspace: Building2,
-};
+const placeIcons = { chat: MessagesSquare, channel: Hash, server: Server, workspace: Building2 };
 
 /** Someone's picture; without one a person's letters, or the sign of what a place is. */
 function Face({ known: { kind, id, name, picture } }: { readonly known: Known }): ReactElement {

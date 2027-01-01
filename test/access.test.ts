@@ -3,13 +3,13 @@ import { afterEach, describe, expect, mock, test } from "bun:test";
 import { cpSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Channel } from "discord.js";
-import type { Message } from "grammy/types";
+import type { Channel, Interaction } from "discord.js";
+import type { CallbackQuery, Message } from "grammy/types";
 import type { DiscordPostOptions } from "../src/channels/discord/api.js";
 import { isLetIn as isLetInToDiscord } from "../src/channels/discord/chat.js";
+import { DiscordInteractions, type InteractionHost } from "../src/channels/discord/interactions.js";
 import { DiscordResponder } from "../src/channels/discord/reply.js";
 import { SlackAuthorization, type SlackStanding } from "../src/channels/slack/authorization.js";
-import type { SlackDirectory } from "../src/channels/slack/directory.js";
 import { TelegramReceiver } from "../src/channels/telegram/receiver.js";
 import type { TelegramAnswering } from "../src/channels/telegram/responder.js";
 import { loadAppConfig } from "../src/config/env.js";
@@ -97,6 +97,7 @@ test("Telegram takes the owner, those let in, and everyone in a group that is le
   access.letIn("telegram", person("2"));
   access.letIn("telegram", { kind: "chat", id: "-100", name: "Team" });
   const received: InboundMessage[] = [];
+  const press = mock(async () => {});
   const sendMessage = mock(async (_chat: number, _text: string) => undefined);
   const receiver = new TelegramReceiver({
     inbox: {
@@ -109,7 +110,7 @@ test("Telegram takes the owner, those let in, and everyone in a group that is le
     files: { api: {} as never, apiRoot: "", botToken: "", directory: "" },
     answering: {
       api: { sendMessage },
-      questions: { expects: () => false },
+      questions: { expects: () => false, press },
     } as unknown as TelegramAnswering,
     logger,
   });
@@ -136,6 +137,11 @@ test("Telegram takes the owner, those let in, and everyone in a group that is le
   expect(await write(4, -100, true)).toBeUndefined();
   expect(sendMessage.mock.calls).toEqual([[3, notLetInText]]);
   expect(access.met("telegram")).toMatchObject([{ kind: "person", id: "3", name: "Somebody" }]);
+  const button = { data: "q:0123456789abcdef:0", from: { id: 2 } } as CallbackQuery;
+  await receiver.press(button);
+  access.shutOut("telegram", person("2"));
+  await receiver.press(button);
+  expect(press).toHaveBeenCalledTimes(1);
 });
 
 test("Slack asks what someone is to the workspace before a place lets them in", async () => {
@@ -149,7 +155,7 @@ test("Slack asks what someone is to the workspace before a place lets them in", 
   const directory = {
     signedIn: () => ({ id: "T1", name: "Team" }),
     askAbout: async (id: string) => people[id],
-  } as unknown as SlackDirectory;
+  };
   const letIn = async (rule: Subject, channel: string): Promise<readonly string[]> => {
     const access = accessTo("slack");
     access.letIn("slack", { ...rule, name: "Rule" });
@@ -164,6 +170,24 @@ test("Slack asks what someone is to the workspace before a place lets them in", 
   expect(await letIn({ kind: "channel", id: "C1" }, "C1")).toEqual(["1", "MEMBER", "GUEST"]);
   expect(await letIn({ kind: "channel", id: "C1" }, "C2")).toEqual(["1"]);
   expect(await letIn({ kind: "person", id: "OUTSIDER" }, "D1")).toEqual(["1", "OUTSIDER"]);
+});
+
+test("Slack applies changes made while it looks up the author of a scheduled run", async () => {
+  const access = accessTo("slack");
+  const rule = { kind: "channel", id: "C1", name: "Team" } as const;
+  access.letIn("slack", rule);
+  const lookup = Promise.withResolvers<SlackStanding>();
+  const directory = {
+    signedIn: () => ({ id: "T1", name: "Team" }),
+    askAbout: () => lookup.promise,
+  };
+  const auth = new SlackAuthorization(access.for("slack"), directory, logger);
+  const check = auth.stillLetsIn("U2", "C1");
+  access.shutOut("slack", rule);
+  lookup.resolve({ team_id: "T1" });
+  expect(await check).toBe(false);
+  access.letIn("slack", person("U2"));
+  expect(await auth.letsIn("U2", "C1")).toBe(true);
 });
 
 test("Discord lets in by server, and by channel with its threads", () => {
@@ -182,6 +206,22 @@ test("Discord lets in by server, and by channel with its threads", () => {
   expect(letIn({ kind: "channel", id: "C" }, "S", "thread", "C")).toBe(true);
   expect(letIn({ kind: "channel", id: "C" }, "S", "thread", "other")).toBe(false);
   expect(letIn({ kind: "person", id: "2" }, null, "DM")).toBe(true);
+});
+
+test("Discord checks access again when a person answers a question", () => {
+  const press = mock(async () => {});
+  const host = { questions: { owns: () => true, press }, letsIn: () => false, logger };
+  const interactions = new DiscordInteractions(host as unknown as InteractionHost);
+  const button = {
+    user: { id: "2" },
+    isCommand: () => false,
+    isAutocomplete: () => false,
+    isChatInputCommand: () => false,
+    isButton: () => true,
+    reply: async () => {},
+  } as unknown as Interaction;
+  expect(interactions.take(button)).toBe(true);
+  expect(press).not.toHaveBeenCalled();
 });
 
 test("Discord gives a provider's sign-in link in the chat, and Wirebot's own only to who asked", async () => {

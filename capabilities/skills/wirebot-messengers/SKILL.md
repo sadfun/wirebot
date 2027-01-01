@@ -38,7 +38,7 @@ Wirebot appends every event the bot receives to `$WIREBOT_EVENTS/<messenger>.jso
 {"at": "2026-12-27T09:00:00.000Z", "to_wirebot": false, "event": { ...the messenger's own payload... }}
 ```
 
-- `event` is Telegram's Update, Slack's Events API `event` (or an interactive payload such as `block_actions`, a slash command's, Wirebot's being `/wirebot`, or `app_rate_limited` when Slack leaves out events past the app's hourly limit), or Discord's Gateway dispatch `{"t": "MESSAGE_CREATE", "d": {...}}`, unchanged.
+- `event` is Telegram's Update, Slack's Events API `event` (or an interactive payload such as `block_actions`, a slash command's, Wirebot's being `/wirebot`, or `app_rate_limited` when Slack leaves out events past the app's hourly limit), or Discord's Gateway dispatch `{"t": "MESSAGE_CREATE", "d": {...}}`. For Wirebot's own commands and controls, the journal omits Discord interaction tokens, Slack reply credentials and the original message and links attached to Slack buttons.
 - `to_wirebot: true` marks what Wirebot took as its own: a message it gave to an agent session or ran as a command, a press of its own button. A session already answers those: a script must not.
 - The bot's own messages and its edits of them are not in it, nor what only the connection is made of (Discord's READY, RESUMED and the servers' state at the start). Each event is there once, unless Wirebot stopped before Telegram or Slack heard that it arrived: they may send it again when Wirebot starts.
 - Reactions are in it, on Slack and Discord the bot's own too, with the bot as their user. On Telegram only people's, none in a channel, and in a group only where the bot is an administrator.

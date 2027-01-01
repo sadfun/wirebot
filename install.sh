@@ -342,20 +342,17 @@ ensure_docker() {
 
 load_env() {
   [ -s .env ] || return 0
-  env_owner=''
-  while IFS='=' read -r env_key env_value || [ -n "$env_key" ]; do
-    case " $(echo $MANAGED) " in
-      *" $env_key "*)
-        # A list of the owner alone is the installer's (see MANAGED): with a new owner it is a new one.
-        case $env_key in
-          *_OWNER_ID) env_owner=$env_value ;;
-          *_ALLOWED_USER_IDS) [ "$env_value" != "$env_owner" ] || continue ;;
-        esac
-        eval "env_current=\$$env_key"
-        [ -n "$env_current" ] || eval "$env_key=\$env_value"
-        ;;
+  for env_key in $MANAGED; do
+    eval "env_current=\$$env_key"
+    [ -z "$env_current" ] || continue
+    env_line=$(grep -m1 "^$env_key=" .env) || continue
+    env_value=${env_line#*=}
+    # Regenerate an old image's single-owner list when this messenger's owner changes.
+    case $env_key in
+      *_ALLOWED_USER_IDS) grep -Fxq "${env_key%_ALLOWED_USER_IDS}_OWNER_ID=$env_value" .env && continue ;;
     esac
-  done <.env
+    eval "$env_key=\$env_value"
+  done
   info "Found an existing .env; keeping its settings unless you change them."
 }
 
@@ -1111,6 +1108,14 @@ self_test() {
   check kept-name "$(compose_name "$TMP/docker-compose.yml")" wirebot-pets
   check kept-port "$(compose_port "$TMP/docker-compose.yml")" 8790
   check kept-image "$(compose_image "$TMP/docker-compose.yml")" example.com/wirebot:1.2.3-beta4
+  (
+    cd "$TMP"
+    printf '%s\n' TELEGRAM_ALLOWED_USER_IDS=42 TELEGRAM_OWNER_ID=42 DISCORD_ALLOWED_USER_IDS=42 >.env
+    TELEGRAM_OWNER_ID=43 TELEGRAM_ALLOWED_USER_IDS='' DISCORD_ALLOWED_USER_IDS='' G_INFO=''
+    load_env >/dev/null
+    check previous-owner "$TELEGRAM_ALLOWED_USER_IDS" ''
+    check other-messenger "$DISCORD_ALLOWED_USER_IDS" 42
+  )
   printf "      - '0.0.0.0:8800:8787/tcp' # mine\n" >"$TMP/own.yml"
   check own-port "$(compose_port "$TMP/own.yml")" 8800
   printf '      - 8801:8787\n' >"$TMP/own.yml"

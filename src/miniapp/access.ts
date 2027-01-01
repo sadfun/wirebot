@@ -12,10 +12,10 @@ import {
 } from "../core/access.js";
 import type { MessagingChannel } from "../core/channel.js";
 import { kept, withTimeout } from "../shared/async.js";
+import { trimInsertionOrderedMap } from "../shared/collections.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 
 export interface AccessView {
-  /** Whether the agents are kept from the file this is in, as they are in the container. */
   readonly isolated: boolean;
   readonly messengers: readonly MessengerAccess[];
 }
@@ -37,7 +37,6 @@ const ruleSchema = z.strictObject({
 
 const shownAtOnce = 20;
 const searchTimeoutMs = 20_000;
-/** A page does not wait long for names and pictures: without them it shows what the rules say. */
 const lookUpTimeoutMs = 4_000;
 const knownForMs = 10 * 60_000;
 
@@ -81,12 +80,20 @@ export class AccessController {
     return { isolated: this.#isolated, messengers };
   }
 
-  /** Whom the owner could let in besides: of those the messenger finds, and of those the bot met. */
   public async search(messenger: string, words: string): Promise<readonly Known[]> {
-    const isNew = (known: Known): boolean =>
-      !this.#access.isLetIn(messenger, known) &&
-      !(known.kind === "person" && known.id === this.#access.ownerOf(messenger));
-    const met = matching(this.#access.met(messenger).filter(isNew), words).slice(0, shownAtOnce);
+    const owner = this.#access.ownerOf(messenger);
+    const candidates = (people: readonly Known[]): Known[] => {
+      const rules = this.#access.rules(messenger);
+      const result: Known[] = [];
+      for (const known of people) {
+        if (known.kind === "person" && known.id === owner) continue;
+        if (this.#access.has(messenger, known, rules)) continue;
+        if (!result.some((other) => isSame(known, other))) result.push(known);
+        if (result.length === shownAtOnce) break;
+      }
+      return result;
+    };
+    const met = candidates(matching(this.#access.met(messenger), words));
     const [found, lately] = await Promise.all([
       withTimeout(
         this.directory(messenger).search(words.trim()),
@@ -97,17 +104,12 @@ export class AccessController {
       }),
       Promise.all(met.map(async (known) => await this.known(messenger, known))),
     ]);
-    return [...found, ...lately]
-      .filter(
-        (known, index, all) =>
-          all.findIndex((other) => isSame(known, other)) === index && isNew(known),
-      )
-      .slice(0, shownAtOnce);
+    return candidates([...found, ...lately]);
   }
 
   public letIn(input: unknown): void {
     const { messenger, ...known } = ruleSchema.parse(input);
-    if (!this.directory(messenger).kinds.includes(known.kind)) {
+    if (!this.directory(messenger).kinds.includes(known.kind) || known.id === "*") {
       throw new BridgeError(`There is no ${known.kind} to let in there.`, "INVALID_ACCESS_RULE");
     }
     this.#access.letIn(messenger, known);
@@ -134,6 +136,7 @@ export class AccessController {
       this.#lookUps.get(key) ??
       kept(knownForMs, async () => await this.directory(messenger).lookUp({ kind, id }));
     this.#lookUps.set(key, lookUp);
+    trimInsertionOrderedMap(this.#lookUps, 1_000);
     const known = await withTimeout(lookUp(), lookUpTimeoutMs, "Too slow").catch(() => undefined);
     return { name: id, ...rule, ...known, kind, id };
   }

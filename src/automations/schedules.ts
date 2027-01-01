@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import type { Conversations } from "../conversation/service.js";
 import { parseSessionKey } from "../conversation/session.js";
-import { type MessagingChannel, type ProviderReference, sameReference } from "../core/channel.js";
+import { type ProviderReference, sameReference } from "../core/channel.js";
 import type { Chats } from "../core/chats.js";
 import { localTimeZone } from "../shared/environment.js";
 import { inOrder } from "./listing.js";
@@ -69,18 +69,7 @@ export interface ScheduleBinding {
 export interface SchedulesOptions {
   readonly store: AutomationStore;
   readonly conversations: Conversations;
-  readonly channels: readonly MessagingChannel[];
   readonly chats: Chats;
-}
-
-/** Whether a person is still let in to a chat. */
-export async function isAllowed(
-  channels: readonly MessagingChannel[],
-  person: ProviderReference,
-  target: ProviderReference,
-): Promise<boolean> {
-  const channel = channels.find((candidate) => candidate.name === person.provider);
-  return (await channel?.letsIn(person, target)) ?? false;
 }
 
 export class Schedules {

@@ -155,14 +155,13 @@ export class TelegramReceiver {
   public async press(query: CallbackQuery): Promise<void> {
     const { api, questions } = this.#reception.answering;
     const data = query.data ?? "";
-    if (!isOwnPress(data)) return;
+    if (!isOwnPress(data) || !this.letsIn(query.from, query.message?.chat.id)) return;
     const command = decodeCommandAction(data);
     if (command === undefined) {
       await questions.press(query);
       return;
     }
     const message = query.message as Message | undefined;
-    if (!this.letsIn(query.from, message?.chat.id)) return;
     const place = message === undefined ? undefined : telegramPlace(message);
     if (message === undefined || place === undefined) {
       await api.answerCallbackQuery(query.id, { text: "This action is unavailable." });

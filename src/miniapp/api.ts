@@ -104,19 +104,12 @@ export async function requestAccess(): Promise<AccessView> {
   return (await requestJson("/api/access", { method: "GET" })) as AccessView;
 }
 
-export async function requestLetIn(
+export async function changeAccess(
+  method: "POST" | "DELETE",
   messenger: string,
   { kind, id, name }: Known,
 ): Promise<AccessView> {
-  const init = { method: "POST", ...jsonBody({ messenger, kind, id, name }) };
-  return (await requestJson("/api/access", init)) as AccessView;
-}
-
-export async function requestShutOut(
-  messenger: string,
-  { kind, id, name }: Known,
-): Promise<AccessView> {
-  const init = { method: "DELETE", ...jsonBody({ messenger, kind, id, name }) };
+  const init = { method, ...jsonBody({ messenger, kind, id, name }) };
   return (await requestJson("/api/access", init)) as AccessView;
 }
 

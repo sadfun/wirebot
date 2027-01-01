@@ -101,7 +101,7 @@ The directory's name is what Docker knows it by, its volume (`wirebot-work_wireb
 
 Each messenger's bot has one **owner**, named by `TELEGRAM_OWNER_ID`, `SLACK_OWNER_ID` or `DISCORD_OWNER_ID`. It answers the owner alone, and only the owner reaches the settings: the web app, `/config`, `/web`, `/login`, `/logout` and `/restart`.
 
-To work in it with others, let them in under **Settings → Access**: search for them by name, and take them off the list any time. It takes effect with their next message.
+Under **Settings → Access**, search by name to grant access. Removing a rule affects the next message, button press or scheduled run. Work already accepted can finish. Someone covered by another rule keeps access.
 
 | Messenger | Whom you can let in                                                                                    |
 |-----------|--------------------------------------------------------------------------------------------------------|
@@ -262,7 +262,7 @@ An agent works with a messenger through the messenger's own Bot API, which model
 
 What an agent may do there is all the bot may do: the address passes every call on.
 
-Only Wirebot reads the bot's stream of incoming updates. Every event it receives is copied, as it comes, to `/data/events/<messenger>.jsonl`, a JSON line each, marked `to_wirebot` when Wirebot took it as its own (a message it gave to a session, a press of its own button), so that scripts can follow a chat, as many at once as you like, without taking anything from Wirebot: “watch #alerts and DM me when someone mentions me” works. Each file holds up to 50 MB before it is renamed `<messenger>.jsonl.1`, so the two keep about 100 MB per messenger. On Telegram, whose API keeps no history, the file is also the only record of what the bot saw.
+Only Wirebot reads the bot's stream of incoming updates. Wirebot records incoming events in `/data/events/<messenger>.jsonl`, a JSON line each, marked `to_wirebot` when Wirebot took it as its own (a message it gave to a session, a press of its own button), so that scripts can follow a chat, as many at once as you like, without taking anything from Wirebot: “watch #alerts and DM me when someone mentions me” works. For Wirebot's own commands and controls, the journal omits Discord interaction tokens, Slack reply credentials and the original message and links attached to Slack buttons. Each file holds up to 50 MB before it is renamed `<messenger>.jsonl.1`, so the two keep about 100 MB per messenger. On Telegram, whose API keeps no history, the file is also the only record of what the bot saw.
 
 A long-running script is kept up in the container by `runsvdir` (runit), which Wirebot starts: a directory `/data/services/<name>/` with an executable `run` in any language runs as long as Wirebot does, again after a restart or an image update, and again when it exits. The agents know how; `sv status /data/services/<name>` shows one.
 
@@ -342,7 +342,7 @@ Wirebot connects through the Discord Gateway with [discord.js](https://github.co
 
 Ask the agent naturally, for example, “Every weekday at 9, check this project for failed CI runs”, “In two hours, remind Anna in Slack about the release”, “On the first Monday of the month, post the open issues to #team” or “Revisit this task every hour and tell me only if something changed”. Every chat session gets Wirebot's `automation_update` tool, and Wirebot stores each schedule with an explicit time zone. A schedule runs once, at the time given, or repeatedly by a rule. A single run leaves the list once its own turn has ended; if it failed, it stays, paused, with the reason, and runs again when you give it a new time. What a task it handed over brings back is posted after, a failure too.
 
-The schedules are common to everyone who may use this Wirebot. `/schedules`, the agents and the web app show those of every chat, each with the chat it speaks in, and anyone allowed may change, pause or delete any of them. A run still works for the person who made the schedule, in its own chat, and only while that person is let in to that chat: when you take them off the list, it pauses. Sent in a group or in a Slack thread, `/schedules` shows the list to everyone there.
+Everyone with access can list, edit, pause or delete schedules across chats. Before each run Wirebot checks the current rules for its creator and destination. If none applies, the schedule pauses. Leaving a Telegram group, Slack channel or Discord server does not by itself pause a schedule. In a group or Slack thread, everyone there can see the reply to `/schedules`.
 
 The web app's **Schedules** tab makes schedules that run once, at a day and time, or repeatedly: every so many minutes or hours, daily, on weekdays, weekly, or by an RRULE of your own. Existing ones can be edited, paused, resumed or deleted there.
 
