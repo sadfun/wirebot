@@ -79,11 +79,7 @@ export class TestChannel implements MessagingChannel {
   public readonly unasked = new Map<string, Exchange>();
   #inbox: Inbox | undefined;
 
-  public isAuthorized(): boolean {
-    return true;
-  }
-
-  public isAuthorizedAdmin(): boolean {
+  public letsIn(): boolean {
     return true;
   }
 
@@ -218,7 +214,7 @@ export class Chat {
       context: {
         "e2e.ids": `E2E ids of this message: chat=${this.#key}, message_id=m${++nextMessage}.`,
       },
-      isAdmin: true,
+      isOwner: true,
       acknowledge: async () => {
         exchange.reactions.push("👀");
       },

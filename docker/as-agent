@@ -26,7 +26,7 @@ for file in write-file,truncate write-file ''; do
 done
 
 if [ "$uid" != 0 ] || [ -z "$file" ]; then
-  echo "Nothing here keeps the messengers' tokens and Wirebot itself from the agents: it needs a" \
+  echo "Nothing here keeps the messengers' tokens, Wirebot itself and its settings from the agents: it needs a" \
     "container that starts as root, with Linux 5.19 and Docker 23, or newer." >&2
 fi
 [ "$uid" = 0 ] || exec "$@"

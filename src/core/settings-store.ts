@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Database } from "../storage/database.js";
+import { ruleKinds } from "./access.js";
 
 const nameValue = z.strictObject({
   name: z.string().trim().min(1).max(200),
@@ -23,6 +24,13 @@ const mcpServerSchema = z.discriminatedUnion("type", [
   }),
 ]);
 
+/** Whom the owner lets in, with the name they had then (see `Access`). */
+const accessRuleSchema = z.strictObject({
+  kind: z.enum(ruleKinds),
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(200),
+});
+
 const settingsSchema = z.strictObject({
   remoteClientContext: z.boolean(),
   /** The agent new chats start with; null means the first one Wirebot runs. */
@@ -43,16 +51,20 @@ const settingsSchema = z.strictObject({
       (servers) => servers.every((server) => server.name !== "wirebot"),
       "The name wirebot belongs to Wirebot's own tools.",
     ),
+  /** The rules, by messenger; `Access` alone reads and changes them. */
+  access: z.record(z.string(), z.array(accessRuleSchema).max(1_000)),
 });
 
 export type WirebotSettings = z.infer<typeof settingsSchema>;
 export type McpServerSetting = z.infer<typeof mcpServerSchema>;
+export type AccessRule = z.infer<typeof accessRuleSchema>;
 
 const defaults: WirebotSettings = {
   remoteClientContext: true,
   defaultAgent: null,
   agentOptions: {},
   mcpServers: [],
+  access: {},
 };
 
 export class WirebotSettingsStore {

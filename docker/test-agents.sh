@@ -11,7 +11,7 @@ trap 'docker rm -f "$name" >/dev/null' EXIT
 # With no network Wirebot goes on asking for Telegram's address, until the agent below gives it one.
 # SYS_PTRACE is given to the container, as for a debugger, to see that no agent gets it.
 docker run -d --cap-add SYS_PTRACE --name "$name" --network none --hostname wirebot --add-host wirebot:127.0.0.1 -e WIREBOT_TUNNEL=off \
-  -e TELEGRAM_BOT_TOKEN=$token -e TELEGRAM_ALLOWED_USER_IDS=1 "$image" >/dev/null
+  -e TELEGRAM_BOT_TOKEN=$token -e TELEGRAM_OWNER_ID=1 "$image" >/dev/null
 # Runs its input as Wirebot starts an agent, beneath itself: by a service, which stands for one.
 agent() {
   docker exec -i "$name" as-agent bash -euc '
@@ -100,8 +100,12 @@ for user in "" sudo; do
   done
 done
 if sudo setpriv --bounding-set +sys_ptrace grep -q '^CapBnd.*[89a-f].\{4\}$' /proc/self/status; then fail "it has SYS_PTRACE"; fi
-for change in "cp /bin/true /wirebot/bin/wirebot" "rm /wirebot/boot/start" "mv /wirebot /opt/gone"; do
-  if sudo $change 2>/dev/null; then fail "$change"; fi
+test -s /data/wirebot/wirebot.db || fail "the database is not where this test looks for it"
+for change in "cp /bin/true /wirebot/bin/wirebot" "rm /wirebot/boot/start" "mv /wirebot /opt/gone" \
+  "tee -a /data/wirebot/wirebot.db" "truncate -s 0 /data/wirebot/wirebot.db" "mv /data/wirebot /data/home/" \
+  "rm /data/wirebot/wirebot.db" "touch /data/wirebot/new" "ln /data/wirebot/wirebot.db /data/home/db" \
+  "touch /data/events/new" "mkdir -p /data/records/new" "touch /data/outbound/new"; do
+  if sudo $change </dev/null 2>/dev/null; then fail "$change"; fi
 done
 if sudo mkdir /non 2>/dev/null; then fail "a folder can be made in /"; fi
 grep -q /usr/bin/ ~/caught || fail "the planted library did not load anywhere: this test is broken"
@@ -136,6 +140,6 @@ AGENT
 # What Wirebot could be made to send of itself: a link to its own /proc/self/environ.
 wirebot=$(docker exec "$name" pgrep -f ^/wirebot/lib/ld.so)
 environment=$(docker exec "$name" cat "/proc/$wirebot/environ" | tr '\0' '\n')
-grep -q ^TELEGRAM_ALLOWED_USER_IDS=1 <<<"$environment" || { echo "This test cannot see Wirebot's environment" >&2; exit 1; }
+grep -q ^TELEGRAM_OWNER_ID=1 <<<"$environment" || { echo "This test cannot see Wirebot's environment" >&2; exit 1; }
 if grep STOLEN <<<"$environment"; then echo "The token is in Wirebot's own environment" >&2; exit 1; fi
-echo "The agents reach neither the token nor Wirebot, and a read-only one changes nothing."
+echo "The agents reach neither the token nor Wirebot and its settings, and a read-only one changes nothing."

@@ -110,7 +110,7 @@ export class SlackInbound {
     ts: string | undefined,
   ): MessageContext {
     return nativeIds("slack", [
-      ["team", this.#reading.authorization.teamId],
+      ["team", this.#reading.directory.signedIn().id],
       ["channel", channel],
       ["thread_ts", threadTs],
       ["ts", ts],
@@ -122,7 +122,7 @@ export class SlackInbound {
     userId: string,
     { channel, threadTs }: SlackPlace,
     isDirect: boolean,
-  ): Promise<Pick<InboundMessage, "address" | "sender" | "isAdmin">> {
+  ): Promise<Pick<InboundMessage, "address" | "sender" | "isOwner">> {
     const { directory, authorization } = this.#reading;
     const displayName = await directory.personName(userId);
     const title = isDirect ? displayName : await this.threadTitle(channel);
@@ -141,7 +141,7 @@ export class SlackInbound {
           : {}),
       },
       sender: { id: userId, displayName },
-      isAdmin: authorization.isAdmin(userId),
+      isOwner: authorization.isOwner(userId),
     };
   }
 

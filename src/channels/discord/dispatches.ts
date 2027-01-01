@@ -95,7 +95,11 @@ export class DiscordDispatches {
       decide(false);
       return;
     }
-    this.wait(id, decide);
+    // Scripts need the token for their own interactions. Only Wirebot may answer its own.
+    if (t === "INTERACTION_CREATE") {
+      const own = this.#journal.hold({ t, d: { ...d, token: undefined } });
+      this.wait(id, (taken) => (taken ? own : decide)(taken));
+    } else this.wait(id, decide);
     // Once the client is ready, discord.js hands the connector the dispatch before this runs;
     // before, it keeps the dispatch until it is.
     if (this.#client.isReady()) queueMicrotask(() => this.decided(id, false));

@@ -119,6 +119,10 @@ export class DiscordResponder implements MessageResponder {
     const replyToMessageId = this.#answered ? undefined : this.#options.replyToMessageId;
     this.#answered = true;
     if ((await answer?.text(chunks, components)) === true) return;
+    if (options?.isPrivate === true) {
+      await this.sendText("Choose `/web` from the menu of commands: you alone see its answer.");
+      return;
+    }
     for (const [index, content] of chunks.entries()) {
       await api.postMessage({
         channelId,

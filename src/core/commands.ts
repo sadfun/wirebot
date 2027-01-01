@@ -160,8 +160,8 @@ const instanceCommands: ReadonlySet<string> = new Set([
   "restart",
 ]);
 
-/** Commands that change what everyone shares, for admins only. */
-export const instanceAdminCommands: ReadonlySet<string> = new Set([
+/** Commands that change what everyone shares, for the owner only. */
+export const ownerCommands: ReadonlySet<string> = new Set([
   "config",
   "web",
   "login",
@@ -169,9 +169,13 @@ export const instanceAdminCommands: ReadonlySet<string> = new Set([
   "restart",
 ]);
 
-/** Denial for instance-admin commands; connectors reuse it where they intercept /config. */
-export const instanceAdminOnlyText =
-  "This command changes Wirebot for everyone using it and is limited to its admins.";
+/** Denial for the owner's commands; connectors reuse it where they intercept /config. */
+export const ownerOnlyText =
+  "This command changes Wirebot for everyone using it: only its owner can run it.";
+
+/** What someone who is not let in is told, to them alone. */
+export const notLetInText =
+  "I answer only my owner and those they let in. If you know them, ask them to add you under Settings → Access.";
 
 /** Refusal of a command that answers in a direct chat alone; connectors reuse it where they intercept one. */
 export const privateChatOnlyText = "This command is available in a private bot chat only.";
@@ -189,7 +193,11 @@ export function isWirebotCommand(name: string): boolean {
   return name === "continue" || botCommands.some((entry) => entry.command === name);
 }
 
-export function helpText(place: CommandPlace, agentCommands: readonly string[]): string {
+export function helpText(
+  place: CommandPlace,
+  agentCommands: readonly string[],
+  isOwner: boolean,
+): string {
   const typed = (command: string): string => agentCommandText(place, command);
   const own = agentCommands.filter((name) => !isWirebotCommand(name));
   const agentLine =
@@ -199,7 +207,9 @@ export function helpText(place: CommandPlace, agentCommands: readonly string[]):
   return [
     "Send me a message and I'll work on it with this chat's provider.",
     "",
-    ...botCommands.map((entry) => `${typedWhereItWorks(place, entry)} — ${entry.help}`),
+    ...botCommands
+      .filter(({ command }) => isOwner || !ownerCommands.has(command))
+      .map((entry) => `${typedWhereItWorks(place, entry)} — ${entry.help}`),
     "",
     agentLine,
   ].join("\n");

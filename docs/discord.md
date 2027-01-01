@@ -43,35 +43,22 @@ permission requests reach the conversation. When you ask to watch it, it gets a 
 its own in a text channel, with the same two thread permissions; a DM has no threads, so name a
 channel there.
 
-## 3. Copy allowed user IDs
+## 3. Copy your user ID
 
-Wirebot authorizes people by Discord user snowflake, never by mutable username or server role.
-Enable **Developer Mode** in Discord's advanced settings, right-click each allowed user, and choose
-**Copy User ID**.
-
-Add the connector to `.env`:
+Enable **Developer Mode** in Discord's advanced settings, right-click your own name, and choose
+**Copy User ID**. Add the connector to `.env`:
 
 ```dotenv
 DISCORD_BOT_TOKEN=replace-me
-DISCORD_ALLOWED_USER_IDS=123456789012345678,234567890123456789
+DISCORD_OWNER_ID=123456789012345678
 ```
 
-Every listed user may talk to the agents and answer their questions. Nobody else can give the bot
-work or press its buttons. To restrict instance-wide commands such as login, logout, restart, and
-settings while still letting a broader set use the agents, add:
-
-```dotenv
-DISCORD_ADMIN_USER_IDS=123456789012345678
-```
-
-When `DISCORD_ADMIN_USER_IDS` is unset, every allowed user is an admin. All Discord connector
-variables are stripped from the environments of the agents, cloudflared, and other child
-processes.
-
-All allowed Discord users operate the same Wirebot installation: they share its agents' accounts,
-workspace, and instance settings. An allowed user ID is authorized anywhere the bot is installed,
-not only in one server, so keep both the allowlist and the bot's server membership intentionally
-small.
+The bot answers you, its owner, alone, and only you run `/config`, `/web`, `/login`, `/logout` and
+`/restart`. You let others in under **Settings → Access** of the web app, which `/web` opens: a
+person, everyone on a server, or everyone in one of its channels with its threads. People are found
+by how their name begins, on the servers the bot is in, or anywhere by their user ID. Those let in
+with a server or a channel cannot write to the bot in direct messages. See
+[Who may use it](../README.md#who-may-use-it) for what they share with you.
 
 ## 4. Start and use it
 
@@ -92,8 +79,8 @@ thread or the channel around one itself when that would help: so you can discuss
 then write `@Wirebot what do you think?`. When you reply to a message, the agent gets that message
 with its files.
 
-People who are not on the allowlist cannot give the bot work, but the agent can read what they write
-where the bot can read.
+People who are not let in cannot give the bot work, but the agent can read what they write where the
+bot can read.
 
 ### Commands
 
@@ -129,10 +116,9 @@ In a server each thread is its own conversation, so commands about a conversatio
 the thread sees the answers of `/new`, `/stop`, `/model` and `/agent`; the answers of the others are
 for you alone.
 
-`/config` and `/web` give bot admins a private browser sign-in link. It expires after 5 minutes and
-works once; the browser session lasts 12 hours. Set `PUBLIC_URL` to an HTTPS origin or use the
-automatic quick tunnel. Without either, `/config` opens a settings menu in the chat. Browser access
-follows `DISCORD_ADMIN_USER_IDS`, not Discord's server roles.
+`/config` and `/web` give the owner a private browser sign-in link, when picked from the menu: only
+there can the bot answer so that the agents do not see it. It expires after 5 minutes and works once; the browser session lasts 12 hours. Set `PUBLIC_URL` to an HTTPS origin or use the
+automatic quick tunnel. Without either, `/config` opens a settings menu in the chat.
 
 ### Questions and approvals
 
@@ -159,7 +145,7 @@ messages. A file that is too large, or that the bot may not attach, is named und
 
 ### Scheduled runs
 
-The schedules are the same list for everyone allowed; new ones made in the web app speak in the
+The schedules are the same list for everyone let in; new ones made in the web app speak in the
 private chat you asked for the link in. A run's answer is posted in the direct message or thread it
 was made in, and a run with nothing to tell posts nothing. A run whose prompt names other chats or
 people writes to them through Discord's own API. **Continue this run** switches the chat to the

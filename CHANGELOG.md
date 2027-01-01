@@ -2,6 +2,22 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.7.0-beta5] - 2027-01-02
+
+### Added
+
+- **Access**: each messenger's bot has one owner and answers them alone, until they let others in under **Settings → Access**: a person, everyone in a Telegram group, in a Slack channel or the whole workspace, on a Discord server or in one of its channels. People and places come up by name as you type. See [Who may use it](README.md#who-may-use-it).
+- Whoever writes to the bot and is not let in is told so.
+- The installer asks for your own ID in each messenger, or takes it as `--telegram-owner-id`, `--slack-owner-id` and `--discord-owner-id`.
+
+### Changed
+
+- `TELEGRAM_OWNER_ID`, `SLACK_OWNER_ID` and `DISCORD_OWNER_ID` name the owners in `.env`. Only they reach the settings: the web app, `/config`, `/web`, `/login`, `/logout` and `/restart`. Without them the first of `…_ADMIN_USER_IDS`, or else of `…_ALLOWED_USER_IDS`, is the owner, and the others on the list stay let in, but no longer reach the settings.
+- **Docker**: the agents cannot change Wirebot's database any more, with `sudo` neither, so nobody you let in can have one change the settings or who may use Wirebot. The database moves to `/data/wirebot`: copy the volume first if you may want to go back to an older version. Nor can agents change `/data/events`, `/data/records` and `/data/outbound`, or make a file or a folder directly in `/data`.
+- **Slack** and **Discord**: only you see the sign-in link to the web app. In Discord, pick `/web` or `/config` from the menu. In Telegram it cannot be forwarded.
+- The installer, run again, keeps the image it finds until you name another with `--image`. It used to go back to `latest`, which is older than a beta.
+- This replaces the access of 0.7.0-beta4 by a smaller one, which keeps its settings and its list. Choosing people in Telegram's own window and **Open in a browser** are gone.
+
 ## [0.7.0-beta3] - 2027-01-01
 
 ### Added

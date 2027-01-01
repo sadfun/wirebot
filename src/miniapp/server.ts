@@ -14,6 +14,7 @@ import {
 } from "../channels/telegram/references.js";
 import { BridgeError } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
+import type { AccessController } from "./access.js";
 import { validateTelegramInitData } from "./auth.js";
 import { type AppPrincipal, type BrowserAuth, sessionLifetimeMs } from "./browser-auth.js";
 import type { MiniAppController } from "./controller.js";
@@ -39,7 +40,6 @@ const staticAssets = new Map<string, StaticAsset>([
 ]);
 const scheduleErrorStatus: Readonly<Record<ScheduleError["code"], number>> = {
   invalid: 400,
-  forbidden: 403,
   not_found: 404,
   conflict: 409,
 };
@@ -58,6 +58,7 @@ export interface MiniAppServerOptions {
   /** The bot whose button opens the Mini App. */
   readonly telegramBotToken: string | undefined;
   readonly controller: MiniAppController;
+  readonly access: AccessController;
   readonly schedules: Pick<Schedules, "list" | "create" | "update" | "delete">;
   readonly logger: Logger;
   readonly assetDirectory?: string;
@@ -265,6 +266,30 @@ export class MiniAppServer {
       return;
     }
 
+    if (url.pathname === "/api/access") {
+      const { access } = this.options;
+      if (request.method === "POST") access.letIn(await this.readJson(request));
+      else if (request.method === "DELETE") access.shutOut(await this.readJson(request));
+      else if (request.method !== "GET") {
+        this.methodNotAllowed(response, "GET, POST, DELETE");
+        return;
+      }
+      this.sendJson(response, 200, await access.view());
+      return;
+    }
+
+    if (url.pathname === "/api/access/search") {
+      if (request.method === "GET") {
+        const messenger = url.searchParams.get("messenger") ?? "";
+        const words = url.searchParams.get("words") ?? "";
+        const found = await this.options.access.search(messenger, words.slice(0, 200));
+        this.sendJson(response, 200, { found });
+        return;
+      }
+      this.methodNotAllowed(response, "GET");
+      return;
+    }
+
     if (url.pathname === "/api/agents/restart") {
       if (request.method === "POST") {
         // Agents restart once their running turns finish, which can outlast a request.
@@ -291,14 +316,14 @@ export class MiniAppServer {
     const { schedules } = this.options;
     if (pathname === "/api/schedules") {
       if (request.method === "GET") {
-        this.sendJson(response, 200, { schedules: await schedules.list(scope.owner) });
+        this.sendJson(response, 200, { schedules: schedules.list() });
         return;
       }
       if (request.method === "POST") {
         const { idempotency_key: attempt, ...input } = webCreateSchema.parse(
           await this.readJson(request),
         );
-        this.sendJson(response, 201, { schedule: await schedules.create(input, scope, attempt) });
+        this.sendJson(response, 201, { schedule: schedules.create(input, scope, attempt) });
         return;
       }
       this.methodNotAllowed(response, "GET, POST");
@@ -310,12 +335,12 @@ export class MiniAppServer {
       const { expected_revision: revision, ...changes } = webUpdateSchema.parse(
         await this.readJson(request),
       );
-      const schedule = await schedules.update(scope.owner, id, changes, revision);
+      const schedule = schedules.update(id, changes, revision);
       this.sendJson(response, 200, { schedule });
       return;
     }
     if (request.method === "DELETE") {
-      await schedules.delete(scope.owner, id);
+      schedules.delete(id);
       this.sendJson(response, 200, { deleted: true, id });
       return;
     }
@@ -334,7 +359,7 @@ export class MiniAppServer {
         maxAgeSeconds: MAX_AUTH_AGE_SECONDS,
       });
       const scope = telegramScheduleScope(user.id);
-      await browserAuth.requireAdmin(scope);
+      await browserAuth.requireOwner(scope);
       return scope;
     }
     this.requireBrowserRequest(request);

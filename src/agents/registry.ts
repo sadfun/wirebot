@@ -68,7 +68,11 @@ export class Agents {
         );
         await ensureDirectory(home);
         await profile.prepare?.(home, container);
-        const command = adapterCommand(profile, home, workspace, container, environment);
+        const adapter = adapterCommand(profile, home, workspace, container, environment);
+        // In the container no agent can change Wirebot's settings (docker/apart).
+        const command = container
+          ? { ...adapter, command: "apart", args: [adapter.command, ...adapter.args] }
+          : adapter;
         const agent = new AcpAgent(
           profile.id,
           profile.name,

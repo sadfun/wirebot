@@ -10,17 +10,24 @@ import {
   type Client,
   type Interaction,
   MessageFlags,
+  type RepliableInteraction,
   type StringSelectMenuInteraction,
 } from "discord.js";
 import type { InboundCommand, InboundMessage, Inbox } from "../../core/channel.js";
-import { agentCommandName, isConversationCommand } from "../../core/commands.js";
+import {
+  agentCommandName,
+  isConversationCommand,
+  notLetInText,
+  ownerOnlyText,
+  privateChatOnlyText,
+} from "../../core/commands.js";
 import { withTimeout } from "../../shared/async.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { compactTruncate } from "../../shared/text.js";
 import { decodeCommandAction } from "../command-actions.js";
 import { nativeIds } from "../native-ids.js";
-import { discordAddress } from "./chat.js";
+import { type DiscordPlace, discordAddress } from "./chat.js";
 import { CommandAnswer } from "./command-answer.js";
 import { commandOf, isAnsweredInPrivate, menuChoices } from "./commands.js";
 import { type DiscordConfigUi, discordConfigActionPrefix } from "./config-ui.js";
@@ -33,8 +40,8 @@ export interface InteractionHost {
   readonly questions: DiscordQuestions;
   readonly configUi: DiscordConfigUi | undefined;
   readonly logger: Logger;
-  isAllowed(userId: string): boolean;
-  isAdmin(userId: string): boolean;
+  letsIn(userId: string, place: DiscordPlace): boolean;
+  isOwner(userId: string): boolean;
   responder(chat: ReplyChat, personName: string): DiscordResponder;
   /**
    * Give the core a command in its turn among the chat's messages; resolves
@@ -52,7 +59,6 @@ type RunCommand = ChatInputCommandInteraction | ButtonInteraction;
 
 /** Discord waits 3 seconds for a completion. */
 const suggestTimeoutMs = 2_500;
-const notAllowedText = "You are not on this Wirebot instance's allow list.";
 const noSuchCommandText = `Give the command as the provider calls it, such as \`/${agentCommandName} compact\`.`;
 const threadNeededText =
   "In servers each Discord thread is its own conversation. Run this command in a Wirebot thread or a direct message.";
@@ -96,6 +102,11 @@ export class DiscordInteractions {
 
   private async doing(interaction: Interaction, work: () => Promise<void>): Promise<void> {
     try {
+      if (!this.#host.letsIn(interaction.user.id, interaction)) {
+        if (interaction.isAutocomplete()) await interaction.respond([]);
+        else await tellAlone(interaction, notLetInText);
+        return;
+      }
       await work();
     } catch (error) {
       this.#host.logger.error("Discord interaction handling failed", error, {
@@ -106,10 +117,10 @@ export class DiscordInteractions {
   }
 
   private async complete(interaction: AutocompleteInteraction): Promise<void> {
-    const { channelId, user, commandName } = interaction;
+    const { channelId, commandName } = interaction;
     try {
       const suggestions =
-        channelId === null || !this.#host.isAllowed(user.id)
+        channelId === null
           ? []
           : await withTimeout(
               this.#host.suggest(
@@ -133,10 +144,6 @@ export class DiscordInteractions {
   private async runFromMenu(interaction: ChatInputCommandInteraction): Promise<void> {
     const { channelId, user } = interaction;
     if (channelId === null) return;
-    if (!this.#host.isAllowed(user.id)) {
-      await tellAlone(interaction, notAllowedText);
-      return;
-    }
     const command = commandOf(interaction);
     if (command === undefined) {
       await tellAlone(interaction, noSuchCommandText);
@@ -180,10 +187,6 @@ export class DiscordInteractions {
     command: InboundCommand,
   ): Promise<void> {
     const { channelId, user, message } = interaction;
-    if (!this.#host.isAllowed(user.id)) {
-      await tellAlone(interaction, notAllowedText);
-      return;
-    }
     // The button has done its work, and goes.
     const chat = interaction
       .update({ components: [] })
@@ -196,11 +199,9 @@ export class DiscordInteractions {
   ): Promise<void> {
     const { channelId, user, customId, message } = interaction;
     await interaction.deferUpdate();
-    if (!isDirect(interaction) || !this.#host.isAllowed(user.id) || !this.#host.isAdmin(user.id)) {
-      await interaction.followUp({
-        content: "Wirebot settings are available to its admins in direct messages.",
-        flags: MessageFlags.Ephemeral,
-      });
+    if (!isDirect(interaction) || !this.#host.isOwner(user.id)) {
+      const content = isDirect(interaction) ? ownerOnlyText : privateChatOnlyText;
+      await interaction.followUp({ content, flags: MessageFlags.Ephemeral });
       return;
     }
     const { configUi } = this.#host;
@@ -243,7 +244,7 @@ export class DiscordInteractions {
         ["channel_id", channelId],
         ["user.id", user.id],
       ]),
-      isAdmin: this.#host.isAdmin(user.id),
+      isOwner: this.#host.isOwner(user.id),
     }));
   }
 
@@ -272,7 +273,7 @@ function asTyped({ name, args }: InboundCommand): string {
 }
 
 /** Answer so that only the person who acted sees it. */
-async function tellAlone(interaction: RunCommand, content: string): Promise<void> {
+async function tellAlone(interaction: RepliableInteraction, content: string): Promise<void> {
   await interaction.reply({ content, flags: MessageFlags.Ephemeral });
 }
 

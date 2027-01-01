@@ -7,7 +7,9 @@ import type { SharedSkill } from "../agents/shared.js";
 import type { SkillResource } from "../agents/skill-browser.js";
 import type { WebCreate, WebUpdate } from "../automations/operations.js";
 import type { ManagedSchedule } from "../automations/schedules.js";
+import type { Known } from "../core/access.js";
 import type { McpServerSetting } from "../core/settings-store.js";
+import type { AccessView } from "./access.js";
 import type { AgentUsage, SettingsView } from "./controller.js";
 import type { ValidationIssue } from "./server.js";
 import { telegramReady, webApp } from "./telegram.js";
@@ -96,6 +98,28 @@ export async function requestRestartAgents(): Promise<void> {
 export async function requestUsage(): Promise<readonly AgentUsage[]> {
   const value = await requestJson("/api/usage", { method: "GET" });
   return (value as { readonly agents: readonly AgentUsage[] }).agents;
+}
+
+export async function requestAccess(): Promise<AccessView> {
+  return (await requestJson("/api/access", { method: "GET" })) as AccessView;
+}
+
+export async function changeAccess(
+  method: "POST" | "DELETE",
+  messenger: string,
+  { kind, id, name }: Known,
+): Promise<AccessView> {
+  const init = { method, ...jsonBody({ messenger, kind, id, name }) };
+  return (await requestJson("/api/access", init)) as AccessView;
+}
+
+export async function requestAccessSearch(
+  messenger: string,
+  words: string,
+): Promise<readonly Known[]> {
+  const query = new URLSearchParams({ messenger, words });
+  const value = await requestJson(`/api/access/search?${query.toString()}`, { method: "GET" });
+  return (value as { readonly found: readonly Known[] }).found;
 }
 
 export async function requestSkills(): Promise<readonly SharedSkill[]> {

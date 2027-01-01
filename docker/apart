@@ -1,0 +1,29 @@
+#!/wirebot/boot/sh
+# apart <command>: runs a command that cannot change /data/wirebot, the database with Wirebot's
+# settings and whom its owner let in, nor the events, the chats' records and the files on their way
+# to a messenger, with sudo neither. What starts here cannot shake it off.
+# Wirebot starts the agents (src/agents/registry.ts) and their services (src/native/services.ts) so.
+set -eu
+
+setpriv="/wirebot/boot/ld.so --library-path /wirebot/boot /wirebot/boot/setpriv --no-new-privs"
+folder=remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,make-fifo,make-block,make-sym,refer
+# Where as-agent could not keep the agents from Wirebot itself, and said so, nothing is kept here either.
+while read -r name value _; do [ "$name" != NoNewPrivs: ] || kept=$value; done </proc/self/status
+for file in write-file,truncate write-file ''; do
+  [ "$kept" = 1 ] && [ -n "$file" ] || continue
+  ! $setpriv --landlock-access "fs:$file,$folder" /wirebot/boot/true 2>/dev/null || break
+done
+[ "$kept" = 1 ] && [ -n "$file" ] || exec "$@"
+
+# As in as-agent: what gets no rule is closed, and so is /data itself, where no folder can be made later.
+for entry in /* /data/* /data/.[!.]*; do
+  case $entry in
+    /wirebot | /data | /data/wirebot | /data/.wirebot-initialized) continue ;;
+    /data/events | /data/records | /data/outbound) continue ;;
+  esac
+  [ -e "$entry" ] && [ ! -L "$entry" ] || continue
+  changes=$file
+  [ ! -d "$entry" ] || changes=$file,$folder
+  set -- --landlock-rule "path-beneath:$changes:$entry" "$@"
+done
+exec $setpriv --landlock-access "fs:$file,$folder" "$@"

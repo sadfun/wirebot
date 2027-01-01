@@ -5,14 +5,16 @@
  * each other in a group, is the journal's alone.
  */
 import type { CallbackQuery, Message, MessageGenerationStopped, Update, User } from "grammy/types";
+import type { Admission } from "../../core/access.js";
 import type {
   ConversationAddress,
   InboundCommand,
   InboundMessage,
   Inbox,
 } from "../../core/channel.js";
-import { type CommandReading, readCommand } from "../../core/commands.js";
+import { type CommandReading, notLetInText, readCommand } from "../../core/commands.js";
 import { type Deferred, deferred, KeyedSerialQueue, withTimeout } from "../../shared/async.js";
+import { trimInsertionOrdered } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { readArriving } from "../arrivals.js";
@@ -20,6 +22,7 @@ import { decodeCommandAction } from "../command-actions.js";
 import { AlbumCollector, type AlbumMessages } from "./albums.js";
 import { ArrivingMessage } from "./arriving.js";
 import { matchTelegramCommand } from "./command.js";
+import { knownChat } from "./directory.js";
 import { TelegramGuestResponder } from "./guest.js";
 import { type FileSource, InboundFiles } from "./inbound-files.js";
 import { callsBot, isTelegramTopicLifecycleMessage } from "./message.js";
@@ -31,11 +34,12 @@ import { type TelegramAnswering, TelegramResponder } from "./responder.js";
 
 /** As the bot stops, the albums sent just before get this long to reach the core. */
 const handoverTimeoutMs = 5_000;
+const rememberedRefusals = 500;
 
 interface TelegramReception {
   readonly inbox: Inbox;
   readonly botUsername: string;
-  readonly allowedUserIds: ReadonlySet<number>;
+  readonly admission: Admission;
   readonly files: FileSource;
   readonly answering: TelegramAnswering;
   readonly logger: Logger;
@@ -60,6 +64,8 @@ export class TelegramReceiver {
   readonly #albumsToBot = new Map<string, Deferred<boolean>>();
   /** A person's messages in a chat, in order: what follows an album waits for its files. */
   readonly #handover = new KeyedSerialQueue();
+  /** Whom it told that they are not let in, by their ids. */
+  readonly #refused = new Set<string>();
 
   public constructor(reception: TelegramReception) {
     this.#reception = reception;
@@ -111,10 +117,6 @@ export class TelegramReceiver {
   public async receiveGuest(message: Message, references: readonly Message[] = []): Promise<void> {
     const { from, guest_query_id: queryId } = message;
     if (from === undefined || queryId === undefined) return;
-    if (!this.isAllowed(from)) {
-      this.refuse(message);
-      return;
-    }
     if (!this.takesGuest(message)) return;
     const { answering, botUsername } = this.#reception;
     const place: TelegramPlace = { chatId: message.chat.id, destination: { kind: "chat" } };
@@ -141,8 +143,7 @@ export class TelegramReceiver {
         isGuest: true,
       },
       sender: { id: String(from.id), displayName: personName(from) },
-      // Every allowlisted Telegram user is an instance admin.
-      isAdmin: true,
+      isOwner: this.isOwner(from),
       responder: new TelegramGuestResponder(answering.api, queryId),
     });
   }
@@ -154,13 +155,12 @@ export class TelegramReceiver {
   public async press(query: CallbackQuery): Promise<void> {
     const { api, questions } = this.#reception.answering;
     const data = query.data ?? "";
-    if (!isOwnPress(data)) return;
+    if (!isOwnPress(data) || !this.letsIn(query.from, query.message?.chat.id)) return;
     const command = decodeCommandAction(data);
     if (command === undefined) {
       await questions.press(query);
       return;
     }
-    if (!this.isAllowed(query.from)) return;
     const message = query.message as Message | undefined;
     const place = message === undefined ? undefined : telegramPlace(message);
     if (message === undefined || place === undefined) {
@@ -178,7 +178,7 @@ export class TelegramReceiver {
   /** The person pressed Stop on a draft: the same as sending /stop where it is shown. */
   public async generationStopped(stopped: MessageGenerationStopped): Promise<void> {
     const { chat: person, message_thread_id: messageThreadId } = stopped;
-    if (!this.isAllowed(person)) return;
+    if (!this.letsIn(person, person.id)) return;
     const command = { name: "stop", args: "" };
     const place: TelegramPlace = {
       chatId: person.id,
@@ -267,7 +267,7 @@ export class TelegramReceiver {
     if (update.guest_message !== undefined) return this.takesGuest(update.guest_message);
     if (update.callback_query !== undefined) return isOwnPress(update.callback_query.data ?? "");
     const stopped = update.stopped_message_generation;
-    return stopped !== undefined && this.isAllowed(stopped.chat);
+    return stopped !== undefined && this.letsIn(stopped.chat, stopped.chat.id);
   }
 
   private takes(message: Message): boolean | Promise<boolean> {
@@ -304,7 +304,7 @@ export class TelegramReceiver {
     const { from } = message;
     if (from === undefined || isTelegramTopicLifecycleMessage(message)) return undefined;
     const place = telegramPlace(message);
-    if (place === undefined || !this.isAllowed(from)) return undefined;
+    if (place === undefined || !this.letsIn(from, place.chatId)) return undefined;
     const match = matchTelegramCommand(message, this.#reception.botUsername);
     return match.kind === "otherBot" ? undefined : { place, from };
   }
@@ -312,7 +312,7 @@ export class TelegramReceiver {
   /** A guest's message the bot takes: a person it obeys called it, and no other bot. */
   private takesGuest(message: Message): boolean {
     const { from, guest_query_id: queryId } = message;
-    if (from === undefined || queryId === undefined || !this.isAllowed(from)) return false;
+    if (from === undefined || queryId === undefined || !this.letsIn(from, undefined)) return false;
     return matchTelegramCommand(message, this.#reception.botUsername).kind !== "otherBot";
   }
 
@@ -322,11 +322,22 @@ export class TelegramReceiver {
     const place = telegramPlace(message);
     if (place === undefined) {
       this.#logger.warn("Ignored unroutable Telegram direct message", idsOf(message));
-    } else if (isPersonalChat(place)) this.refuse(message);
+    } else if (isPersonalChat(place) && !this.letsIn(message.from, place.chatId)) {
+      this.refuse(message);
+    }
   }
 
-  private refuse(message: Message): void {
-    this.#logger.debug("Ignored Telegram message from unauthorized user", idsOf(message));
+  /** Tell a stranger, once, how to be let in, and let the owner find them among those to let in. */
+  private refuse({ chat }: Message): void {
+    const person = knownChat(chat);
+    if (person === undefined || this.#refused.has(person.id)) return;
+    this.#refused.add(person.id);
+    trimInsertionOrdered(this.#refused, rememberedRefusals);
+    this.#reception.admission.met(person);
+    this.#logger.debug("Refused someone who is not let in to Telegram", { userId: chat.id });
+    this.#reception.answering.api.sendMessage(chat.id, notLetInText).catch((error: unknown) => {
+      this.#logger.debug("Could not tell them so", { error: errorMessage(error) });
+    });
   }
 
   /** What a message to the bot is: a caption's command is `/new`, or none. */
@@ -382,8 +393,7 @@ export class TelegramReceiver {
       context: { ...said.context, ...telegramIds(place, from.id, messageId) },
       address,
       sender: { id: String(from.id), displayName: personName(from) },
-      // Every allowlisted Telegram user is an instance admin.
-      isAdmin: true,
+      isOwner: this.isOwner(from),
       responder: new TelegramResponder(this.#reception.answering, {
         place,
         userId: from.id,
@@ -392,9 +402,16 @@ export class TelegramReceiver {
     };
   }
 
-  /** Never a bot, whoever put it on the list: two that answer each other would not stop. */
-  private isAllowed(person: { readonly id: number; readonly is_bot?: boolean }): boolean {
-    return person.is_bot !== true && this.#reception.allowedUserIds.has(person.id);
+  /** Never a bot, whatever the rules are: two that answer each other would not stop. */
+  private letsIn(
+    person: { readonly id: number; readonly is_bot?: boolean },
+    chatId: number | undefined,
+  ): boolean {
+    return person.is_bot !== true && isLetIn(this.#reception.admission, person.id, chatId);
+  }
+
+  private isOwner({ id }: PersonNamed): boolean {
+    return this.#reception.admission.owner === String(id);
   }
 
   private files(): InboundFiles {
@@ -403,6 +420,16 @@ export class TelegramReceiver {
 }
 
 type PersonNamed = Parameters<typeof personName>[0];
+
+/** Whether someone may use the bot in a chat: a person by themselves anywhere, or all in a group. */
+export function isLetIn(admission: Admission, userId: number, chatId: number | undefined): boolean {
+  const person = String(userId);
+  return (
+    admission.owner === person ||
+    admission.has("person", person) ||
+    (chatId !== undefined && chatId < 0 && admission.has("chat", String(chatId)))
+  );
+}
 
 function placeAddress(
   place: TelegramPlace,

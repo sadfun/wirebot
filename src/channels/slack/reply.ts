@@ -1,5 +1,6 @@
 /** Answering in Slack: a reply with its live progress, texts and questions, and answers to `/wirebot`. */
 import type {
+  ActionButton,
   LostFile,
   MessageResponder,
   OutboundAttachment,
@@ -50,9 +51,13 @@ export class SlackResponder implements MessageResponder {
   }
 
   public async sendText(text: string, options?: SendOptions): Promise<void> {
-    const { api, place, logger } = this.options;
+    const { api, place, userId, logger } = this.options;
     logger.info("Slack reply", { chars: text.length });
     const button = options?.button;
+    if (button !== undefined && options?.isPrivate === true) {
+      await api.postEphemeral(place, userId, withButton(text, button));
+      return;
+    }
     await new SlackPoster(api, place, logger).say(
       text,
       button === undefined ? [] : [linkButton(button)],
@@ -106,7 +111,7 @@ export class SlackCommandResponder extends SlackResponder {
   }
 
   public override async sendText(text: string, options?: SendOptions): Promise<void> {
-    if (this.#isDirect) {
+    if (this.#isDirect && options?.isPrivate !== true) {
       try {
         await super.sendText(text, options);
         return;
@@ -123,15 +128,16 @@ export class SlackCommandResponder extends SlackResponder {
     const button = options?.button;
     const parts = mrkdwnParts(text, sectionByteLimit);
     for (const [index, part] of parts.entries()) {
-      const last = index === parts.length - 1;
-      const body: SlackBody =
-        button !== undefined && last
-          ? { text: part, blocks: [section(part), ...buttonRows([linkButton(button)])] }
-          : { text: part };
+      const isLast = index === parts.length - 1;
+      const body = button !== undefined && isLast ? withButton(part, button) : { text: part };
       if (await answeredAtUrl(this.#responseUrl, body)) continue;
       await api.postEphemeral(place, userId, body);
     }
   }
+}
+
+function withButton(text: string, button: ActionButton): SlackBody {
+  return { text, blocks: [section(text), ...buttonRows([linkButton(button)])] };
 }
 
 async function answeredAtUrl(url: string | undefined, body: SlackBody): Promise<boolean> {
