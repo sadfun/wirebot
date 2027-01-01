@@ -42,7 +42,7 @@ Then open the bot and say hello: Wirebot asks which provider you use and signs i
 For unattended installs, pass `--yes` and give everything as flags or as the environment variables from the [configuration reference](#configuration-reference) (the environment keeps secrets out of the process list):
 
 ```sh
-export TELEGRAM_BOT_TOKEN=123456:replace-me TELEGRAM_ALLOWED_USER_IDS=123456789
+export TELEGRAM_BOT_TOKEN=123456:replace-me TELEGRAM_OWNER_ID=123456789
 curl -fsSL https://raw.githubusercontent.com/sadfun/wirebot/main/install.sh |
   sudo -E sh -s -- --yes --public-url https://bot.example.com --caddy
 ```
@@ -72,12 +72,12 @@ And a `.env` next to it:
 
 ```dotenv
 TELEGRAM_BOT_TOKEN=123456:replace-me
-TELEGRAM_ALLOWED_USER_IDS=123456789
+TELEGRAM_OWNER_ID=123456789
 ```
 
-`TELEGRAM_ALLOWED_USER_IDS` is a comma-separated list. Other accounts cannot give Wirebot work, not by a guest-mode mention either; what they say in a group is in the copy of events agents can read.
+`TELEGRAM_OWNER_ID` is your own numeric user ID. The bot answers you alone, until you [let others in](#who-may-use-it).
 
-For Slack instead, or as well, follow the [Slack connector setup](docs/slack.md) and set `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, and `SLACK_ALLOWED_USER_IDS`. For Discord, follow the [Discord connector setup](docs/discord.md) and set `DISCORD_BOT_TOKEN` and `DISCORD_ALLOWED_USER_IDS`.
+For Slack instead, or as well, follow the [Slack connector setup](docs/slack.md) and set `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, and `SLACK_OWNER_ID`. For Discord, follow the [Discord connector setup](docs/discord.md) and set `DISCORD_BOT_TOKEN` and `DISCORD_OWNER_ID`.
 
 Then:
 
@@ -97,6 +97,26 @@ curl -fsSL https://raw.githubusercontent.com/sadfun/wirebot/main/install.sh | su
 
 The directory's name is what Docker knows it by, its volume (`wirebot-work_wirebot-data`) and its updater (`wirebot-work-updater.service`) included. Its web app is on the first free port from 8787 on `127.0.0.1`. The Caddy that the installer offers serves only the Wirebot it came with: for several domains on one server, put a web server of your own in front.
 
+### Who may use it
+
+Each messenger's bot has one **owner**, named by `TELEGRAM_OWNER_ID`, `SLACK_OWNER_ID` or `DISCORD_OWNER_ID`. It answers the owner alone, and only the owner reaches the settings: the web app, `/config`, `/web`, `/login`, `/logout` and `/restart`.
+
+To work in it with others, let them in under **Settings → Access**: search for them by name, and take them off the list any time. It takes effect with their next message.
+
+| Messenger | Whom you can let in                                                                                    |
+|-----------|--------------------------------------------------------------------------------------------------------|
+| Telegram  | A person, or everyone in a group                                                                       |
+| Slack     | A person, everyone in a channel, or the whole workspace without its guests                             |
+| Discord   | A person, everyone on a server, or everyone in one of its channels, threads included                   |
+
+- A person let in by themselves may write to the bot anywhere; those let in with a place, only there.
+- A Telegram bot cannot search Telegram. The page finds the people who wrote to the bot, who are told that they are not let in, and the groups the bot is in; anyone else by their numeric ID. When Telegram makes a group a supergroup, it is a new one: let it in again.
+- Everyone let in shares everything with you: the chats' history, MCP servers, skills, schedules, files, and the agents' accounts and rights. Whoever is to be kept apart gets [a Wirebot of their own](#several-wirebots).
+- In the container, nobody you let in can have an agent change the settings or this list (see [What the agents cannot reach](#what-the-agents-cannot-reach)). That holds against asking an agent for it. It is no wall against somebody who works at breaking out: let in people you trust. Outside the container, nothing keeps the agents from it.
+- What people who are not let in say in a group or a channel, the agents can read there.
+
+An `.env` of before 0.7 goes on working: the first of `SLACK_ADMIN_USER_IDS` or `DISCORD_ADMIN_USER_IDS`, or else of `…_ALLOWED_USER_IDS`, is the owner, and the others on the list stay let in. Slack's `SLACK_ALLOWED_USER_IDS=*` without admins names no owner: set `SLACK_OWNER_ID`.
+
 ### The machine model
 
 The container filesystem is the **image**: Ubuntu, the wirebot binary, the pinned agents, and a preinstalled toolset (git, python3, build-essential, ffmpeg, imagemagick, jq, ripgrep, and more). Updating Wirebot means pulling a new image and recreating the container — the image is never modified in place.
@@ -112,7 +132,7 @@ Everything personal lives in the **`/data` volume** and survives every update:
 | `/data/codex-home`   | Codex's sign-in, `config.toml` and sessions (`CODEX_HOME`)                        |
 | `/data/claude-home`  | Claude's sign-in, `settings.json` and sessions (`CLAUDE_CONFIG_DIR`)              |
 | `/data/shared`       | Skills and instructions every agent sees (see [Shared skills](#shared-skills-instructions-and-mcp-servers)) |
-| `/data/wirebot.db`   | What Wirebot keeps: chats and what was said in them, settings, tasks, schedules   |
+| `/data/wirebot`      | What Wirebot keeps: chats and what was said in them, settings, tasks, schedules   |
 
 The agents run as an ordinary user with passwordless sudo, so `apt-get install` works — but apt installs land outside `/data` and disappear on the next image update. A one-off need can use apt; software worth keeping belongs in `/usr/local`, the home directory, or Homebrew. The bundled `wirebot-runtime` skill tells the agents so. Popular missing tools are good candidates for the image itself; open an issue.
 
@@ -124,9 +144,9 @@ Anything with access to the container has access to everything in it, including 
 
 ### What the agents cannot reach
 
-An agent has root in the container and may do there what it likes, except for two things: it cannot read the messengers' tokens, and it cannot change Wirebot itself, which is in `/wirebot`. The kernel's [Landlock](https://landlock.io) sees to it, with `sudo` too. Wirebot itself runs on nothing of the system, which the agents can change: it has its own libraries, and trusts only the certificate authorities built into it. Everything in `/data` is open to the agents: the providers' sign-ins, and what Wirebot keeps. So is the bot, through [its API](#the-messengers-own-apis).
+An agent has root in the container and may do there what it likes, except for three things: it cannot read the messengers' tokens, and it cannot change Wirebot itself, which is in `/wirebot`, nor its database with the settings and [who may use it](#who-may-use-it), in `/data/wirebot`. The kernel's [Landlock](https://landlock.io) sees to it, with `sudo` too. Wirebot itself runs on nothing of the system, which the agents can change: it has its own libraries, and trusts only the certificate authorities built into it. Everything else in `/data` is open to the agents, the providers' sign-ins too, and so is the bot, through [its API](#the-messengers-own-apis). They can read the database, and cannot make a new file or folder directly in `/data`.
 
-- **It needs** Linux 5.19 and Docker 23, or newer. Without them, as on Ubuntu 22.04 with its original kernel or in Docker Desktop, Wirebot works all the same and says on the first line of its log that nothing keeps the agents from either.
+- **It needs** Linux 5.19 and Docker 23, or newer. Without them, as on Ubuntu 22.04 with its original kernel or in Docker Desktop, Wirebot works all the same and says on the first line of its log that nothing keeps the agents from any of it. Before Linux 6.2, an agent can still empty these files.
 - **To enter the container**, run `docker compose exec wirebot as-agent bash`: you are the agents' user there, with their rights. A plain `docker compose exec wirebot bash` has the tokens in its environment, and runs programs an agent may have changed.
 - **Do not** mount Docker's socket into the container or run it `privileged`: either leads around this. So does a Telegram Bot API server of your own at an `http://` address: an agent can take its place and be sent the token.
 - **A certificate authority of your own**, as a company's proxy has, goes to Wirebot by `NODE_EXTRA_CA_CERTS`, a file you mount read-only; one added to the system reaches only the agents.
@@ -166,14 +186,12 @@ Without `PUBLIC_URL`, Wirebot opens a [TryCloudflare quick tunnel](https://devel
 | Variable                    | Default                    | Purpose                                  |
 |-----------------------------|----------------------------|------------------------------------------|
 | `TELEGRAM_BOT_TOKEN`        | connector-dependent        | Bot token from @BotFather                |
-| `TELEGRAM_ALLOWED_USER_IDS` | connector-dependent        | Comma-separated numeric allowlist        |
+| `TELEGRAM_OWNER_ID`         | connector-dependent        | Your numeric Telegram user ID            |
 | `SLACK_BOT_TOKEN`           | connector-dependent        | Slack bot OAuth token (`xoxb-…`)         |
 | `SLACK_APP_TOKEN`           | connector-dependent        | Slack Socket Mode token (`xapp-…`)       |
-| `SLACK_ALLOWED_USER_IDS`    | connector-dependent        | Member IDs, or `*` for workspace members |
-| `SLACK_ADMIN_USER_IDS`      | unset                      | Members allowed to run admin commands    |
+| `SLACK_OWNER_ID`            | connector-dependent        | Your Slack member ID                     |
 | `DISCORD_BOT_TOKEN`         | connector-dependent        | Discord application bot token            |
-| `DISCORD_ALLOWED_USER_IDS`  | connector-dependent        | Comma-separated Discord user snowflakes  |
-| `DISCORD_ADMIN_USER_IDS`    | unset                      | Users allowed to run admin commands      |
+| `DISCORD_OWNER_ID`          | connector-dependent        | Your Discord user ID                     |
 | `PUBLIC_URL`                | unset                      | Public HTTPS origin of the web app       |
 | `WIREBOT_TUNNEL`            | `auto`                     | `off` disables the quick-tunnel fallback |
 | `TELEGRAM_API_BASE`         | `https://api.telegram.org` | Alternate Bot API server for large files |
@@ -190,12 +208,12 @@ Every variable Wirebot does not own reaches the agents' environment, so an agent
 
 ## Sign in the providers
 
-Each provider signs in its own way, to your own plan, and keeps its credentials in its home in the volume, so restarts and image updates need no new sign-in. Your first message to the bot asks which provider you use and signs it in. Later, a message to a provider that is not signed in offers its sign-in or a switch to one that is, and goes on once that is done. `/login codex` or `/login claude` signs one in any time, in a private chat with the bot, and only for an admin:
+Each provider signs in its own way, to your own plan, and keeps its credentials in its home in the volume, so restarts and image updates need no new sign-in. Your first message to the bot asks which provider you use and signs it in. Later, a message to a provider that is not signed in offers its sign-in or a switch to one that is, and goes on once that is done. `/login codex` or `/login claude` signs one in any time, in a private chat with the bot, and only for its owner:
 
 - **Codex** signs in to your ChatGPT plan with a device code: open the link, enter the code shown.
 - **Claude** signs in to your Claude plan: open the link, sign in, and paste the code it shows back into the chat.
 
-`/status` shows each provider's account to an admin in a private chat, and `/logout <provider>` signs one out. To use API keys instead, set the provider's own variable in `.env` — `CODEX_API_KEY` (or `OPENAI_API_KEY`) for Codex, `ANTHROPIC_API_KEY` for Claude — and recreate the container.
+`/status` shows each provider's account to the owner in a private chat, and `/logout <provider>` signs one out. To use API keys instead, set the provider's own variable in `.env` — `CODEX_API_KEY` (or `OPENAI_API_KEY`) for Codex, `ANTHROPIC_API_KEY` for Claude — and recreate the container.
 
 Voice messages are transcribed through Codex's ChatGPT sign-in, by ChatGPT's dictation service, whichever provider the chat is on. The agent gets the words with the recording; without a ChatGPT sign-in, the recording alone.
 
@@ -294,7 +312,7 @@ An agent sends files as part of its reply: it names each on a line of its own, `
 | `/web`               | Get a one-use link to the web app in a browser.                                          |
 | `/restart`           | Restart the providers. A turn that only waits for a person's answer ends; the others finish first. |
 
-The last five are for admins, in a private chat with the bot. Telegram and Discord list the commands in their own menus, in a group or a server only those that work there. In Slack they are `/wirebot new` in a direct message and `@Wirebot /new` inside a thread.
+The last five are for the owner, in a private chat with the bot. Telegram and Discord list the commands in their own menus, in a group or a server only those that work there. In Slack they are `/wirebot new` in a direct message and `@Wirebot /new` inside a thread.
 
 Any other command goes to the chat's provider as written, so the provider's own commands — Codex's `/review`, Claude's `/compact`, a skill's `/name` — work as they do on your computer. In Discord's menu, `/agent` runs them.
 
@@ -324,7 +342,7 @@ Wirebot connects through the Discord Gateway with [discord.js](https://github.co
 
 Ask the agent naturally, for example, “Every weekday at 9, check this project for failed CI runs”, “In two hours, remind Anna in Slack about the release”, “On the first Monday of the month, post the open issues to #team” or “Revisit this task every hour and tell me only if something changed”. Every chat session gets Wirebot's `automation_update` tool, and Wirebot stores each schedule with an explicit time zone. A schedule runs once, at the time given, or repeatedly by a rule. A single run leaves the list once its own turn has ended; if it failed, it stays, paused, with the reason, and runs again when you give it a new time. What a task it handed over brings back is posted after, a failure too.
 
-The schedules are common to everyone who may use this Wirebot. `/schedules`, the agents and the web app show those of every chat, each with the chat it speaks in, and anyone allowed may change, pause or delete any of them. A run still works for the person who made the schedule, in its own chat, and only while that person is allowed to use Wirebot. Sent in a group or in a Slack thread, `/schedules` shows the list to everyone there.
+The schedules are common to everyone who may use this Wirebot. `/schedules`, the agents and the web app show those of every chat, each with the chat it speaks in, and anyone allowed may change, pause or delete any of them. A run still works for the person who made the schedule, in its own chat, and only while that person is let in to that chat: when you take them off the list, it pauses. Sent in a group or in a Slack thread, `/schedules` shows the list to everyone there.
 
 The web app's **Schedules** tab makes schedules that run once, at a day and time, or repeatedly: every so many minutes or hours, daily, on weekdays, weekly, or by an RRULE of your own. Existing ones can be edited, paused, resumed or deleted there.
 
@@ -347,6 +365,7 @@ Open `https://your-wirebot-origin/app` in a browser, or the bot's **Settings** m
 
 - **Settings**
   - **New chats** — the provider new chats start with, and each provider's starting values for the options it reports (model, reasoning effort, mode…). Each change saves at once; a chat's own `/model` overrides them for that chat.
+  - **Access** — whom the bots answer besides you (see [Who may use it](#who-may-use-it)).
   - **Providers** — each provider and its sign-in, and **Restart providers**, which does what `/restart` does.
   - **MCP servers** — HTTP and stdio servers for every provider's sessions, beside Wirebot's own.
   - **Remote session** — tells each session that you are remote, so that it sends no `localhost` links and opens no windows on the server. On by default; a change reaches open chats with the next message.
@@ -362,7 +381,7 @@ Send `/web` in a direct chat with the bot on Telegram or Discord, or `/wirebot w
 
 Schedules are the same list whichever messenger you signed in from. New ones speak in the private conversation from which you requested the link.
 
-The app is for the bot's admins, not for Slack's workspace or Discord's server roles: `SLACK_ADMIN_USER_IDS` and `DISCORD_ADMIN_USER_IDS` name them, and where one is unset, every allowed user is an admin, as on Telegram. Wirebot checks this again when it issues a link, takes one, and answers each request of a session (Slack workspace membership is cached for ten minutes). Links keep their secret in the URL fragment, which is not sent in requests, and are exchanged for a Secure, HttpOnly, SameSite cookie; inside Telegram the app signs in with Telegram's signed `initData`. Serve the app over HTTPS and keep the links private.
+The app is for the bot's [owner](#who-may-use-it) alone. Wirebot checks this again when it issues a link, takes one, and answers each request of a session. In Slack and Discord only you see the link, and in Telegram it cannot be forwarded, as the agents have the bot's rights in the chat; in Discord, pick `/web` from the menu. Links keep their secret in the URL fragment, which is not sent in requests, and are exchanged for a Secure, HttpOnly, SameSite cookie; inside Telegram the app signs in with Telegram's signed `initData`. Serve the app over HTTPS and keep the links private.
 
 ## Reactions
 
