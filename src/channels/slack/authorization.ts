@@ -11,6 +11,9 @@ import type { Logger } from "../../shared/logger.js";
 import { type SlackDirectory, standingOf } from "./directory.js";
 import { isDirectChat } from "./message.js";
 
+/** How far the rules let someone in: wherever they write, or in the one channel by its rule. */
+type Reach = "everywhere" | "here";
+
 /** Someone who writes again and again is told only once in this time that they are not let in. */
 const toldForMs = 60 * 60_000;
 const toldLimit = 1_000;
@@ -33,16 +36,17 @@ export class SlackAuthorization {
     return userId === this.#admission.owner;
   }
 
-  /** Whether someone is let in where they write; throws while Slack cannot say who they are. */
+  /**
+   * Whether work may go on for someone in a channel they once wrote in: where
+   * its rule alone lets them in, they must still be able to write there.
+   * Throws while Slack cannot say.
+   */
   public async admits(userId: string, channel: string): Promise<boolean> {
-    if (this.isOwner(userId) || this.#admission.has("person", userId)) return true;
-    const { team } = this.#directory;
-    const everywhere = this.#admission.has("workspace", team?.id ?? ownWorkspace);
-    const here = !isDirectChat(channel) && this.#admission.has("channel", channel);
-    if (!everywhere && !here) return false;
-    if (team === undefined) throw new Error("Slack is not connected yet.");
-    const standing = standingOf(await this.#directory.person(userId), team.id);
-    return standing === "member" || (here && standing === "guest");
+    const reach = await this.reachOf(userId, channel);
+    if (reach !== "here") return reach === "everywhere";
+    if (!(await this.#directory.mayWrite(userId, channel))) return false;
+    // The rule may have been taken back while Slack was asked.
+    return (await this.reachOf(userId, channel)) !== undefined;
   }
 
   /**
@@ -56,7 +60,7 @@ export class SlackAuthorization {
     tell: (text: string) => Promise<void>,
   ): Promise<boolean> {
     try {
-      if (await this.admits(userId, channel)) return true;
+      if ((await this.reachOf(userId, channel)) !== undefined) return true;
     } catch (error) {
       this.#logger.warn("Slack did not say who someone is, so they are not let in", {
         userId,
@@ -68,6 +72,25 @@ export class SlackAuthorization {
     this.#logger.warn("Someone who is not let in turned to the bot", { userId, channel });
     await this.telling(userId, this.turnAway(userId, tell));
     return false;
+  }
+
+  /** How far someone is let in, if they write in a channel; throws while Slack cannot say who they are. */
+  private async reachOf(userId: string, channel: string): Promise<Reach | undefined> {
+    if (this.isOwner(userId) || this.#admission.has("person", userId)) return "everywhere";
+    // Slack is asked about nobody whom no rule could let in.
+    if (this.reachAs("member", channel) === undefined) return undefined;
+    const { team } = this.#directory;
+    if (team === undefined) throw new Error("Slack is not connected yet.");
+    const person = await this.#directory.person(userId);
+    return this.reachAs(standingOf(person, team.id), channel);
+  }
+
+  /** The same by the rules for all who have this standing, as the rules are now. */
+  private reachAs(standing: ReturnType<typeof standingOf>, channel: string): Reach | undefined {
+    const workspace = this.#directory.team?.id ?? ownWorkspace;
+    if (standing === "member" && this.#admission.has("workspace", workspace)) return "everywhere";
+    if (standing === undefined || isDirectChat(channel)) return undefined;
+    return this.#admission.has("channel", channel) ? "here" : undefined;
   }
 
   /** Someone who cannot be told why is not let in all the same. */

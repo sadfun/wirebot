@@ -3,8 +3,8 @@
  * Telegram gives a bot no list of people or groups: the owner chooses from
  * those who called the bot and the groups it is in, as they are noted here.
  */
-import type { Api } from "grammy";
-import type { Chat, ChatMemberUpdated, Message, User } from "grammy/types";
+import { type Api, GrammyError } from "grammy";
+import type { Chat, ChatMember, ChatMemberUpdated, Message, User } from "grammy/types";
 import type { Admission, Known } from "../../core/access.js";
 import { notLetInText } from "../../core/commands.js";
 import { trimInsertionOrderedMap } from "../../shared/collections.js";
@@ -22,6 +22,8 @@ export interface Caller {
 /** Whoever goes on writing is told again only after this. */
 const toldForMs = 60 * 60_000;
 const toldLimit = 500;
+/** What Telegram answers about others to a bot that is no administrator, in a group that hides its members. */
+const hiddenMembers = /CHAT_ADMIN_REQUIRED|member list is inaccessible/iu;
 
 export class Admittance {
   readonly #admission: Admission;
@@ -51,6 +53,17 @@ export class Admittance {
     if (place === undefined || isPersonalChat(place)) return false;
     if (place.destination.kind === "directMessagesTopic") return false;
     return this.#admission.has("chat", String(place.chatId));
+  }
+
+  /**
+   * Whether work may go on for a person there: one let in by a group's rule
+   * alone must still be in the group. Throws while Telegram cannot say.
+   */
+  public async admits(id: number, place: TelegramPlace): Promise<boolean> {
+    if (!this.letsIn({ id }, place)) return false;
+    if (this.letsIn({ id }, undefined)) return true;
+    // The rule may be taken back while Telegram is asked.
+    return (await this.isIn(place.chatId, id)) && this.letsIn({ id }, place);
   }
 
   /** Someone who is not let in called the bot: the owner finds them by this. */
@@ -89,12 +102,19 @@ export class Admittance {
 
   /** The bot was let in to a group, or put out of it. */
   public membership({ chat, new_chat_member: bot }: ChatMemberUpdated): void {
-    const isOut =
-      bot.status === "left" ||
-      bot.status === "kicked" ||
-      (bot.status === "restricted" && !bot.is_member);
-    if (isOut) this.#admission.left({ kind: "chat", id: String(chat.id) });
+    if (isOut(bot)) this.#admission.left({ kind: "chat", id: String(chat.id) });
     else this.metIn(chat);
+  }
+
+  /** Whether a person is in a group; where its members are hidden from the bot, they are taken to be. */
+  private async isIn(chatId: number, userId: number): Promise<boolean> {
+    try {
+      return !isOut(await this.#api.getChatMember(chatId, userId));
+    } catch (error) {
+      if (!(error instanceof GrammyError) || isPassing(error)) throw error;
+      // Otherwise there is no such member, or the bot is not in the group itself.
+      return hiddenMembers.test(error.description);
+    }
   }
 
   private metIn(chat: Chat): void {
@@ -117,4 +137,15 @@ export class Admittance {
   private moved(from: number, to: number): void {
     this.#admission.moved({ kind: "chat", id: String(from) }, String(to));
   }
+}
+
+/** Someone restricted may be in the group or out of it. */
+function isOut(member: ChatMember): boolean {
+  const { status } = member;
+  return status === "left" || status === "kicked" || (status === "restricted" && !member.is_member);
+}
+
+/** Whether an error is Telegram's trouble or the token's, and no answer to what was asked. */
+function isPassing({ error_code: code }: GrammyError): boolean {
+  return code === 401 || code === 429 || code >= 500;
 }

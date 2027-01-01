@@ -125,8 +125,8 @@ export class TelegramDirectory implements Directory {
     const picked = pickedIn(message);
     if (picked === undefined || !this.isAnswer(message)) return;
     const { requestId, kind, rules } = picked;
-    this.#asked.delete(requestId);
     this.#admission.letIn(rules);
+    this.#asked.delete(requestId);
     this.#logger.info("The owner let someone in", { kind, ids: rules.map(({ id }) => id) });
     const names = rules.map(({ name }) => name).join(", ");
     await this.#source.api

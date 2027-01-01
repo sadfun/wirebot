@@ -57,6 +57,7 @@ const ideas = id(14);
 const voice = id(15);
 const thread = id(16);
 const post = id(17);
+const hidden = id(18);
 const home = id(20);
 const lobby = id(21);
 const direct = (user: Json & { id: string }): string => `8${user.id.slice(1)}`;
@@ -121,7 +122,11 @@ const servers = [
     acme,
     "Acme",
     [
-      channel(general, acme, "general", ChannelType.GuildText),
+      channel(general, acme, "general", ChannelType.GuildText, {
+        permission_overwrites: [
+          { id: anna.id, type: 1, allow: PermissionFlagsBits.ManageThreads.toString(), deny: "0" },
+        ],
+      }),
       channel(random, acme, "random", ChannelType.GuildText),
       channel(closed, acme, "general-closed", ChannelType.GuildText, {
         permission_overwrites: [
@@ -135,7 +140,11 @@ const servers = [
     {
       icon: "5678",
       member_count: 1234,
-      threads: [threadOf(thread, general, "An old task"), threadOf(post, ideas, "A post")],
+      threads: [
+        threadOf(thread, general, "An old task"),
+        threadOf(post, ideas, "A post"),
+        { ...threadOf(hidden, general, "Between us"), type: ChannelType.PrivateThread },
+      ],
     },
   ),
   server(home, "Home of Anna", [channel(lobby, home, "lobby", ChannelType.GuildText)]),
@@ -147,6 +156,9 @@ const members = new Map([
   [boris.id, { user: boris, nick: null }],
   [helper.id, { user: helper, nick: null }],
 ]);
+
+/** Who is in the private thread, besides the bot. */
+const inHidden = new Set<string>();
 
 class FakeDiscord {
   public readonly calls: Call[] = [];
@@ -248,6 +260,11 @@ class FakeDiscord {
     if (root === "webhooks") return this.message(direct(owner), body);
     if (root !== "channels") return undefined;
     if (second === "typing") return null;
+    if (second === "thread-members") {
+      return first === hidden && inHidden.has(third ?? "")
+        ? { id: first, user_id: third, join_timestamp: "2027-01-01T00:00:00Z", flags: 0 }
+        : undefined;
+    }
     if (second === "messages" && path.endsWith("/threads")) {
       return threadOf(this.newId(), first, String(body.name));
     }
@@ -353,6 +370,7 @@ beforeEach(() => {
   received.length = 0;
   discord.calls.length = 0;
   discord.failures.clear();
+  inHidden.clear();
   settings.set("claude.model", "opus");
   answering = undefined;
 });
@@ -664,6 +682,36 @@ describe("Whom work goes on for unattended", () => {
       expect(await connector.admits(asPerson(anna), at(closed))).toBe(true);
       expect(await connector.admits(asPerson(boris), at(closed))).toBe(false);
     }
+  });
+
+  test("in a private thread, only who is still in it or manages threads there", async () => {
+    for (const rule of [
+      { kind: "channel", id: general } as const,
+      { kind: "channel", id: hidden } as const,
+      { kind: "server", id: acme } as const,
+    ]) {
+      rules.splice(0, 1, rule);
+      inHidden.add(boris.id);
+      expect(await connector.admits(asPerson(boris), at(hidden))).toBe(true);
+      inHidden.clear();
+      expect(await connector.admits(asPerson(boris), at(hidden))).toBe(false);
+      expect(await connector.admits(asPerson(anna), at(hidden))).toBe(true);
+    }
+    discord.failures.set(`/channels/${hidden}/thread-members/${boris.id}`, 500);
+    await expect(connector.admits(asPerson(boris), at(hidden))).rejects.toThrow();
+  });
+
+  test("nobody by a rule that was taken back while Discord was asked", async () => {
+    rules.push({ kind: "server", id: acme });
+    const answer = discord.answer.bind(discord);
+    const asking = spyOn(discord, "answer").mockImplementation(async (url, init) => {
+      rules.length = 0;
+      return await answer(url, init);
+    });
+    const isLetIn = await connector.admits(asPerson(boris), at(general));
+    asking.mockRestore();
+    expect(isLetIn).toBe(false);
+    expect(discord.asked("GET", /\/members\//u)).toHaveLength(1);
   });
 
   test("nobody in a channel that is gone, and no answer while Discord gives none", async () => {

@@ -29,13 +29,16 @@ const people = {
   slackbot: person("USLACKBOT", "Slackbot"),
 };
 const channels = [
-  { id: "C0GENERAL", name: "general", num_members: 42, is_member: false },
-  { id: "C00000OPS", name: "ops", num_members: 1, is_member: true },
-  { id: "G0PRIVATE", name: "team-secret", num_members: 3, is_member: true },
+  { id: "C0GENERAL", name: "general", num_members: 42, is_member: false, is_private: false },
+  { id: "C00000OPS", name: "ops", num_members: 1, is_member: true, is_private: false },
+  { id: "G0PRIVATE", name: "team-secret", num_members: 3, is_member: true, is_private: true },
 ];
 const ops = "C00000OPS";
 const general = "C0GENERAL";
+const secret = "G0PRIVATE";
 const dm = "D00000001";
+/** Who is in the channels where the bot is. */
+const inChannels = [people.owner.id, bot.id, people.guest.id, people.app.id, people.member.id];
 
 interface Call {
   readonly method: string;
@@ -81,6 +84,8 @@ class FakeSlack {
         return page("members", Object.values(people), values.cursor);
       case "conversations.list":
         return page("channels", channels, values.cursor);
+      case "conversations.members":
+        return page("members", inChannels, values.cursor);
       case "chat.postMessage":
         return { ts: `${this.calls.length}.000001` };
       default:
@@ -90,7 +95,7 @@ class FakeSlack {
 }
 
 /** Two at a time. */
-function page(name: string, items: readonly object[], cursor = "0"): object {
+function page(name: string, items: readonly unknown[], cursor = "0"): object {
   const end = Number(cursor) + 2;
   return {
     [name]: items.slice(Number(cursor), end),
@@ -497,17 +502,21 @@ describe("Every way in", () => {
 });
 
 describe("Work that goes on by itself", () => {
+  const { member, guest, other } = people;
+  const may = async ({ id }: { id: string }, place: string) =>
+    await channel.admits(user(id), target(place));
+
   test("goes on for whoever may still write in its chat", async () => {
-    await start([rule("channel", ops), rule("person", people.other.id)]);
-    const admitted = async ({ id }: { id: string }, place: string) =>
-      await channel.admits(user(id), target(place));
-    expect(await admitted(people.owner, dm)).toBe(true);
-    expect(await admitted(people.other, dm)).toBe(true);
-    expect(await admitted(people.guest, ops)).toBe(true);
-    expect(await admitted(people.guest, general)).toBe(false);
-    expect(await admitted(people.guest, dm)).toBe(false);
-    expect(await admitted(people.outsider, ops)).toBe(false);
-    expect(await admitted({ id: "U0UNKNOWN" }, ops)).toBe(false);
+    await start([rule("channel", ops), rule("person", other.id)]);
+    expect(await may(people.owner, dm)).toBe(true);
+    expect(await may(other, dm)).toBe(true);
+    expect(await may(guest, ops)).toBe(true);
+    // A guest out of a public channel cannot come back by themselves, as a member can.
+    expect(await may(people.channelGuest, ops)).toBe(false);
+    expect(await may(guest, general)).toBe(false);
+    expect(await may(guest, dm)).toBe(false);
+    expect(await may(people.outsider, ops)).toBe(false);
+    expect(await may({ id: "U0UNKNOWN" }, ops)).toBe(false);
     const elsewhere = { ...target(ops), provider: "discord" };
     expect(await channel.admits(user(people.owner.id), elsewhere)).toBe(false);
     expect(
@@ -515,11 +524,79 @@ describe("Work that goes on by itself", () => {
     ).toBe(false);
   });
 
+  test("goes on by a private channel's rule only for who is still in the channel", async () => {
+    await start([rule("channel", secret)]);
+    expect(await may(member, secret)).toBe(true);
+    expect(await may(guest, secret)).toBe(true);
+    expect(await may(other, secret)).toBe(false);
+    expect(slack.to("conversations.members").slice(0, 3)).toMatchObject([
+      { channel: secret },
+      { channel: secret, cursor: "2" },
+      { channel: secret, cursor: "4" },
+    ]);
+    // Whoever writes there now is in it.
+    const asked = slack.calls.length;
+    await write(other.id, secret);
+    expect(senders()).toEqual([other.id]);
+    expect(slack.calls.slice(asked).map(({ method }) => method)).not.toContain(
+      "conversations.members",
+    );
+  });
+
+  test("goes on without a look at who is in a channel where that decides nothing", async () => {
+    await start([rule("channel", ops), rule("workspace", team), rule("person", guest.id)]);
+    for (const place of [ops, secret, "G0000MPIM", dm]) expect(await may(other, place)).toBe(true);
+    expect(await may(guest, secret)).toBe(true);
+    access.shutOut("slack", rule("workspace", team));
+    expect(await may(other, ops)).toBe(true);
+    expect(slack.to("conversations.members")).toEqual([]);
+  });
+
+  test("goes by the rule alone where the app may not ask, and ends where the bot is no more", async () => {
+    const mpim = "G0000MPIM";
+    await start([rule("channel", mpim), rule("channel", secret)]);
+    const refused = (error: string) => Response.json({ ok: false, error });
+    slack.instead.set("conversations.info", [refused("missing_scope")]);
+    expect(await may(member, mpim)).toBe(true);
+    expect(await may(member, mpim)).toBe(false);
+    slack.instead.set("conversations.members", [
+      refused("missing_scope"),
+      refused("channel_not_found"),
+    ]);
+    expect(await may(other, secret)).toBe(true);
+    expect(await may(member, secret)).toBe(false);
+  });
+
   test("waits while Slack cannot say", async () => {
-    await start([rule("channel", ops)]);
-    slack.instead.set("users.info", [trouble()]);
-    await expect(channel.admits(user(people.member.id), target(ops))).rejects.toThrow();
-    expect(await channel.admits(user(people.member.id), target(ops))).toBe(true);
+    await start([rule("channel", ops), rule("channel", secret)]);
+    for (const method of ["users.info", "conversations.info", "conversations.members"]) {
+      slack.instead.set(method, [trouble()]);
+      await expect(may(member, secret)).rejects.toThrow();
+    }
+    const busy = new Response("", { status: 429, headers: { "retry-after": "60" } });
+    slack.instead.set("conversations.members", [busy]);
+    await expect(may(member, secret)).rejects.toThrow();
+    expect(await may(member, secret)).toBe(true);
+  });
+
+  test("does not go on by a rule that was taken back while Slack was asked", async () => {
+    await start();
+    for (const [method, place] of [
+      ["users.info", ops],
+      ["conversations.info", ops],
+      ["conversations.members", secret],
+    ] as const) {
+      access.letIn("slack", [{ ...rule("channel", place), name: place }]);
+      const answer = slack.answer.bind(slack);
+      const asking = spyOn(slack, "answer").mockImplementation(async (input, init) => {
+        if (String(input).endsWith(method)) access.shutOut("slack", rule("channel", place));
+        return await answer(input, init);
+      });
+      expect(await may(member, place)).toBe(false);
+      asking.mockRestore();
+      expect(slack.to(method)).not.toEqual([]);
+      expect(access.rules("slack")).toEqual([]);
+    }
   });
 });
 

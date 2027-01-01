@@ -1,5 +1,5 @@
 /** The Telegram connector against a Bot API of its own, which says what the tests need. */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -45,10 +45,12 @@ const group = ({ id }: { id: number }): Subject => ({ kind: "chat", id: String(i
 class Refusal {
   public readonly code: number;
   public readonly description: string;
+  public readonly parameters: Json | undefined;
 
-  public constructor(code: number, description: string) {
+  public constructor(code: number, description: string, parameters?: Json) {
     this.code = code;
     this.description = description;
+    this.parameters = parameters;
   }
 }
 
@@ -99,8 +101,8 @@ class BotApi {
     this.calls.push({ method, payload });
     const result = this.answers.get(method)?.(payload) ?? plainAnswer(method);
     if (!(result instanceof Refusal)) return ok(result);
-    const { code: error_code, description } = result;
-    return Response.json({ ok: false, error_code, description }, { status: error_code });
+    const { code: error_code, ...why } = result;
+    return Response.json({ ok: false, error_code, ...why }, { status: error_code });
   }
 
   private async updates({ offset = 0 }: { offset?: number }): Promise<readonly Json[]> {
@@ -427,23 +429,93 @@ describe("A group", () => {
   });
 });
 
-test("The core hears whether work may go on in a chat", () => {
-  connector(person(anna), group(team));
-  const may = (who: { id: number }, place: TelegramPlace, provider = "telegram"): boolean => {
-    const reference: ProviderReference = { provider, resource: "user", id: String(who.id) };
-    return channel.admits(reference, telegramDeliveryTarget(place));
-  };
+describe("Work that goes on by itself", () => {
+  const user = ({ id }: { id: number }, provider = "telegram"): ProviderReference => ({
+    provider,
+    resource: "user",
+    id: String(id),
+  });
   const chat = (chatId: number): TelegramPlace => ({ chatId, destination: { kind: "chat" } });
-  const topic = { kind: "topic", messageThreadId: 7 } as const;
-  const direct = { kind: "directMessagesTopic", directMessagesTopicId: 7 } as const;
-  expect(may(olga, chat(other.id))).toBe(true);
-  expect(may(anna, chat(other.id))).toBe(true);
-  expect(may(boris, chat(team.id))).toBe(true);
-  expect(may(boris, { chatId: team.id, destination: topic })).toBe(true);
-  expect(may(boris, { chatId: team.id, destination: direct })).toBe(false);
-  expect(may(boris, chat(other.id))).toBe(false);
-  expect(may(boris, chat(boris.id))).toBe(false);
-  expect(may(olga, chat(olga.id), "slack")).toBe(false);
+  const may = async (who: { id: number }, place: TelegramPlace, provider?: string) =>
+    await channel.admits(user(who, provider), telegramDeliveryTarget(place));
+  const inTeam = (status: string, more: Json = {}) =>
+    api.answers.set("getChatMember", () => ({ status, user: boris, ...more }));
+
+  test("goes on for whoever is let in to its chat", async () => {
+    connector(person(anna), group(team));
+    inTeam("member");
+    const topic = { kind: "topic", messageThreadId: 7 } as const;
+    const direct = { kind: "directMessagesTopic", directMessagesTopicId: 7 } as const;
+    expect(await may(olga, chat(team.id))).toBe(true);
+    expect(await may(anna, chat(other.id))).toBe(true);
+    expect(await may(boris, { chatId: team.id, destination: direct })).toBe(false);
+    expect(await may(boris, chat(other.id))).toBe(false);
+    expect(await may(boris, chat(boris.id))).toBe(false);
+    expect(await may(olga, chat(olga.id), "slack")).toBe(false);
+    expect(api.calls).toEqual([]);
+    expect(await may(boris, chat(team.id))).toBe(true);
+    expect(await may(boris, { chatId: team.id, destination: topic })).toBe(true);
+    expect(api.said("getChatMember")).toEqual(
+      [1, 2].map(() => ({ chat_id: team.id, user_id: boris.id })),
+    );
+  });
+
+  test("goes on by a group's rule only for who is still in the group", async () => {
+    connector(group(team));
+    for (const status of ["creator", "administrator", "member"]) {
+      inTeam(status);
+      expect(await may(boris, chat(team.id))).toBe(true);
+    }
+    for (const status of ["left", "kicked"]) {
+      inTeam(status);
+      expect(await may(boris, chat(team.id))).toBe(false);
+      const beside = telegramDeliveryTarget(chat(team.id));
+      expect(await channel.openChat(beside, user(boris), "A task")).toBeUndefined();
+    }
+    for (const isIn of [true, false]) {
+      inTeam("restricted", { is_member: isIn });
+      expect(await may(boris, chat(team.id))).toBe(isIn);
+    }
+  });
+
+  test("goes by the rule alone where Telegram hides the members, and by any other answer it gives", async () => {
+    connector(group(team));
+    for (const [code, description, isLetIn] of [
+      [400, "Bad Request: CHAT_ADMIN_REQUIRED", true],
+      [400, "Bad Request: member list is inaccessible", true],
+      [400, "Bad Request: member not found", false],
+      [400, "Bad Request: PARTICIPANT_ID_INVALID", false],
+      [400, "Bad Request: chat not found", false],
+      [403, "Forbidden: bot was kicked from the supergroup chat", false],
+    ] as const) {
+      api.answers.set("getChatMember", () => new Refusal(code, description));
+      expect(await may(boris, chat(team.id))).toBe(isLetIn);
+    }
+  });
+
+  test("waits while Telegram gives no answer", async () => {
+    connector(group(team));
+    for (const refusal of [
+      new Refusal(500, "Internal Server Error"),
+      new Refusal(429, "Too Many Requests: retry after 60", { retry_after: 60 }),
+      new Refusal(401, "Unauthorized"),
+    ]) {
+      api.answers.set("getChatMember", () => refusal);
+      await expect(may(boris, chat(team.id))).rejects.toThrow(refusal.description);
+    }
+    await api.stop();
+    await expect(may(boris, chat(team.id))).rejects.toThrow();
+  });
+
+  test("does not go on by a rule that was taken back while Telegram was asked", async () => {
+    connector();
+    access.letIn("telegram", [{ ...group(team), name: "Team" }]);
+    api.answers.set("getChatMember", () => {
+      access.shutOut("telegram", group(team));
+      return { status: "member", user: boris };
+    });
+    expect(await may(boris, chat(team.id))).toBe(false);
+  });
 });
 
 describe("The directory", () => {
@@ -582,6 +654,21 @@ describe("What the owner picks in Telegram's own list", () => {
     expect(access.rules("telegram")).toEqual([]);
     await api.push(people(olga, requestId, boris));
     await api.push(people(olga, requestId, helper));
+    expect(access.rules("telegram")).toEqual([{ ...person(boris), name: "Boris" }]);
+  });
+
+  test("may be picked again when it could not be kept", async () => {
+    await started();
+    const requestId = await ask("person");
+    const keeping = spyOn(access, "letIn").mockImplementationOnce(() => {
+      throw new Error("The disk is full.");
+    });
+    const quiet = spyOn(console, "error").mockImplementation(() => undefined);
+    await api.push(people(olga, requestId, boris));
+    quiet.mockRestore();
+    expect(keeping).toHaveBeenCalledTimes(1);
+    expect(access.rules("telegram")).toEqual([]);
+    await api.push(people(olga, requestId, boris));
     expect(access.rules("telegram")).toEqual([{ ...person(boris), name: "Boris" }]);
   });
 

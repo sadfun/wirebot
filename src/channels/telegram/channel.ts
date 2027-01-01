@@ -144,9 +144,10 @@ export class TelegramChannel implements MessagingChannel {
     await this.#menu.webAppAt(url);
   }
 
-  public admits(person: ProviderReference, target: ProviderReference): boolean {
+  public async admits(person: ProviderReference, target: ProviderReference): Promise<boolean> {
     const id = this.userId(person);
-    return id !== undefined && this.#admittance.letsIn({ id }, parseTelegramDeliveryTarget(target));
+    if (id === undefined) return false;
+    return await this.#admittance.admits(id, parseTelegramDeliveryTarget(target));
   }
 
   public async stop(): Promise<void> {
@@ -202,7 +203,7 @@ export class TelegramChannel implements MessagingChannel {
     const here = parseTelegramDeliveryTarget(beside);
     const { chatId, destination } = here;
     if (destination.kind !== "chat" && destination.kind !== "topic") return undefined;
-    if (!this.admits(owner, beside)) return undefined;
+    if (!(await this.admits(owner, beside))) return undefined;
     const isPrivate = isPersonalChat(here);
     if (isPrivate && this.#bot.botInfo.has_topics_enabled !== true) return undefined;
     // In someone else's private chat the owner would neither see it nor answer it.

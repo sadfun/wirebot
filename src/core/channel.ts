@@ -265,10 +265,11 @@ export interface OpenedChat {
 export interface MessagingChannel {
   readonly name: string;
   /**
-   * Whether a person is let in to a chat, `target` being where the bot writes
-   * there: the owner, and whoever a rule lets in (see `Access`). A connector
-   * asks it of every message and press; the core asks again before work goes
-   * on unattended. Throws while the messenger cannot say.
+   * Whether work may go on unattended for a person in a chat, `target` being
+   * where the bot writes there: for the owner, and whoever a rule lets in (see
+   * `Access`). One whom the place's rule alone lets in must still be there.
+   * Messages and presses the connector lets in by itself. Throws while the
+   * messenger cannot say.
    */
   admits(person: ProviderReference, target: ProviderReference): boolean | Promise<boolean>;
   /** The messenger's people and places, for the owner to let in. */

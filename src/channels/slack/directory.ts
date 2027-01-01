@@ -63,6 +63,7 @@ const shownFound = 50;
 export class SlackDirectory implements Directory {
   public readonly kinds = ["person", "channel", "workspace"] as const;
   readonly #web: WebClient;
+  readonly #lists: WebClient;
   readonly #logger: Logger;
   readonly #people = new Answers(async (id) => await this.askPerson(id));
   readonly #channels = new Answers(async (id) => await this.askChannel(id));
@@ -73,6 +74,7 @@ export class SlackDirectory implements Directory {
   /** `lists` is the client for the long lists (see `slackListClient`). */
   public constructor(web: WebClient, lists: WebClient, logger: Logger) {
     this.#web = web;
+    this.#lists = lists;
     this.#logger = logger;
     this.#allPeople = new Listing(async (cursor) => {
       const { members = [], response_metadata: meta } = await lists.users.list({
@@ -167,6 +169,41 @@ export class SlackDirectory implements Directory {
     if (kind !== "channel") return undefined;
     const channel = await this.#channels.about(id);
     return channel?.name === undefined ? undefined : knownChannel(channel, id, channel.name);
+  }
+
+  /**
+   * Whether someone of the workspace may write in a channel now: in a private
+   * one, as in a group direct message, its members alone may, and in any other
+   * its guests too only as members. An app without the scope to ask cannot
+   * tell, and takes it that they may.
+   */
+  public async mayWrite(userId: string, channel: string): Promise<boolean> {
+    try {
+      const { channel: info } = await this.#lists.conversations.info({ channel });
+      const person = await this.person(userId);
+      const isOpen = info?.is_private === false && person !== undefined && !isGuest(person);
+      return isOpen || (await this.isMember(userId, channel));
+    } catch (error) {
+      const code = slackErrorCode(error);
+      // What Slack says of a private channel that the bot is in no more.
+      if (code === "channel_not_found") return false;
+      if (code === "missing_scope") return true;
+      throw error;
+    }
+  }
+
+  private async isMember(userId: string, channel: string): Promise<boolean> {
+    let cursor: string | undefined;
+    do {
+      const { members = [], response_metadata: meta } = await this.#lists.conversations.members({
+        channel,
+        limit: pageSize,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      if (members.includes(userId)) return true;
+      cursor = meta?.next_cursor;
+    } while (cursor !== undefined && cursor.length > 0);
+    return false;
   }
 
   /** Whom an id typed whole names: someone of another workspace too, as nobody types one by chance. */
