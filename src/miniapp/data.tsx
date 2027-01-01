@@ -27,7 +27,7 @@ import {
   requestUsage,
 } from "./api.js";
 import type { AgentUsage, SettingsView } from "./controller.js";
-import { type AsyncState, messageOf, useAsync } from "./shared.js";
+import { type AsyncState, keepNewest, messageOf, useAsync } from "./shared.js";
 
 export interface UsageState {
   readonly value: readonly AgentUsage[] | undefined;
@@ -47,8 +47,8 @@ export interface AppData {
   readonly reloadSettings: () => void;
   readonly access: AccessView | undefined;
   readonly accessError: string | undefined;
-  /** Every change of whom is let in answers with the whole view; this keeps it. */
-  readonly setAccess: (access: AccessView) => void;
+  /** Sends whatever answers with the whole of whom is let in, and keeps the newest answer. */
+  readonly askAccess: (request: () => Promise<AccessView>) => Promise<AccessView>;
   readonly reloadAccess: () => void;
   readonly skills: readonly SharedSkill[] | undefined;
   readonly skillsError: string | undefined;
@@ -84,27 +84,23 @@ export function AppDataProvider(props: AppDataProviderProps): ReactElement {
   const [skillsAttempt, setSkillsAttempt] = useState(0);
   const [schedulesAttempt, setSchedulesAttempt] = useState(0);
   const settingsLoad = useAsync(requestSettings, [settingsAttempt]);
-  const accessLoad = useAsync(requestAccess, [accessAttempt]);
+  const [access, setAccess] = useState<AccessView>();
+  const [askAccess] = useState(() => keepNewest<AccessView>(setAccess));
+  const accessLoad = useAsync(() => askAccess(requestAccess), [accessAttempt]);
   const skillsLoad = useAsync(requestSkills, [skillsAttempt]);
   const schedulesLoad = useAsync(requestSchedules, [schedulesAttempt]);
   // Local edits win over the load they were based on; a reload replaces them.
   const [settingsOverride, setSettingsOverride] = useState<Override<SettingsView>>();
-  const [accessOverride, setAccessOverride] = useState<Override<AccessView>>();
   const [schedulesOverride, setSchedulesOverride] =
     useState<Override<readonly ManagedSchedule[]>>();
   const usage = useUsage();
   const signOutState = useSignOut(props.onSignOut);
 
   const settings = current(settingsOverride, settingsLoad.value);
-  const access = current(accessOverride, accessLoad.value);
   const schedules = current(schedulesOverride, schedulesLoad.value);
   const setSettings = useCallback(
     (value: SettingsView): void => setSettingsOverride({ base: settingsLoad.value, value }),
     [settingsLoad.value],
-  );
-  const setAccess = useCallback(
-    (value: AccessView): void => setAccessOverride({ base: accessLoad.value, value }),
-    [accessLoad.value],
   );
   const updateSchedules = useCallback(
     (updater: (current: readonly ManagedSchedule[]) => readonly ManagedSchedule[]): void => {
@@ -128,7 +124,7 @@ export function AppDataProvider(props: AppDataProviderProps): ReactElement {
       reloadSettings: () => setSettingsAttempt((attempt) => attempt + 1),
       access,
       accessError: accessLoad.error,
-      setAccess,
+      askAccess,
       reloadAccess: () => setAccessAttempt((attempt) => attempt + 1),
       skills: skillsLoad.value,
       skillsError: skillsLoad.error,
@@ -147,7 +143,7 @@ export function AppDataProvider(props: AppDataProviderProps): ReactElement {
       setSettings,
       access,
       accessLoad.error,
-      setAccess,
+      askAccess,
       skillsLoad,
       schedules,
       schedulesLoad.error,

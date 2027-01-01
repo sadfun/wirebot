@@ -121,8 +121,8 @@ export class AccessController {
     if (!directory.kinds.includes(kind)) {
       throw new BridgeError(`${messenger} has no ${kind} to let in.`, "INVALID_ACCESS_RULE");
     }
-    const known = await this.known(directory, { kind, id, name: name || id });
-    this.#options.access.letIn(messenger, [known]);
+    // Before anything is waited for: what is asked from now on is answered with them on the list.
+    this.#options.access.letIn(messenger, [{ kind, id, name }]);
     this.#options.logger.info("The owner let someone in", { messenger, kind, id });
     return await this.view();
   }

@@ -153,6 +153,17 @@ describe("Whom the owner lets in, over HTTP", () => {
     expect(app.access.for("slack").has("channel", general.id)).toBe(false);
   });
 
+  test("lets in before it asks the messenger for names, so that no later answer misses them", async () => {
+    const delayMs = 500;
+    const ask = await open({ messengers: [{ ...slack, known }], delayMs });
+    const since = performance.now();
+    const rule = { messenger: "slack", kind: general.kind, id: general.id };
+    const letting = ask("/api/access/rules", "POST", rule);
+    while (!app.access.for("slack").has("channel", general.id)) await Bun.sleep(5);
+    expect(performance.now() - since).toBeLessThan(delayMs);
+    expect((await messengerIn(await letting)).rules).toEqual([{ ...general, fixed: false }]);
+  });
+
   test("the configuration's rules stay, whoever asks to take them back", async () => {
     const letIn = [{ kind: "person", id: anna.id }] as const;
     const ask = await open({ messengers: [{ ...slack, known, letIn }] });

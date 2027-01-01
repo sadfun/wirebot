@@ -4,7 +4,7 @@
  * there, out, to be put back, until the page is left.
  */
 import { MessagesSquare, UserPlus, X } from "lucide-react";
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import { type ReactElement, useEffect, useState } from "react";
 import { isSame, type Known, type RuleKind } from "../core/access.js";
 import { sleep } from "../shared/async.js";
 import type { AccessView, MessengerAccess, ShownRule } from "./access.js";
@@ -36,42 +36,29 @@ import {
   StatusPill,
 } from "./ui.js";
 
-/** Makes a change and keeps what it answers; `what` says which one is under way. */
-type Change = (what: string, send: () => Promise<AccessView>) => Promise<AccessView>;
+/** Makes a change with the page’s other buttons off; `what` says which one is under way. */
+type Change = (what: string, make: () => Promise<AccessView>) => Promise<AccessView>;
 
 export function AccessPage(): ReactElement {
-  const { access, accessError, setAccess, reloadAccess } = useAppData();
-  // One at a time: each answer is the whole view, and an older one would undo a later one.
-  const [changing, setChanging] = useState<string>();
-  const isAsking = useRef(false);
+  const { access, accessError, askAccess, reloadAccess } = useAppData();
+  // More than one only while what is picked in Telegram is looked for, which waits for no other.
+  const [changing, setChanging] = useState<readonly string[]>([]);
   // Others may have been let in since the app was opened, or a messenger connected.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once each time the page is opened.
   useEffect(() => {
-    if (access === undefined) return;
-    isAsking.current = true;
-    requestAccess().then(
-      (view) => {
-        if (isAsking.current) setAccess(view);
-      },
-      () => undefined,
-    );
-    return () => {
-      isAsking.current = false;
-    };
+    if (access !== undefined) askAccess(requestAccess).catch(() => undefined);
   }, []);
-  const change: Change = async (what, send) => {
-    isAsking.current = false;
-    setChanging(what);
+  const change: Change = async (what, make) => {
+    setChanging((current) => [...current, what]);
     try {
-      const view = await send();
-      setAccess(view);
+      const view = await make();
       notifyHaptic("success");
       return view;
     } catch (error) {
       notifyHaptic("error");
       throw error;
     } finally {
-      setChanging(undefined);
+      setChanging((current) => current.filter((other) => other !== what));
     }
   };
   if (access === undefined) {
@@ -119,11 +106,13 @@ interface Said {
 
 interface MessengerSectionProps {
   readonly messenger: MessengerAccess;
-  readonly changing: string | undefined;
+  readonly changing: readonly string[];
   readonly change: Change;
 }
 
 function MessengerSection({ messenger, changing, change }: MessengerSectionProps): ReactElement {
+  const { askAccess } = useAppData();
+  const busy = changing.length > 0;
   const { id, connected, owner, kinds } = messenger;
   const name = messengerName(id);
   const keyOf = (known: Known): string => `${id} ${known.kind} ${known.id}`;
@@ -138,7 +127,7 @@ function MessengerSection({ messenger, changing, change }: MessengerSectionProps
   const letIn = async (known: Known): Promise<void> => {
     setSaid(undefined);
     try {
-      await change(keyOf(known), async () => await requestLetIn(id, known));
+      await change(keyOf(known), () => askAccess(() => requestLetIn(id, known)));
       const there = known.kind === "person" || known.kind === "workspace" ? "" : " there";
       setSaid({ tone: "success", text: `${thoseIn(known)} can write to the bot${there} now.` });
     } catch (error) {
@@ -153,9 +142,10 @@ function MessengerSection({ messenger, changing, change }: MessengerSectionProps
     const send = out.includes(rule) ? requestLetIn : requestShutOut;
     setSaid(undefined);
     setFailed(undefined);
+    // Before the answer: another request's may come first, and the row is not to go meanwhile.
+    setTaken((current) => [...current.filter((other) => !isSame(rule, other)), rule]);
     try {
-      await change(key, async () => await send(id, rule));
-      setTaken((current) => [...current.filter((other) => !isSame(rule, other)), rule]);
+      await change(key, () => askAccess(() => send(id, rule)));
     } catch (error) {
       setFailed({ key, error: messageOf(error) });
     }
@@ -181,14 +171,14 @@ function MessengerSection({ messenger, changing, change }: MessengerSectionProps
         <>
           <AccessSearch
             messenger={messenger}
-            busy={changing !== undefined}
+            busy={busy}
             onPick={(known) => {
               if (isWide(known.kind)) setWide(known);
               else void letIn(known);
             }}
           />
           {canAskInTelegram && id === "telegram" && messenger.asks.length > 0 ? (
-            <TelegramChoice messenger={messenger} change={change} onSaid={setSaid} />
+            <TelegramChoice messenger={messenger} busy={busy} change={change} onSaid={setSaid} />
           ) : undefined}
         </>
       ) : (
@@ -221,8 +211,8 @@ function MessengerSection({ messenger, changing, change }: MessengerSectionProps
                 messenger={id}
                 isOut={out.includes(rule)}
                 error={failed?.key === key ? failed.error : undefined}
-                busy={changing === key}
-                disabled={changing !== undefined}
+                busy={changing.includes(key)}
+                disabled={busy}
                 onTurn={() => void turn(rule)}
               />
             );
@@ -234,7 +224,7 @@ function MessengerSection({ messenger, changing, change }: MessengerSectionProps
           title={`Let in everyone ${wide.kind === "server" ? "on" : "in"} ${nameOf(wide)}?`}
           description={`${effectOf(wide.kind, id)}, will be able to have Wirebot’s agents work for them, and share your chats’ history, MCP servers, skills and files.`}
           error={undefined}
-          busy={changing !== undefined}
+          busy={busy}
           variant="primary"
           confirmLabel="Let everyone in"
           onCancel={() => setWide(undefined)}
@@ -306,12 +296,15 @@ const pickedLooks = 8;
 
 interface TelegramChoiceProps {
   readonly messenger: MessengerAccess;
+  readonly busy: boolean;
   readonly change: Change;
   readonly onSaid: (said: Said | undefined) => void;
 }
 
 /** Telegram's own lists of the owner's people and groups, which no bot can search. */
-function TelegramChoice({ messenger, change, onSaid }: TelegramChoiceProps): ReactElement {
+function TelegramChoice(props: TelegramChoiceProps): ReactElement {
+  const { messenger, busy, change, onSaid } = props;
+  const { askAccess } = useAppData();
   const [asking, setAsking] = useState<RuleKind>();
   /** Who is let in that was not before. */
   const picked = (view: AccessView): readonly Known[] =>
@@ -321,7 +314,7 @@ function TelegramChoice({ messenger, change, onSaid }: TelegramChoiceProps): Rea
   const look = async (): Promise<AccessView> => {
     for (let looks = 1; ; looks += 1) {
       await sleep(pickedMs);
-      const view = await requestAccess();
+      const view = await askAccess(requestAccess);
       if (looks === pickedLooks || picked(view).length > 0) return view;
     }
   };
@@ -350,7 +343,7 @@ function TelegramChoice({ messenger, change, onSaid }: TelegramChoiceProps): Rea
           variant="secondary"
           size="s"
           loading={asking === kind}
-          disabled={asking !== undefined}
+          disabled={busy || asking !== undefined}
           onClick={() => void choose(kind)}
         >
           {asking === kind ? undefined : kind === "person" ? (
