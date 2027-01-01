@@ -70,6 +70,8 @@ AGENT
 
 # What the agents had made in /data before it was closed to them.
 docker exec "$name" mkdir /data/older /data/.older
+# And a file that 0.6 left.
+docker exec "$name" touch /data/settings.json
 docker restart -t 20 "$name" >/dev/null
 agent <<'AGENT'
 cd ~
@@ -127,7 +129,7 @@ for user in "" sudo; do
   $user grep -q SQLite $database || fail "cannot read the database: $user"
   for change in "tee -a $database" "truncate -s 0 $database" "rm $database" "mv $database gone" "mv mine $database" \
     "ln $database link" "rm -r /data/wirebot" "mv /data/events gone" "cp mine /data/events/new" "mkdir /data/records/new" \
-    "ln -s /etc /data/outbound/new" "tee /data/new" "mkdir /data/new" "mv /data/home /data/new" "rm /data/.wirebot-initialized"; do
+    "ln -s /etc /data/outbound/new" "tee /data/new" "mkdir /data/new" "mv /data/home /data/new" "rm /data/.wirebot-initialized" "tee /data/settings.json"; do
     if said=$($user $change </dev/null 2>&1); then fail "changed what is Wirebot's: $user $change"; fi
     grep -qE "Permission denied|cross-device link" <<<"$said" || fail "was not refused, this test is broken: $user $change: $said"
   done
@@ -164,4 +166,12 @@ wirebot=$(docker exec "$name" pgrep -f ^/wirebot/lib/ld.so)
 environment=$(docker exec "$name" cat "/proc/$wirebot/environ" | tr '\0' '\n')
 grep -q ^TELEGRAM_OWNER_ID=1 <<<"$environment" || { echo "This test cannot see Wirebot's environment" >&2; exit 1; }
 if grep STOLEN <<<"$environment"; then echo "The token is in Wirebot's own environment" >&2; exit 1; fi
+
+# A broken setpriv is not taken for a kernel without Landlock: nothing starts then.
+docker exec "$name" setpriv --no-new-privs /wirebot/bin/apart true
+docker exec "$name" truncate -s 0 /wirebot/boot/setpriv
+if docker exec "$name" setpriv --no-new-privs /wirebot/bin/apart true 2>/dev/null; then
+  echo "An agent starts with nothing to keep it from Wirebot's own" >&2
+  exit 1
+fi
 echo "The agents reach neither the token nor Wirebot nor what it keeps, and a read-only one changes nothing."

@@ -18,6 +18,7 @@ import { miniAppKey } from "../../src/miniapp/auth.js";
 import { type AppPrincipal, BrowserAuth } from "../../src/miniapp/browser-auth.js";
 import type { MiniAppController, SettingsView } from "../../src/miniapp/controller.js";
 import { MiniAppServer, type MiniAppServerOptions } from "../../src/miniapp/server.js";
+import type { Keeping } from "../../src/shared/apart.js";
 import { Logger } from "../../src/shared/logger.js";
 import { openStorage } from "../../src/storage/schema.js";
 
@@ -102,7 +103,7 @@ export interface TestAppOptions {
   /** The built web app; an empty one serves for its HTTP. */
   readonly assets?: string;
   readonly messengers?: readonly TestMessenger[];
-  readonly guarded?: boolean;
+  readonly keeping?: Keeping;
   /** A moment the messengers take to answer. */
   readonly delayMs?: number;
 }
@@ -150,7 +151,7 @@ function channelOf(messenger: TestMessenger, delayMs: number): MessagingChannel 
 
 /** Exercises the real HTTP server and the real rules; only the agents and messengers are local fakes. */
 export async function startTestApp(options: TestAppOptions = {}) {
-  const { messengers = [slack], guarded = true, delayMs = 0 } = options;
+  const { messengers = [slack], keeping = "whole", delayMs = 0 } = options;
   const folder = await mkdtemp(join(tmpdir(), "wirebot-browser-test-"));
   const assets = options.assets ?? folder;
   if (options.assets === undefined) {
@@ -234,7 +235,7 @@ export async function startTestApp(options: TestAppOptions = {}) {
       access,
       channels: messengers.map((messenger) => channelOf(messenger, delayMs)),
       isConnected: (name) => messengers.some((one) => one.name === name && !one.isDown),
-      guarded,
+      keeping,
       logger,
     }),
     // The server reaches the controller only through this surface; the class's

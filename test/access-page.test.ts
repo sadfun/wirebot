@@ -56,12 +56,12 @@ describe("Whom the owner lets in, over HTTP", () => {
   test("shows each messenger's owner and rules, as people know them", async () => {
     const letIn = [{ kind: "person", id: anna.id }] as const;
     const ask = await open({
-      guarded: false,
+      keeping: "none",
       messengers: [{ ...slack, known, letIn }, telegram],
     });
     app.access.letIn("slack", [general]);
     expect(await (await ask("/api/access")).json()).toEqual({
-      guarded: false,
+      keeping: "none",
       messengers: [
         {
           id: "slack",

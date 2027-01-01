@@ -40,7 +40,7 @@ import { QuickTunnel } from "./miniapp/tunnel.js";
 import { agentEnvironment, eventsDirectory, nativeApis } from "./native/apis.js";
 import { serveNativeApis } from "./native/server.js";
 import { Services } from "./native/services.js";
-import { isKeptApart, ownFolders } from "./shared/apart.js";
+import { keptApart, ownFolders } from "./shared/apart.js";
 import { aborted, unlessAborted } from "./shared/async.js";
 import { ensureDirectory } from "./shared/fs.js";
 import { Logger } from "./shared/logger.js";
@@ -132,8 +132,8 @@ export async function startWirebot(
     const store = new ConversationStore(storage);
     const settings = new WirebotSettingsStore(storage);
     const access = new Access(storage, settings, configuredAccess(config, logger));
-    const guarded = await isKeptApart(config.container, ownFolder(data));
-    if (!guarded) logger.warn(unguardedText);
+    const keeping = await keptApart(config.container, ownFolder(data));
+    if (keeping !== "whole") logger.warn(unguardedTexts[keeping]);
     const automations = new AutomationStore(storage);
     const records = new SessionRecords(storage);
     const tasks = new Tasks(storage);
@@ -251,7 +251,7 @@ export async function startWirebot(
         access,
         channels,
         isConnected: (messenger) => connected.has(messenger),
-        guarded,
+        keeping,
         logger: logger.child({ component: "access" }),
       }),
       schedules,
@@ -341,8 +341,11 @@ export async function startWirebot(
 
 const connectorNames = ["telegram", "slack", "discord"] satisfies (keyof AppConfig)[];
 
-const unguardedText =
-  "Nothing keeps the agents from Wirebot's own data here: whoever may write to the bot can have an agent change the settings, and whom it lets in. Wirebot's Docker image on Linux 5.19 or newer prevents it.";
+const unguardedTexts = {
+  none: "Nothing keeps the agents from Wirebot's own data here: whoever may write to the bot can have an agent change the settings, and whom it lets in. Wirebot's Docker image on Linux 5.19 or newer prevents it.",
+  erasable:
+    "Linux before 6.2 cannot keep the agents from emptying Wirebot's own files: whoever may write to the bot can have an agent lose its settings, or the latest change of them. They cannot be changed otherwise.",
+};
 
 /** What the configuration says of each messenger's people. Where it names no owner, the log says whom it is read to mean. */
 function configuredAccess(config: AppConfig, logger: Logger): ReadonlyMap<string, AccessConfig> {

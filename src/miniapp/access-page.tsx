@@ -6,6 +6,7 @@
 import { MessagesSquare, UserPlus, X } from "lucide-react";
 import { type ReactElement, useEffect, useState } from "react";
 import { isSame, type Known, type RuleKind } from "../core/access.js";
+import type { Keeping } from "../shared/apart.js";
 import { sleep } from "../shared/async.js";
 import type { AccessView, MessengerAccess, ShownRule } from "./access.js";
 import { AccessSearch, Face } from "./access-search.js";
@@ -35,6 +36,12 @@ import {
   Spinner,
   StatusPill,
 } from "./ui.js";
+
+const unkeptTexts: Readonly<Record<Exclude<Keeping, "whole">, string>> = {
+  none: "Nothing here keeps the agents from this list: whoever you let in can have an agent change it, and do anything else on this machine. Let in only those you trust with all of it. Wirebot’s Docker image on a recent Linux (5.19 or newer) prevents this.",
+  erasable:
+    "Linux before 6.2 cannot keep the agents from emptying Wirebot’s own files: whoever you let in can have an agent lose this list and the settings, or the latest changes of them. They cannot be changed otherwise.",
+};
 
 /** Makes a change with the page’s other buttons off; `what` says which one is under way. */
 type Change = (what: string, make: () => Promise<AccessView>) => Promise<AccessView>;
@@ -74,12 +81,8 @@ export function AccessPage(): ReactElement {
   return (
     <>
       <section className="section">
-        {access.guarded ? undefined : (
-          <Notice tone="warning">
-            Nothing here keeps the agents from this list: whoever you let in can have an agent
-            change it, and do anything else on this machine. Let in only those you trust with all of
-            it. Wirebot’s Docker image on a recent Linux (5.19 or newer) prevents this.
-          </Notice>
+        {access.keeping === "whole" ? undefined : (
+          <Notice tone="warning">{unkeptTexts[access.keeping]}</Notice>
         )}
         <Hint>
           Everyone let in shares the chats’ history, MCP servers, skills and files with you. Only

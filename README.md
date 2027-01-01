@@ -74,13 +74,15 @@ And a `.env` next to it:
 ```dotenv
 TELEGRAM_BOT_TOKEN=123456:replace-me
 TELEGRAM_OWNER_ID=123456789
+# The same ID again until 0.7.0 is released: `latest` is 0.6.1, which reads it here.
+TELEGRAM_ALLOWED_USER_IDS=123456789
 ```
 
 `TELEGRAM_OWNER_ID` is your own user ID, which [@userinfobot](https://t.me/userinfobot) tells you. The bot answers you alone until you [let others in](#who-may-use-it).
 
 For Slack instead, or as well, follow the [Slack connector setup](docs/slack.md) and set `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, and `SLACK_OWNER_ID`. For Discord, follow the [Discord connector setup](docs/discord.md) and set `DISCORD_BOT_TOKEN` and `DISCORD_OWNER_ID`.
 
-Until 0.7.0 is released, `latest` is 0.6.1. It has no Access page, and does not start without your ID in `TELEGRAM_ALLOWED_USER_IDS` too (`SLACK_ALLOWED_USER_IDS`, `DISCORD_ALLOWED_USER_IDS`). What this page describes is in `ghcr.io/sadfun/wirebot:0.7.0-beta4`.
+Until 0.7.0 is released, `latest` is 0.6.1. It has no Access page, and needs your ID in `SLACK_ALLOWED_USER_IDS` and `DISCORD_ALLOWED_USER_IDS` too. What this page describes is in `ghcr.io/sadfun/wirebot:0.7.0-beta4`.
 
 Then:
 
@@ -133,7 +135,7 @@ Anything with access to the container has access to everything in it, including 
 
 An agent has root in the container and may do there what it likes, except for three things: it cannot read the messengers' tokens, it cannot change Wirebot itself, which is in `/wirebot`, and it cannot change what Wirebot keeps for itself in `/data`, the settings and [who may use it](#who-may-use-it) above all. The kernel's [Landlock](https://landlock.io) sees to it, with `sudo` too. Wirebot itself runs on nothing of the system, which the agents can change: it has its own libraries, and trusts only the certificate authorities built into it. Everything in `/data` is open to the agents to read, the providers' sign-ins too, and all but Wirebot's own to change. So is the bot, through [its API](#the-messengers-own-apis).
 
-- **It needs** Linux 5.19 and Docker 23, or newer. Without them, as on Ubuntu 22.04 with its original kernel or in Docker Desktop, Wirebot works all the same and says in the first lines of its log that nothing keeps the agents from any of the three.
+- **It needs** Linux 5.19 and Docker 23, or newer. Without them, as on Ubuntu 22.04 with its original kernel or in Docker Desktop, Wirebot works all the same and says in the first lines of its log that nothing keeps the agents from any of the three. Before Linux 6.2, as on Debian 12, an agent cannot change what is in Wirebot's own files, but can empty them, and so lose the settings, undo the latest change of them or stop Wirebot: the log says this too.
 - **To enter the container**, run `docker compose exec wirebot as-agent bash`: you are the agents' user there, with their rights. A plain `docker compose exec wirebot bash` has the tokens in its environment, and runs programs an agent may have changed.
 - **Do not** mount Docker's socket into the container or run it `privileged`: either leads around this. So does a Telegram Bot API server of your own at an `http://` address: an agent can take its place and be sent the token.
 - **A certificate authority of your own**, as a company's proxy has, goes to Wirebot by `NODE_EXTRA_CA_CERTS`, a file you mount read-only; one added to the system reaches only the agents.
@@ -186,7 +188,7 @@ Without `PUBLIC_URL`, Wirebot opens a [TryCloudflare quick tunnel](https://devel
 | `WIREBOT_TUNNEL`            | `auto`                     | `off` disables the quick-tunnel fallback |
 | `TELEGRAM_API_BASE`         | `https://api.telegram.org` | Alternate Bot API server for large files |
 | `WIREBOT_AGENTS`            | every provider             | The providers to run, such as `claude,codex` |
-| `WIREBOT_DATA_DIR`          | `/data` (container)        | Where Wirebot keeps its state            |
+| `WIREBOT_DATA_DIR`          | `/data` (container)        | Where Wirebot keeps its state; in the container leave it, as only `/data` is protected there |
 | `WIREBOT_WORKSPACE`         | `/data/workspace`          | The agents' working directory            |
 | `WIREBOT_API_PORT`          | `8788`                     | First of the messengers' API ports for agents (Telegram, then Slack, Discord) |
 | `CODEX_API_KEY`             | unset                      | OpenAI API key instead of a ChatGPT plan |
@@ -211,7 +213,7 @@ The owner lets others in under **Settings → Access**, where people and places 
 - **A place** lets people in there, and not to a direct chat with the bot; only Slack's whole workspace does both. None lets in other bots, nor, in Telegram, what is written in the name of a group or a channel. A Slack channel takes in the workspace's guests who are in it, the whole workspace its full members alone, and neither the people of another organization.
 - **Telegram** lets no bot search for people. In the Mini App, **Choose people…** and **Choose a group…** open the lists of your own Telegram, if it is a recent one. Otherwise the search finds those who wrote to the bot, the groups it is in, and a person by their numeric ID typed whole.
 - **Whoever is not let in** is told so where only they see it; in a Telegram group, and to a mention in a Discord server, the bot says nothing. Either way the search then finds them. What they say where the bot reads along, the agents can read.
-- **Whoever you remove** is refused from their next message on, and their scheduled runs no longer start.
+- **Whoever you remove** is refused from their next message on, and their scheduled runs no longer start. Neither do those of someone who was let in with a group, channel or server and has no access to it any more; in a Telegram group that hides its members, Wirebot can tell only as an administrator.
 
 **Those let in share everything but the settings**: the agents and the accounts they are signed in to, the files, the history of the chats, the skills, the MCP servers and the schedules. They cannot change the settings or let anyone in: not with a command, not in the web app, and in Wirebot's Docker image not by asking an agent either, as the agents cannot change these themselves.
 

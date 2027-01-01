@@ -9,6 +9,9 @@ setpriv="/wirebot/boot/ld.so --library-path /wirebot/boot /wirebot/boot/setpriv 
 folder=remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,make-fifo,make-block,make-sym,refer
 # Where as-agent could not keep the agents from Wirebot itself, nothing is kept here either.
 while read -r name value _; do [ "$name" != NoNewPrivs: ] || kept=$value; done </proc/self/status
+# Where setpriv itself is broken, nothing starts: before Linux 6.2 an agent can empty it, and it
+# would pass for a kernel without Landlock.
+[ "$kept" != 1 ] || $setpriv /wirebot/boot/true || exit 1
 for file in write-file,truncate write-file ''; do
   [ "$kept" = 1 ] && [ -n "$file" ] || continue
   ! $setpriv --landlock-access "fs:$file,$folder" /wirebot/boot/true 2>/dev/null || break
@@ -21,6 +24,8 @@ for entry in /* /data/* /data/.[!.]*; do
     /wirebot | /data | /data/wirebot | /data/events | /data/records | /data/outbound) continue ;;
     # Without it, docker/start would copy files anew, where an agent's links lead.
     /data/.wirebot-initialized) continue ;;
+    # What 0.6 kept, which Wirebot reads again should its database ever be empty.
+    /data/*.json | /data/transcripts) continue ;;
   esac
   [ -e "$entry" ] && [ ! -L "$entry" ] || continue
   changes=$file

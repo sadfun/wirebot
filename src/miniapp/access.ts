@@ -14,13 +14,14 @@ import {
   type Subject,
 } from "../core/access.js";
 import type { MessagingChannel } from "../core/channel.js";
+import type { Keeping } from "../shared/apart.js";
 import { withTimeout } from "../shared/async.js";
 import { BridgeError } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 
 export interface AccessView {
-  /** Whether the agents are kept from Wirebot's own data, this list included. */
-  readonly guarded: boolean;
+  /** How far the agents are kept from Wirebot's own data, this list included. */
+  readonly keeping: Keeping;
   readonly messengers: readonly MessengerAccess[];
 }
 
@@ -46,7 +47,7 @@ export interface AccessControllerOptions {
   readonly access: Access;
   readonly channels: readonly MessagingChannel[];
   readonly isConnected: (messenger: string) => boolean;
-  readonly guarded: boolean;
+  readonly keeping: Keeping;
   readonly logger: Logger;
 }
 
@@ -71,9 +72,9 @@ export class AccessController {
   }
 
   public async view(): Promise<AccessView> {
-    const { channels, guarded } = this.#options;
+    const { channels, keeping } = this.#options;
     return {
-      guarded,
+      keeping,
       messengers: await Promise.all(channels.map(async (channel) => await this.shown(channel))),
     };
   }
