@@ -188,7 +188,7 @@ export async function startWirebot(
     // Without the web app, Slack and Discord show the settings in the chat.
     const channels = channelsFor(config, access, hasPublicUrl ? undefined : agentSettings, logger);
     for (const channel of channels) connectors.set(channel.name, channel);
-    const chats = new Chats(storage, channels, logger.child({ component: "chats" }));
+    const chats = new Chats(storage, access, channels, logger.child({ component: "chats" }));
 
     const runMessages = new RunMessages({
       channels,
@@ -199,7 +199,7 @@ export async function startWirebot(
     });
     const mayGoOn = (person: ProviderReference, target: ProviderReference) =>
       untilAnswered(
-        async () => connectors.get(person.provider)?.letsIn(person, target) ?? false,
+        () => chats.letsIn(person, target),
         () => false,
         ending,
         logger,
@@ -252,6 +252,7 @@ export async function startWirebot(
       ...(config.assetsDirectory === undefined ? {} : { assetDirectory: config.assetsDirectory }),
     });
     const bridge = new Bridge({
+      access,
       conversations,
       agents,
       signIn: new SignIn({

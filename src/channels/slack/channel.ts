@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { SocketModeClient } from "@slack/socket-mode";
 import { LogLevel, type WebClient } from "@slack/web-api";
 import type { SlackConfig } from "../../config/env.js";
-import type { Admission } from "../../core/access.js";
+import type { Admission, Places } from "../../core/access.js";
 import type {
   InboundCommand,
   InboundMessage,
@@ -19,7 +19,7 @@ import type {
   OutboundMessage,
   ProviderReference,
 } from "../../core/channel.js";
-import { notLetInText, ownerOnlyText, privateChatOnlyText } from "../../core/commands.js";
+import { commandRefusal, notLetInText } from "../../core/commands.js";
 import { trimInsertionOrderedMap } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
@@ -72,6 +72,7 @@ export class SlackChannel implements MessagingChannel {
   readonly #questions: SlackQuestions;
   readonly #inbound: SlackInbound;
   readonly #configUi: SlackConfigUi | undefined;
+  public readonly openSettings?: (target: ProviderReference) => Promise<void>;
   readonly #journal: Journal;
   readonly #logger: Logger;
   readonly #arrivals = new ArrivalQueue(async (message) => await this.deliver(message));
@@ -102,15 +103,19 @@ export class SlackChannel implements MessagingChannel {
       api: this.#api,
       web: this.#web,
       directory: this.directory,
-      authorization: this.#authorization,
       botToken: config.botToken,
       attachmentDirectory,
       logger,
     });
-    this.#configUi =
-      configAccess === undefined
-        ? undefined
-        : new SlackConfigUi(this.#api, configAccess, logger.child({ component: "slack-config" }));
+    if (configAccess) {
+      const ui = new SlackConfigUi(
+        this.#api,
+        configAccess,
+        logger.child({ component: "slack-config" }),
+      );
+      this.#configUi = ui;
+      this.openSettings = (target) => ui.open(parseSlackDeliveryTarget(target).channel);
+    }
     this.#socket = new SocketModeClient({ appToken: config.appToken, logLevel: LogLevel.ERROR });
     const envelopes = new SlackEnvelopes(
       journal,
@@ -153,10 +158,8 @@ export class SlackChannel implements MessagingChannel {
     await this.#journal.settled();
   }
 
-  public async letsIn(person: ProviderReference, target: ProviderReference): Promise<boolean> {
-    if (person.provider !== this.name || person.resource !== "user") return false;
-    const { channel } = parseSlackDeliveryTarget(target);
-    return await this.#authorization.stillLetsIn(person.id, channel);
+  public places(userId: string, target: ProviderReference): Promise<Places> {
+    return this.#authorization.places(userId, parseSlackDeliveryTarget(target).channel);
   }
 
   public async publish(
@@ -197,11 +200,11 @@ export class SlackChannel implements MessagingChannel {
    */
   public async openChat(
     beside: ProviderReference,
-    owner: ProviderReference,
+    _owner: ProviderReference,
     title: string,
   ): Promise<OpenedChat | undefined> {
     const { channel, channelType } = parseSlackDeliveryTarget(beside);
-    if (channelType === "im" || !(await this.letsIn(owner, beside))) return undefined;
+    if (channelType === "im") return undefined;
     const threadTs = await this.#api.postMessage(
       { channel, threadTs: undefined },
       { text: escapeSlackEntities(title) },
@@ -290,13 +293,14 @@ export class SlackChannel implements MessagingChannel {
     bot: BotIdentity,
     taken: () => void,
   ): Promise<InboundMessage | undefined> {
-    if (!(await this.#authorization.letsIn(userId, event.channel))) {
+    const admitted = await this.#authorization.admit(userId, event.channel);
+    if (!admitted) {
       this.#logger.warn("Ignored Slack message from unauthorized user", { userId });
       await this.#api.postEphemeral(conversationOf(event), userId, { text: notLetInText });
       return undefined;
     }
     const responder = new SlackResponder(this.answering(userId, conversationOf(event)));
-    const message = await this.#inbound.message(event, userId, bot, responder);
+    const message = await this.#inbound.message(event, userId, bot, responder, admitted.places);
     if (message === undefined) return undefined;
     taken();
     if (message.command === undefined || message.address.isPrivate) return message;
@@ -334,14 +338,15 @@ export class SlackChannel implements MessagingChannel {
       responseUrl,
       isDirect,
     });
-    if (!(await this.#authorization.letsIn(userId, place.channel))) {
+    const admitted = await this.#authorization.admit(userId, place.channel);
+    if (!admitted) {
       this.#logger.warn("Ignored Slack slash command from unauthorized user", { userId });
       await responder.tell(notLetInText);
       return undefined;
     }
     const refusal = isDirect ? undefined : slashCommandRefusal(command.name);
     if (refusal === undefined) {
-      return await this.#inbound.command(command, userId, place, responder);
+      return await this.#inbound.command(command, userId, place, responder, admitted.places);
     }
     await responder.tell(refusal);
     return undefined;
@@ -350,23 +355,19 @@ export class SlackChannel implements MessagingChannel {
   /** A press of one of Wirebot's own controls. */
   private async handlePress(press: SlackPress): Promise<void> {
     const { actionId, userId, place } = press;
-    if (!(await this.#authorization.letsIn(userId, place.channel))) {
+    const admitted = await this.#authorization.admit(userId, place.channel);
+    if (!admitted) {
       this.#logger.warn("Ignored Slack interaction from unauthorized user", { userId });
     } else if (isQuestionAction(actionId)) await this.#questions.press(press);
-    else if (actionId.startsWith(slackConfigActionPrefix)) await this.handleConfigPress(press);
-    else if (actionId.startsWith(commandActionPrefix)) await this.handleCommandPress(press);
+    else if (actionId.startsWith(slackConfigActionPrefix)) {
+      const refusal = commandRefusal("config", admitted.role, isDirectChat(place.channel));
+      if (refusal) await this.#api.postEphemeral(place, userId, { text: refusal });
+      else await this.#configUi?.handleAction(press.value, place.channel, press.message.ts);
+    } else if (actionId.startsWith(commandActionPrefix))
+      await this.handleCommandPress(press, admitted.places);
   }
 
-  private async handleConfigPress(press: SlackPress): Promise<void> {
-    const { userId, place, value, message } = press;
-    if (this.#authorization.isOwner(userId)) {
-      await this.#configUi?.handleAction(value, place.channel, message.ts);
-    } else {
-      await this.#api.postEphemeral(place, userId, { text: ownerOnlyText });
-    }
-  }
-
-  private async handleCommandPress(press: SlackPress): Promise<void> {
+  private async handleCommandPress(press: SlackPress, places: Places): Promise<void> {
     const { userId, value, label, message } = press;
     const { channel } = press.place;
     const command = decodeCommandAction(value);
@@ -384,12 +385,11 @@ export class SlackChannel implements MessagingChannel {
           answering,
           `${await this.directory.personName(userId)} pressed ${label}.`,
         );
-    await this.deliver(await this.#inbound.command(command, userId, place, responder));
+    await this.deliver(await this.#inbound.command(command, userId, place, responder, places));
   }
 
-  /** Hand a message to the core, and tell its sender what went wrong there. */
   private async deliver(message: InboundMessage): Promise<void> {
-    const { address, sender, command, text, attachments, responder } = message;
+    const { address, sender, command, text, attachments } = message;
     this.#logger.info("Slack message received", {
       userId: sender.id,
       userName: sender.displayName,
@@ -398,18 +398,7 @@ export class SlackChannel implements MessagingChannel {
       chars: text.length,
       attachments: attachments.length,
     });
-    try {
-      const configUi = command?.name === "config" ? this.#configUi : undefined;
-      if (configUi === undefined) await this.#inbox?.received(message);
-      // The bridge never sees this command, so its checks cannot apply here.
-      else if (!message.isOwner) await responder.sendText(ownerOnlyText);
-      else if (!address.isPrivate || address.deliveryTarget === undefined) {
-        await responder.sendText(privateChatOnlyText);
-      } else await configUi.open(parseSlackDeliveryTarget(address.deliveryTarget).channel);
-    } catch (error) {
-      this.#logger.error("Slack message handler failed", error, { conversation: address.key });
-      await responder.sendText(`Bridge error: ${errorMessage(error)}`).catch(() => undefined);
-    }
+    await this.#inbox?.received(message);
   }
 
   private answering(userId: string, place: SlackPlace): ResponderOptions {

@@ -4,6 +4,7 @@
  */
 import type { Logger } from "../shared/logger.js";
 import type { Database } from "../storage/database.js";
+import type { Access } from "./access.js";
 import type {
   InboundMessage,
   MessageResponder,
@@ -28,13 +29,35 @@ interface KnownChat {
 
 export class Chats {
   readonly #database: Database;
+  readonly #access: Access;
   readonly #channels: ReadonlyMap<string, MessagingChannel>;
   readonly #logger: Logger;
 
-  public constructor(database: Database, channels: readonly MessagingChannel[], logger: Logger) {
+  public constructor(
+    database: Database,
+    access: Access,
+    channels: readonly MessagingChannel[],
+    logger: Logger,
+  ) {
     this.#database = database;
+    this.#access = access;
     this.#channels = new Map(channels.map((channel) => [channel.name, channel]));
     this.#logger = logger;
+  }
+
+  /** Apply the same rules to a scheduled run, a resumed task or a new chat. */
+  public async letsIn(person: ProviderReference, target: ProviderReference): Promise<boolean> {
+    const { provider, id } = person;
+    if (person.resource !== "user" || target.resource !== "destination") return false;
+    const channel = this.#channels.get(provider);
+    if (!channel || target.provider !== provider) return false;
+    if (this.#access.role(provider, id)) return true;
+    const places = await channel.places(id, target);
+    return this.#access.role(provider, id, places) !== undefined;
+  }
+
+  public openSettings(target?: ProviderReference): Promise<void> | undefined {
+    return target && this.channel(target).openSettings?.(target);
   }
 
   /** Note the chat a message came from. A guest's mention is in a chat that is not the bot's. */
@@ -96,11 +119,16 @@ export class Chats {
     title: string,
   ): Promise<OpenedChat | undefined> {
     const channel = this.#channels.get(beside.provider);
-    const opened = await channel?.openChat?.(beside, owner, title).catch((error: unknown) => {
+    if (!channel?.openChat) return undefined;
+    let opened: OpenedChat | undefined;
+    try {
+      if (!(await this.letsIn(owner, beside))) return undefined;
+      opened = await channel.openChat(beside, owner, title);
+    } catch (error) {
       this.#logger.warn("Could not open a chat beside another", { chat: besideKey, error });
       return undefined;
-    });
-    if (channel === undefined || opened === undefined) return undefined;
+    }
+    if (!opened) return undefined;
     const known = this.known(besideKey);
     this.keep(opened.key, {
       channel: channel.name,

@@ -1,8 +1,7 @@
 /**
  * The bridge between chats and agents: a message goes to its chat's agent,
  * a Wirebot command is answered here, and any other command goes to the
- * agent as written. Connectors parse commands and say who is the owner;
- * the bridge enforces it.
+ * agent as written. Check access here, after the connector's queues and downloads.
  */
 import type { AvailableCommand } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { Agents } from "../agents/registry.js";
@@ -15,25 +14,25 @@ import { withTimeout } from "../shared/async.js";
 import { localTimeZone } from "../shared/environment.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
+import type { Access } from "./access.js";
 import type {
+  AdmittedMessage,
   Arrival,
   ConversationAddress,
   InboundCommand,
   InboundMessage,
   Inbox,
   ProviderReference,
+  SenderIdentity,
   Suggestion,
 } from "./channel.js";
 import type { Chats } from "./chats.js";
 import { commandText } from "./command-text.js";
 import {
   agentCommandName,
+  commandRefusal,
   helpText,
-  isPrivateCommand,
   isWirebotCommand,
-  ownerCommands,
-  ownerOnlyText,
-  privateChatOnlyText,
   takesBack,
 } from "./commands.js";
 import { modelCommand, modelSuggestions } from "./model-command.js";
@@ -47,6 +46,7 @@ const noWebAppText =
   "The web app has no public address right now. A quick tunnel that went down is opened again within minutes: try again then. Otherwise set PUBLIC_URL to its HTTPS origin, or WIREBOT_TUNNEL=auto on a host that reaches Cloudflare, and restart Wirebot.";
 
 export interface BridgeOptions {
+  readonly access: Pick<Access, "role">;
   readonly conversations: Conversations;
   readonly agents: Agents;
   readonly signIn: SignIn;
@@ -77,7 +77,10 @@ export class Bridge implements Inbox {
   public async received(message: InboundMessage): Promise<void> {
     const arrival = message.arrival ?? this.arriving(message.address.key);
     try {
-      await this.receive({ ...message, arrival }, new Date());
+      const { address, sender } = message;
+      const role = this.#options.access.role(address.channel, sender.id, sender.places);
+      if (role === undefined) return;
+      await this.receive({ ...message, arrival, role }, new Date());
     } catch (error) {
       await this.report(message, error);
     } finally {
@@ -85,7 +88,7 @@ export class Bridge implements Inbox {
     }
   }
 
-  private async receive(message: InboundMessage, received: Date): Promise<void> {
+  private async receive(message: AdmittedMessage, received: Date): Promise<void> {
     const { command } = message;
     // Noted first: whatever the message is, the chat is one Wirebot has talked in.
     try {
@@ -106,10 +109,13 @@ export class Bridge implements Inbox {
 
   public async suggest(
     address: ConversationAddress,
+    sender: SenderIdentity,
     command: string,
     typed: string,
   ): Promise<readonly Suggestion[]> {
     const { conversations, agents, logger } = this.#options;
+    const role = this.#options.access.role(address.channel, sender.id, sender.places);
+    if (!role || commandRefusal(command, role, address.isPrivate && !address.isGuest)) return [];
     const wanted = typed.trim().toLowerCase();
     const suggesting = async (): Promise<readonly Suggestion[]> => {
       switch (command) {
@@ -160,7 +166,7 @@ export class Bridge implements Inbox {
   }
 
   /** Send a message once its agent is signed in. */
-  private async sendToAgent(message: InboundMessage, received: Date): Promise<void> {
+  private async sendToAgent(message: AdmittedMessage, received: Date): Promise<void> {
     const conversations = this.#options.conversations;
     const agent = message.address.isGuest
       ? conversations.defaultAgent()
@@ -209,18 +215,15 @@ export class Bridge implements Inbox {
   }
 
   private async handleCommand(
-    message: InboundMessage,
+    message: AdmittedMessage,
     command: InboundCommand,
     received: Date,
   ): Promise<void> {
     // Nothing of any other command is on its way to an agent, for a stop to end.
     if (!takesBack(command)) message.arrival?.done();
-    if (ownerCommands.has(command.name) && !message.isOwner) {
-      await message.responder.sendText(ownerOnlyText);
-      return;
-    }
-    if (isPrivateCommand(command.name) && !isPrivate(message)) {
-      await message.responder.sendText(privateChatOnlyText);
+    const refusal = commandRefusal(command.name, message.role, isPrivate(message));
+    if (refusal) {
+      await message.responder.sendText(refusal);
       return;
     }
     const { conversations, delegations, agents, signIn } = this.#options;
@@ -230,7 +233,7 @@ export class Bridge implements Inbox {
     switch (command.name) {
       case "start":
         await reply(
-          `${introText}\n\n${(await signIn.statusLines(message)).join("\n")}\n\n${helpText(address, [], message.isOwner)}`,
+          `${introText}\n\n${(await signIn.statusLines(message)).join("\n")}\n\n${helpText(address, [], message.role === "owner")}`,
         );
         return;
       case "help":
@@ -239,7 +242,7 @@ export class Bridge implements Inbox {
             address,
             // The agent's own commands, as far as it can tell them now.
             (await conversations.commands(key).catch(() => [])).map((entry) => entry.name),
-            message.isOwner,
+            message.role === "owner",
           ),
         );
         return;
@@ -359,7 +362,7 @@ export class Bridge implements Inbox {
       : signIn.logout(agent.id, message));
   }
 
-  private async statusText(message: InboundMessage): Promise<string> {
+  private async statusText(message: AdmittedMessage): Promise<string> {
     const { conversations, signIn } = this.#options;
     const key = message.address.key;
     const agent = this.#options.agents.get(conversations.agentOf(key));
@@ -400,7 +403,9 @@ export class Bridge implements Inbox {
     );
   }
 
-  private async openSettings(message: InboundMessage): Promise<void> {
+  private async openSettings(message: AdmittedMessage): Promise<void> {
+    const native = this.#options.chats.openSettings(message.address.deliveryTarget);
+    if (native) return await native;
     if (message.address.channel !== "telegram") {
       await this.openBrowserApp(message);
       return;
@@ -454,7 +459,7 @@ export class Bridge implements Inbox {
 }
 
 /** What came with a command, as the message it is; undefined when nothing did. */
-function firstMessage(message: InboundMessage): InboundMessage | undefined {
+function firstMessage(message: AdmittedMessage): AdmittedMessage | undefined {
   const { command: _command, ...rest } = message;
   // At the start of a line, not always of the text: a forwarded one says first whose it was.
   const text = message.text.replace(/^[/!]new\S*\s*/imu, "").trim();

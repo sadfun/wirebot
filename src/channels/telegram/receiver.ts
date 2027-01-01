@@ -5,7 +5,7 @@
  * each other in a group, is the journal's alone.
  */
 import type { CallbackQuery, Message, MessageGenerationStopped, Update, User } from "grammy/types";
-import type { Admission } from "../../core/access.js";
+import type { Admission, Places } from "../../core/access.js";
 import type {
   ConversationAddress,
   InboundCommand,
@@ -142,8 +142,7 @@ export class TelegramReceiver {
         isPrivate: message.chat.type === "private",
         isGuest: true,
       },
-      sender: { id: String(from.id), displayName: personName(from) },
-      isOwner: this.isOwner(from),
+      sender: { id: String(from.id), displayName: personName(from), places: [] },
       responder: new TelegramGuestResponder(answering.api, queryId),
     });
   }
@@ -244,17 +243,7 @@ export class TelegramReceiver {
   }
 
   private async deliver(inbound: InboundMessage | undefined): Promise<void> {
-    if (inbound === undefined) return;
-    try {
-      await this.#reception.inbox.received(inbound);
-    } catch (error) {
-      this.#logger.error("Telegram message handler failed", error, {
-        conversation: inbound.address.key,
-      });
-      await inbound.responder
-        .sendText(`Bridge error: ${errorMessage(error)}`)
-        .catch(() => undefined);
-    }
+    if (inbound) await this.#reception.inbox.received(inbound);
   }
 
   /**
@@ -392,8 +381,11 @@ export class TelegramReceiver {
       ...said,
       context: { ...said.context, ...telegramIds(place, from.id, messageId) },
       address,
-      sender: { id: String(from.id), displayName: personName(from) },
-      isOwner: this.isOwner(from),
+      sender: {
+        id: String(from.id),
+        displayName: personName(from),
+        places: telegramPlaces(place.chatId),
+      },
       responder: new TelegramResponder(this.#reception.answering, {
         place,
         userId: from.id,
@@ -407,11 +399,10 @@ export class TelegramReceiver {
     person: { readonly id: number; readonly is_bot?: boolean },
     chatId: number | undefined,
   ): boolean {
-    return person.is_bot !== true && isLetIn(this.#reception.admission, person.id, chatId);
-  }
-
-  private isOwner({ id }: PersonNamed): boolean {
-    return this.#reception.admission.owner === String(id);
+    return (
+      person.is_bot !== true &&
+      this.#reception.admission.role(String(person.id), telegramPlaces(chatId)) !== undefined
+    );
   }
 
   private files(): InboundFiles {
@@ -421,14 +412,8 @@ export class TelegramReceiver {
 
 type PersonNamed = Parameters<typeof personName>[0];
 
-/** Whether someone may use the bot in a chat: a person by themselves anywhere, or all in a group. */
-export function isLetIn(admission: Admission, userId: number, chatId: number | undefined): boolean {
-  const person = String(userId);
-  return (
-    admission.owner === person ||
-    admission.has("person", person) ||
-    (chatId !== undefined && chatId < 0 && admission.has("chat", String(chatId)))
-  );
+export function telegramPlaces(chatId?: number): Places {
+  return chatId !== undefined && chatId < 0 ? [{ kind: "chat", id: String(chatId) }] : [];
 }
 
 function placeAddress(

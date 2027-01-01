@@ -1,4 +1,4 @@
-import type { Directory } from "./access.js";
+import type { Directory, Places, Role } from "./access.js";
 
 export interface ConversationAddress {
   readonly channel: string;
@@ -37,6 +37,7 @@ export function sameReference(left: ProviderReference, right: ProviderReference)
 }
 
 export interface SenderIdentity {
+  readonly places: Places;
   readonly id: string;
   readonly displayName: string;
 }
@@ -204,16 +205,16 @@ export interface InboundMessage {
   readonly attachments: readonly InboundAttachment[];
   /** What the agent should know with the message that the sender did not write, such as the message it replies to. */
   readonly context?: MessageContext;
-  /**
-   * Whether the sender is the messenger's owner, who alone runs the owner's
-   * commands. The connector says so; the bridge enforces it once.
-   */
-  readonly isOwner: boolean;
   readonly responder: MessageResponder;
   /** The message's own, from a connector that took a while to read it: the core ends it. */
   readonly arrival?: Arrival;
   /** Mark this message 👀: the agent took it into the work under way. */
   readonly acknowledge?: () => Promise<void>;
+}
+
+/** Only the bridge assigns a role, after the connector has finished reading the message. */
+export interface AdmittedMessage extends InboundMessage {
+  readonly role: Role;
 }
 
 /**
@@ -250,6 +251,7 @@ export interface Inbox {
    */
   suggest(
     address: ConversationAddress,
+    sender: SenderIdentity,
     command: string,
     typed: string,
   ): Promise<readonly Suggestion[]>;
@@ -267,8 +269,10 @@ export interface MessagingChannel {
   readonly name: string;
   /** Whom the owner may let in there; undefined where there is nobody to choose from. */
   readonly directory?: Directory;
-  /** Whether a person is let in where `target` leads, before unattended work goes on for them there. */
-  letsIn(person: ProviderReference, target: ProviderReference): boolean | Promise<boolean>;
+  /** Resolve the same places for unattended work as for an incoming message. */
+  places(userId: string, target: ProviderReference): Places | Promise<Places>;
+  /** A native settings screen when there is no web app. */
+  openSettings?(target: ProviderReference): Promise<void>;
   /** Connect, however long the network takes to come up, unless `ending` is aborted before. */
   start(inbox: Inbox, ending: AbortSignal): Promise<void>;
   /** Post a message as the bot, its text and files as one reply's (see `OutboundStream.complete`). */

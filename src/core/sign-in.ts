@@ -20,6 +20,7 @@ import { deferred } from "../shared/async.js";
 import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import {
+  type AdmittedMessage,
   askChoice,
   type ChoiceOption,
   type InboundMessage,
@@ -92,9 +93,9 @@ export class SignIn {
     return true;
   }
 
-  public async gate(agentId: string, message: InboundMessage): Promise<SignInGate> {
+  public async gate(agentId: string, message: AdmittedMessage): Promise<SignInGate> {
     const agent = this.#agents.get(agentId);
-    const maySignIn = message.isOwner && isPrivate(message);
+    const maySignIn = message.role === "owner" && isPrivate(message);
     // Until a sign-in under way has ended, the messages that could start one wait for it, in order.
     const running = this.#running.get(agent.id);
     if (maySignIn && running !== undefined) return await this.hold(running, message);
@@ -154,8 +155,8 @@ export class SignIn {
   }
 
   /** A line per agent, for `/status` and `/start`; which account only to the owner in private. */
-  public async statusLines(message: InboundMessage): Promise<readonly string[]> {
-    const detailed = message.isOwner && isPrivate(message);
+  public async statusLines(message: AdmittedMessage): Promise<readonly string[]> {
+    const detailed = message.role === "owner" && isPrivate(message);
     return await Promise.all(
       this.#agents.list().map(async (agent) => {
         try {

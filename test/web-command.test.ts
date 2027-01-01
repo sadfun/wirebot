@@ -5,6 +5,7 @@ import type { AgentSettings } from "../src/agents/settings.js";
 import type { Schedules } from "../src/automations/schedules.js";
 import type { Delegations } from "../src/conversation/delegation.js";
 import type { Conversations } from "../src/conversation/service.js";
+import type { Role } from "../src/core/access.js";
 import { Bridge } from "../src/core/bridge.js";
 import type { InboundMessage, SendOptions } from "../src/core/channel.js";
 import type { Chats } from "../src/core/chats.js";
@@ -35,14 +36,17 @@ function setup(provider: string, command: string, isOwner = true, isPrivate = tr
     isReadOnly: () => false,
     modelChoice: async () => ({ agentName: "Claude", model: "Opus" }),
   } as unknown as Conversations;
+  const role = mock((): Role | undefined => (isOwner ? "owner" : "member"));
+  const openSettings = mock((): Promise<void> | undefined => undefined);
   const bridge = new Bridge({
+    access: { role },
     conversations,
     agents,
     signIn: new SignIn({ agents, conversations, settings: {} as AgentSettings, logger }),
     schedules: {} as Schedules,
     delegations: {} as Delegations,
     questions: new Questions(),
-    chats: { seen: async () => undefined } as unknown as Chats,
+    chats: { seen: async () => undefined, openSettings } as unknown as Chats,
     publicUrl: () => "https://wirebot.example",
     browserAuth: auth,
     logger,
@@ -55,11 +59,10 @@ function setup(provider: string, command: string, isOwner = true, isPrivate = tr
       isGuest: false,
       deliveryTarget: { provider, resource: "destination", id: "dm" },
     },
-    sender: { id: "owner", displayName: "Owner" },
+    sender: { id: "owner", displayName: "Owner", places: [] },
     text: `/${command}`,
     command: { name: command, args: "" },
     attachments: [],
-    isOwner,
     responder: {
       sendText,
       createStream: () => {
@@ -68,8 +71,21 @@ function setup(provider: string, command: string, isOwner = true, isPrivate = tr
       ask: async () => undefined,
     },
   };
-  return { bridge, message, issue, sendText };
+  return { bridge, message, issue, sendText, role, openSettings };
 }
+
+test("the bridge rechecks access before opening native settings", async () => {
+  const { bridge, message, role, openSettings, sendText } = setup("slack", "config");
+  role.mockReturnValueOnce(undefined).mockReturnValueOnce("member");
+  await bridge.received(message);
+  expect(sendText).not.toHaveBeenCalled();
+  await bridge.received(message);
+  expect(openSettings).not.toHaveBeenCalled();
+  openSettings.mockImplementationOnce(async () => undefined);
+  await bridge.received(message);
+  expect(openSettings).toHaveBeenCalledTimes(1);
+  expect(sendText).toHaveBeenCalledTimes(1);
+});
 
 describe("Browser entry commands", () => {
   for (const provider of ["telegram", "slack", "discord"]) {

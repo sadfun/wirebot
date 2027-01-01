@@ -79,8 +79,8 @@ export class TestChannel implements MessagingChannel {
   public readonly unasked = new Map<string, Exchange>();
   #inbox: Inbox | undefined;
 
-  public letsIn(): boolean {
-    return true;
+  public places(): [] {
+    return [];
   }
 
   public async start(inbox: Inbox): Promise<void> {
@@ -205,7 +205,7 @@ export class Chat {
     const command = /^\/(\w+)\s*(.*)$/su.exec(text);
     return {
       address: this.address(),
-      sender: { id: this.#person.toLowerCase(), displayName: this.#person },
+      sender: { id: this.#person.toLowerCase(), displayName: this.#person, places: [] },
       text,
       ...(command === null
         ? {}
@@ -214,7 +214,6 @@ export class Chat {
       context: {
         "e2e.ids": `E2E ids of this message: chat=${this.#key}, message_id=m${++nextMessage}.`,
       },
-      isOwner: true,
       acknowledge: async () => {
         exchange.reactions.push("👀");
       },

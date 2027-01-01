@@ -1,7 +1,7 @@
 /** The Telegram connector: the bot's connection, and what the core asks of it. */
 import { Bot } from "grammy";
 import type { InlineKeyboardMarkup, Message, Update } from "grammy/types";
-import type { Admission } from "../../core/access.js";
+import type { Admission, Places } from "../../core/access.js";
 import type {
   Inbox,
   LostFile,
@@ -29,7 +29,7 @@ import { TelegramPolling } from "./polling.js";
 import { TelegramPoster } from "./poster.js";
 import { TelegramQuestions } from "./questions.js";
 import { waitingOutRateLimits } from "./rate-limit.js";
-import { isLetIn, TelegramReceiver } from "./receiver.js";
+import { TelegramReceiver, telegramPlaces } from "./receiver.js";
 import {
   parseTelegramDeliveryTarget,
   telegramConversationKey,
@@ -145,10 +145,8 @@ export class TelegramChannel implements MessagingChannel {
     );
   }
 
-  public letsIn(person: ProviderReference, target: ProviderReference): boolean {
-    const userId = this.userId(person);
-    if (userId === undefined) return false;
-    return isLetIn(this.#admission, userId, parseTelegramDeliveryTarget(target).chatId);
+  public places(_userId: string, target: ProviderReference): Places {
+    return telegramPlaces(parseTelegramDeliveryTarget(target).chatId);
   }
 
   public async stop(): Promise<void> {
@@ -204,7 +202,6 @@ export class TelegramChannel implements MessagingChannel {
     const here = parseTelegramDeliveryTarget(beside);
     const { chatId, destination } = here;
     if (destination.kind !== "chat" && destination.kind !== "topic") return undefined;
-    if (!this.letsIn(owner, beside)) return undefined;
     const isPrivate = isPersonalChat(here);
     if (isPrivate && this.#bot.botInfo.has_topics_enabled !== true) return undefined;
     // In someone else's private chat the owner would neither see it nor answer it.

@@ -4,6 +4,7 @@
  * goes to the agent as written, so the agent's own (`/compact`, `/review`…)
  * work in every chat.
  */
+import type { Role } from "./access.js";
 import type { InboundCommand } from "./channel.js";
 import { agentCommandText, type CommandPlace, commandText } from "./command-text.js";
 
@@ -24,8 +25,8 @@ export interface BotCommand {
   readonly command: string;
   readonly menuDescription: string;
   readonly help: string;
-  /** `private`: it answers in a direct chat with the bot alone, so only the menus of those list it. */
-  readonly where: "anywhere" | "private";
+  /** Owner commands are only available in a direct chat with the bot. */
+  readonly where: "anywhere" | "owner";
   /** What may follow it. Every command works without; `Inbox.suggest` completes it, unless it is `free` text. */
   readonly argument?: {
     readonly name: string;
@@ -78,33 +79,33 @@ export const botCommands: readonly BotCommand[] = [
     command: "login",
     menuDescription: "Sign in to a provider",
     help: "sign a provider in",
-    where: "private",
+    where: "owner",
     argument: { name: "provider", description: "Which provider" },
   },
   {
     command: "logout",
     menuDescription: "Sign out of a provider",
     help: "sign a provider out",
-    where: "private",
+    where: "owner",
     argument: { name: "provider", description: "Which provider" },
   },
   {
     command: "config",
     menuDescription: "Open Wirebot settings",
     help: "open Wirebot settings",
-    where: "private",
+    where: "owner",
   },
   {
     command: "web",
     menuDescription: "Open Wirebot in a browser",
     help: "get a temporary browser sign-in link",
-    where: "private",
+    where: "owner",
   },
   {
     command: "restart",
     menuDescription: "Restart the providers",
     help: "restart the providers once they finish",
-    where: "private",
+    where: "owner",
   },
   { command: "help", menuDescription: "Show commands", help: "show this help", where: "anywhere" },
   {
@@ -148,29 +149,14 @@ export function takesBack(command: InboundCommand): boolean {
   return command.name === "new" || command.name === "stop";
 }
 
-/** Commands about Wirebot as a whole; every other one acts on the chat it is sent in. */
-const instanceCommands: ReadonlySet<string> = new Set([
-  "start",
-  "help",
-  "status",
-  "login",
-  "logout",
-  "web",
-  "config",
-  "restart",
-]);
+/** The same restrictions apply to typed commands, completions and native controls. */
+export function commandRefusal(name: string, role: Role, direct: boolean): string | undefined {
+  if (!isOwnerCommand(name)) return undefined;
+  if (role !== "owner") return ownerOnlyText;
+  return direct ? undefined : privateChatOnlyText;
+}
 
-/** Commands that change what everyone shares, for the owner only. */
-export const ownerCommands: ReadonlySet<string> = new Set([
-  "config",
-  "web",
-  "login",
-  "logout",
-  "restart",
-]);
-
-/** Denial for the owner's commands; connectors reuse it where they intercept /config. */
-export const ownerOnlyText =
+const ownerOnlyText =
   "This command changes Wirebot for everyone using it: only its owner can run it.";
 
 /** What someone who is not let in is told, to them alone. */
@@ -182,11 +168,11 @@ export const privateChatOnlyText = "This command is available in a private bot c
 
 /** Whether a command needs to know which chat it is for (agent commands do too). */
 export function isConversationCommand(name: string): boolean {
-  return !instanceCommands.has(name);
+  return !isOwnerCommand(name) && !["start", "help", "status"].includes(name);
 }
 
-export function isPrivateCommand(name: string): boolean {
-  return botCommands.some((entry) => entry.command === name && entry.where === "private");
+export function isOwnerCommand(name: string): boolean {
+  return botCommands.some((entry) => entry.command === name && entry.where === "owner");
 }
 
 export function isWirebotCommand(name: string): boolean {
@@ -208,7 +194,7 @@ export function helpText(
     "Send me a message and I'll work on it with this chat's provider.",
     "",
     ...botCommands
-      .filter(({ command }) => isOwner || !ownerCommands.has(command))
+      .filter((entry) => isOwner || entry.where === "anywhere")
       .map((entry) => `${typedWhereItWorks(place, entry)} — ${entry.help}`),
     "",
     agentLine,

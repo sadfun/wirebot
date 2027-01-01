@@ -1,5 +1,5 @@
 /** Who is let in to the bot in Slack: its owner, and whom the owner's rules name. */
-import type { Admission } from "../../core/access.js";
+import type { Admission, Places, Role } from "../../core/access.js";
 import { trimInsertionOrderedMap } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
@@ -37,34 +37,31 @@ export class SlackAuthorization {
     this.#logger = logger;
   }
 
-  /** Whether someone who writes in a channel now is let in there: not while Slack cannot say. */
-  public async letsIn(userId: string, channel: string): Promise<boolean> {
+  /** Check before reading files or acting on a button. The bridge checks again after queuing. */
+  public async admit(
+    userId: string,
+    channel: string,
+  ): Promise<{ role: Role; places: Places } | undefined> {
     try {
-      return await this.stillLetsIn(userId, channel);
+      const direct = this.#admission.role(userId);
+      if (direct) return { role: direct, places: [] };
+      const places = await this.places(userId, channel);
+      const role = this.#admission.role(userId, places);
+      return role && { role, places };
     } catch (error) {
       this.#logger.debug("Slack membership lookup failed", { userId, error: errorMessage(error) });
-      return false;
+      return undefined;
     }
   }
 
-  /** A channel includes local guests. The whole workspace only includes full members. */
-  public async stillLetsIn(userId: string, channel: string): Promise<boolean> {
-    const person = () => this.isOwner(userId) || this.#admission.has("person", userId);
-    const inChannel = () => !isDirectChat(channel) && this.#admission.has("channel", channel);
-    const inWorkspace = () => this.#admission.has("workspace", this.#directory.signedIn().id);
-    if (person()) return true;
-    if (!inChannel() && !inWorkspace()) return false;
-    // The owner can change any of the three rules while Slack answers.
+  /** Local guests count in a channel. Only full members count in the workspace. */
+  public async places(userId: string, channel: string): Promise<Places> {
+    const here: Places = isDirectChat(channel) ? [] : [{ kind: "channel", id: channel }];
+    const all: Places = [...here, { kind: "workspace", id: this.#directory.signedIn().id }];
+    // Avoid a Slack lookup when even a full member would not be admitted.
+    if (!this.#admission.role(userId, all)) return [];
     const standing = await this.standing(userId);
-    return (
-      person() ||
-      (standing !== "outsider" && inChannel()) ||
-      (standing === "member" && inWorkspace())
-    );
-  }
-
-  public isOwner(userId: string): boolean {
-    return this.#admission.owner === userId;
+    return standing === "member" ? all : standing === "guest" ? here : [];
   }
 
   private async standing(userId: string): Promise<Standing> {

@@ -11,9 +11,9 @@ import {
   MessageFlags,
   PermissionFlagsBits,
 } from "discord.js";
-import type { Admission } from "../../core/access.js";
+import type { Places } from "../../core/access.js";
 import type { ConversationAddress } from "../../core/channel.js";
-import { ownerCommands } from "../../core/commands.js";
+import { isOwnerCommand } from "../../core/commands.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { compactTruncate } from "../../shared/text.js";
@@ -32,17 +32,12 @@ export interface DiscordPlace {
   readonly channel: Channel | null;
 }
 
-/** Whether someone may use the bot there: a person by themselves anywhere, or all in a server or a channel. */
-export function isLetIn(
-  admission: Admission,
-  userId: string,
-  { guildId, channel }: DiscordPlace,
-): boolean {
-  if (admission.owner === userId || admission.has("person", userId)) return true;
-  if (guildId === null) return false;
-  // A thread goes with its channel.
-  const channelId = channel?.isThread() === true ? channel.parentId : channel?.id;
-  return admission.has("server", guildId) || (!!channelId && admission.has("channel", channelId));
+/** Threads inherit the channel they belong to. */
+export function discordPlaces({ guildId, channel }: DiscordPlace): Places {
+  if (guildId === null) return [];
+  const server = { kind: "server", id: guildId } as const;
+  const id = channel?.isThread() === true ? channel.parentId : channel?.id;
+  return id ? [server, { kind: "channel", id }] : [server];
 }
 
 export const threadPermissions = [
@@ -103,7 +98,7 @@ export async function chatFor(
     return undefined;
   }
   // These are only refused in a server, which takes no thread.
-  if (commandName !== undefined && ownerCommands.has(commandName)) return here;
+  if (commandName !== undefined && isOwnerCommand(commandName)) return here;
   const threadId = await openThread(message, text).catch((error: unknown) => {
     logger.warn("Could not create an isolated Discord thread", {
       channelId: message.channelId,

@@ -60,7 +60,7 @@ function menuCommand(entry: BotCommand) {
     .setName(entry.command)
     .setDescription(entry.menuDescription)
     .setContexts(
-      entry.where === "private"
+      entry.where === "owner"
         ? [InteractionContextType.BotDM]
         : [InteractionContextType.Guild, InteractionContextType.BotDM],
     );

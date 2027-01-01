@@ -13,13 +13,13 @@ import {
   type RepliableInteraction,
   type StringSelectMenuInteraction,
 } from "discord.js";
-import type { InboundCommand, InboundMessage, Inbox } from "../../core/channel.js";
+import type { Admission, Role } from "../../core/access.js";
+import type { InboundCommand, InboundMessage, Inbox, SenderIdentity } from "../../core/channel.js";
 import {
   agentCommandName,
+  commandRefusal,
   isConversationCommand,
   notLetInText,
-  ownerOnlyText,
-  privateChatOnlyText,
 } from "../../core/commands.js";
 import { withTimeout } from "../../shared/async.js";
 import { errorMessage } from "../../shared/errors.js";
@@ -27,7 +27,7 @@ import type { Logger } from "../../shared/logger.js";
 import { compactTruncate } from "../../shared/text.js";
 import { decodeCommandAction } from "../command-actions.js";
 import { nativeIds } from "../native-ids.js";
-import { type DiscordPlace, discordAddress } from "./chat.js";
+import { discordAddress, discordPlaces } from "./chat.js";
 import { CommandAnswer } from "./command-answer.js";
 import { commandOf, isAnsweredInPrivate, menuChoices } from "./commands.js";
 import { type DiscordConfigUi, discordConfigActionPrefix } from "./config-ui.js";
@@ -40,8 +40,7 @@ export interface InteractionHost {
   readonly questions: DiscordQuestions;
   readonly configUi: DiscordConfigUi | undefined;
   readonly logger: Logger;
-  letsIn(userId: string, place: DiscordPlace): boolean;
-  isOwner(userId: string): boolean;
+  readonly admission: Admission;
   responder(chat: ReplyChat, personName: string): DiscordResponder;
   /**
    * Give the core a command in its turn among the chat's messages; resolves
@@ -55,6 +54,7 @@ export interface InteractionHost {
   suggest: Inbox["suggest"];
 }
 
+type Work = (role: Role) => Promise<void>;
 type RunCommand = ChatInputCommandInteraction | ButtonInteraction;
 
 /** Discord waits 3 seconds for a completion. */
@@ -77,7 +77,7 @@ export class DiscordInteractions {
     return work !== undefined;
   }
 
-  private workFor(interaction: Interaction): (() => Promise<void>) | undefined {
+  private workFor(interaction: Interaction): Work | undefined {
     // Wirebot's commands are the application's own; a server's are some script's.
     if (
       (interaction.isCommand() || interaction.isAutocomplete()) &&
@@ -93,21 +93,22 @@ export class DiscordInteractions {
       return async () => await this.#host.questions.press(interaction);
     }
     if (customId.startsWith(`${discordConfigActionPrefix}:`)) {
-      return async () => await this.pressSettings(interaction);
+      return (role) => this.pressSettings(interaction, role);
     }
     const command = interaction.isButton() ? decodeCommandAction(customId) : undefined;
     if (!interaction.isButton() || command === undefined) return undefined;
     return async () => await this.pressCommand(interaction, command);
   }
 
-  private async doing(interaction: Interaction, work: () => Promise<void>): Promise<void> {
+  private async doing(interaction: Interaction, work: Work): Promise<void> {
     try {
-      if (!this.#host.letsIn(interaction.user.id, interaction)) {
+      const role = this.#host.admission.role(interaction.user.id, discordPlaces(interaction));
+      if (!role) {
         if (interaction.isAutocomplete()) await interaction.respond([]);
         else await tellAlone(interaction, notLetInText);
         return;
       }
-      await work();
+      await work(role);
     } catch (error) {
       this.#host.logger.error("Discord interaction handling failed", error, {
         interactionId: interaction.id,
@@ -125,6 +126,7 @@ export class DiscordInteractions {
           : await withTimeout(
               this.#host.suggest(
                 this.address(interaction, channelId),
+                senderOf(interaction),
                 commandName,
                 interaction.options.getFocused(),
               ),
@@ -196,14 +198,12 @@ export class DiscordInteractions {
 
   private async pressSettings(
     interaction: ButtonInteraction | StringSelectMenuInteraction,
+    role: Role,
   ): Promise<void> {
-    const { channelId, user, customId, message } = interaction;
+    const { channelId, customId, message } = interaction;
+    const refusal = commandRefusal("config", role, isDirect(interaction));
+    if (refusal) return await tellAlone(interaction, refusal);
     await interaction.deferUpdate();
-    if (!isDirect(interaction) || !this.#host.isOwner(user.id)) {
-      const content = isDirect(interaction) ? ownerOnlyText : privateChatOnlyText;
-      await interaction.followUp({ content, flags: MessageFlags.Ephemeral });
-      return;
-    }
     const { configUi } = this.#host;
     if (customId === `${discordConfigActionPrefix}:back`) {
       await configUi?.showOverview(channelId, message.id);
@@ -229,22 +229,21 @@ export class DiscordInteractions {
     command: InboundCommand,
     chat: Promise<ReplyChat>,
   ): Promise<void> {
-    const { channelId, user } = interaction;
+    const { channelId } = interaction;
     // It may fail before the command's turn, which is where the failure counts.
     chat.catch(() => undefined);
     await this.#host.receive(channelId, command, async () => ({
       responder: this.#host.responder(await chat, personName(interaction)),
       address: this.address(interaction, channelId),
-      sender: { id: user.id, displayName: personName(interaction) },
+      sender: senderOf(interaction),
       text: asTyped(command),
       command,
       attachments: [],
       context: nativeIds("discord", [
         ["guild_id", interaction.guildId],
         ["channel_id", channelId],
-        ["user.id", user.id],
+        ["user.id", interaction.user.id],
       ]),
-      isOwner: this.#host.isOwner(user.id),
     }));
   }
 
@@ -260,6 +259,14 @@ export class DiscordInteractions {
 
 function isDirect(interaction: Interaction): boolean {
   return interaction.channel?.isDMBased() === true;
+}
+
+function senderOf(interaction: Interaction): SenderIdentity {
+  return {
+    id: interaction.user.id,
+    displayName: personName(interaction),
+    places: discordPlaces(interaction),
+  };
 }
 
 function personName(interaction: Interaction): string {

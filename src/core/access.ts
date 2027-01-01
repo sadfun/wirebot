@@ -14,6 +14,10 @@ export interface Subject {
   readonly id: string;
 }
 
+/** Places this sender can count towards a rule, as identified by the messenger. */
+export type Places = readonly { readonly kind: Exclude<RuleKind, "person">; readonly id: string }[];
+export type Role = "owner" | "member";
+
 export interface Known extends Subject {
   readonly name: string;
   /** What tells them from another of the same name, such as `@anna` or a channel's server. */
@@ -40,7 +44,7 @@ export interface Directory {
 /** One messenger's rules, as its connector asks about them. */
 export interface Admission {
   readonly owner: string | undefined;
-  has(kind: RuleKind, id: string): boolean;
+  role(userId: string, places?: Places): Role | undefined;
   met(known: Known): void;
 }
 
@@ -69,6 +73,16 @@ export class Access {
 
   public isOwner({ provider, resource, id }: ProviderReference): boolean {
     return resource === "user" && this.ownerOf(provider) === id;
+  }
+
+  /** Decide from one current snapshot, including after any messenger lookups. */
+  public role(messenger: string, userId: string, places: Places = []): Role | undefined {
+    if (!userId) return undefined;
+    if (this.ownerOf(messenger) === userId) return "owner";
+    const rules = this.rules(messenger);
+    const allowed = (subject: Subject) => this.has(messenger, subject, rules);
+    if (allowed({ kind: "person", id: userId }) || places.some(allowed)) return "member";
+    return undefined;
   }
 
   public configured(messenger: string): readonly Subject[] {
@@ -110,7 +124,7 @@ export class Access {
   public for(messenger: string): Admission {
     return {
       owner: this.ownerOf(messenger),
-      has: (kind, id) => this.has(messenger, { kind, id }),
+      role: (userId, places) => this.role(messenger, userId, places),
       met: (known) => this.note(messenger, known),
     };
   }

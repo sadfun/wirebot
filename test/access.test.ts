@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Channel, Interaction } from "discord.js";
 import type { CallbackQuery, Message } from "grammy/types";
 import type { DiscordPostOptions } from "../src/channels/discord/api.js";
-import { isLetIn as isLetInToDiscord } from "../src/channels/discord/chat.js";
+import { discordPlaces } from "../src/channels/discord/chat.js";
 import { DiscordInteractions, type InteractionHost } from "../src/channels/discord/interactions.js";
 import { DiscordResponder } from "../src/channels/discord/reply.js";
 import { SlackAuthorization, type SlackStanding } from "../src/channels/slack/authorization.js";
@@ -15,6 +15,7 @@ import type { TelegramAnswering } from "../src/channels/telegram/responder.js";
 import { loadAppConfig } from "../src/config/env.js";
 import { Access, type ConfiguredAccess, type Known, type Subject } from "../src/core/access.js";
 import type { InboundMessage, MessagingChannel } from "../src/core/channel.js";
+import { Chats } from "../src/core/chats.js";
 import { notLetInText } from "../src/core/commands.js";
 import { WirebotSettingsStore } from "../src/core/settings-store.js";
 import { AccessController } from "../src/miniapp/access.js";
@@ -81,15 +82,15 @@ test("rules count in their own messenger, until the owner takes them back", () =
   access.letIn("slack", person("2"));
   access.letIn("slack", person("2"));
   expect(access.rules("slack")).toHaveLength(1);
-  expect(access.for("slack").has("person", "2")).toBe(true);
-  expect(access.for("slack").has("channel", "2")).toBe(false);
-  expect(access.for("telegram").has("person", "2")).toBe(false);
+  expect(access.role("slack", "2")).toBe("member");
+  expect(access.role("slack", "other", [{ kind: "channel", id: "2" }])).toBeUndefined();
+  expect(access.role("telegram", "2")).toBeUndefined();
   // Whoever is let in is no owner.
   expect(access.isOwner({ provider: "slack", resource: "user", id: "2" })).toBe(false);
   expect(access.isOwner({ provider: "telegram", resource: "user", id: "1" })).toBe(false);
   for (const id of ["2", "fixed"]) access.shutOut("slack", { kind: "person", id });
-  expect(access.for("slack").has("person", "2")).toBe(false);
-  expect(access.for("slack").has("person", "fixed")).toBe(true);
+  expect(access.role("slack", "2")).toBeUndefined();
+  expect(access.role("slack", "fixed")).toBe("member");
 });
 
 test("Telegram takes the owner, those let in, and everyone in a group that is let in", async () => {
@@ -114,7 +115,7 @@ test("Telegram takes the owner, those let in, and everyone in a group that is le
     } as unknown as TelegramAnswering,
     logger,
   });
-  const write = async (from: number, chat: number, isBot = false): Promise<boolean | undefined> => {
+  const write = async (from: number, chat: number, isBot = false) => {
     received.length = 0;
     const inGroup = { id: chat, type: "supergroup", title: "Team" };
     await receiver.receive({
@@ -125,12 +126,12 @@ test("Telegram takes the owner, those let in, and everyone in a group that is le
       text: "/status@wire_bot",
       entities: [{ type: "bot_command", offset: 0, length: 16 }],
     } as Message);
-    return received[0]?.isOwner;
+    return received[0]?.sender.places;
   };
-  expect(await write(1, 1)).toBe(true);
-  expect(await write(2, 2)).toBe(false);
-  expect(await write(2, -200)).toBe(false);
-  expect(await write(3, -100)).toBe(false);
+  expect(await write(1, 1)).toEqual([]);
+  expect(await write(2, 2)).toEqual([]);
+  expect(await write(2, -200)).toEqual([{ kind: "chat", id: "-200" }]);
+  expect(await write(3, -100)).toEqual([{ kind: "chat", id: "-100" }]);
   expect(sendMessage).not.toHaveBeenCalled();
   // Not by a group in another, nor in private; and never a bot.
   for (const chat of [-200, 3, 3]) expect(await write(3, chat)).toBeUndefined();
@@ -161,7 +162,7 @@ test("Slack asks what someone is to the workspace before a place lets them in", 
     access.letIn("slack", { ...rule, name: "Rule" });
     const authorization = new SlackAuthorization(access.for("slack"), directory, logger);
     const ids = ["1", ...Object.keys(people)];
-    const answers = await Promise.all(ids.map((id) => authorization.letsIn(id, channel)));
+    const answers = await Promise.all(ids.map((id) => authorization.admit(id, channel)));
     return ids.filter((_, index) => answers[index]);
   };
   expect(await letIn({ kind: "workspace", id: "T1" }, "D1")).toEqual(["1", "MEMBER"]);
@@ -182,12 +183,20 @@ test("Slack applies changes made while it looks up the author of a scheduled run
     askAbout: () => lookup.promise,
   };
   const auth = new SlackAuthorization(access.for("slack"), directory, logger);
-  const check = auth.stillLetsIn("U2", "C1");
+  const slack = {
+    name: "slack",
+    places: (id, target) => auth.places(id, target.id),
+  } as MessagingChannel;
+  const chats = new Chats(openStorage(newFolder(), logger), access, [slack], logger);
+  const check = chats.letsIn(
+    { provider: "slack", resource: "user", id: "U2" },
+    { provider: "slack", resource: "destination", id: "C1" },
+  );
   access.shutOut("slack", rule);
   lookup.resolve({ team_id: "T1" });
   expect(await check).toBe(false);
   access.letIn("slack", person("U2"));
-  expect(await auth.letsIn("U2", "C1")).toBe(true);
+  expect(await auth.admit("U2", "C1")).toBeDefined();
 });
 
 test("Discord lets in by server, and by channel with its threads", () => {
@@ -195,9 +204,9 @@ test("Discord lets in by server, and by channel with its threads", () => {
     const access = accessTo("discord");
     access.letIn("discord", { ...rule, name: "Rule" });
     const channel = { id, parentId, isThread: () => parentId !== undefined } as unknown as Channel;
-    const admission = access.for("discord");
-    expect(isLetInToDiscord(admission, "1", { guildId, channel })).toBe(true);
-    return isLetInToDiscord(admission, "2", { guildId, channel });
+    const places = discordPlaces({ guildId, channel });
+    expect(access.role("discord", "1", places)).toBe("owner");
+    return access.role("discord", "2", places) === "member";
   };
   expect(letIn({ kind: "server", id: "S" }, "S", "C")).toBe(true);
   expect(letIn({ kind: "server", id: "S" }, "other", "C")).toBe(false);
@@ -210,10 +219,15 @@ test("Discord lets in by server, and by channel with its threads", () => {
 
 test("Discord checks access again when a person answers a question", () => {
   const press = mock(async () => {});
-  const host = { questions: { owns: () => true, press }, letsIn: () => false, logger };
+  const host = {
+    questions: { owns: () => true, press },
+    admission: accessTo("discord").for("discord"),
+    logger,
+  };
   const interactions = new DiscordInteractions(host as unknown as InteractionHost);
   const button = {
     user: { id: "2" },
+    guildId: null,
     isCommand: () => false,
     isAutocomplete: () => false,
     isChatInputCommand: () => false,
