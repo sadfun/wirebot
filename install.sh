@@ -8,7 +8,7 @@
 # what is already in the install directory's .env.
 set -eu
 
-IMAGE=${WIREBOT_IMAGE:-ghcr.io/sadfun/wirebot:latest}
+IMAGE=${WIREBOT_IMAGE:-}
 DIR=${WIREBOT_DIR:-/opt/wirebot}
 TG_API=${TELEGRAM_API_BASE:-https://api.telegram.org}
 
@@ -44,7 +44,7 @@ Usage: install.sh [options]
   -y, --yes                     Unattended: never prompt, take everything from flags/env
       --dir DIR                 Install directory (default /opt/wirebot). Each directory is a
                                 Wirebot of its own: /opt/wirebot-work adds one beside the first
-      --image IMAGE             Image to run (default ghcr.io/sadfun/wirebot:latest)
+      --image IMAGE             Image to run (default: the one that is there, or ghcr.io/sadfun/wirebot:latest)
 
 Messengers: at least one with --yes. Every flag also reads the environment
 variable shown, which keeps secrets out of the process list.
@@ -342,9 +342,15 @@ ensure_docker() {
 
 load_env() {
   [ -s .env ] || return 0
+  env_owner=''
   while IFS='=' read -r env_key env_value || [ -n "$env_key" ]; do
     case " $(echo $MANAGED) " in
       *" $env_key "*)
+        # A list of the owner alone is the installer's (see MANAGED): with a new owner it is a new one.
+        case $env_key in
+          *_OWNER_ID) env_owner=$env_value ;;
+          *_ALLOWED_USER_IDS) [ "$env_value" != "$env_owner" ] || continue ;;
+        esac
         eval "env_current=\$$env_key"
         [ -n "$env_current" ] || eval "$env_key=\$env_value"
         ;;
@@ -374,6 +380,9 @@ name_for() {
     wirebot*) printf '%s' "$name_dir" ;;
     *) printf 'wirebot-%s' "$name_dir" ;;
   esac
+}
+compose_image() { # Wirebot's, which write_compose puts first
+  sed -n "s/^    image: *[\"']\{0,1\}\([^\"' ]*\).*/\1/p" "$1" | head -n 1
 }
 compose_name() { sed -n 's/^name: *//p' "$1" | head -n 1; }
 compose_port() { # the host's, however the line is written
@@ -415,7 +424,9 @@ namesake() {
 identify() {
   if grep -q '^# Managed by the Wirebot installer' docker-compose.yml 2>/dev/null; then
     NAME=$(compose_name docker-compose.yml)
+    [ -n "$IMAGE" ] || IMAGE=$(compose_image docker-compose.yml)
   fi
+  : "${IMAGE:=ghcr.io/sadfun/wirebot:latest}"
   [ -n "$NAME" ] || NAME=$(name_for "$DIR")
   name_taken=$(namesake)
   [ -z "$name_taken" ] ||
@@ -427,7 +438,7 @@ identify() {
 write_compose() {
   {
     cat <<EOF
-# Managed by the Wirebot installer: re-running it rewrites this file, but for the name and the port.
+# Managed by the Wirebot installer: re-running it rewrites this file, but for the name, the image and the port.
 name: $NAME
 services:
   wirebot:
@@ -553,7 +564,7 @@ detect_telegram_owner() {
   while :; do
     ask "Your numeric Telegram user ID (@userinfobot tells you)"
     TELEGRAM_OWNER_ID=$(strip_spaces "$REPLY")
-    ! matches "$TELEGRAM_OWNER_ID" '^[0-9]+$' || return 0
+    ! matches "$TELEGRAM_OWNER_ID" '^0*[1-9][0-9]*$' || return 0
     warn "That should be a number like 123456789."
   done
 }
@@ -578,7 +589,7 @@ setup_telegram() {
   done
   ok "Connected to @$TG_BOT"
   [ -n "$TELEGRAM_OWNER_ID$TELEGRAM_ALLOWED_USER_IDS" ] || detect_telegram_owner
-  [ -z "$TELEGRAM_OWNER_ID" ] || matches "$TELEGRAM_OWNER_ID" '^[0-9]+$' ||
+  [ -z "$TELEGRAM_OWNER_ID" ] || matches "$TELEGRAM_OWNER_ID" '^0*[1-9][0-9]*$' ||
     die "The owner's Telegram user ID must be a number, got: $TELEGRAM_OWNER_ID"
   : "${TELEGRAM_ALLOWED_USER_IDS:=$TELEGRAM_OWNER_ID}"
   ok "Telegram's owner is ${TELEGRAM_OWNER_ID:-named in .env, as before}"
@@ -1093,10 +1104,11 @@ self_test() {
   check other-name "$(name_for /opt/pets)" wirebot-pets
   TMP=$(mktemp -d)
   trap cleanup EXIT
-  NAME=wirebot-pets PORT=8790 CADDY=1
+  NAME=wirebot-pets PORT=8790 CADDY=1 IMAGE=example.com/wirebot:1.2.3-beta4
   (cd "$TMP" && write_compose)
   check kept-name "$(compose_name "$TMP/docker-compose.yml")" wirebot-pets
   check kept-port "$(compose_port "$TMP/docker-compose.yml")" 8790
+  check kept-image "$(compose_image "$TMP/docker-compose.yml")" example.com/wirebot:1.2.3-beta4
   printf "      - '0.0.0.0:8800:8787/tcp' # mine\n" >"$TMP/own.yml"
   check own-port "$(compose_port "$TMP/own.yml")" 8800
   printf '      - 8801:8787\n' >"$TMP/own.yml"
