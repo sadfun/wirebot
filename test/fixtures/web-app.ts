@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ZodError } from "zod";
 import { ScheduleError } from "../../src/automations/schedules.js";
-import type { ProviderReference } from "../../src/core/channel.js";
+import type { AccessController } from "../../src/miniapp/access.js";
 import { type AppPrincipal, BrowserAuth } from "../../src/miniapp/browser-auth.js";
 import type { MiniAppController, SettingsView } from "../../src/miniapp/controller.js";
 import { MiniAppServer, type MiniAppServerOptions } from "../../src/miniapp/server.js";
@@ -59,9 +59,9 @@ type ControllerSurface = Pick<
 
 /** Exercises the real HTTP server; only the agents and messengers are local fakes. */
 export async function startTestApp(assetDirectory?: string, includeTelegram = false) {
-  let admin = true;
+  let isOwner = true;
   const auth = new BrowserAuth(
-    (owner) => admin && (owner.provider !== "telegram" || owner.id === "42"),
+    (owner) => isOwner && (owner.provider !== "telegram" || owner.id === "42"),
   );
   const assets = assetDirectory ?? (await mkdtemp(join(tmpdir(), "wirebot-browser-test-")));
   const ownedDirectory = assetDirectory === undefined ? assets : undefined;
@@ -77,8 +77,7 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
   }
   const fieldUpdates: unknown[] = [];
   const wirebotUpdates: unknown[] = [];
-  /** Who asked for schedules, and where a schedule of theirs would speak. */
-  const schedulePeople: ProviderReference[] = [];
+  /** Where a schedule made in the app would speak, and for whom. */
   const scheduleBindings: unknown[] = [];
   let restarts = 0;
   const controller: ControllerSurface = {
@@ -136,22 +135,17 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
     // The server reaches the controller only through this surface; the class's
     // private state (agents, stores) is what the fake stands in for.
     controller: controller as unknown as MiniAppController,
+    access: {} as AccessController,
     schedules: {
-      list: async (person) => {
-        schedulePeople.push(person);
-        return [];
-      },
-      create: async (_input, binding) => {
-        schedulePeople.push(binding.owner);
+      list: () => [],
+      create: (_input, binding) => {
         scheduleBindings.push(binding);
         throw new ScheduleError("invalid", "Captured binding");
       },
-      update: async (person) => {
-        schedulePeople.push(person);
+      update: () => {
         throw new ScheduleError("not_found", "Schedule not found");
       },
-      delete: async (person) => {
-        schedulePeople.push(person);
+      delete: () => {
         throw new ScheduleError("not_found", "Schedule not found");
       },
     },
@@ -162,13 +156,12 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
     server,
     url,
     auth,
-    schedulePeople,
     scheduleBindings,
     fieldUpdates,
     wirebotUpdates,
     restarts: () => restarts,
-    setAdmin: (value: boolean) => {
-      admin = value;
+    setOwner: (value: boolean) => {
+      isOwner = value;
     },
     close: async () => {
       await server.stop();

@@ -3,7 +3,7 @@
  * chat's agent is signed in. The agent says which sign-in methods it has and
  * whether it is signed in; Wirebot relays its sign-in page and, for a method
  * that asks for one, the code the user pastes back. Signing in changes the
- * account everyone shares, so only an admin does it, in a private chat.
+ * account everyone shares, so only the owner does it, in a private chat.
  *
  * A message held for a sign-in is always answered with what it waits for. On
  * a first start, when no agent is signed in, the person picks the agent they
@@ -94,7 +94,7 @@ export class SignIn {
 
   public async gate(agentId: string, message: InboundMessage): Promise<SignInGate> {
     const agent = this.#agents.get(agentId);
-    const maySignIn = message.isAdmin && isPrivate(message);
+    const maySignIn = message.isOwner && isPrivate(message);
     // Until a sign-in under way has ended, the messages that could start one wait for it, in order.
     const running = this.#running.get(agent.id);
     if (maySignIn && running !== undefined) return await this.hold(running, message);
@@ -103,7 +103,7 @@ export class SignIn {
     if (status?.state !== "unauthenticated") return { state: "ready" };
     if (!maySignIn) {
       await message.responder.sendText(
-        `${agent.name} isn't signed in yet. A Wirebot admin can sign it in with ${commandText({ ...message.address, isPrivate: true }, `login ${agent.id}`)} in a private chat with me. Send your message again then.`,
+        `${agent.name} isn't signed in yet. My owner can sign it in with ${commandText({ ...message.address, isPrivate: true }, `login ${agent.id}`)} in a private chat with me. Send your message again then.`,
       );
       return { state: "refused" };
     }
@@ -153,9 +153,9 @@ export class SignIn {
     );
   }
 
-  /** A line per agent, for `/status` and `/start`; which account only to an admin in private. */
+  /** A line per agent, for `/status` and `/start`; which account only to the owner in private. */
   public async statusLines(message: InboundMessage): Promise<readonly string[]> {
-    const detailed = message.isAdmin && isPrivate(message);
+    const detailed = message.isOwner && isPrivate(message);
     return await Promise.all(
       this.#agents.list().map(async (agent) => {
         try {

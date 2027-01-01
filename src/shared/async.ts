@@ -114,3 +114,18 @@ export class KeyedSerialQueue {
     }
   }
 }
+
+/** Ask for something at most once in `ms`, and in between answer as it was; what failed is asked again. */
+export function kept<T>(ms: number, ask: () => Promise<T>): () => Promise<T> {
+  let last: { readonly until: number; readonly answer: Promise<T> } | undefined;
+  return async () => {
+    if (last === undefined || last.until <= Date.now()) {
+      const asked = { until: Date.now() + ms, answer: ask() };
+      last = asked;
+      asked.answer.catch(() => {
+        if (last === asked) last = undefined;
+      });
+    }
+    return await last.answer;
+  };
+}

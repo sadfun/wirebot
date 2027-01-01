@@ -110,17 +110,16 @@ describe("Browser HTTP app", () => {
       },
     });
     expect(preflight.headers.get("access-control-allow-origin")).toBeNull();
-    app.setAdmin(false);
+    app.setOwner(false);
     expect(
       (await request("/api/settings", { headers: { ...browserHeaders, Cookie: cookie } })).status,
     ).toBe(403);
   });
 
-  test("asks for schedules as the person signed in, and makes them for the chat they came from", async () => {
+  test("makes schedules for the chat its owner came from", async () => {
     app = await startTestApp();
     const { cookie } = await signIn();
     const headers = { ...browserHeaders, Cookie: cookie };
-    await request("/api/schedules", { headers });
     await request("/api/schedules", {
       method: "POST",
       headers,
@@ -131,27 +130,10 @@ describe("Browser HTTP app", () => {
         idempotency_key: "test",
       }),
     });
-    await request("/api/schedules/an-id", {
-      method: "PATCH",
-      headers,
-      body: JSON.stringify({ expected_revision: 0, status: "paused" }),
-    });
-    await request("/api/schedules/an-id", { method: "DELETE", headers });
-    expect(app.schedulePeople).toEqual(Array(4).fill(testPrincipal.owner));
     expect(app.scheduleBindings).toEqual([testPrincipal]);
-    const discord = {
-      owner: { ...testPrincipal.owner, provider: "discord" },
-      conversation: { ...testPrincipal.conversation, provider: "discord" },
-      deliveryTarget: { ...testPrincipal.deliveryTarget, provider: "discord" },
-    };
-    const session = await app.auth.exchange(await app.auth.issue(discord));
-    await request("/api/schedules", {
-      headers: { ...browserHeaders, Cookie: `__Host-wirebot_session=${session}` },
-    });
-    expect(app.schedulePeople.at(-1)).toEqual(discord.owner);
   });
 
-  test("keeps Telegram signatures, expiry, allowlists, and who asks for schedules", async () => {
+  test("keeps Telegram signatures, expiry, and to its owner", async () => {
     app = await startTestApp(undefined, true);
     function signed(userId: number, age = 0) {
       const data = new URLSearchParams({
@@ -176,12 +158,10 @@ describe("Browser HTTP app", () => {
     expect(
       (await request("/api/settings", { headers: { Authorization: "tma forged" } })).status,
     ).toBe(401);
-    await request("/api/schedules", { headers: signed(42) });
-    expect(app.schedulePeople).toEqual([{ provider: "telegram", resource: "user", id: "42" }]);
   });
 });
 
-test("settings changes require an authenticated admin and CSRF header", async () => {
+test("settings changes require the signed-in owner and CSRF header", async () => {
   app = await startTestApp();
   const { cookie } = await signIn();
   const Cookie = cookie.split(";")[0] as string;

@@ -24,13 +24,20 @@ const restartPauseMs = 2_000;
 export class Services {
   public readonly directory: string;
   readonly #environment: NodeJS.ProcessEnv;
+  readonly #container: boolean;
   readonly #logger: Logger;
   readonly #stopping = new AbortController();
   #running: Promise<void> = Promise.resolve();
 
-  private constructor(directory: string, environment: NodeJS.ProcessEnv, logger: Logger) {
+  private constructor(
+    directory: string,
+    environment: NodeJS.ProcessEnv,
+    container: boolean,
+    logger: Logger,
+  ) {
     this.directory = directory;
     this.#environment = environment;
+    this.#container = container;
     this.#logger = logger;
   }
 
@@ -41,6 +48,7 @@ export class Services {
   public static async start(
     dataDirectory: string,
     environment: Readonly<Record<string, string>>,
+    container: boolean,
     logger: Logger,
   ): Promise<Services | undefined> {
     if (Bun.which(runsvdir) === null) return undefined;
@@ -57,6 +65,7 @@ export class Services {
     const services = new Services(
       directory,
       externalProcessEnvironment({ ...environment, SVDIR: directory }),
+      container,
       logger,
     );
     services.#running = services.keepRunning();
@@ -94,7 +103,9 @@ export class Services {
    * a crash the group is TERMed, and each runsv stops its service and exits.
    */
   private async supervise(): Promise<string> {
-    const child = spawn(runsvdir, [this.directory], {
+    // As the agents, what runs here cannot change Wirebot's settings in the container (docker/apart).
+    const [command, ...args] = this.#container ? ["apart", runsvdir] : [runsvdir];
+    const child = spawn(command, [...args, this.directory], {
       env: this.#environment,
       stdio: "ignore",
       // A group of its own: a Ctrl-C in Wirebot's terminal reaches the services only through Wirebot.

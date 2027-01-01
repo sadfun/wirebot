@@ -1,6 +1,6 @@
 /**
  * The Settings tab: a summary home on phones, and a page per topic (new chat
- * defaults, providers, MCP servers, remote session) that the desktop rail lists
+ * defaults, access, providers, MCP servers, remote session) that the desktop rail lists
  * with their current values. Everything shown is the server's settings view;
  * every change saves at once and answers with the whole view again.
  */
@@ -11,8 +11,10 @@ import {
   MessageSquarePlus,
   MonitorSmartphone,
   Plug,
+  UsersRound,
 } from "lucide-react";
 import { type ReactElement, type ReactNode, useState } from "react";
+import { AccessPage } from "./access-page.js";
 import { requestSettingsUpdate } from "./api.js";
 import type { SettingsView } from "./controller.js";
 import { useAppData } from "./data.js";
@@ -54,6 +56,7 @@ import {
 
 const pageTitles: Readonly<Record<SettingsPage, string>> = {
   "new-chats": "New chats",
+  access: "Access",
   providers: "Providers",
   mcp: "MCP servers",
   remote: "Remote session",
@@ -61,6 +64,7 @@ const pageTitles: Readonly<Record<SettingsPage, string>> = {
 
 const pageIcons: Readonly<Record<SettingsPage, readonly [LucideIcon, Tone]>> = {
   "new-chats": [MessageSquarePlus, "blue"],
+  access: [UsersRound, "green"],
   providers: [Cpu, "violet"],
   mcp: [Plug, "amber"],
   remote: [MonitorSmartphone, "teal"],
@@ -104,6 +108,7 @@ export function SettingsTab(): ReactElement {
 export function settingsRailPages(settings: SettingsView): readonly RailSettingsPage[] {
   const values: Readonly<Record<SettingsPage, string>> = {
     "new-chats": settings.fields.find((field) => field.agent === undefined)?.value ?? "None",
+    access: "",
     providers: providersSummary(settings),
     mcp: countLabel(settings.mcpServers.length, "server"),
     remote: settings.remoteClientContext ? "On" : "Off",
@@ -224,6 +229,8 @@ function PageBody({
   switch (page) {
     case "new-chats":
       return <NewChatDefaults settings={settings} />;
+    case "access":
+      return <AccessPage />;
     case "providers":
       return <ProvidersPage agents={settings.agents} />;
     case "mcp":

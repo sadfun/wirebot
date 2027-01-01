@@ -45,19 +45,19 @@ describe("Browser credentials", () => {
     await expect(auth.authenticate(session)).rejects.toThrow();
   });
 
-  test("rechecks admin permission at issuance, redemption, and on each request", async () => {
-    let admin = false;
-    const auth = new BrowserAuth(() => admin);
-    await expect(auth.issue(principal())).rejects.toThrow("admins");
-    admin = true;
+  test("asks again whether it is the owner at issuance, redemption, and on each request", async () => {
+    let isOwner = false;
+    const auth = new BrowserAuth(() => isOwner);
+    await expect(auth.issue(principal())).rejects.toThrow("owner");
+    isOwner = true;
     const link = await auth.issue(principal());
     const session = await auth.exchange(await auth.issue(principal("slack")));
-    admin = false;
-    await expect(auth.exchange(link)).rejects.toThrow("admins");
-    await expect(auth.authenticate(session)).rejects.toThrow("admins");
+    isOwner = false;
+    await expect(auth.exchange(link)).rejects.toThrow("owner");
+    await expect(auth.authenticate(session)).rejects.toThrow("owner");
   });
 
-  test("replaces only the requesting admin's unused link and preserves provider scope", async () => {
+  test("replaces only the requesting person's unused link and preserves provider scope", async () => {
     const auth = new BrowserAuth(() => true);
     const old = await auth.issue(principal());
     const slack = await auth.issue(principal("slack"));

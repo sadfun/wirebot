@@ -80,12 +80,9 @@ export class SlackPoster {
     );
   }
 
-  /** Post the bot's own words, as they read in mrkdwn, with buttons under their end. */
-  public async say(markdown: string, buttons: readonly SlackButton[] = []): Promise<void> {
-    const parts = mrkdwnParts(markdown, sectionByteLimit);
-    for (const [index, part] of parts.entries()) {
-      await this.postText(part, index === parts.length - 1 ? buttons : []);
-    }
+  /** Post the bot's own words, as they read in mrkdwn. */
+  public async say(markdown: string): Promise<void> {
+    for (const part of mrkdwnParts(markdown, sectionByteLimit)) await this.postText(part, []);
   }
 
   /** Post a message and put its files on it; resolves with those it lacks. When it does not go, neither do they. */

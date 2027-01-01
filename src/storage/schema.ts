@@ -1,8 +1,10 @@
 /**
- * What Wirebot keeps, in the wirebot.db of its data folder. Most tables hold
+ * What Wirebot keeps, in wirebot/wirebot.db of its data folder: a folder of its
+ * own, which the agents read and cannot change (docker/apart). Most tables hold
  * things whole, as JSON, beside what they are looked up by, which SQLite reads
  * out of it itself: a new optional field takes no step here.
  */
+import { existsSync, mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import type { Logger } from "../shared/logger.js";
 import { Database, type Migration } from "./database.js";
@@ -63,6 +65,17 @@ const tables = [
   "create table chats (key text primary key, chat text not null) strict",
 ];
 
+/** Whom the bots met, for the owner to let in: see `Access`. */
+const met = `create table met (
+  messenger text not null,
+  kind text not null,
+  id text not null,
+  name text not null,
+  detail text,
+  at text not null,
+  primary key (messenger, kind, id)
+) strict`;
+
 /** Open what Wirebot keeps in its data folder; the first time, with what it kept there up to 0.6. */
 export function openStorage(folder: string, logger: Logger): Database {
   const migrations: readonly Migration[] = [
@@ -70,6 +83,19 @@ export function openStorage(folder: string, logger: Logger): Database {
       for (const table of tables) database.run(table);
       takeOver(folder, database, logger);
     },
+    (database) => {
+      database.run(met);
+    },
   ];
-  return new Database(join(folder, "wirebot.db"), migrations);
+  const own = join(folder, "wirebot");
+  mkdirSync(own, { recursive: true, mode: 0o700 });
+  moveIn(join(folder, "wirebot.db"), join(own, "wirebot.db"));
+  return new Database(join(own, "wirebot.db"), migrations);
+}
+
+/** Up to 0.7.0-beta3 the database was in the data folder itself. Its log goes first: it is the latest of it. */
+function moveIn(old: string, path: string): void {
+  if (!existsSync(old) || existsSync(path)) return;
+  if (existsSync(`${old}-wal`)) renameSync(`${old}-wal`, `${path}-wal`);
+  renameSync(old, path);
 }

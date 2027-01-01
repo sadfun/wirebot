@@ -79,7 +79,9 @@ export function SignIn({ error }: { readonly error: string | undefined }): React
           </li>
           <li className="signIn-step">Open the private link it replies with.</li>
         </ol>
-        <p className="signIn-note">Admins only. A link works once and expires in 5 minutes.</p>
+        <p className="signIn-note">
+          For Wirebot’s owner only. A link works once and expires in 5 minutes.
+        </p>
         {error && (
           <p className="signIn-error" role="alert">
             {error}

@@ -1,3 +1,5 @@
+import type { Directory } from "./access.js";
+
 export interface ConversationAddress {
   readonly channel: string;
   readonly key: string;
@@ -201,10 +203,10 @@ export interface InboundMessage {
   /** What the agent should know with the message that the sender did not write, such as the message it replies to. */
   readonly context?: MessageContext;
   /**
-   * Whether the sender may run instance-admin commands. Connectors compute it
-   * from their admin configuration; the bridge enforces it once.
+   * Whether the sender is the messenger's owner, who alone runs the owner's
+   * commands. The connector says so; the bridge enforces it once.
    */
-  readonly isAdmin: boolean;
+  readonly isOwner: boolean;
   readonly responder: MessageResponder;
   /** The message's own, from a connector that took a while to read it: the core ends it. */
   readonly arrival?: Arrival;
@@ -261,10 +263,10 @@ export interface OpenedChat {
 
 export interface MessagingChannel {
   readonly name: string;
-  /** Re-check a persisted provider principal before unattended work executes. */
-  isAuthorized(principal: ProviderReference): boolean | Promise<boolean>;
-  /** Re-check bot-admin access before issuing or using a browser session. Fail closed if absent. */
-  isAuthorizedAdmin?(principal: ProviderReference): boolean | Promise<boolean>;
+  /** Whom the owner may let in there; undefined where there is nobody to choose from. */
+  readonly directory?: Directory;
+  /** Whether a person is let in where `target` leads, before unattended work goes on for them there. */
+  letsIn(person: ProviderReference, target: ProviderReference): boolean | Promise<boolean>;
   /** Connect, however long the network takes to come up, unless `ending` is aborted before. */
   start(inbox: Inbox, ending: AbortSignal): Promise<void>;
   /** Post a message as the bot, its text and files as one reply's (see `OutboundStream.complete`). */

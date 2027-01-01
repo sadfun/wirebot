@@ -4,14 +4,16 @@
  * thread opened from it.
  */
 import {
+  type Channel,
   ChannelType,
   type Client,
   type Message,
   MessageFlags,
   PermissionFlagsBits,
 } from "discord.js";
+import type { Admission } from "../../core/access.js";
 import type { ConversationAddress } from "../../core/channel.js";
-import { instanceAdminCommands } from "../../core/commands.js";
+import { ownerCommands } from "../../core/commands.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { compactTruncate } from "../../shared/text.js";
@@ -22,6 +24,25 @@ export interface DiscordChat {
   readonly channelId: string;
   /** The message, when the chat is where it stands: Discord has no replies across channels. */
   readonly replyToMessageId?: string;
+}
+
+/** Where someone writes: in which server, and in its channel or thread, where the client knows it. */
+export interface DiscordPlace {
+  readonly guildId: string | null;
+  readonly channel: Channel | null;
+}
+
+/** Whether someone may use the bot there: a person by themselves anywhere, or all in a server or a channel. */
+export function isLetIn(
+  admission: Admission,
+  userId: string,
+  { guildId, channel }: DiscordPlace,
+): boolean {
+  if (admission.owner === userId || admission.has("person", userId)) return true;
+  if (guildId === null) return false;
+  // A thread goes with its channel.
+  const channelId = channel?.isThread() === true ? channel.parentId : channel?.id;
+  return admission.has("server", guildId) || (!!channelId && admission.has("channel", channelId));
 }
 
 export const threadPermissions = [
@@ -82,7 +103,7 @@ export async function chatFor(
     return undefined;
   }
   // These are only refused in a server, which takes no thread.
-  if (commandName !== undefined && instanceAdminCommands.has(commandName)) return here;
+  if (commandName !== undefined && ownerCommands.has(commandName)) return here;
   const threadId = await openThread(message, text).catch((error: unknown) => {
     logger.warn("Could not create an isolated Discord thread", {
       channelId: message.channelId,

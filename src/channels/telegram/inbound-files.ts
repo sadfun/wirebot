@@ -132,7 +132,7 @@ async function downloadTelegramFile(
     return target;
   }
 
-  const url = `${source.apiRoot}/file/bot${source.botToken}/${encodeFilePath(file.file_path)}`;
+  const url = telegramFileUrl(source, file.file_path);
   let response: Response;
   try {
     response = await fetch(url, { signal: AbortSignal.timeout(downloadTimeoutMs) });
@@ -173,6 +173,7 @@ function safeName(suggestedName: string, filePath: string): string {
   return withExtension.slice(-120);
 }
 
-function encodeFilePath(filePath: string): string {
-  return filePath.split("/").map(encodeURIComponent).join("/");
+/** Where a file is, by the path getFile gave. The bot's token is in it: it is for Wirebot alone. */
+export function telegramFileUrl({ apiRoot, botToken }: FileSource, filePath: string): string {
+  return `${apiRoot}/file/bot${botToken}/${filePath.split("/").map(encodeURIComponent).join("/")}`;
 }

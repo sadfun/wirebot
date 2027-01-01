@@ -47,24 +47,25 @@ function isSameList(left: readonly BotCommand[], right: readonly BotCommand[]): 
   );
 }
 
+/** The owner's button opens the settings; everyone else's shows the commands. */
 export async function registerMenuButton(
   api: Api,
-  allowedUserIds: ReadonlySet<number>,
+  ownerId: number | undefined,
   miniAppUrl: string | undefined,
   logger: Logger,
 ): Promise<void> {
-  const menuButton: MenuButton =
+  const commands: MenuButton = { type: "commands" };
+  const settings: MenuButton =
     miniAppUrl === undefined
-      ? { type: "commands" }
+      ? commands
       : { type: "web_app", text: "Settings", web_app: { url: miniAppUrl } };
-  const chatIds = [...allowedUserIds].toSorted((left, right) => left - right);
-  const scopes: readonly (number | undefined)[] = [undefined, ...chatIds];
+  const scopes = ownerId === undefined ? [undefined] : [undefined, ownerId];
   let configuredScopes = 0;
 
   for (const chatId of scopes) {
     try {
       await api.setChatMenuButton({
-        menu_button: menuButton,
+        menu_button: chatId === undefined ? commands : settings,
         ...(chatId === undefined ? {} : { chat_id: chatId }),
       });
       configuredScopes += 1;

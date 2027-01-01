@@ -1,7 +1,7 @@
 /**
  * The bridge between chats and agents: a message goes to its chat's agent,
  * a Wirebot command is answered here, and any other command goes to the
- * agent as written. Connectors parse commands and decide who is an admin;
+ * agent as written. Connectors parse commands and say who is the owner;
  * the bridge enforces it.
  */
 import type { AvailableCommand } from "@agentclientprotocol/sdk/experimental/v2/unstable";
@@ -29,10 +29,10 @@ import { commandText } from "./command-text.js";
 import {
   agentCommandName,
   helpText,
-  instanceAdminCommands,
-  instanceAdminOnlyText,
   isPrivateCommand,
   isWirebotCommand,
+  ownerCommands,
+  ownerOnlyText,
   privateChatOnlyText,
   takesBack,
 } from "./commands.js";
@@ -215,8 +215,8 @@ export class Bridge implements Inbox {
   ): Promise<void> {
     // Nothing of any other command is on its way to an agent, for a stop to end.
     if (!takesBack(command)) message.arrival?.done();
-    if (instanceAdminCommands.has(command.name) && !message.isAdmin) {
-      await message.responder.sendText(instanceAdminOnlyText);
+    if (ownerCommands.has(command.name) && !message.isOwner) {
+      await message.responder.sendText(ownerOnlyText);
       return;
     }
     if (isPrivateCommand(command.name) && !isPrivate(message)) {
@@ -230,7 +230,7 @@ export class Bridge implements Inbox {
     switch (command.name) {
       case "start":
         await reply(
-          `${introText}\n\n${(await signIn.statusLines(message)).join("\n")}\n\n${helpText(address, [])}`,
+          `${introText}\n\n${(await signIn.statusLines(message)).join("\n")}\n\n${helpText(address, [], message.isOwner)}`,
         );
         return;
       case "help":
@@ -239,6 +239,7 @@ export class Bridge implements Inbox {
             address,
             // The agent's own commands, as far as it can tell them now.
             (await conversations.commands(key).catch(() => [])).map((entry) => entry.name),
+            message.isOwner,
           ),
         );
         return;
@@ -375,7 +376,7 @@ export class Bridge implements Inbox {
 
   private async listSchedules(message: InboundMessage): Promise<void> {
     const { address, responder } = message;
-    const schedules = await this.#options.schedules.list(messageOwner(message));
+    const schedules = this.#options.schedules.list();
     await responder.sendText(listingText(schedules, address.key));
   }
 
@@ -389,11 +390,7 @@ export class Bridge implements Inbox {
     const { conversations } = this.#options;
     const { key } = message.address;
     const before = conversations.isReadOnly(key);
-    const result = await this.#options.schedules.continueRun(
-      messageOwner(message),
-      messageConversation(message),
-      runId,
-    );
+    const result = await this.#options.schedules.continueRun(messageConversation(message), runId);
     const now = conversations.isReadOnly(key);
     const rights = now ? " It is read-only." : " It is not read-only: it can change files.";
     await message.responder.sendText(

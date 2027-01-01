@@ -1,17 +1,32 @@
 import { resolve } from "node:path";
 import { z } from "zod";
+import { type ConfiguredAccess, wholeWorkspace } from "../core/access.js";
 import type { LogLevel } from "../shared/logger.js";
 
+const telegramUser = z
+  .string()
+  .trim()
+  .regex(/^[1-9]\d*$/u, "Telegram user IDs are numbers, such as 123456789");
+const slackUser = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[UW][A-Z0-9]{2,}$/u, "Slack user IDs look like U0123ABCDEF");
+const discordUser = z
+  .string()
+  .trim()
+  .regex(/^\d{15,20}$/u, "Discord user IDs are numbers, such as 123456789012345678");
+
+/** `*_OWNER_ID` names a messenger's owner. The lists are of before it: see `accessOf`. */
 const envSchema = z.object({
   TELEGRAM_BOT_TOKEN: z.string().min(20).optional(),
-  TELEGRAM_ALLOWED_USER_IDS: z
-    .string()
-    .regex(/^\s*\d+\s*(?:,\s*\d+\s*)*$/u, "Give numeric user IDs, separated by commas.")
-    .optional(),
+  TELEGRAM_OWNER_ID: telegramUser.optional(),
+  TELEGRAM_ALLOWED_USER_IDS: z.string().min(1).optional(),
   TELEGRAM_API_BASE: z.url().default("https://api.telegram.org"),
   TELEGRAM_POLL_TIMEOUT: z.coerce.number().int().min(1).max(50).default(30),
   SLACK_BOT_TOKEN: z.string().startsWith("xoxb-").optional(),
   SLACK_APP_TOKEN: z.string().startsWith("xapp-").optional(),
+  SLACK_OWNER_ID: slackUser.optional(),
   SLACK_ALLOWED_USER_IDS: z.string().min(1).optional(),
   SLACK_ADMIN_USER_IDS: z.string().min(1).optional(),
   DISCORD_BOT_TOKEN: z
@@ -20,6 +35,7 @@ const envSchema = z.object({
     // As some copy it from an Authorization header.
     .transform((token) => token.replace(/^(?:Bot|Bearer)\s+/iu, ""))
     .optional(),
+  DISCORD_OWNER_ID: discordUser.optional(),
   DISCORD_ALLOWED_USER_IDS: z.string().min(1).optional(),
   DISCORD_ADMIN_USER_IDS: z.string().min(1).optional(),
   PUBLIC_URL: z
@@ -67,11 +83,14 @@ export const bridgeOnlyEnvironmentKeys: ReadonlySet<string> = new Set([
   "CODEX_CHATGPT_ACCOUNT_ID",
   "DISCORD_ADMIN_USER_IDS",
   "DISCORD_ALLOWED_USER_IDS",
+  "DISCORD_OWNER_ID",
   "PUBLIC_URL",
   "SLACK_ADMIN_USER_IDS",
   "SLACK_ALLOWED_USER_IDS",
+  "SLACK_OWNER_ID",
   "TELEGRAM_ALLOWED_USER_IDS",
   "TELEGRAM_API_BASE",
+  "TELEGRAM_OWNER_ID",
   "TELEGRAM_POLL_TIMEOUT",
   // What src/native tells agents: inherited, they are those of the Wirebot that started this one.
   "SVDIR",
@@ -87,24 +106,17 @@ export const bridgeOnlyEnvironmentKeys: ReadonlySet<string> = new Set([
 export interface SlackConfig {
   readonly botToken: string;
   readonly appToken: string;
-  /** Empty when {@link allowAllWorkspaceMembers} is on. */
-  readonly allowedUserIds: ReadonlySet<string>;
-  /** `SLACK_ALLOWED_USER_IDS=*`: every regular member of the workspace. */
-  readonly allowAllWorkspaceMembers: boolean;
-  /** When set, instance-wide commands (config, login, restart…) are limited to these users. */
-  readonly adminUserIds: ReadonlySet<string> | undefined;
+  readonly access: ConfiguredAccess;
 }
 
 export interface TelegramConfig {
   readonly botToken: string;
-  readonly allowedUserIds: ReadonlySet<number>;
+  readonly access: ConfiguredAccess;
 }
 
 export interface DiscordConfig {
   readonly botToken: string;
-  readonly allowedUserIds: ReadonlySet<string>;
-  /** When set, instance-wide commands (config, login, restart…) are limited to these users. */
-  readonly adminUserIds: ReadonlySet<string> | undefined;
+  readonly access: ConfiguredAccess;
 }
 
 export interface AppConfig {
@@ -162,103 +174,58 @@ function optionalPath(path: string | undefined): string | undefined {
 }
 
 function telegramConfigFromParsed(parsed: z.infer<typeof envSchema>): TelegramConfig | undefined {
-  const fields = [parsed.TELEGRAM_BOT_TOKEN, parsed.TELEGRAM_ALLOWED_USER_IDS];
-  if (fields.every((field) => field === undefined)) return undefined;
-  if (fields.some((field) => field === undefined)) {
-    throw new Error(
-      "The Telegram connector needs TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USER_IDS set together",
-    );
+  const { TELEGRAM_BOT_TOKEN: botToken, TELEGRAM_OWNER_ID: owner } = parsed;
+  const allowed = parsed.TELEGRAM_ALLOWED_USER_IDS;
+  if ([botToken, owner, allowed].every((field) => field === undefined)) return undefined;
+  if (botToken === undefined || (owner ?? allowed) === undefined) {
+    throw new Error("Telegram needs TELEGRAM_BOT_TOKEN and TELEGRAM_OWNER_ID set together");
   }
-  const allowedUserIds = new Set(
-    (parsed.TELEGRAM_ALLOWED_USER_IDS ?? "")
-      .split(",")
-      .map((part) => z.coerce.number().int().positive().safe().parse(part.trim())),
-  );
-  return { botToken: parsed.TELEGRAM_BOT_TOKEN ?? "", allowedUserIds };
+  return { botToken, access: accessOf(telegramUser, owner, allowed) };
 }
 
 function slackConfigFromParsed(parsed: z.infer<typeof envSchema>): SlackConfig | undefined {
-  const fields = [parsed.SLACK_BOT_TOKEN, parsed.SLACK_APP_TOKEN, parsed.SLACK_ALLOWED_USER_IDS];
-  if (fields.every((field) => field === undefined)) {
-    if (parsed.SLACK_ADMIN_USER_IDS !== undefined) {
-      throw new Error("SLACK_ADMIN_USER_IDS requires the Slack connector to be configured");
-    }
-    return undefined;
+  const { SLACK_BOT_TOKEN: botToken, SLACK_APP_TOKEN: appToken, SLACK_OWNER_ID: owner } = parsed;
+  const { SLACK_ALLOWED_USER_IDS: allowed, SLACK_ADMIN_USER_IDS: admins } = parsed;
+  if ([botToken, appToken, owner, allowed].every((field) => field === undefined)) return undefined;
+  if (botToken === undefined || appToken === undefined || (owner ?? allowed) === undefined) {
+    throw new Error("Slack needs SLACK_BOT_TOKEN, SLACK_APP_TOKEN and SLACK_OWNER_ID set together");
   }
-  if (fields.some((field) => field === undefined)) {
-    throw new Error(
-      "The Slack connector needs SLACK_BOT_TOKEN, SLACK_APP_TOKEN, and SLACK_ALLOWED_USER_IDS set together",
-    );
-  }
-  const adminUserIds =
-    parsed.SLACK_ADMIN_USER_IDS === undefined
-      ? undefined
-      : parseSlackUserIds(parsed.SLACK_ADMIN_USER_IDS);
-  if ((parsed.SLACK_ALLOWED_USER_IDS ?? "").trim() === "*") {
-    return {
-      botToken: parsed.SLACK_BOT_TOKEN ?? "",
-      appToken: parsed.SLACK_APP_TOKEN ?? "",
-      allowedUserIds: new Set(),
-      allowAllWorkspaceMembers: true,
-      adminUserIds,
-    };
-  }
-  return {
-    botToken: parsed.SLACK_BOT_TOKEN ?? "",
-    appToken: parsed.SLACK_APP_TOKEN ?? "",
-    allowedUserIds: parseSlackUserIds(parsed.SLACK_ALLOWED_USER_IDS ?? ""),
-    allowAllWorkspaceMembers: false,
-    adminUserIds,
-  };
-}
-
-function parseSlackUserIds(raw: string): ReadonlySet<string> {
-  return new Set(
-    raw.split(",").map((part) =>
-      z
-        .string()
-        .regex(
-          /^[UW][A-Z0-9]{2,}$/u,
-          "Slack user IDs look like U0123ABCDEF, or * for every workspace member",
-        )
-        .parse(part.trim().toUpperCase()),
-    ),
-  );
+  return { botToken, appToken, access: accessOf(slackUser, owner, allowed, admins) };
 }
 
 function discordConfigFromParsed(parsed: z.infer<typeof envSchema>): DiscordConfig | undefined {
-  const fields = [parsed.DISCORD_BOT_TOKEN, parsed.DISCORD_ALLOWED_USER_IDS];
-  if (fields.every((field) => field === undefined)) {
-    if (parsed.DISCORD_ADMIN_USER_IDS !== undefined) {
-      throw new Error("DISCORD_ADMIN_USER_IDS requires the Discord connector to be configured");
-    }
-    return undefined;
+  const { DISCORD_BOT_TOKEN: botToken, DISCORD_OWNER_ID: owner } = parsed;
+  const { DISCORD_ALLOWED_USER_IDS: allowed, DISCORD_ADMIN_USER_IDS: admins } = parsed;
+  if ([botToken, owner, allowed].every((field) => field === undefined)) return undefined;
+  if (botToken === undefined || (owner ?? allowed) === undefined) {
+    throw new Error("Discord needs DISCORD_BOT_TOKEN and DISCORD_OWNER_ID set together");
   }
-  if (fields.some((field) => field === undefined)) {
-    throw new Error(
-      "The Discord connector needs DISCORD_BOT_TOKEN and DISCORD_ALLOWED_USER_IDS set together",
-    );
-  }
-  return {
-    botToken: parsed.DISCORD_BOT_TOKEN ?? "",
-    allowedUserIds: parseDiscordUserIds(parsed.DISCORD_ALLOWED_USER_IDS ?? ""),
-    adminUserIds:
-      parsed.DISCORD_ADMIN_USER_IDS === undefined
-        ? undefined
-        : parseDiscordUserIds(parsed.DISCORD_ADMIN_USER_IDS),
-  };
+  return { botToken, access: accessOf(discordUser, owner, allowed, admins) };
 }
 
-function parseDiscordUserIds(raw: string): ReadonlySet<string> {
-  return new Set(
-    raw.split(",").map((part) =>
-      z
-        .string()
-        .regex(
-          /^\d{15,20}$/u,
-          "Discord user IDs are numeric snowflakes, such as 123456789012345678",
-        )
-        .parse(part.trim()),
-    ),
-  );
+/**
+ * Before 0.7 a configuration named no owner: everyone it let in reached the
+ * settings, or the admins among them alone. The first of these is taken for the
+ * owner, and the others stay let in; `*` is Slack's whole workspace.
+ */
+function accessOf(
+  user: z.ZodType<string>,
+  owner: string | undefined,
+  allowed: string | undefined,
+  admins?: string,
+): ConfiguredAccess {
+  const everyone = user === slackUser && allowed?.trim() === "*";
+  const ids = (list: string | undefined): readonly string[] =>
+    list === undefined ? [] : z.array(user).parse(list.split(","));
+  const people = everyone ? [] : ids(allowed);
+  const mayBeOwner =
+    admins === undefined ? people : ids(admins).filter((id) => everyone || people.includes(id));
+  const named = owner ?? mayBeOwner[0];
+  return {
+    owner: named,
+    letIn: [
+      ...(everyone ? [{ kind: "workspace", id: wholeWorkspace } as const] : []),
+      ...people.filter((id) => id !== named).map((id) => ({ kind: "person", id }) as const),
+    ],
+  };
 }

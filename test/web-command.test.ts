@@ -15,7 +15,7 @@ import { Logger } from "../src/shared/logger.js";
 
 const logger = new Logger("error");
 
-function setup(provider: string, command: string, admin = true, isPrivate = true) {
+function setup(provider: string, command: string, isOwner = true, isPrivate = true) {
   const auth = new BrowserAuth(() => true);
   const issue = mock(auth.issue.bind(auth));
   auth.issue = issue;
@@ -55,11 +55,11 @@ function setup(provider: string, command: string, admin = true, isPrivate = true
       isGuest: false,
       deliveryTarget: { provider, resource: "destination", id: "dm" },
     },
-    sender: { id: "admin", displayName: "Admin" },
+    sender: { id: "owner", displayName: "Owner" },
     text: `/${command}`,
     command: { name: command, args: "" },
     attachments: [],
-    isAdmin: admin,
+    isOwner,
     responder: {
       sendText,
       createStream: () => {
@@ -73,16 +73,16 @@ function setup(provider: string, command: string, admin = true, isPrivate = true
 
 describe("Browser entry commands", () => {
   for (const provider of ["telegram", "slack", "discord"]) {
-    test(`${provider} issues /web only for an admin in a private bot chat`, async () => {
-      for (const [admin, isPrivate] of [
+    test(`${provider} issues /web only for the owner in a private bot chat`, async () => {
+      for (const [isOwner, isPrivate] of [
         [false, true],
         [true, false],
         [true, true],
       ]) {
-        const s = setup(provider, "web", admin, isPrivate);
+        const s = setup(provider, "web", isOwner, isPrivate);
         await s.bridge.received(s.message);
-        expect(s.issue.mock.calls.length).toBe(admin && isPrivate ? 1 : 0);
-        if (admin && isPrivate)
+        expect(s.issue.mock.calls.length).toBe(isOwner && isPrivate ? 1 : 0);
+        if (isOwner && isPrivate)
           expect(s.sendText.mock.calls[0]?.[1]?.button?.url).toMatch(
             /^https:\/\/wirebot.example\/app#login=[A-Za-z0-9_-]{43}$/,
           );
@@ -100,17 +100,17 @@ describe("Browser entry commands", () => {
   });
 });
 
-test("status names the signed-in account only to an admin in a private chat", async () => {
-  for (const [admin, privateChat] of [
+test("status names the signed-in account only to the owner in a private chat", async () => {
+  for (const [isOwner, privateChat] of [
     [false, true],
     [true, false],
     [true, true],
   ] as const) {
-    const { bridge, message, sendText } = setup("telegram", "status", admin, privateChat);
+    const { bridge, message, sendText } = setup("telegram", "status", isOwner, privateChat);
     await bridge.received(message);
     const text = sendText.mock.calls[0]?.[0] ?? "";
     expect(text).toContain("This chat: Claude · Opus.");
     expect(text).toContain("Claude: signed in");
-    expect(text.includes("Claude Max")).toBe(admin && privateChat);
+    expect(text.includes("Claude Max")).toBe(isOwner && privateChat);
   }
 });

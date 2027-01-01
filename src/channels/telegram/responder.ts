@@ -52,6 +52,8 @@ export class TelegramResponder implements MessageResponder {
       await api.sendMessage(place.chatId, truncate(text, plainTextLimit), {
         ...parameters,
         reply_markup: keyboard(options.button),
+        // A sign-in link is for who asked for it: an agent, which has the bot's API, cannot copy it elsewhere.
+        protect_content: true,
       });
       return;
     }

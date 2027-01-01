@@ -34,8 +34,8 @@ export class BrowserAuth {
   }
 
   public async issue(principal: AppPrincipal): Promise<string> {
-    await this.requireAdmin(principal);
-    // Only the latest unused link for this admin remains valid.
+    await this.requireOwner(principal);
+    // Only the latest unused link for this person remains valid.
     for (const [key, grant] of this.#links) {
       if (sameReference(grant.principal.owner, principal.owner)) this.#links.delete(key);
     }
@@ -46,14 +46,14 @@ export class BrowserAuth {
     const grant = this.lookup(this.#links, token);
     // Consume synchronously before awaiting authorization to prevent concurrent redemption.
     this.#links.delete(digest(token));
-    await this.requireAdmin(grant.principal);
+    await this.requireOwner(grant.principal);
     if (grant.expiresAt <= this.#now()) throw unauthorized();
     return this.store(this.#sessions, grant.principal, sessionLifetimeMs);
   }
 
   public async authenticate(token: string): Promise<AppPrincipal> {
     const grant = this.lookup(this.#sessions, token);
-    await this.requireAdmin(grant.principal);
+    await this.requireOwner(grant.principal);
     // Recheck after async authorization in case of concurrent logout or expiry.
     this.lookup(this.#sessions, token);
     return grant.principal;
@@ -63,8 +63,8 @@ export class BrowserAuth {
     this.#sessions.delete(digest(token));
   }
 
-  /** Refuse whoever is no admin of the bots now, however they signed in. */
-  public async requireAdmin(principal: AppPrincipal): Promise<void> {
+  /** Refuse whoever is not the owner in their messenger, however they signed in. */
+  public async requireOwner(principal: AppPrincipal): Promise<void> {
     const { owner, conversation, deliveryTarget } = principal;
     if (
       owner.resource !== "user" ||
@@ -74,7 +74,7 @@ export class BrowserAuth {
       owner.provider !== deliveryTarget.provider ||
       !(await this.#authorize(owner))
     ) {
-      throw new BridgeError("Browser access is limited to Wirebot admins.", "MINIAPP_FORBIDDEN");
+      throw new BridgeError("Only Wirebot's owner can open its settings.", "MINIAPP_FORBIDDEN");
     }
   }
 

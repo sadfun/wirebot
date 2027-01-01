@@ -13,7 +13,7 @@ import {
   Partials,
   Routes,
 } from "discord.js";
-import type { DiscordConfig } from "../../config/env.js";
+import type { Admission } from "../../core/access.js";
 import type {
   InboundMessage,
   Inbox,
@@ -27,7 +27,8 @@ import type {
 } from "../../core/channel.js";
 import {
   type CommandReading,
-  instanceAdminOnlyText,
+  notLetInText,
+  ownerOnlyText,
   privateChatOnlyText,
   readCommand,
   takesBack,
@@ -47,10 +48,12 @@ import {
   discordChannelOf,
   discordChatKey,
   discordThreadName,
+  isLetIn,
   threadPermissions,
 } from "./chat.js";
 import { menuCommands } from "./commands.js";
 import { DiscordConfigUi, type SettingsAccess } from "./config-ui.js";
+import { DiscordDirectory, knownPerson } from "./directory.js";
 import { DiscordDispatches } from "./dispatches.js";
 import { messageIds, readIncoming } from "./incoming.js";
 import { DiscordInteractions } from "./interactions.js";
@@ -72,11 +75,11 @@ const requestTimeoutMs = 120_000;
 
 export class DiscordChannel implements MessagingChannel {
   public readonly name = "discord";
+  public readonly directory: DiscordDirectory;
   readonly #client: Client;
   readonly #api: DiscordMessagingApi;
   readonly #botToken: string;
-  readonly #allowedUserIds: ReadonlySet<string>;
-  readonly #adminUserIds: ReadonlySet<string> | undefined;
+  readonly #admission: Admission;
   readonly #attachmentDirectory: string;
   readonly #logger: Logger;
   readonly #configUi: DiscordConfigUi | undefined;
@@ -90,16 +93,16 @@ export class DiscordChannel implements MessagingChannel {
   #botUserId: string | undefined;
 
   public constructor(
-    config: DiscordConfig,
+    botToken: string,
+    admission: Admission,
     attachmentDirectory: string,
     journal: Journal,
     logger: Logger,
     configAccess?: SettingsAccess,
   ) {
     this.#journal = journal;
-    this.#botToken = config.botToken;
-    this.#allowedUserIds = config.allowedUserIds;
-    this.#adminUserIds = config.adminUserIds;
+    this.#botToken = botToken;
+    this.#admission = admission;
     this.#attachmentDirectory = attachmentDirectory;
     this.#logger = logger;
     this.#client = new Client({
@@ -119,6 +122,7 @@ export class DiscordChannel implements MessagingChannel {
       // A request repeated after a lost answer posts nothing twice.
       enforceNonce: true,
     });
+    this.directory = new DiscordDirectory(this.#client);
     this.#api = discordMessagingApi(this.#client);
     this.#dispatches = new DiscordDispatches(journal, this.#client, logger);
     this.#questions = new DiscordQuestions(this.#api, logger);
@@ -135,8 +139,8 @@ export class DiscordChannel implements MessagingChannel {
       questions: this.#questions,
       configUi: this.#configUi,
       logger,
-      isAllowed: (userId) => this.#allowedUserIds.has(userId),
-      isAdmin: (userId) => this.isAdmin(userId),
+      letsIn: (userId, place) => isLetIn(this.#admission, userId, place),
+      isOwner: (userId) => this.isOwner(userId),
       responder: (chat, personName) => this.respond(chat, personName),
       receive: async (channelId, command, read) =>
         await this.receive(channelId, takesBack(command), read),
@@ -172,20 +176,21 @@ export class DiscordChannel implements MessagingChannel {
       botUserId: client.user.id,
       botName: client.user.username,
       guilds: client.guilds.cache.size,
-      authorization: "allowlist",
     });
   }
 
-  public isAuthorized(principal: ProviderReference): boolean {
-    return (
-      principal.provider === this.name &&
-      principal.resource === "user" &&
-      this.#allowedUserIds.has(principal.id)
-    );
-  }
-
-  public async isAuthorizedAdmin(principal: ProviderReference): Promise<boolean> {
-    return (await this.isAuthorized(principal)) && this.isAdmin(principal.id);
+  public async letsIn(person: ProviderReference, target: ProviderReference): Promise<boolean> {
+    if (person.provider !== this.name || person.resource !== "user") return false;
+    const { id } = person;
+    if (isLetIn(this.#admission, id, { guildId: null, channel: null })) return true;
+    try {
+      const channel = await this.#client.channels.fetch(parseDiscordDeliveryTarget(target));
+      if (channel === null || channel.isDMBased()) return false;
+      return isLetIn(this.#admission, id, { guildId: channel.guildId, channel });
+    } catch (error) {
+      if (error instanceof DiscordAPIError) return false;
+      throw error;
+    }
   }
 
   public async publish(
@@ -210,7 +215,7 @@ export class DiscordChannel implements MessagingChannel {
     owner: ProviderReference,
     title: string,
   ): Promise<OpenedChat | undefined> {
-    if (!this.isAuthorized(owner)) return undefined;
+    if (!(await this.letsIn(owner, beside))) return undefined;
     const chat = await this.#client.channels.fetch(parseDiscordDeliveryTarget(beside));
     if (chat?.type === ChannelType.PrivateThread) return undefined;
     const parent = chat?.isThread() === true ? chat.parent : chat;
@@ -304,8 +309,14 @@ export class DiscordChannel implements MessagingChannel {
   private takes(message: Message, botUserId: string, answers: boolean): boolean {
     if (!answers && !isToBot(message, botUserId)) return false;
     const userId = message.author.id;
-    if (this.#allowedUserIds.has(userId)) return true;
+    if (isLetIn(this.#admission, userId, message)) return true;
     this.#logger.warn("Ignored Discord message from unauthorized user", { userId });
+    if (message.channel.isDMBased()) {
+      this.#admission.met(knownPerson(message.author));
+      message.reply(notLetInText).catch((error: unknown) => {
+        this.#logger.debug("Could not tell them so", { error: errorMessage(error) });
+      });
+    }
     return false;
   }
 
@@ -339,7 +350,7 @@ export class DiscordChannel implements MessagingChannel {
       acknowledge: async () => {
         await message.react("👀");
       },
-      isAdmin: this.isAdmin(userId),
+      isOwner: this.isOwner(userId),
       responder: this.respond({ ...chat, userId }, displayName),
       ...(command === undefined ? {} : { command }),
       ...content,
@@ -391,8 +402,8 @@ export class DiscordChannel implements MessagingChannel {
   /** The bridge never sees this command, so its gates cannot apply here. */
   private async openConfig(inbound: InboundMessage, configUi: DiscordConfigUi): Promise<void> {
     const { address, responder } = inbound;
-    if (!inbound.isAdmin) {
-      await responder.sendText(instanceAdminOnlyText);
+    if (!inbound.isOwner) {
+      await responder.sendText(ownerOnlyText);
       return;
     }
     if (!address.isPrivate || address.deliveryTarget === undefined) {
@@ -415,8 +426,8 @@ export class DiscordChannel implements MessagingChannel {
     });
   }
 
-  private isAdmin(userId: string): boolean {
-    return this.#adminUserIds === undefined || this.#adminUserIds.has(userId);
+  private isOwner(userId: string): boolean {
+    return this.#admission.owner === userId;
   }
 
   private wasRecentlyProcessed(key: string): boolean {
