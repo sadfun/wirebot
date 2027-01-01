@@ -1,8 +1,7 @@
 /** A person's message as it arrives, or an album's messages as one: its files are fetched meanwhile. */
 import type { Message, User } from "grammy/types";
 import type { InboundMessage } from "../../core/channel.js";
-import type { TelegramFileReference } from "./carried-files.js";
-import type { SettledFiles } from "./inbound-files.js";
+import type { InboundFiles, SettledFiles } from "./inbound-files.js";
 import { type NormalizedTelegramMessage, normalizeTelegramMessage } from "./message.js";
 import type { TelegramPlace } from "./place.js";
 
@@ -13,21 +12,20 @@ export class ArrivingMessage {
   public readonly from: User;
   readonly #messages: readonly [Message, ...Message[]];
   readonly #said: NormalizedTelegramMessage;
-  /** Undefined for a message without any. */
-  readonly #files: Promise<SettledFiles> | undefined;
+  readonly #files: InboundFiles;
 
   public constructor(
     messages: readonly [Message, ...Message[]],
     sent: { readonly place: TelegramPlace; readonly from: User },
-    fetch: (files: readonly TelegramFileReference[]) => Promise<SettledFiles>,
+    files: InboundFiles,
     referenceMessages: readonly Message[] = [],
   ) {
     this.place = sent.place;
     this.from = sent.from;
     this.#messages = messages;
     this.#said = normalizeTelegramMessage(messages, referenceMessages);
-    const { files } = this.#said;
-    this.#files = files.length === 0 ? undefined : fetch(files);
+    this.#files = files;
+    this.#files.add(this.#said.files);
   }
 
   /** The message answers and reactions go to: an album's first. */
@@ -46,10 +44,8 @@ export class ArrivingMessage {
    * hands messages over to keep them in order.
    */
   public content(): SaidContent | Promise<SaidContent> {
-    if (this.#files === undefined) {
-      return contentOf(this.#said, { attachments: [], failures: [] });
-    }
-    return this.#files.then((files) => contentOf(this.#said, files));
+    if (this.#files.isEmpty) return contentOf(this.#said, { attachments: [], failures: [] });
+    return this.#files.settled().then((files) => contentOf(this.#said, files));
   }
 }
 

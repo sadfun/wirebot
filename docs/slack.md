@@ -39,9 +39,8 @@ What works in Slack:
   agent's scripts can follow.
 
 The full web app works without Telegram. In a bot DM, `/wirebot config` or
-`/wirebot web` gives the bot's owner a one-use browser sign-in link (valid for 5
-minutes), in an answer only they see. `/wirebot login` is another thing: it signs
-a provider in.
+`/wirebot web` gives admins a one-use browser sign-in link (valid for 5 minutes).
+`/wirebot login` is another thing: it signs a provider in.
 
 ## 1. Create the Slack app
 
@@ -95,7 +94,6 @@ settings:
       - message.mpim
       - reaction_added
       - reaction_removed
-      - channel_id_changed
   interactivity:
     is_enabled: true
   org_deploy_enabled: false
@@ -120,11 +118,7 @@ gives:
 - `reactions:read` with the `reaction_added` and `reaction_removed` events:
   reactions in the copy of events that agents' scripts follow.
 - `channels:read` and `groups:read`: the names of channels, and the list of
-  those the bot is in. Without them you can let in people and the workspace, but
-  find no channel.
-- The `channel_id_changed` event: Slack gives a private channel another ID when
-  you share it with another workspace. With the event, those you let in there
-  stay let in; without it, let the channel in again.
+  those the bot is in.
 
 ## 2. Collect the two tokens
 
@@ -136,75 +130,49 @@ gives:
   click **Install to Workspace**, and approve. Copy the **Bot User OAuth
   Token** — this is `SLACK_BOT_TOKEN`.
 
-## 3. Name the owner
+## 3. Decide who is allowed
 
-The bot answers one person, its owner, until the owner lets others in. Slack
-knows you by your member ID: open your own profile → **⋯ (More)** → **Copy
-member ID**. It looks like `U0123ABCDEF`.
+Wirebot answers only authorized users. Two modes:
 
-Add the three variables to the `.env` used by the Docker deployment or source
-checkout:
+- **Allowlist**: comma-separated member IDs. In Slack, open a profile →
+  **⋯ (More)** → **Copy member ID**; it looks like `U0123ABCDEF`.
+- **Whole workspace**: `SLACK_ALLOWED_USER_IDS=*` authorizes every regular
+  member of the workspace the app is installed in. Bots, deactivated
+  accounts, single/multi-channel guests, and Slack Connect participants from
+  other workspaces are still rejected (membership is verified through
+  `users.info` and cached for ten minutes, so deactivating someone in Slack
+  locks them out without a restart).
+
+Everyone shares one Wirebot: the same agents and accounts, the same workspace
+directory on the host, and the same conversation state per channel/thread.
+Open it to the whole workspace only if that is acceptable.
+
+Optionally, `SLACK_ADMIN_USER_IDS` (comma-separated member IDs) restricts
+instance-wide commands — `/wirebot config`, `login`, `logout`, and
+`restart`, plus browser sign-in with `web` — to the listed users. Unset, every
+authorized user may run them. `/wirebot config` opens the web app through a
+private sign-in link. Set `PUBLIC_URL` to an HTTPS origin or use the automatic
+quick tunnel. Without either, `/wirebot config` keeps the compact in-chat
+settings picker. Browser sessions last 12 hours. The schedules are the same list
+for everyone allowed; new ones speak in the private chat you asked for the link
+in.
+
+## 4. Configure Wirebot
+
+Add the three variables to the `.env` used by the Docker deployment or source checkout:
 
 ```dotenv
 SLACK_BOT_TOKEN=xoxb-…
 SLACK_APP_TOKEN=xapp-…
-SLACK_OWNER_ID=U0123ABCDEF
+SLACK_ALLOWED_USER_IDS=U0123ABCDEF,U0456GHIJKL
 ```
-
-Until 0.7.0 is released, the image `latest` is 0.6.1, which needs the same ID in
-`SLACK_ALLOWED_USER_IDS` too.
 
 All three must be set together; leaving them all unset keeps the connector
 disabled. Telegram is optional when Slack is configured — with only the Slack
 variables set, Wirebot runs Slack-only with the same web app. Restart Wirebot and check the log for
 `Slack bot connected through Socket Mode`.
 
-Only the owner can open Wirebot's settings, sign the providers in and out, and
-restart them.
-
-### Let others in
-
-Once Wirebot runs, send `/wirebot web` in a direct message to the bot, open the
-link and go to **Settings → Access**. Begin to type a name there, and it
-suggests whom you may mean:
-
-- **A person** may write to the bot wherever it is, in a direct message too.
-  Someone of another workspace you find by their member ID, or by their name
-  once they have written to the bot.
-- **A channel**: everyone of your workspace who writes in it, guests too. The
-  bot has to be in it: `/invite @Wirebot`. It lets nobody write to the bot in a
-  direct message, and nobody in from other workspaces of a channel shared by
-  Slack Connect.
-- **The workspace**: every full member, in all channels and in direct messages.
-  Guests are not let in by it.
-
-A channel and the workspace let in no bots and no deactivated accounts. Wirebot
-asks Slack about a person again after ten minutes, so deactivating them there
-locks them out without a restart.
-
-Everyone let in works with the same Wirebot as you: the same agents and
-accounts, workspace, skills and schedules, and the history of every chat, yours
-among them. Let in only those you trust with that
-([who may use it](../README.md#who-may-use-it)).
-
-`SLACK_ALLOWED_USER_IDS` lets people in from `.env`, by member IDs with commas
-between them, or with `*` the whole workspace. The Access page shows them, and
-only `.env` changes them. An `.env` from before there were owners works as it is:
-the owner is then the first of `SLACK_ADMIN_USER_IDS` who is also let in, or
-without that list the first of `SLACK_ALLOWED_USER_IDS`. With `*` and no admins
-there is no owner, and nobody can open the settings until you name one.
-
-### The web app
-
-`/wirebot config` and `/wirebot web` give the owner a link that signs a browser
-in to Wirebot. Nobody else sees it, the agents neither. It works once and
-expires after 5 minutes; the browser session lasts 12 hours. Set `PUBLIC_URL` to
-an HTTPS origin or use the automatic quick tunnel. Without either,
-`/wirebot config` opens a settings menu in the chat, for your eyes alone too, and
-others are let in from `.env` alone. The schedules are the same list for everyone
-let in; new ones speak in the private chat you asked for the link in.
-
-## 4. Talk to it
+## 5. Talk to it
 
 - **Direct message**: open the app under **Apps** in the Slack sidebar and
   send a message. If Slack says the app cannot receive messages, enable the
@@ -234,8 +202,8 @@ app's slash command run inside a thread. So there are two ways to give one:
   it (`/wirebot new fix the login bug`) are its first message. `stop` stops the
   work, `model` chooses the provider and model, `schedules` lists the scheduled
   runs, `status` shows the providers and their sign-in, and `help` lists
-  everything. `login`, `logout`, `config`, `web` and `restart` are the owner's,
-  and work in a direct message only.
+  everything. `login`, `logout`, `config`, `web` and `restart` work in a direct
+  message only.
 - Any other command goes to the chat's provider as written: `/wirebot compact`,
   or `@Wirebot /review` in a thread.
 - A command always has its `/`. A plain "new" or "stop" is a message like any
@@ -243,16 +211,15 @@ app's slash command run inside a thread. So there are two ways to give one:
 - In a channel only you see what `/wirebot` answers. Each thread there is a chat
   of its own, so `/wirebot new`, `stop`, `model` and `schedules` typed in a
   channel only tell you where to write them.
-- While the bot works, its message has a **Stop** button, which anyone let in
-  there may press.
+- While the bot works, its message has a **Stop** button, which anyone allowed
+  to use the bot may press.
 
 ## Notes and limits
 
-- **People who are not let in** cannot give the bot work or press its buttons.
-  Whoever tries is told that its owner decides who may, where they alone see it
-  and once an hour at most, and you then find them on the Access page. What they
-  say in a thread is there for the agent to read. Before every scheduled run
-  Wirebot checks that whoever it works for is still let in there.
+- **Authorization**: messages, commands, and button clicks from users outside
+  `SLACK_ALLOWED_USER_IDS` are ignored (and logged). What they say in a thread
+  is there for the agent to read. Scheduled runs re-check the owner
+  against the allowlist before every unattended execution.
 - **Files you send**: up to 100 MB each, of any type, forwarded ones and those
   from a channel shared with another workspace included. Of a file kept in
   Google Drive, Dropbox or alike the agent gets the link. Files are downloaded

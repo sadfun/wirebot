@@ -13,7 +13,6 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { endProcess } from "../acp/process.js";
-import { apart } from "../shared/apart.js";
 import { deferred } from "../shared/async.js";
 import { externalProcessEnvironment } from "../shared/environment.js";
 import { errorMessage } from "../shared/errors.js";
@@ -25,31 +24,23 @@ const restartPauseMs = 2_000;
 export class Services {
   public readonly directory: string;
   readonly #environment: NodeJS.ProcessEnv;
-  readonly #container: boolean;
   readonly #logger: Logger;
   readonly #stopping = new AbortController();
   #running: Promise<void> = Promise.resolve();
 
-  private constructor(
-    directory: string,
-    environment: NodeJS.ProcessEnv,
-    container: boolean,
-    logger: Logger,
-  ) {
+  private constructor(directory: string, environment: NodeJS.ProcessEnv, logger: Logger) {
     this.directory = directory;
     this.#environment = environment;
-    this.#container = container;
     this.#logger = logger;
   }
 
   /**
-   * The services of `<dataDirectory>/services`, to be started each with
+   * Supervises the services of `<dataDirectory>/services`, each started with
    * `environment` and `SVDIR`; undefined where runit is not installed.
    */
-  public static async prepare(
+  public static async start(
     dataDirectory: string,
     environment: Readonly<Record<string, string>>,
-    container: boolean,
     logger: Logger,
   ): Promise<Services | undefined> {
     if (Bun.which(runsvdir) === null) return undefined;
@@ -63,17 +54,14 @@ export class Services {
       });
       return undefined;
     }
-    return new Services(
+    const services = new Services(
       directory,
       externalProcessEnvironment({ ...environment, SVDIR: directory }),
-      container,
       logger,
     );
-  }
-
-  public start(): void {
-    this.#running = this.keepRunning();
-    this.#logger.info("runit supervises the agents' services", { directory: this.directory });
+    services.#running = services.keepRunning();
+    logger.info("runit supervises the agents' services", { directory });
+    return services;
   }
 
   /**
@@ -106,8 +94,7 @@ export class Services {
    * a crash the group is TERMed, and each runsv stops its service and exits.
    */
   private async supervise(): Promise<string> {
-    const { command, args } = apart(this.#container, runsvdir, [this.directory]);
-    const child = spawn(command, args, {
+    const child = spawn(runsvdir, [this.directory], {
       env: this.#environment,
       stdio: "ignore",
       // A group of its own: a Ctrl-C in Wirebot's terminal reaches the services only through Wirebot.

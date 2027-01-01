@@ -674,14 +674,6 @@ fieldset {
   background: var(--fill);
 }
 
-.btn-quiet {
-  color: var(--text-3);
-}
-
-.btn-quiet:hover:not(:disabled) {
-  color: var(--text);
-}
-
 .btn-destructive {
   color: #ffffff;
   background: var(--danger);
@@ -752,16 +744,6 @@ fieldset {
 
 [data-appearance="dark"] .avatar-mark {
   background: #262626;
-}
-
-img.avatar {
-  object-fit: cover;
-  background: var(--fill);
-}
-
-.avatar-person {
-  border-radius: 999px;
-  font-size: 12.5px;
 }
 
 .avatar-mark svg {
@@ -1770,139 +1752,6 @@ input:is([type="date"], [type="time"]).control::-webkit-date-and-time-value {
 }
 
 /* ---------------------------------------------------------------------------
- * Access: the field that finds whom to let in, and those let in
- * ------------------------------------------------------------------------- */
-
-.finder {
-  position: relative;
-  scroll-margin-top: 12px;
-}
-
-/* Room for the last field to get to the top of a phone, off the keyboard. It is there without
-   the focus too: a page that gets shorter under a finger loses the tap. */
-.screenBody:has(.finder) {
-  padding-bottom: 80dvh;
-}
-
-.finder-busy .search-input {
-  padding-right: 42px;
-}
-
-.finder-spinner {
-  position: absolute;
-  top: 13px;
-  right: 13px;
-}
-
-.finder-popup {
-  position: absolute;
-  z-index: 60;
-  top: calc(100% + 6px);
-  right: 0;
-  left: 0;
-  max-height: min(380px, 48dvh);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--elevated);
-  box-shadow: var(--shadow-pop);
-  animation: menuIn 0.14s var(--ease);
-}
-
-.finder-status {
-  padding: 14px 16px;
-  font-size: 14px;
-  line-height: 1.5;
-  color: var(--text-2);
-  overflow-wrap: anywhere;
-}
-
-.finder-ask {
-  display: flex;
-  gap: 8px;
-}
-
-.finder-ask .btn {
-  min-width: 0;
-  flex: 1;
-  padding: 0 8px;
-}
-
-.suggestions {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 6px;
-  transition: opacity 0.15s var(--ease);
-}
-
-.suggestions:empty {
-  display: none;
-}
-
-.suggestions-old {
-  opacity: 0.55;
-}
-
-.suggestions-kind {
-  padding: 8px 10px 4px;
-  font-size: 12.5px;
-  line-height: 1.4;
-  color: var(--text-2);
-}
-
-.suggestions-kind strong {
-  margin-right: 4px;
-  font-weight: 650;
-  color: var(--text);
-}
-
-.suggestion {
-  display: flex;
-  width: 100%;
-  min-height: 50px;
-  align-items: center;
-  gap: 12px;
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 11px;
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-}
-
-.suggestion-active {
-  background: var(--fill-strong);
-}
-
-.suggestion-copy {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.suggestion-name {
-  font-size: 15px;
-  font-weight: 500;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-}
-
-.suggestion-detail {
-  font-size: 13px;
-  line-height: 1.4;
-  color: var(--text-2);
-  overflow-wrap: anywhere;
-}
-
-.row-out .row-before {
-  opacity: 0.45;
-}
-
-/* ---------------------------------------------------------------------------
  * Pickers: the choices in a sheet or a menu
  * ------------------------------------------------------------------------- */
 
@@ -2520,12 +2369,6 @@ input:is([type="date"], [type="time"]).control::-webkit-date-and-time-value {
 .sheet-footer {
   padding: 12px 18px 14px;
   border-top: 1px solid var(--line);
-}
-
-.sheet-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
 }
 
 .sheet-preview {

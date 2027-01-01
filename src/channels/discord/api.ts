@@ -134,15 +134,3 @@ function isReplyRefusal(error: unknown): boolean {
     error.code === RESTJSONErrorCodes.CannotReplyWithoutPermissionToReadMessageHistory
   );
 }
-
-/** What Discord has, or undefined where it says that it is gone, or that the bot may not see it. */
-export async function unlessGone<T>(asked: Promise<T>): Promise<T | undefined> {
-  try {
-    return await asked;
-  } catch (error) {
-    if (error instanceof DiscordAPIError && (error.status === 404 || error.status === 403)) {
-      return undefined;
-    }
-    throw error;
-  }
-}

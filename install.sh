@@ -5,25 +5,19 @@
 #
 # Interactive by default. Pass --yes plus flags (or the matching environment
 # variables) for an unattended install: see --help. Safe to re-run; it keeps
-# what is already in the install directory's .env, and the version it runs.
+# what is already in the install directory's .env.
 set -eu
 
-IMAGE=${WIREBOT_IMAGE:-}
+IMAGE=${WIREBOT_IMAGE:-ghcr.io/sadfun/wirebot:latest}
 DIR=${WIREBOT_DIR:-/opt/wirebot}
 TG_API=${TELEGRAM_API_BASE:-https://api.telegram.org}
 
 # Settings the installer owns in .env. Every other line of an existing .env is
 # preserved. Each can also arrive through the environment or a flag.
-MANAGED="TELEGRAM_BOT_TOKEN TELEGRAM_OWNER_ID TELEGRAM_ALLOWED_USER_IDS
-SLACK_BOT_TOKEN SLACK_APP_TOKEN SLACK_OWNER_ID SLACK_ALLOWED_USER_IDS
-DISCORD_BOT_TOKEN DISCORD_OWNER_ID DISCORD_ALLOWED_USER_IDS
-PUBLIC_URL CODEX_API_KEY ANTHROPIC_API_KEY"
+MANAGED="TELEGRAM_BOT_TOKEN TELEGRAM_ALLOWED_USER_IDS SLACK_BOT_TOKEN SLACK_APP_TOKEN
+SLACK_ALLOWED_USER_IDS DISCORD_BOT_TOKEN DISCORD_ALLOWED_USER_IDS PUBLIC_URL CODEX_API_KEY
+ANTHROPIC_API_KEY"
 for key in $MANAGED; do eval "$key=\${$key:-}"; done
-# An older .env may have these too. They stay in it, and say who the owner is.
-ADMINS="SLACK_ADMIN_USER_IDS DISCORD_ADMIN_USER_IDS"
-SLACK_ADMIN_USER_IDS='' DISCORD_ADMIN_USER_IDS=''
-# One person's ID, as src/config/env.ts takes it.
-TELEGRAM_ID='[1-9][0-9]{0,15}' SLACK_ID='[UW][A-Z0-9]{2,}' DISCORD_ID='[0-9]{15,20}'
 
 # Compose would take it before the name in docker-compose.yml, and so another Wirebot.
 unset COMPOSE_PROJECT_NAME
@@ -35,7 +29,7 @@ BOLD='' DIM='' RED='' GREEN='' YELLOW='' CYAN='' RESET='' FANCY=0 G_FAIL=x
 NL='
 '
 
-SLACK_MANIFEST_URL='https://api.slack.com/apps?new_app=1&manifest_json=%7B%22display_information%22%3A%7B%22name%22%3A%22Wirebot%22%2C%22description%22%3A%22Codex%20and%20Claude%20in%20your%20Slack%22%2C%22background_color%22%3A%22%231a1d21%22%7D%2C%22features%22%3A%7B%22app_home%22%3A%7B%22messages_tab_enabled%22%3Atrue%2C%22messages_tab_read_only_enabled%22%3Afalse%7D%2C%22bot_user%22%3A%7B%22display_name%22%3A%22Wirebot%22%2C%22always_online%22%3Atrue%7D%2C%22slash_commands%22%3A%5B%7B%22command%22%3A%22%2Fwirebot%22%2C%22description%22%3A%22New%20chat%2C%20stop%2C%20model%2C%20schedules%2C%20status%22%2C%22usage_hint%22%3A%22new%20%7C%20stop%20%7C%20model%20%7C%20schedules%20%7C%20status%20%7C%20help%22%2C%22should_escape%22%3Afalse%7D%5D%7D%2C%22oauth_config%22%3A%7B%22scopes%22%3A%7B%22bot%22%3A%5B%22app_mentions%3Aread%22%2C%22chat%3Awrite%22%2C%22reactions%3Aread%22%2C%22reactions%3Awrite%22%2C%22im%3Ahistory%22%2C%22channels%3Ahistory%22%2C%22groups%3Ahistory%22%2C%22mpim%3Ahistory%22%2C%22files%3Aread%22%2C%22files%3Awrite%22%2C%22users%3Aread%22%2C%22channels%3Aread%22%2C%22groups%3Aread%22%2C%22commands%22%5D%7D%7D%2C%22settings%22%3A%7B%22event_subscriptions%22%3A%7B%22bot_events%22%3A%5B%22app_mention%22%2C%22message.channels%22%2C%22message.groups%22%2C%22message.im%22%2C%22message.mpim%22%2C%22reaction_added%22%2C%22reaction_removed%22%2C%22channel_id_changed%22%5D%7D%2C%22interactivity%22%3A%7B%22is_enabled%22%3Atrue%7D%2C%22org_deploy_enabled%22%3Afalse%2C%22socket_mode_enabled%22%3Atrue%2C%22token_rotation_enabled%22%3Afalse%7D%7D'
+SLACK_MANIFEST_URL='https://api.slack.com/apps?new_app=1&manifest_json=%7B%22display_information%22%3A%7B%22name%22%3A%22Wirebot%22%2C%22description%22%3A%22Codex%20and%20Claude%20in%20your%20Slack%22%2C%22background_color%22%3A%22%231a1d21%22%7D%2C%22features%22%3A%7B%22app_home%22%3A%7B%22messages_tab_enabled%22%3Atrue%2C%22messages_tab_read_only_enabled%22%3Afalse%7D%2C%22bot_user%22%3A%7B%22display_name%22%3A%22Wirebot%22%2C%22always_online%22%3Atrue%7D%2C%22slash_commands%22%3A%5B%7B%22command%22%3A%22%2Fwirebot%22%2C%22description%22%3A%22New%20chat%2C%20stop%2C%20model%2C%20schedules%2C%20status%22%2C%22usage_hint%22%3A%22new%20%7C%20stop%20%7C%20model%20%7C%20schedules%20%7C%20status%20%7C%20help%22%2C%22should_escape%22%3Afalse%7D%5D%7D%2C%22oauth_config%22%3A%7B%22scopes%22%3A%7B%22bot%22%3A%5B%22app_mentions%3Aread%22%2C%22chat%3Awrite%22%2C%22reactions%3Aread%22%2C%22reactions%3Awrite%22%2C%22im%3Ahistory%22%2C%22channels%3Ahistory%22%2C%22groups%3Ahistory%22%2C%22mpim%3Ahistory%22%2C%22files%3Aread%22%2C%22files%3Awrite%22%2C%22users%3Aread%22%2C%22channels%3Aread%22%2C%22groups%3Aread%22%2C%22commands%22%5D%7D%7D%2C%22settings%22%3A%7B%22event_subscriptions%22%3A%7B%22bot_events%22%3A%5B%22app_mention%22%2C%22message.channels%22%2C%22message.groups%22%2C%22message.im%22%2C%22message.mpim%22%2C%22reaction_added%22%2C%22reaction_removed%22%5D%7D%2C%22interactivity%22%3A%7B%22is_enabled%22%3Atrue%7D%2C%22org_deploy_enabled%22%3Afalse%2C%22socket_mode_enabled%22%3Atrue%2C%22token_rotation_enabled%22%3Afalse%7D%7D'
 # View Channels, Send Messages, Send Messages in Threads, Create Public Threads,
 # Read Message History, Attach Files, Add Reactions: the set docs/discord.md asks for.
 DISCORD_PERMISSIONS=309237746752
@@ -49,25 +43,17 @@ Usage: install.sh [options]
   -y, --yes                     Unattended: never prompt, take everything from flags/env
       --dir DIR                 Install directory (default /opt/wirebot). Each directory is a
                                 Wirebot of its own: /opt/wirebot-work adds one beside the first
-      --image IMAGE             Image to run (default: the one this Wirebot has, a beta too, or
-                                ghcr.io/sadfun/wirebot:latest for a new one)
+      --image IMAGE             Image to run (default ghcr.io/sadfun/wirebot:latest)
 
 Messengers: at least one with --yes. Every flag also reads the environment
 variable shown, which keeps secrets out of the process list.
       --telegram-token T        TELEGRAM_BOT_TOKEN
-      --telegram-owner-id ID    TELEGRAM_OWNER_ID          (your numeric user ID)
+      --telegram-user-ids IDS   TELEGRAM_ALLOWED_USER_IDS  (comma-separated numeric IDs)
       --slack-bot-token T       SLACK_BOT_TOKEN            (xoxb-…)
       --slack-app-token T       SLACK_APP_TOKEN            (xapp-…)
-      --slack-owner-id ID       SLACK_OWNER_ID             (your member ID)
+      --slack-user-ids IDS      SLACK_ALLOWED_USER_IDS     (member IDs, or * for the workspace)
       --discord-token T         DISCORD_BOT_TOKEN
-      --discord-owner-id ID     DISCORD_OWNER_ID           (your user ID)
-
-A bot answers its owner alone, until the owner lets others in on the Access page of
-the settings, which nobody else can open. To let people in from the start as well,
-give their IDs with commas between. Without an owner's ID, the first is the owner:
-      --telegram-user-ids IDS   TELEGRAM_ALLOWED_USER_IDS
-      --slack-user-ids IDS      SLACK_ALLOWED_USER_IDS     (or * for the whole workspace)
-      --discord-user-ids IDS    DISCORD_ALLOWED_USER_IDS
+      --discord-user-ids IDS    DISCORD_ALLOWED_USER_IDS   (comma-separated snowflakes)
 
 Agents: Codex and Claude use your ChatGPT and Claude plans. Once Wirebot runs,
 your first message to the bot signs in the chat's agent; /login codex or
@@ -205,15 +191,6 @@ ask() { # ask QUESTION [DEFAULT] → REPLY
   [ -n "$REPLY" ] || REPLY=${2:-}
 }
 
-ask_id() { # ask_id QUESTION EXAMPLE ID-PATTERN → REPLY
-  while :; do
-    ask "$1"
-    REPLY=$(ids "$REPLY")
-    ! matches "$REPLY" "^$3$" || return 0
-    warn "That should be one ID, like $2."
-  done
-}
-
 ask_secret() { # input stays hidden; validation against the API is the feedback
   printf '  %s?%s %s %s(hidden)%s ' "$CYAN" "$RESET" "$1" "$DIM" "$RESET"
   { stty -echo </dev/tty; } 2>/dev/null || true
@@ -274,11 +251,6 @@ token_shaped() {
 }
 matches() { printf '%s' "$1" | grep -Eq "$2"; }
 strip_spaces() { printf '%s' "$1" | tr -d '[:space:]'; }
-# ids LIST → the same IDs as the program reads them: capital, and with no zeros before a number
-ids() {
-  printf '%s' "$1" | tr 'a-z' 'A-Z' | tr -s '[:space:]' ' ' |
-    sed 's/ *, */,/g; s/^ //; s/ $//; s/^0*\([1-9]\)/\1/; s/,0*\([1-9]\)/,\1/g'
-}
 
 # ── Steps ────────────────────────────────────────────────────────────────────
 
@@ -302,8 +274,8 @@ parse_args() {
         exit 0
         ;;
       --dir | --image | --public-url | --codex-api-key | --anthropic-api-key | --telegram-token | \
-        --telegram-owner-id | --telegram-user-ids | --slack-bot-token | --slack-app-token | \
-        --slack-owner-id | --slack-user-ids | --discord-token | --discord-owner-id | --discord-user-ids)
+        --telegram-user-ids | --slack-bot-token | --slack-app-token | --slack-user-ids | \
+        --discord-token | --discord-user-ids)
         [ $# -ge 2 ] || die "$1 needs a value."
         # shellcheck disable=SC2034 # the API keys reach .env through $MANAGED
         case $1 in
@@ -313,14 +285,11 @@ parse_args() {
           --codex-api-key) CODEX_API_KEY=$2 ;;
           --anthropic-api-key) ANTHROPIC_API_KEY=$2 ;;
           --telegram-token) TELEGRAM_BOT_TOKEN=$2 ;;
-          --telegram-owner-id) TELEGRAM_OWNER_ID=$2 ;;
           --telegram-user-ids) TELEGRAM_ALLOWED_USER_IDS=$2 ;;
           --slack-bot-token) SLACK_BOT_TOKEN=$2 ;;
           --slack-app-token) SLACK_APP_TOKEN=$2 ;;
-          --slack-owner-id) SLACK_OWNER_ID=$2 ;;
           --slack-user-ids) SLACK_ALLOWED_USER_IDS=$2 ;;
           --discord-token) DISCORD_BOT_TOKEN=$2 ;;
-          --discord-owner-id) DISCORD_OWNER_ID=$2 ;;
           --discord-user-ids) DISCORD_ALLOWED_USER_IDS=$2 ;;
         esac
         shift
@@ -366,24 +335,11 @@ ensure_docker() {
   ok "Docker $(docker version -f '{{.Server.Version}}') with Compose $(docker compose version --short)"
 }
 
-# dotenv VALUE → as Docker Compose reads it from .env: with no comment after it, nor quotes around it
-dotenv() {
-  printf '%s' "$1" | sed "s/^\([\"']\)\(.*\)\1[[:space:]]*\(#.*\)\{0,1\}\$/\2/; t
-    s/ #.*//; s/[[:space:]]*\$//"
-}
-
 load_env() {
   [ -s .env ] || return 0
-  env_owner=''
   while IFS='=' read -r env_key env_value || [ -n "$env_key" ]; do
-    case " $(echo $MANAGED $ADMINS) " in
+    case " $(echo $MANAGED) " in
       *" $env_key "*)
-        env_value=$(dotenv "$env_value")
-        case $env_key in
-          *_OWNER_ID) env_owner=$env_value ;;
-          # The owner alone in the list is what settled put there, for whoever was the owner then.
-          *_ALLOWED_USER_IDS) [ "$env_value" != "$env_owner" ] || continue ;;
-        esac
         eval "env_current=\$$env_key"
         [ -n "$env_current" ] || eval "$env_key=\$env_value"
         ;;
@@ -413,23 +369,6 @@ name_for() {
     wirebot*) printf '%s' "$name_dir" ;;
     *) printf 'wirebot-%s' "$name_dir" ;;
   esac
-}
-compose_image() { # Wirebot's, which may have other services beside it
-  sed -n "/^  wirebot:/,/^  [^ #]/s/^ *image: *[\"']\{0,1\}\([^\"' ]*\).*/\1/p" "$1" | head -n 1
-}
-# The image docker-compose.yml names, with any variable in it as Docker Compose resolves it.
-image_here() {
-  image_named=$(compose_image docker-compose.yml 2>/dev/null)
-  case $image_named in
-    *'$'*)
-      image_found=$(docker compose -f docker-compose.yml config wirebot 2>/dev/null | compose_image /dev/stdin)
-      # Where a variable has no value, Compose leaves a gap in the name.
-      matches "$image_found" '^[A-Za-z0-9][A-Za-z0-9._-]*([/:@][A-Za-z0-9_][A-Za-z0-9._-]*)*$' ||
-        die "docker-compose.yml names the image as $image_named, which Docker Compose cannot resolve here. Run this again with --image and the image to run: docker ps shows the one that runs now."
-      image_named=$image_found
-      ;;
-  esac
-  printf '%s' "$image_named"
 }
 compose_name() { sed -n 's/^name: *//p' "$1" | head -n 1; }
 compose_port() { # the host's, however the line is written
@@ -467,8 +406,7 @@ namesake() {
   done | head -n 1
 }
 
-# A Wirebot that is here keeps its name, which its data goes by, its port, and its version, as an
-# older one does not find what a newer one keeps.
+# A Wirebot that is here keeps its name, which its data goes by, and its port.
 identify() {
   if grep -q '^# Managed by the Wirebot installer' docker-compose.yml 2>/dev/null; then
     NAME=$(compose_name docker-compose.yml)
@@ -479,14 +417,12 @@ identify() {
     die "$name_taken already has a Wirebot named $NAME. For one more, pass --dir with another name, like /opt/wirebot-work. If both have a docker-compose.yml, give one of them another name: there."
   PORT=$(compose_port docker-compose.yml 2>/dev/null)
   [ -n "$PORT" ] || PORT=$(free_port) || die "No port from 8787 to 8886 is free for the web app."
-  [ -n "$IMAGE" ] || IMAGE=$(image_here) || exit 1
-  [ -n "$IMAGE" ] || IMAGE=ghcr.io/sadfun/wirebot:latest
 }
 
 write_compose() {
   {
     cat <<EOF
-# Managed by the Wirebot installer: re-running it rewrites this file, but for the name, image and port.
+# Managed by the Wirebot installer: re-running it rewrites this file, but for the name and the port.
 name: $NAME
 services:
   wirebot:
@@ -541,82 +477,9 @@ prepare_dir() {
 
 pull_image() {
   SPIN_HINT=pull_hint
-  spin "Downloading $IMAGE" docker pull "$IMAGE" ||
+  spin "Downloading the Wirebot image" docker pull "$IMAGE" ||
     docker image inspect "$IMAGE" >/dev/null 2>&1 || die "Could not pull $IMAGE."
   SPIN_HINT=''
-}
-
-# ── Who may use the bots ─────────────────────────────────────────────────────
-
-# owner_of ALLOWED ADMINS → whom the program takes for the owner where nobody is named (accessOf in
-# src/config/env.ts): the first of those let in, or where there were admins, the first let in of these.
-owner_of() {
-  [ "${2:-$1}" != '*' ] || return 0
-  for owner_id in $(printf '%s' "${2:-$1}" | tr ',' ' '); do
-    case ",$1," in
-      *",$owner_id,"* | ',*,')
-        printf '%s' "$owner_id"
-        return
-        ;;
-    esac
-  done
-}
-
-# people MESSENGER EXAMPLE ID-PATTERN [ADMINS]: checks the owner and those let in. Where nobody is
-# named as the owner, it is whom the program takes for it, if the person at the terminal agrees.
-people() {
-  people_key=$(printf '%s' "$1" | tr 'a-z' 'A-Z')
-  eval "people_owner=\$${people_key}_OWNER_ID people_in=\$${people_key}_ALLOWED_USER_IDS"
-  people_owner=$(ids "$people_owner") people_in=$(ids "$people_in") people_admins=$(ids "${4:-}")
-  [ "$1$people_in" = 'Slack*' ] || [ -z "$people_in" ] || matches "$people_in" "^$3(,$3)*$" ||
-    die "${people_key}_ALLOWED_USER_IDS should be IDs like $2, with commas between them, but is: $people_in"
-  [ -z "$people_admins" ] || matches "$people_admins" "^$3(,$3)*$" ||
-    die "${people_key}_ADMIN_USER_IDS should be IDs like $2, with commas between them, but is: $people_admins"
-  if [ -n "$people_owner" ]; then
-    matches "$people_owner" "^$3$" || {
-      retry "${people_key}_OWNER_ID should be one ID, like $2, but is: $people_owner"
-      people_owner=''
-    }
-  else
-    people_owner=$(owner_of "$people_in" "$people_admins")
-    people_from=${people_key}_ALLOWED_USER_IDS
-    [ -z "$people_admins" ] || people_from=${people_key}_ADMIN_USER_IDS
-    if [ -z "$people_owner" ]; then
-      :
-    elif [ "$AUTO" != 1 ] && matches "${people_admins:-$people_in}" ,; then
-      say "$1 has no owner yet, the one person who reaches the settings and lets others in."
-      confirm "By $people_from it is ${BOLD}$people_owner$RESET. That's you?" Y || people_owner=''
-    else
-      warn "Nobody was named as the owner in $1, so it is $people_owner, from $people_from."
-      say "  Only the owner reaches the settings. If that is not you, run this again with"
-      say "  ${BOLD}$(owner_flag "$1")$RESET and your own ID."
-    fi
-  fi
-  eval "${people_key}_OWNER_ID=\$people_owner ${people_key}_ALLOWED_USER_IDS=\$people_in"
-}
-owner_flag() { printf '%s-owner-id' "--$(printf '%s' "$1" | tr 'A-Z' 'a-z')"; }
-
-# settled MESSENGER: says whom the bot answers, and puts the owner in the list of those let in.
-settled() {
-  people_key=$(printf '%s' "$1" | tr 'a-z' 'A-Z')
-  eval "people_owner=\$${people_key}_OWNER_ID people_in=\$${people_key}_ALLOWED_USER_IDS"
-  if [ -n "$people_owner" ]; then
-    ok "The owner in $1 is $people_owner"
-  else
-    warn "Nobody is the owner in $1, so nobody can open Wirebot's settings from there."
-    say "  Run this again with ${BOLD}$(owner_flag "$1")$RESET and your own ID."
-  fi
-  case $people_in in
-    '' | "$people_owner") ;;
-    '*') info "SLACK_ALLOWED_USER_IDS lets in every member of the workspace" ;;
-    *) info "${people_key}_ALLOWED_USER_IDS lets in $people_in" ;;
-  esac
-  # ponytail: images before 0.7.0-beta4, as `latest` still is, know only the list, and do not start
-  # without it. The owner's own ID there changes nothing for a newer one.
-  case ",$people_in," in
-    ',*,' | *",$people_owner,"*) ;;
-    *) [ -z "$people_owner" ] || eval "${people_key}_ALLOWED_USER_IDS=\$people_owner\${people_in:+,\$people_in}" ;;
-  esac
 }
 
 # ── Messengers ───────────────────────────────────────────────────────────────
@@ -645,13 +508,13 @@ check_telegram() {
   }
 }
 
-# Learns the owner's numeric ID without asking for it, if it can: the owner messages
-# the bot and we read it from getUpdates. One update at a time keeps the
+# Learns the owner's numeric ID without asking for it: the owner messages the
+# bot and we read it from getUpdates. One update at a time keeps the
 # scraping honest.
 detect_telegram_owner() {
   call "$TG_API/bot$TELEGRAM_BOT_TOKEN/deleteWebhook?drop_pending_updates=true"
   printf '\n'
-  say "The bot answers you alone, until you let others in. Open this link and press ${BOLD}Start$RESET"
+  say "Only you should be able to use the bot. Open this link and press ${BOLD}Start$RESET"
   say "(or send any message if you have chatted with it before):"
   link "https://t.me/$TG_BOT?start=wirebot"
   printf '\n'
@@ -675,18 +538,24 @@ detect_telegram_owner() {
       if confirm "We found ${BOLD}${tg_name:-someone}$RESET (ID $tg_id). That's you?" Y; then
         # The update stays unconfirmed on purpose: Wirebot receives this very
         # message on its first start and greets you.
-        TELEGRAM_OWNER_ID=$tg_id
+        TELEGRAM_ALLOWED_USER_IDS=$tg_id
         return
       fi
     fi
     tg_offset=$((tg_update + 1))
   done
   warn "No message arrived."
+  while :; do
+    ask "Your numeric Telegram user ID (@userinfobot tells you)"
+    TELEGRAM_ALLOWED_USER_IDS=$(strip_spaces "$REPLY")
+    ! matches "$TELEGRAM_ALLOWED_USER_IDS" '^[0-9]+(,[0-9]+)*$' || return 0
+    warn "That should be a number like 123456789."
+  done
 }
 
 setup_telegram() {
-  [ "$AUTO" != 1 ] || [ -n "$TELEGRAM_OWNER_ID$TELEGRAM_ALLOWED_USER_IDS" ] ||
-    die "Telegram needs --telegram-token and --telegram-owner-id together when using --yes."
+  [ "$AUTO" != 1 ] || [ -n "$TELEGRAM_ALLOWED_USER_IDS" ] ||
+    die "Telegram needs --telegram-token and --telegram-user-ids together when using --yes."
   if [ -z "$TELEGRAM_BOT_TOKEN" ]; then
     say "1. Open ${BOLD}@BotFather$RESET in Telegram: ${CYAN}https://t.me/BotFather$RESET"
     say "2. Send ${BOLD}/newbot$RESET, pick a name and a username."
@@ -703,14 +572,11 @@ setup_telegram() {
     TELEGRAM_BOT_TOKEN=''
   done
   ok "Connected to @$TG_BOT"
-  people Telegram 123456789 "$TELEGRAM_ID"
-  # Where people are let in already, a Wirebot may run, and it alone can read the bot's messages.
-  [ -n "$TELEGRAM_OWNER_ID$TELEGRAM_ALLOWED_USER_IDS" ] || detect_telegram_owner
-  [ -n "$TELEGRAM_OWNER_ID" ] || {
-    ask_id "Your numeric Telegram user ID (@userinfobot tells you)" 123456789 "$TELEGRAM_ID"
-    TELEGRAM_OWNER_ID=$REPLY
-  }
-  settled Telegram
+  TELEGRAM_ALLOWED_USER_IDS=$(strip_spaces "$TELEGRAM_ALLOWED_USER_IDS")
+  [ -n "$TELEGRAM_ALLOWED_USER_IDS" ] || detect_telegram_owner
+  matches "$TELEGRAM_ALLOWED_USER_IDS" '^[0-9]+(,[0-9]+)*$' ||
+    die "Telegram user IDs must be comma-separated numbers, got: $TELEGRAM_ALLOWED_USER_IDS"
+  ok "Telegram answers only to $TELEGRAM_ALLOWED_USER_IDS"
 }
 
 check_slack_app() {
@@ -756,8 +622,8 @@ check_slack_member() { # one member ID must be a live human in this workspace
 }
 
 setup_slack() {
-  [ "$AUTO" != 1 ] || { [ -n "$SLACK_BOT_TOKEN" ] && [ -n "$SLACK_APP_TOKEN" ] && [ -n "$SLACK_OWNER_ID$SLACK_ALLOWED_USER_IDS" ]; } ||
-    die "Slack needs --slack-bot-token, --slack-app-token and --slack-owner-id together when using --yes."
+  [ "$AUTO" != 1 ] || { [ -n "$SLACK_BOT_TOKEN" ] && [ -n "$SLACK_APP_TOKEN" ] && [ -n "$SLACK_ALLOWED_USER_IDS" ]; } ||
+    die "Slack needs --slack-bot-token, --slack-app-token and --slack-user-ids together when using --yes."
   if [ -z "$SLACK_APP_TOKEN" ] || [ -z "$SLACK_BOT_TOKEN" ]; then
     say "${BOLD}Create the Slack app.$RESET Everything is pre-filled: pick your workspace and click Create."
     link "$SLACK_MANIFEST_URL"
@@ -792,23 +658,33 @@ setup_slack() {
     SLACK_BOT_TOKEN=''
   done
   ok "Connected to the $SLACK_TEAM workspace"
-  people Slack U0123ABCDEF "$SLACK_ID" "$SLACK_ADMIN_USER_IDS"
-  if [ -z "$SLACK_OWNER_ID" ] && [ "$AUTO" != 1 ]; then
+  if [ -z "$SLACK_ALLOWED_USER_IDS" ]; then
     printf '\n'
-    say "${BOLD}Who are you there?$RESET In Slack, open your profile > ⋯ > ${BOLD}Copy member ID$RESET (like U0123ABCDEF)."
-    say "You are the bot's owner: only you reach its settings, and it answers only those you let in."
+    say "${BOLD}Who may use it?$RESET In Slack, open your profile > ⋯ > ${BOLD}Copy member ID$RESET (like U0123ABCDEF)."
+    say "Separate several IDs with commas, or enter * for every member of the workspace."
   fi
-  while [ -n "$SLACK_OWNER_ID" ] || [ "$AUTO" != 1 ]; do
-    [ -n "$SLACK_OWNER_ID" ] || {
-      ask_id "Your Slack member ID" U0123ABCDEF "$SLACK_ID"
-      SLACK_OWNER_ID=$REPLY
+  while :; do
+    [ -n "$SLACK_ALLOWED_USER_IDS" ] || {
+      ask "Your Slack member ID"
+      SLACK_ALLOWED_USER_IDS=$REPLY
     }
-    ! check_slack_member "$SLACK_OWNER_ID" || break
-    slack_error=$(json_str error)
-    retry "$SLACK_OWNER_ID is not a person in the $SLACK_TEAM workspace${slack_error:+ ($slack_error)}."
-    SLACK_OWNER_ID=''
+    SLACK_ALLOWED_USER_IDS=$(strip_spaces "$SLACK_ALLOWED_USER_IDS")
+    ERR=''
+    if [ "$SLACK_ALLOWED_USER_IDS" != '*' ]; then
+      matches "$SLACK_ALLOWED_USER_IDS" '^[UW][A-Z0-9]+(,[UW][A-Z0-9]+)*$' ||
+        ERR="Member IDs look like U0123ABCDEF."
+      for slack_member in $(printf '%s' "$SLACK_ALLOWED_USER_IDS" | tr ',' ' '); do
+        [ -n "$ERR" ] || check_slack_member "$slack_member" || {
+          slack_error=$(json_str error)
+          ERR="$slack_member is not a person in the $SLACK_TEAM workspace${slack_error:+ ($slack_error)}."
+        }
+      done
+    fi
+    [ -n "$ERR" ] || break
+    retry "$ERR"
+    SLACK_ALLOWED_USER_IDS=''
   done
-  settled Slack
+  ok "Slack answers only to $SLACK_ALLOWED_USER_IDS"
 }
 
 check_discord() {
@@ -851,8 +727,8 @@ discord_intent_enabled() {
 }
 
 setup_discord() {
-  [ "$AUTO" != 1 ] || [ -n "$DISCORD_OWNER_ID$DISCORD_ALLOWED_USER_IDS" ] ||
-    die "Discord needs --discord-token and --discord-owner-id together when using --yes."
+  [ "$AUTO" != 1 ] || [ -n "$DISCORD_ALLOWED_USER_IDS" ] ||
+    die "Discord needs --discord-token and --discord-user-ids together when using --yes."
   if [ -z "$DISCORD_BOT_TOKEN" ]; then
     say "${BOLD}Create the app.$RESET Name it anything: that is your bot's name."
     link "https://discord.com/developers/applications?new_application=true"
@@ -870,16 +746,22 @@ setup_discord() {
   done
   ok "Connected to the $DISCORD_APP application"
 
-  people Discord 123456789012345678 "$DISCORD_ID" "$DISCORD_ADMIN_USER_IDS"
-  if [ -z "$DISCORD_OWNER_ID" ] && [ "$AUTO" != 1 ]; then
+  if [ -z "$DISCORD_ALLOWED_USER_IDS" ]; then
     printf '\n'
-    say "${BOLD}Who are you there?$RESET In Discord: Settings > Advanced > enable Developer Mode,"
-    say "then right-click your profile > ${BOLD}Copy User ID$RESET. You are the bot's owner: only you"
-    say "reach its settings, and it answers only those you let in."
-    ask_id "Your Discord user ID" 123456789012345678 "$DISCORD_ID"
-    DISCORD_OWNER_ID=$REPLY
+    say "${BOLD}Who may use it?$RESET In Discord: Settings > Advanced > enable Developer Mode,"
+    say "then right-click your profile > ${BOLD}Copy User ID$RESET. Separate several IDs with commas."
   fi
-  settled Discord
+  while :; do
+    [ -n "$DISCORD_ALLOWED_USER_IDS" ] || {
+      ask "Your Discord user ID"
+      DISCORD_ALLOWED_USER_IDS=$REPLY
+    }
+    DISCORD_ALLOWED_USER_IDS=$(strip_spaces "$DISCORD_ALLOWED_USER_IDS")
+    ! matches "$DISCORD_ALLOWED_USER_IDS" '^[0-9]{17,20}(,[0-9]{17,20})*$' || break
+    retry "That doesn't look like a Discord user ID (17 to 20 digits)."
+    DISCORD_ALLOWED_USER_IDS=''
+  done
+  ok "Discord answers only to $DISCORD_ALLOWED_USER_IDS"
 
   until discord_intent_enabled; do
     if [ "$AUTO" = 1 ]; then
@@ -1180,7 +1062,6 @@ summary() {
   [ -z "$SLACK_TEAM" ] || say "Slack      DM the app in $SLACK_TEAM and send /wirebot start"
   [ -z "$DISCORD_APP" ] || say "Discord    DM $DISCORD_APP and send /start"
   [ -z "$PUBLIC_URL" ] || say "Web app    $PUBLIC_URL/app"
-  say "Others     let them in on the Access page of the settings, which only you, the owner, can open"
   say "Files      $DIR (docker-compose.yml, .env)"
   say "Logs       cd $DIR && docker compose logs -f"
   [ ! -f "/etc/systemd/system/$NAME-updater.service" ] || say "Updates    automatic: journalctl -u $NAME-updater"
@@ -1210,15 +1091,10 @@ self_test() {
   check other-name "$(name_for /opt/pets)" wirebot-pets
   TMP=$(mktemp -d)
   trap cleanup EXIT
-  NAME=wirebot-pets PORT=8790 CADDY=1 IMAGE=example.com/wirebot:1.2.3-beta4
+  NAME=wirebot-pets PORT=8790 CADDY=1
   (cd "$TMP" && write_compose)
   check kept-name "$(compose_name "$TMP/docker-compose.yml")" wirebot-pets
   check kept-port "$(compose_port "$TMP/docker-compose.yml")" 8790
-  check kept-image "$(compose_image "$TMP/docker-compose.yml")" example.com/wirebot:1.2.3-beta4
-  printf '  db:\n    image: postgres\n  wirebot:\n    # mine\n    image: "x/y:1" # pinned\n' >"$TMP/own.yml"
-  check own-image "$(compose_image "$TMP/own.yml")" x/y:1
-  printf '  wirebot:\n    build: .\n  db:\n    image: postgres\n' >"$TMP/own.yml"
-  check no-image "$(compose_image "$TMP/own.yml")" ''
   printf "      - '0.0.0.0:8800:8787/tcp' # mine\n" >"$TMP/own.yml"
   check own-port "$(compose_port "$TMP/own.yml")" 8800
   printf '      - 8801:8787\n' >"$TMP/own.yml"
@@ -1230,76 +1106,7 @@ self_test() {
   token_shaped '123:AAH-x_y.z' || die "self-test: token_shaped accepts"
   ! token_shaped 'a"b' || die "self-test: token_shaped rejects quotes"
   ! token_shaped '' || die "self-test: token_shaped rejects empty"
-  check plain "$(dotenv 'a#b  # c')" 'a#b'
-  check quoted "$(dotenv '"a # b" # c')" 'a # b'
-  check ids "$(ids " u0123abc ,W9ZZ${NL}")" U0123ABC,W9ZZ
-  check ids-apart "$(ids '111 222')" '111 222'
-  check ids-zeros "$(ids '000123, 0405,000')" 123,405,000
-  check first-owner "$(owner_of 111,222 '')" 111
-  check admin-owner "$(owner_of U111,U222 U333,U222)" U222
-  check admin-of-all "$(owner_of '*' U333,U222)" U333
-  check no-owner "$(owner_of '*' '')" ''
-  check no-admin-let-in "$(owner_of U111 U333)" ''
-
-  # run_on .ENV [ANSWER [OPTION…]] → the messengers' part of the .env after a run over it, with all
-  # tokens good: an unattended one, or one whose every question gets this answer.
-  run_on() {
-    (
-      cd "$TMP"
-      printf '%s\n' "$1" >.env
-      for key in $MANAGED $ADMINS; do eval "$key=''"; done
-      NO_COLOR=1
-      setup_ui
-      self_test_answer=${2:-} AUTO=0
-      [ -n "$self_test_answer" ] || AUTO=1
-      ask() {
-        [ "$AUTO" != 1 ] || die "self-test: nobody is there to answer: $1"
-        case $1 in *Connect*) REPLY=n ;; *) REPLY=$self_test_answer ;; esac
-      }
-      call() {
-        HTTP_CODE=200 HTTP_BODY='{"ok": true, "id": "1", "username": "x", "name": "x", "team": "x", "bot_id": "B1", "flags": 262144}'
-      }
-      [ $# -lt 3 ] || {
-        shift 2
-        parse_args "$@"
-      }
-      load_env >said
-      setup_channels >>said
-      write_env
-      sort .env | grep -v TOKEN
-    )
-  }
-  telegram='TELEGRAM_BOT_TOKEN=1:x' discord='DISCORD_BOT_TOKEN=x'
-  slack="SLACK_BOT_TOKEN=xoxb-x${NL}SLACK_APP_TOKEN=xapp-x"
-  check run-owner "$(run_on "$telegram${NL}TELEGRAM_OWNER_ID=9${NL}TELEGRAM_ALLOWED_USER_IDS=111,222")" \
-    "TELEGRAM_ALLOWED_USER_IDS=9,111,222${NL}TELEGRAM_OWNER_ID=9"
-  check run-older "$(run_on "$telegram${NL}TELEGRAM_ALLOWED_USER_IDS=\"111, 222\"")" \
-    "TELEGRAM_ALLOWED_USER_IDS=111,222${NL}TELEGRAM_OWNER_ID=111"
-  check run-zeros "$(run_on "$telegram${NL}TELEGRAM_OWNER_ID=000111${NL}TELEGRAM_ALLOWED_USER_IDS=0222,0111")" \
-    "TELEGRAM_ALLOWED_USER_IDS=222,111${NL}TELEGRAM_OWNER_ID=111"
-  check run-me "$(run_on "$telegram${NL}TELEGRAM_ALLOWED_USER_IDS=111,222" y)" \
-    "TELEGRAM_ALLOWED_USER_IDS=111,222${NL}TELEGRAM_OWNER_ID=111"
-  check run-not-me "$(run_on "$telegram${NL}TELEGRAM_ALLOWED_USER_IDS=111,222" 222)" \
-    "TELEGRAM_ALLOWED_USER_IDS=111,222${NL}TELEGRAM_OWNER_ID=222"
-  check run-not-admin "$(run_on "$slack${NL}SLACK_ALLOWED_USER_IDS=*${NL}SLACK_ADMIN_USER_IDS=U111,U222" u222)" \
-    "SLACK_ADMIN_USER_IDS=U111,U222${NL}SLACK_ALLOWED_USER_IDS=*${NL}SLACK_OWNER_ID=U222"
-  one_owner="$telegram${NL}TELEGRAM_OWNER_ID=111${NL}TELEGRAM_ALLOWED_USER_IDS=111"
-  check run-again "$(run_on "$one_owner")" "TELEGRAM_ALLOWED_USER_IDS=111${NL}TELEGRAM_OWNER_ID=111"
-  check run-other-owner "$(run_on "$one_owner" '' --telegram-owner-id 222)" \
-    "TELEGRAM_ALLOWED_USER_IDS=222${NL}TELEGRAM_OWNER_ID=222"
-  check run-both "$(run_on "$one_owner" '' --telegram-owner-id 222 --telegram-user-ids 111)" \
-    "TELEGRAM_ALLOWED_USER_IDS=222,111${NL}TELEGRAM_OWNER_ID=222"
-  check run-admins "$(run_on "$discord${NL}DISCORD_ALLOWED_USER_IDS=111111111111111,222222222222222 # us${NL}DISCORD_ADMIN_USER_IDS=222222222222222 # me")" \
-    "DISCORD_ADMIN_USER_IDS=222222222222222 # me${NL}DISCORD_ALLOWED_USER_IDS=111111111111111,222222222222222${NL}DISCORD_OWNER_ID=222222222222222"
-  check run-everyone "$(run_on "$slack${NL}SLACK_ALLOWED_USER_IDS=*")" 'SLACK_ALLOWED_USER_IDS=*'
-  grep -q 'Nobody is the owner in Slack' "$TMP/said" || die "self-test: no word of a Slack without an owner"
-  check run-asked "$(run_on "$slack${NL}SLACK_ALLOWED_USER_IDS=*" u0mine)" \
-    "SLACK_ALLOWED_USER_IDS=*${NL}SLACK_OWNER_ID=U0MINE"
-  check run-first "$(run_on "$discord" 333333333333333)" \
-    "DISCORD_ALLOWED_USER_IDS=333333333333333${NL}DISCORD_OWNER_ID=333333333333333"
-  for wrong in 'TELEGRAM_OWNER_ID=1,2' 'TELEGRAM_OWNER_ID=@ann' 'TELEGRAM_OWNER_ID=000' 'TELEGRAM_ALLOWED_USER_IDS=*' 'TELEGRAM_ALLOWED_USER_IDS=1,,2'; do
-    ! (run_on "$telegram${NL}$wrong") >/dev/null 2>&1 || die "self-test: took $wrong"
-  done
+  matches 'U0123ABC,W9ZZ' '^[UW][A-Z0-9]+(,[UW][A-Z0-9]+)*$' || die "self-test: slack ids"
   RESET='' DIM='' GREEN='' G_FULL='#' G_EMPTY='-'
   check bar "$(bar 1 4 8)" '##------'
   echo "self-test passed"

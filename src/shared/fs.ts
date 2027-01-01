@@ -1,47 +1,9 @@
 import { constants, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import {
-  type FileHandle,
-  mkdir,
-  open,
-  readFile,
-  readlink,
-  realpath,
-  writeFile,
-} from "node:fs/promises";
+import { type FileHandle, mkdir, open, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, sep } from "node:path";
 
 export async function ensureDirectory(path: string): Promise<void> {
   await mkdir(path, { recursive: true });
-}
-
-/**
- * Make a folder and have `use` put files in it, by the path it is given: what
- * stands at `path` may be another's by then, such as a link an agent put there
- * to have Wirebot write where the agent itself cannot.
- */
-export async function insideNewFolder<T>(
-  path: string,
-  use: (folder: string) => Promise<T>,
-): Promise<T> {
-  await mkdir(dirname(path), { recursive: true });
-  await mkdir(path);
-  return await insideFolder(path, use, constants.O_NOFOLLOW);
-}
-
-/** The same in a folder that is there, or where a link at `path` leads: `real` is its true path. */
-export async function insideFolder<T>(
-  path: string,
-  use: (folder: string, real: string) => Promise<T>,
-  flags = 0,
-): Promise<T> {
-  const handle = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | flags);
-  try {
-    if (process.platform !== "linux") return await use(path, await realpath(path));
-    const folder = `/proc/self/fd/${handle.fd}`;
-    return await use(folder, await readlink(folder));
-  } finally {
-    await handle.close();
-  }
 }
 
 /** Whether `candidate` is `root` itself or a path inside it (no `..` escape). */

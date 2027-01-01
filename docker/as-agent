@@ -1,9 +1,8 @@
 #!/wirebot/boot/sh
 # as-agent <command>: runs a command as the agents' user, who may do anything in the container, as
-# root too by `sudo` (docker/sudo), except for three things: change Wirebot, which is in /wirebot,
-# look into the container's first process, whose environment has the messengers' tokens, and, unless
-# it is Wirebot, change what Wirebot keeps for itself in /data (docker/apart). The kernel's Landlock
-# forbids them, and what starts here cannot shake it off. The container starts Wirebot so
+# root too by `sudo` (docker/sudo), except for two things: change Wirebot, which is in /wirebot, and
+# look into the container's first process, whose environment has the messengers' tokens. The kernel's
+# Landlock forbids both, and what starts here cannot shake it off. The container starts Wirebot so
 # (docker/start), and with it all that Wirebot starts; a person who enters the container does too.
 #
 # What runs before Landlock is on, runs as root and with the tokens. None of it may be a program of
@@ -11,10 +10,8 @@
 set -eu
 
 # Wirebot alone gets the tokens. src/config/env.ts names them too.
-if [ "$1" != /wirebot/boot/start ]; then
+[ "$1" = /wirebot/boot/start ] ||
   unset TELEGRAM_BOT_TOKEN SLACK_BOT_TOKEN SLACK_APP_TOKEN DISCORD_BOT_TOKEN CODEX_CHATGPT_TOKEN
-  set -- /wirebot/bin/apart "$@"
-fi
 
 while read -r name value _; do
   case $name in Uid:) uid=$value ;; CapBnd:) bounding=$((0x$value)) ;; esac
@@ -36,11 +33,10 @@ fi
 
 # No new privileges, which Landlock asks for, takes the setuid of the real sudo from it. So the user
 # has root's capabilities from the start, those of this container; but not SYS_PTRACE (19), which
-# opens the memory of Wirebot (src/shared/own-memory.ts), nor NET_RAW (13), which hears what is said
-# to its web app.
+# opens the memory of Wirebot (src/shared/own-memory.ts).
 capabilities=-all bit=0
 while [ $bit -le 40 ]; do
-  [ $((bounding >> bit & 1)) = 0 ] || [ $bit = 19 ] || [ $bit = 13 ] || capabilities=$capabilities,+cap_$bit
+  [ $((bounding >> bit & 1)) = 0 ] || [ $bit = 19 ] || capabilities=$capabilities,+cap_$bit
   bit=$((bit + 1))
 done
 set -- --reuid=1000 --regid=1000 --init-groups --bounding-set=$capabilities \

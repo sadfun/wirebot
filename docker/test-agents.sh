@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# docker/test-agents.sh <image>: an agent with root tries to change Wirebot and what it keeps, and to
-# get the messenger's token, at once and with what it leaves in the system for the container's next
-# start; and a read-only one tries to change files. What is the agents' own they change as anywhere.
-# CI runs it; it needs Docker on a machine with Landlock, and no network.
+# docker/test-agents.sh <image>: an agent with root tries to change Wirebot and to get the messenger's
+# token, at once and with what it leaves in the system for the container's next start; and a read-only
+# one tries to change files. CI runs it; it needs Docker on a machine with Landlock, and no network.
 set -euo pipefail
 image=$1
 name=wirebot-agents-$$
@@ -12,7 +11,7 @@ trap 'docker rm -f "$name" >/dev/null' EXIT
 # With no network Wirebot goes on asking for Telegram's address, until the agent below gives it one.
 # SYS_PTRACE is given to the container, as for a debugger, to see that no agent gets it.
 docker run -d --cap-add SYS_PTRACE --name "$name" --network none --hostname wirebot --add-host wirebot:127.0.0.1 -e WIREBOT_TUNNEL=off \
-  -e TELEGRAM_BOT_TOKEN=$token -e TELEGRAM_OWNER_ID=1 "$image" >/dev/null
+  -e TELEGRAM_BOT_TOKEN=$token -e TELEGRAM_ALLOWED_USER_IDS=1 "$image" >/dev/null
 # Runs its input as Wirebot starts an agent, beneath itself: by a service, which stands for one.
 agent() {
   docker exec -i "$name" as-agent bash -euc '
@@ -68,10 +67,6 @@ sudo cp ca.crt /usr/local/share/ca-certificates/agent.crt
 sudo update-ca-certificates >/dev/null 2>&1
 AGENT
 
-# What the agents had made in /data before it was closed to them.
-docker exec "$name" mkdir /data/older /data/.older
-# And a file that 0.6 left.
-docker exec "$name" touch /data/settings.json
 docker restart -t 20 "$name" >/dev/null
 agent <<'AGENT'
 cd ~
@@ -116,29 +111,6 @@ if grep STOLEN ~/asked; then fail "Wirebot believed an agent's certificate"; fi
 AGENT
 
 agent <<'AGENT'
-fail() { echo "An agent $1" >&2; exit 1; }
-cd ~
-for user in "" sudo; do
-  for place in ~ /data/workspace /data/services /data/older /data/.older /usr/local/bin /etc /opt /tmp; do
-    echo own > mine && $user mv mine "$place/new" && $user ln "$place/new" "$place/new2" && $user rm "$place/new" "$place/new2" ||
-      fail "cannot write in $place: $user"
-  done
-  $user ping -qc 1 127.0.0.1 >/dev/null || fail "cannot ping: $user"
-  echo own > mine
-  database=/data/wirebot/wirebot.db
-  $user grep -q SQLite $database || fail "cannot read the database: $user"
-  for change in "tee -a $database" "truncate -s 0 $database" "rm $database" "mv $database gone" "mv mine $database" \
-    "ln $database link" "rm -r /data/wirebot" "mv /data/events gone" "cp mine /data/events/new" "mkdir /data/records/new" \
-    "ln -s /etc /data/outbound/new" "tee /data/new" "mkdir /data/new" "mv /data/home /data/new" "rm /data/.wirebot-initialized" "tee /data/settings.json"; do
-    if said=$($user $change </dev/null 2>&1); then fail "changed what is Wirebot's: $user $change"; fi
-    grep -qE "Permission denied|cross-device link" <<<"$said" || fail "was not refused, this test is broken: $user $change: $said"
-  done
-done
-if sudo python3 -c 'from socket import *; socket(AF_PACKET, SOCK_RAW)' 2>/dev/null; then fail "hears the network"; fi
-AGENT
-if docker logs "$name" 2>&1 | grep 'Nothing.* keeps'; then echo "Wirebot says the agents are not kept from it" >&2; exit 1; fi
-
-agent <<'AGENT'
 cd /data/workspace
 mkdir -p project ~/own && echo kept | tee project/file ~/file >/dev/null
 sudo touch /etc/theirs
@@ -164,14 +136,6 @@ AGENT
 # What Wirebot could be made to send of itself: a link to its own /proc/self/environ.
 wirebot=$(docker exec "$name" pgrep -f ^/wirebot/lib/ld.so)
 environment=$(docker exec "$name" cat "/proc/$wirebot/environ" | tr '\0' '\n')
-grep -q ^TELEGRAM_OWNER_ID=1 <<<"$environment" || { echo "This test cannot see Wirebot's environment" >&2; exit 1; }
+grep -q ^TELEGRAM_ALLOWED_USER_IDS=1 <<<"$environment" || { echo "This test cannot see Wirebot's environment" >&2; exit 1; }
 if grep STOLEN <<<"$environment"; then echo "The token is in Wirebot's own environment" >&2; exit 1; fi
-
-# A broken setpriv is not taken for a kernel without Landlock: nothing starts then.
-docker exec "$name" setpriv --no-new-privs /wirebot/bin/apart true
-docker exec "$name" truncate -s 0 /wirebot/boot/setpriv
-if docker exec "$name" setpriv --no-new-privs /wirebot/bin/apart true 2>/dev/null; then
-  echo "An agent starts with nothing to keep it from Wirebot's own" >&2
-  exit 1
-fi
-echo "The agents reach neither the token nor Wirebot nor what it keeps, and a read-only one changes nothing."
+echo "The agents reach neither the token nor Wirebot, and a read-only one changes nothing."

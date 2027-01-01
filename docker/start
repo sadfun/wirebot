@@ -7,14 +7,7 @@ set -eu
 path=$PATH
 PATH=/wirebot/boot
 
-# Wirebot's own folders, which the agents cannot change (docker/apart): a link in the place of one
-# was put there by an agent before they were closed. And the agents', who cannot make one in /data.
-own="/data/wirebot /data/events /data/records /data/outbound"
-theirs="/data/home /data/workspace /data/usr-local /data/linuxbrew /data/services /data/shared
-  /data/codex-home /data/claude-home"
-for folder in $own; do [ ! -L $folder ] || rm $folder; done
-(umask 077 && mkdir -p $own)
-mkdir -p $theirs
+mkdir -p /data/home /data/workspace /data/usr-local /data/linuxbrew
 
 # Links to the skills of an image that kept them in /opt/wirebot; Wirebot makes new ones.
 for link in /data/codex-home/skills/* /data/claude-home/skills/*; do
@@ -29,7 +22,7 @@ if chown 1000:1000 /data 2>/dev/null; then
     date -u +"%Y-%m-%dT%H:%M:%SZ" >/data/.wirebot-initialized
     chown -R 1000:1000 /data
   fi
-  chown 1000:1000 $own $theirs
+  chown 1000:1000 /data/home /data/workspace /data/usr-local /data/linuxbrew
 fi
 
 # Wirebot has a loader and libraries of its own, and trusts only the certificate authorities built

@@ -14,8 +14,6 @@ const mostTries = 5;
 const passing = new Set([
   // The runner waits by itself.
   "getUpdates",
-  // The core asks again by itself whether work may go on.
-  "getChatMember",
   // They show a moment, and mean nothing after it.
   "sendMessageDraft",
   "sendRichMessageDraft",
@@ -23,7 +21,6 @@ const passing = new Set([
   // The bot works without its menus, and must not start late for them.
   "getMyCommands",
   "setMyCommands",
-  "deleteMyCommands",
   "setChatMenuButton",
 ]);
 

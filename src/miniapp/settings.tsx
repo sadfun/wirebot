@@ -1,9 +1,8 @@
 /**
  * The Settings tab: a summary home on phones, and a page per topic (new chat
- * defaults, access, providers, MCP servers, remote session) that the desktop
- * rail lists with their current values. Everything shown is the server's
- * settings view, and whom the owner lets in; every change saves at once and
- * answers with the whole view again.
+ * defaults, providers, MCP servers, remote session) that the desktop rail lists
+ * with their current values. Everything shown is the server's settings view;
+ * every change saves at once and answers with the whole view again.
  */
 import {
   Cpu,
@@ -12,14 +11,9 @@ import {
   MessageSquarePlus,
   MonitorSmartphone,
   Plug,
-  UsersRound,
 } from "lucide-react";
 import { type ReactElement, type ReactNode, useState } from "react";
-import type { AccessView } from "./access.js";
-import { AccessPage } from "./access-page.js";
-import { countOf } from "./access-words.js";
 import { requestSettingsUpdate } from "./api.js";
-import { OpenInBrowser } from "./browser-link.js";
 import type { SettingsView } from "./controller.js";
 import { useAppData } from "./data.js";
 import {
@@ -60,7 +54,6 @@ import {
 
 const pageTitles: Readonly<Record<SettingsPage, string>> = {
   "new-chats": "New chats",
-  access: "Access",
   providers: "Providers",
   mcp: "MCP servers",
   remote: "Remote session",
@@ -68,7 +61,6 @@ const pageTitles: Readonly<Record<SettingsPage, string>> = {
 
 const pageIcons: Readonly<Record<SettingsPage, readonly [LucideIcon, Tone]>> = {
   "new-chats": [MessageSquarePlus, "blue"],
-  access: [UsersRound, "green"],
   providers: [Cpu, "violet"],
   mcp: [Plug, "amber"],
   remote: [MonitorSmartphone, "teal"],
@@ -104,20 +96,14 @@ export function SettingsTab(): ReactElement {
     );
   }
   if (desktop) return <SettingsPageView page={page ?? settingsPages[0]} desktop />;
-  if (page === undefined) {
-    return <SettingsHome settings={data.settings} access={data.access} route={route} />;
-  }
+  if (page === undefined) return <SettingsHome settings={data.settings} route={route} />;
   return <SettingsPageView page={page} desktop={false} />;
 }
 
 /** Labels and current values for the desktop rail and the phone home list. */
-export function settingsRailPages(
-  settings: SettingsView,
-  access: AccessView | undefined,
-): readonly RailSettingsPage[] {
+export function settingsRailPages(settings: SettingsView): readonly RailSettingsPage[] {
   const values: Readonly<Record<SettingsPage, string>> = {
     "new-chats": settings.fields.find((field) => field.agent === undefined)?.value ?? "None",
-    access: access === undefined ? "" : countOf(access.messengers),
     providers: providersSummary(settings),
     mcp: countLabel(settings.mcpServers.length, "server"),
     remote: settings.remoteClientContext ? "On" : "Off",
@@ -142,16 +128,14 @@ function countLabel(count: number, noun: string): string {
 
 function SettingsHome({
   settings,
-  access,
   route,
 }: {
   readonly settings: SettingsView;
-  readonly access: AccessView | undefined;
   readonly route: Route;
 }): ReactElement {
   const data = useAppData();
   // The remote toggle sits on the home itself; a page for one switch is a needless tap.
-  const rows = settingsRailPages(settings, access).filter((entry) => entry.page !== "remote");
+  const rows = settingsRailPages(settings).filter((entry) => entry.page !== "remote");
   return (
     <Screen>
       <PageTitle title="Settings" />
@@ -175,14 +159,11 @@ function SettingsHome({
               />
             ))}
           </Group>
-          <Hint>
-            Changes save at once. Those to new chats apply to sessions started after them.
-          </Hint>
+          <Hint>Changes save at once and apply to sessions started after them.</Hint>
         </section>
         <section className="section">
           <Group>
             <RemoteContextToggle icon />
-            {telegramReady ? <OpenInBrowser /> : undefined}
           </Group>
         </section>
         <footer className="appFooter">
@@ -243,8 +224,6 @@ function PageBody({
   switch (page) {
     case "new-chats":
       return <NewChatDefaults settings={settings} />;
-    case "access":
-      return <AccessPage />;
     case "providers":
       return <ProvidersPage agents={settings.agents} />;
     case "mcp":

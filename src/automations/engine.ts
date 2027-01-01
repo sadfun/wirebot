@@ -31,7 +31,7 @@ import type { AutomationDefinition, AutomationRun, AutomationSchedule } from "./
 
 const pollIntervalMs = 30_000;
 const maximumAtOnce = 3;
-const notAllowed = "The person it runs for is not let in to its chat any more.";
+const notAllowed = "The messaging provider no longer authorizes this schedule's owner.";
 
 export interface ScheduledRunsEngineOptions {
   readonly storage: Atomic;
@@ -39,7 +39,7 @@ export interface ScheduledRunsEngineOptions {
   readonly conversations: Conversations;
   readonly turns: Turns;
   /** Whether a schedule's owner may still use Wirebot; asked until it is known. */
-  readonly mayGoOn: (person: ProviderReference, target: ProviderReference) => Promise<boolean>;
+  readonly mayGoOn: (person: ProviderReference) => Promise<boolean>;
   /** What a run says in its chat. */
   readonly messages: RunMessages;
   readonly workspace: string;
@@ -144,8 +144,8 @@ export class ScheduledRunsEngine {
   }
 
   /** Take a run that is due, or let it wait for its lane. */
-  private async startRun({ id, owner, deliveryTarget }: AutomationDefinition): Promise<void> {
-    const isAllowed = await this.#mayGoOn(owner, deliveryTarget);
+  private async startRun({ id, owner }: AutomationDefinition): Promise<void> {
+    const isAllowed = await this.#mayGoOn(owner);
     // It may have been changed, paused or deleted meanwhile. From here to the claim nothing is awaited.
     const now = new Date();
     const automation = this.#store.getDue(id, now);
@@ -196,7 +196,7 @@ export class ScheduledRunsEngine {
   /** Go on with a run a restart cut short, in its session, or let it wait for its lane. */
   private async goOn(one: CutShort): Promise<void> {
     const { automation, run, turn } = one;
-    const isAllowed = await this.#mayGoOn(turn.owner, turn.target);
+    const isAllowed = await this.#mayGoOn(turn.owner);
     if (!isAllowed || turn.restarts >= restartLimit) {
       this.interrupt(run.id, turn);
       this.#cutShort = this.#cutShort.filter((other) => other !== one);

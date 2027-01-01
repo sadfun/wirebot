@@ -9,28 +9,6 @@ export function isDefined<Value>(value: Value | undefined): value is Value {
   return value !== undefined;
 }
 
-/**
- * Sends requests whose every answer is the whole of what `keep` keeps. An
- * answer that comes after that of a later request is old by then: whoever asked
- * for it gets it, and it is not kept.
- */
-export function keepNewest<Value>(
-  keep: (value: Value) => void,
-): (request: () => Promise<Value>) => Promise<Value> {
-  let sent = 0;
-  let kept = 0;
-  return async (request) => {
-    sent += 1;
-    const number = sent;
-    const value = await request();
-    if (number > kept) {
-      kept = number;
-      keep(value);
-    }
-    return value;
-  };
-}
-
 export interface AsyncState<Value> {
   readonly value?: Value | undefined;
   readonly error?: string | undefined;

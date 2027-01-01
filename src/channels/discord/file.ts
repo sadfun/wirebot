@@ -1,13 +1,12 @@
 /** Saving the files of Discord's messages in a directory of the workspace, one directory a message. */
 import { createWriteStream } from "node:fs";
-import { rmdir, unlink } from "node:fs/promises";
+import { mkdir, rm, unlink } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Attachment, Message } from "discord.js";
 import type { InboundAttachment } from "../../core/channel.js";
 import { errorMessage } from "../../shared/errors.js";
-import { insideNewFolder } from "../../shared/fs.js";
 import type { Logger } from "../../shared/logger.js";
 import { formatBytes } from "../../shared/text.js";
 import { type Carrier, duration, fileName, isVoiceMessage, voiceMessageText } from "./message.js";
@@ -57,17 +56,8 @@ export async function saveFiles(
   const directory = join(attachmentDirectory, crypto.randomUUID());
   const attachments: InboundAttachment[] = [];
   const failures: string[] = [];
-  const saving = async (folder: string): Promise<readonly PromiseSettledResult<string>[]> =>
-    await Promise.allSettled(
-      files.map(async ({ attachment }, index) => {
-        const name = `${String(index + 1).padStart(2, "0")}-${safeName(attachment)}`;
-        await download(attachment, join(folder, name));
-        return join(directory, name);
-      }),
-    );
-  // Where no folder can be made, as on a full disk, the message goes without its files.
-  const saved = await insideNewFolder(directory, saving).catch((reason: unknown) =>
-    files.map(() => ({ status: "rejected", reason }) as const),
+  const saved = await Promise.allSettled(
+    files.map(async (file, index) => await download(file.attachment, directory, index)),
   );
   for (const [index, result] of saved.entries()) {
     const file = files[index];
@@ -85,7 +75,7 @@ export async function saveFiles(
       result.reason instanceof DownloadProblem ? result.reason.message : "it could not be saved";
     failures.push(`[${description} was not attached: ${reason}.]`);
   }
-  if (attachments.length === 0) await rmdir(directory).catch(() => undefined);
+  if (attachments.length === 0) await rm(directory, { recursive: true, force: true });
   return { attachments, failures };
 }
 
@@ -126,12 +116,14 @@ function isImage({ contentType, name }: Attachment): boolean {
     : contentType.startsWith("image/");
 }
 
-async function download(attachment: Attachment, target: string): Promise<void> {
+async function download(attachment: Attachment, directory: string, index: number): Promise<string> {
   const url = new URL(attachment.url);
   if (url.protocol !== "https:" || !fileHosts.has(url.hostname)) {
     throw new DownloadProblem("its address is not Discord's");
   }
   if (attachment.size > sizeLimit) throw tooLarge();
+  const target = join(directory, `${String(index + 1).padStart(2, "0")}-${safeName(attachment)}`);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
   const body = await open(url);
   try {
     await pipeline(
@@ -139,6 +131,7 @@ async function download(attachment: Attachment, target: string): Promise<void> {
       sizeGuard(),
       createWriteStream(target, { flags: "wx", mode: 0o600 }),
     );
+    return target;
   } catch (error) {
     await unlink(target).catch(() => undefined);
     if (error instanceof Error && error.name === "TimeoutError") throw tooSlow();

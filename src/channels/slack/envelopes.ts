@@ -10,7 +10,7 @@ import type { Logger } from "../../shared/logger.js";
 import type { Decide, Journal } from "../journal.js";
 import { wirebotSlashCommand } from "./commands.js";
 import {
-  isWirebots,
+  isWirebotAction,
   readPress,
   type SlackInteractivePayload,
   type SlackPress,
@@ -132,35 +132,15 @@ export class SlackEnvelopes {
   }
 
   private async interaction(payload: SlackInteractivePayload): Promise<void> {
-    const own = isWirebots(payload);
-    this.#journal.write(own ? withoutKeys(payload) : payload, own);
-    const press = own ? readPress(payload) : undefined;
-    if (press !== undefined) await this.#handlers.press(press);
+    const press = readPress(payload);
+    const own = press !== undefined && isWirebotAction(press.actionId);
+    this.#journal.write(payload, own);
+    if (own) await this.#handlers.press(press);
   }
 
   private async command(payload: SlackSlashCommandPayload): Promise<void> {
     const own = payload.command === wirebotSlashCommand;
-    this.#journal.write(own ? withoutKeys(payload) : payload, own);
+    this.#journal.write(payload, own);
     if (own) await this.#handlers.slashCommand(payload);
   }
-}
-
-/** What lets whoever has it answer as Wirebot, and the message pressed, which its person alone may see. */
-const keys: ReadonlySet<string> = new Set([
-  "response_url",
-  "response_urls",
-  "trigger_id",
-  "message",
-]);
-
-/**
- * A command or a press of Wirebot's own as agents may read it: nothing in it
- * is theirs to use, and a button's address may be the one that signs its
- * person in.
- */
-function withoutKeys(payload: SlackInteractivePayload | SlackSlashCommandPayload): object {
-  const open = Object.fromEntries(Object.entries(payload).filter(([name]) => !keys.has(name)));
-  if (!("actions" in payload)) return open;
-  const actions = payload.actions?.map((action) => ({ ...action, url: undefined }));
-  return { ...open, actions };
 }

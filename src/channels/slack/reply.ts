@@ -10,7 +10,7 @@ import type {
 import type { Logger } from "../../shared/logger.js";
 import { encodeCommandAction } from "../command-actions.js";
 import { DraftReplyStream } from "../draft-stream.js";
-import { answeredAtUrl, type SlackApi, type SlackBody, type SlackPlace } from "./api.js";
+import type { SlackApi, SlackBody, SlackPlace } from "./api.js";
 import { buttonRows, label, section } from "./blocks.js";
 import { escapeSlackEntities, mrkdwnParts } from "./format.js";
 import { commandActionPrefix } from "./interaction.js";
@@ -25,6 +25,7 @@ import { splitMarkdown } from "./markdown.js";
 import { linkButton, SlackPoster } from "./post.js";
 import type { SlackQuestions } from "./questions.js";
 
+const webhookTimeoutMs = 10_000;
 /** Slack asks for no more than one edit of a growing message in three seconds. */
 const editIntervalMs = 3_000;
 
@@ -58,30 +59,12 @@ export class SlackResponder implements MessageResponder {
     );
   }
 
-  public async tellAlone(text: string, options?: SendOptions): Promise<void> {
-    const button = options?.button;
-    const parts = mrkdwnParts(text, sectionByteLimit);
-    for (const [index, part] of parts.entries()) {
-      const last = index === parts.length - 1;
-      await this.showAlone(
-        button !== undefined && last
-          ? { text: part, blocks: [section(part), ...buttonRows([linkButton(button)])] }
-          : { text: part },
-      );
-    }
-  }
-
   public async ask(
     question: Question,
     signal?: AbortSignal,
   ): Promise<readonly string[] | undefined> {
     const { questions, place, userId } = this.options;
     return await questions.ask(place, userId, question, signal);
-  }
-
-  protected async showAlone(body: SlackBody): Promise<void> {
-    const { api, place, userId } = this.options;
-    await api.postEphemeral(place, userId, body);
   }
 }
 
@@ -131,12 +114,38 @@ export class SlackCommandResponder extends SlackResponder {
         if (this.#responseUrl === undefined) throw error;
       }
     }
-    await this.tellAlone(text, options);
+    await this.tell(text, options);
   }
 
-  /** Slack takes such an answer for half an hour; later it is an ephemeral message. */
-  protected override async showAlone(body: SlackBody): Promise<void> {
-    if (!(await answeredAtUrl(this.#responseUrl, body))) await super.showAlone(body);
+  /** Answer the one person. Slack takes such an answer for half an hour; later it is an ephemeral message. */
+  public async tell(text: string, options?: SendOptions): Promise<void> {
+    const { api, place, userId } = this.options;
+    const button = options?.button;
+    const parts = mrkdwnParts(text, sectionByteLimit);
+    for (const [index, part] of parts.entries()) {
+      const last = index === parts.length - 1;
+      const body: SlackBody =
+        button !== undefined && last
+          ? { text: part, blocks: [section(part), ...buttonRows([linkButton(button)])] }
+          : { text: part };
+      if (await answeredAtUrl(this.#responseUrl, body)) continue;
+      await api.postEphemeral(place, userId, body);
+    }
+  }
+}
+
+async function answeredAtUrl(url: string | undefined, body: SlackBody): Promise<boolean> {
+  if (url === undefined) return false;
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ response_type: "ephemeral", ...body }),
+      signal: AbortSignal.timeout(webhookTimeoutMs),
+    });
+    return response.ok;
+  } catch {
+    return false;
   }
 }
 

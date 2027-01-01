@@ -32,11 +32,6 @@ export class CommandAnswer {
     return new CommandAnswer(interaction, hidden, logger);
   }
 
-  /** Whether the answer is still to come, and only the person is to see it. */
-  public get isForOneAlone(): boolean {
-    return this.#hidden && this.#waiting;
-  }
-
   /** Answer with a text, in as many messages as it takes; false when the place is taken or gone. */
   public async text(
     parts: readonly string[],

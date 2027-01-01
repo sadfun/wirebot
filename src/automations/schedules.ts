@@ -1,8 +1,7 @@
 /**
  * The schedules of this Wirebot, for everyone who may use it: one list for
- * all chats, which anyone let in reads and changes, and nobody else: whoever
- * asks here has been let in, or is asked about with `requireAllowed`. Running
- * them is the engine's.
+ * all chats, which any allowed person reads and changes. Running them is the
+ * engine's.
  */
 import { createHash } from "node:crypto";
 import type { Conversations } from "../conversation/service.js";
@@ -74,14 +73,13 @@ export interface SchedulesOptions {
   readonly chats: Chats;
 }
 
-/** Whether a messenger still lets the person in to a chat. */
+/** Whether a messenger still lets the person use Wirebot. */
 export async function isAllowed(
   channels: readonly MessagingChannel[],
   person: ProviderReference,
-  target: ProviderReference,
 ): Promise<boolean> {
   const channel = channels.find((candidate) => candidate.name === person.provider);
-  return (await channel?.admits(person, target)) ?? false;
+  return (await channel?.isAuthorized(person)) ?? false;
 }
 
 export class Schedules {
@@ -97,27 +95,25 @@ export class Schedules {
     this.#chats = options.chats;
   }
 
-  /** Refuse whoever is not let in to the chat any more, as a session may outlive that. */
-  public async requireAllowed(
-    person: ProviderReference,
-    target: ProviderReference | undefined,
-  ): Promise<void> {
-    if (target !== undefined && (await isAllowed(this.#channels, person, target))) return;
-    throw new ScheduleError("forbidden", "Schedules are for the people who may use this Wirebot.");
-  }
-
-  public list(): readonly ManagedSchedule[] {
+  public async list(person: ProviderReference): Promise<readonly ManagedSchedule[]> {
+    await this.requireAllowed(person);
     return inOrder(this.#store.listAutomations().map((automation) => this.described(automation)));
   }
 
-  public find(id: string): ManagedSchedule {
+  public async find(person: ProviderReference, id: string): Promise<ManagedSchedule> {
+    await this.requireAllowed(person);
     const automation = this.#store.getAutomation(id);
     if (automation === undefined) throw notFound();
     return this.described(automation);
   }
 
   /** Make a schedule. The same `attempt` of a person makes one schedule, however often it is sent. */
-  public create(input: ScheduleInput, binding: ScheduleBinding, attempt?: string): ManagedSchedule {
+  public async create(
+    input: ScheduleInput,
+    binding: ScheduleBinding,
+    attempt?: string,
+  ): Promise<ManagedSchedule> {
+    await this.requireAllowed(binding.owner);
     const id = attempt === undefined ? newId() : attemptId(binding.owner, attempt);
     const made = this.#store.getAutomation(id);
     if (made !== undefined) return this.described(made);
@@ -160,7 +156,13 @@ export class Schedules {
   }
 
   /** Change what is given and leave the rest; with `expectedRevision`, only if nobody else did since. */
-  public update(id: string, changes: ScheduleChanges, expectedRevision?: number): ManagedSchedule {
+  public async update(
+    person: ProviderReference,
+    id: string,
+    changes: ScheduleChanges,
+    expectedRevision?: number,
+  ): Promise<ManagedSchedule> {
+    await this.requireAllowed(person);
     const updated = this.#store.updateAutomation(id, (current) => {
       if (expectedRevision !== undefined && current.revision !== expectedRevision) {
         throw new ScheduleError(
@@ -175,15 +177,18 @@ export class Schedules {
   }
 
   /** Delete a schedule for good, with the record of its runs. */
-  public delete(id: string): void {
+  public async delete(person: ProviderReference, id: string): Promise<void> {
+    await this.requireAllowed(person);
     if (!this.#store.deleteAutomation(id)) throw notFound();
   }
 
   /** Move a chat to the session of a run that spoke in it. */
   public async continueRun(
+    person: ProviderReference,
     conversation: ProviderReference,
     runId: string,
   ): Promise<Readonly<{ automationName: string; changed: boolean }>> {
+    await this.requireAllowed(person);
     const found = this.#store.findRun(runId);
     if (found === undefined || !sameReference(found.automation.conversation, conversation)) {
       throw new ScheduleError("not_found", "This scheduled run is not on record any more.");
@@ -195,6 +200,12 @@ export class Schedules {
       parseSessionKey(run.threadId),
     );
     return { automationName: automation.name, changed };
+  }
+
+  /** The list is everyone's who may use Wirebot, whoever asks for it and however, and nobody else's. */
+  private async requireAllowed(person: ProviderReference): Promise<void> {
+    if (await isAllowed(this.#channels, person)) return;
+    throw new ScheduleError("forbidden", "Schedules are for the people who may use this Wirebot.");
   }
 
   private described(automation: AutomationDefinition): ManagedSchedule {

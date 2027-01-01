@@ -1,7 +1,6 @@
 /**
- * Telegram Mini App chrome: WebApp typings, the key of the owner's button, the
- * native BackButton stack, the unsaved-changes guard, and confirm/haptic
- * helpers shared by every screen.
+ * Telegram Mini App chrome: WebApp typings, the native BackButton stack, the
+ * unsaved-changes guard, and confirm/haptic helpers shared by every screen.
  */
 import { useEffect, useRef } from "react";
 
@@ -17,11 +16,6 @@ export interface TelegramWebApp {
   };
   ready(): void;
   expand(): void;
-  close(): void;
-  isVersionAtLeast(version: string): boolean;
-  openLink(url: string): void;
-  /** Bot API 9.6+: has Telegram ask whom to share with the bot; an older one throws. */
-  requestChat?(request: string, callback: (sent: boolean) => void): void;
   /** Bot API 6.1+; older clients warn and ignore it. */
   setHeaderColor?(color: string): void;
   setBackgroundColor?(color: string): void;
@@ -47,37 +41,6 @@ const telegramApp = window.Telegram?.WebApp;
 export const webApp = telegramApp?.initData ? telegramApp : undefined;
 export const telegramReady = webApp !== undefined && webApp.initData.length > 0;
 export const nativeTelegramNavigation = telegramReady && webApp?.BackButton !== undefined;
-
-const keyName = "wirebot-key";
-
-/**
- * The key in the address of the owner's button (see `miniAppKey`), without
- * which Wirebot does not answer a Mini App. It leaves the address at once, so
- * that no link has it, and is kept for when the page is loaded again.
- */
-export const buttonKey = telegramReady ? takeKey() : undefined;
-
-function takeKey(): string | undefined {
-  const address = new URL(window.location.href);
-  const key = address.searchParams.get("key") ?? undefined;
-  try {
-    if (key === undefined) return window.sessionStorage.getItem(keyName) ?? undefined;
-    window.sessionStorage.setItem(keyName, key);
-    address.searchParams.delete("key");
-    window.history.replaceState(null, "", address);
-  } catch {
-    // A web view that keeps nothing: the address has the key for as long as it stays.
-  }
-  return key;
-}
-
-/** Whether Telegram can ask its user whom to share with the bot. */
-export const canAskInTelegram = webApp?.requestChat !== undefined && webApp.isVersionAtLeast("9.6");
-
-/** Have Telegram ask what the bot prepared as `request`; resolves with whether the user picked any. */
-export async function askInTelegram(request: string): Promise<boolean> {
-  return await new Promise((resolve) => webApp?.requestChat?.(request, resolve));
-}
 
 /** Paints Telegram's own header and bars in the app's background, which the stylesheet owns. */
 export function paintTelegramChrome(cssColor: string): void {

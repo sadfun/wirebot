@@ -4,13 +4,12 @@
  * other files.
  */
 import { createWriteStream } from "node:fs";
-import { rmdir, unlink } from "node:fs/promises";
+import { mkdir, unlink } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { InboundAttachment } from "../../core/channel.js";
 import { errorMessage } from "../../shared/errors.js";
-import { insideNewFolder } from "../../shared/fs.js";
 import type { Logger } from "../../shared/logger.js";
 import type { SlackApi } from "./api.js";
 import { describeSlackFile, slackAttachmentKind } from "./content.js";
@@ -27,7 +26,6 @@ const longestExtension = 16;
 interface FileSource {
   readonly api: Pick<SlackApi, "fileInfo">;
   readonly botToken: string;
-  /** Made for these files. */
   readonly directory: string;
   readonly logger: Logger;
 }
@@ -50,28 +48,6 @@ export async function receiveFiles(
   files: readonly SlackFile[],
   source: FileSource,
 ): Promise<ReceivedFiles> {
-  if (files.length === 0) return { attachments: [], notes: [] };
-  try {
-    const received = await insideNewFolder(
-      source.directory,
-      async (folder) => await receiveInto(folder, files, source),
-    );
-    if (received.attachments.length === 0) await rmdir(source.directory).catch(() => undefined);
-    return received;
-  } catch (error) {
-    source.logger.warn("Could not make a folder for Slack attachments", {
-      error: errorMessage(error),
-    });
-    const reason = "Wirebot could not make a folder for it";
-    return { attachments: [], notes: files.map((file) => notAttached(file, reason)) };
-  }
-}
-
-async function receiveInto(
-  folder: string,
-  files: readonly SlackFile[],
-  source: FileSource,
-): Promise<ReceivedFiles> {
   const attachments: InboundAttachment[] = [];
   const notes: string[] = [];
   for (const [index, listed] of files.entries()) {
@@ -81,27 +57,24 @@ async function receiveInto(
         notes.push(linkedFile(file));
         continue;
       }
-      const name = await download(file, index, folder, source.botToken);
+      const path = await download(file, index, source);
       attachments.push({
         kind: slackAttachmentKind(file),
-        path: join(source.directory, name),
+        path,
         description: describeSlackFile(file),
       });
     } catch (error) {
+      const description = describeSlackFile(listed);
       source.logger.warn("Could not download Slack attachment", {
-        description: describeSlackFile(listed),
+        description,
         error: errorMessage(error).replaceAll(source.botToken, "<redacted>"),
       });
       const reason =
         error instanceof SlackFileError ? error.message : "Slack could not provide the file";
-      notes.push(notAttached(listed, reason));
+      notes.push(`[${description} was not attached: ${reason}.]`);
     }
   }
   return { attachments, notes };
-}
-
-function notAttached(file: SlackFile, reason: string): string {
-  return `[${describeSlackFile(file)} was not attached: ${reason}.]`;
 }
 
 /** A file that came from another workspace arrives as an id to ask about. */
@@ -123,12 +96,10 @@ function linkedFile(file: SlackFile): string {
   return `[${what} "${file.title ?? file.name ?? "untitled"}": ${file.url_private ?? "no address"}]`;
 }
 
-/** Save a file in the folder; resolves with its name there. */
 async function download(
   file: SlackFile,
   index: number,
-  folder: string,
-  botToken: string,
+  { botToken, directory }: FileSource,
 ): Promise<string> {
   const url = file.url_private_download ?? file.url_private;
   if (url === undefined) throw new SlackFileError("Slack did not make the file downloadable");
@@ -139,8 +110,8 @@ async function download(
   }
   if ((file.size ?? 0) > sizeLimit) throw tooLarge();
 
-  const name = `${String(index + 1).padStart(2, "0")}-${localName(file, url)}`;
-  const target = join(folder, name);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const target = join(directory, `${String(index + 1).padStart(2, "0")}-${localName(file, url)}`);
 
   // A big file may take its time, as long as it keeps coming.
   const silence = new AbortController();
@@ -155,7 +126,7 @@ async function download(
       measured(() => watch.refresh()),
       createWriteStream(target, { flags: "wx", mode: 0o600 }),
     );
-    return name;
+    return target;
   } catch (error) {
     await unlink(target).catch(() => undefined);
     if (silence.signal.aborted) throw new SlackFileError("Slack stopped sending it");

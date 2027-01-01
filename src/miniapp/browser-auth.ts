@@ -22,45 +22,49 @@ const capacity = 1_000;
 export class BrowserAuth {
   readonly #links = new Map<string, Grant>();
   readonly #sessions = new Map<string, Grant>();
-  readonly #isOwner: (person: ProviderReference) => boolean;
+  readonly #authorize: (owner: ProviderReference) => boolean | Promise<boolean>;
   readonly #now: () => number;
 
   public constructor(
-    isOwner: (person: ProviderReference) => boolean,
+    authorize: (owner: ProviderReference) => boolean | Promise<boolean>,
     now: () => number = Date.now,
   ) {
-    this.#isOwner = isOwner;
+    this.#authorize = authorize;
     this.#now = now;
   }
 
-  public issue(principal: AppPrincipal): string {
-    this.requireOwner(principal);
-    // Only the latest unused link for this person remains valid.
+  public async issue(principal: AppPrincipal): Promise<string> {
+    await this.requireAdmin(principal);
+    // Only the latest unused link for this admin remains valid.
     for (const [key, grant] of this.#links) {
       if (sameReference(grant.principal.owner, principal.owner)) this.#links.delete(key);
     }
     return this.store(this.#links, principal, loginLifetimeMs);
   }
 
-  public exchange(token: string): string {
+  public async exchange(token: string): Promise<string> {
     const grant = this.lookup(this.#links, token);
+    // Consume synchronously before awaiting authorization to prevent concurrent redemption.
     this.#links.delete(digest(token));
-    this.requireOwner(grant.principal);
+    await this.requireAdmin(grant.principal);
+    if (grant.expiresAt <= this.#now()) throw unauthorized();
     return this.store(this.#sessions, grant.principal, sessionLifetimeMs);
   }
 
-  public authenticate(token: string): AppPrincipal {
-    const { principal } = this.lookup(this.#sessions, token);
-    this.requireOwner(principal);
-    return principal;
+  public async authenticate(token: string): Promise<AppPrincipal> {
+    const grant = this.lookup(this.#sessions, token);
+    await this.requireAdmin(grant.principal);
+    // Recheck after async authorization in case of concurrent logout or expiry.
+    this.lookup(this.#sessions, token);
+    return grant.principal;
   }
 
   public revoke(token: string): void {
     this.#sessions.delete(digest(token));
   }
 
-  /** Refuse whoever is not the owner in their messenger, however they signed in. */
-  public requireOwner(principal: AppPrincipal): void {
+  /** Refuse whoever is no admin of the bots now, however they signed in. */
+  public async requireAdmin(principal: AppPrincipal): Promise<void> {
     const { owner, conversation, deliveryTarget } = principal;
     if (
       owner.resource !== "user" ||
@@ -68,9 +72,9 @@ export class BrowserAuth {
       deliveryTarget.resource !== "destination" ||
       owner.provider !== conversation.provider ||
       owner.provider !== deliveryTarget.provider ||
-      !this.#isOwner(owner)
+      !(await this.#authorize(owner))
     ) {
-      throw new BridgeError("Only Wirebot's owner can open its settings.", "MINIAPP_FORBIDDEN");
+      throw new BridgeError("Browser access is limited to Wirebot admins.", "MINIAPP_FORBIDDEN");
     }
   }
 
