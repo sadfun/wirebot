@@ -371,7 +371,7 @@ export class AcpAgent {
     }
     const stream = ndJsonStream(
       Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
-      Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
+      Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>,
     );
     const learned: Learned = { auth: undefined };
     const connection = this.app(learned).connect(stream);

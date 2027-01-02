@@ -49,12 +49,12 @@ export class Database {
   }
 
   public all<Row>(statement: string, values: Values = {}): readonly Row[] {
-    return this.#sqlite.query<Row>(statement).all(values);
+    return this.#sqlite.query<Row, [Values]>(statement).all(values);
   }
 
   /** The first row; undefined when there is none. */
   public get<Row>(statement: string, values: Values = {}): Row | undefined {
-    return this.#sqlite.query<Row>(statement).get(values) ?? undefined;
+    return this.#sqlite.query<Row, [Values]>(statement).get(values) ?? undefined;
   }
 
   /** What a statement finds that selects one column, of JSON. */

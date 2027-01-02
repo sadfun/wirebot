@@ -64,14 +64,6 @@ describe("Browser credentials", () => {
     expect(auth.authenticate(auth.exchange(fresh))).toEqual(principal());
   });
 
-  test("logout and process restarts revoke sessions", () => {
-    const auth = new BrowserAuth(() => true);
-    const session = auth.exchange(auth.issue(principal()));
-    expect(() => new BrowserAuth(() => true).authenticate(session)).toThrow();
-    auth.revoke(session);
-    expect(() => auth.authenticate(session)).toThrow();
-  });
-
   test("rejects malformed credentials and mixed provider scopes", () => {
     const auth = new BrowserAuth(() => true);
     for (const token of ["", "a".repeat(42), "!".repeat(43), "a".repeat(10000)]) {

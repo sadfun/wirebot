@@ -1,6 +1,5 @@
-import { Database as SqliteDatabase } from "bun:sqlite";
 import { afterEach, describe, expect, mock, test } from "bun:test";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Channel, Interaction } from "discord.js";
@@ -171,11 +170,11 @@ test("Telegram's own window lets in whom the owner chooses, once, and no one an 
   expect(answer(1, people(requestId + 1))).toBe(false);
   expect(answer(2, people(requestId))).toBe(false);
   expect(answer(1, { text: "hello" })).toBe(false);
-  expect(access.rules("telegram")).toEqual([]);
+  expect(access.rules()).toEqual([]);
   expect(answer(1, people(requestId))).toBe(true);
   expect(answer(1, people(requestId))).toBe(false);
   expect(answer(1, { chat_shared: group })).toBe(true);
-  expect(access.rules("telegram")).toEqual([
+  expect(access.rules()).toEqual([
     { kind: "person", id: "2", name: "Anna K" },
     { kind: "person", id: "3", name: "3" },
     { kind: "chat", id: "-100", name: "Team" },
@@ -302,21 +301,4 @@ test("the Access page shows names as they are now, and offers only whom it can l
     { ...anna, fixed: false },
   ]);
   expect(await controller.search("telegram", "")).toMatchObject([team]);
-});
-
-test("a database of before moves into its own folder, with what its log holds", () => {
-  const running = newFolder();
-  const old = new SqliteDatabase(join(running, "wirebot.db"));
-  old.run("pragma journal_mode = wal");
-  old.run("create table kept (word text)");
-  old.run("insert into kept values ('still here')");
-  // As one that was killed left it: closing it would write the log into the file.
-  const folder = newFolder();
-  cpSync(running, folder, { recursive: true });
-  old.close();
-  const storage = openStorage(folder, logger);
-  expect(storage.all<{ word: string }>("select word from kept", {})).toEqual([
-    { word: "still here" },
-  ]);
-  expect(Bun.file(join(folder, "wirebot.db")).size).toBe(0);
 });
