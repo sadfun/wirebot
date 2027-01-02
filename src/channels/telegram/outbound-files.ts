@@ -5,7 +5,7 @@
 import { type FileHandle, open } from "node:fs/promises";
 import { extname } from "node:path";
 import type { LostFile, OutboundAttachment } from "../../core/channel.js";
-import { formatBytes } from "../../shared/text.js";
+import { problemOfSize } from "../post-reply.js";
 import { safeFileName } from "./carried-files.js";
 
 export type OutboundFileKind = "photo" | "video" | "animation" | "audio" | "voice" | "document";
@@ -53,10 +53,8 @@ async function judge(
 ): Promise<OutboundFile | LostFile> {
   const { path, filename, size } = attachment;
   const refused = (reason: string): LostFile => ({ filename, reason });
-  if (size === 0) return refused("it is empty");
-  if (size > limitMegabytes * megabyte) {
-    return refused(`it is ${formatBytes(size)}, and Telegram takes ${limitMegabytes} MB at most`);
-  }
+  const problem = problemOfSize(size, limitMegabytes * megabyte);
+  if (problem !== undefined) return refused(problem);
   let file: FileHandle | undefined;
   try {
     file = await open(path, "r");

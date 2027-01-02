@@ -10,6 +10,7 @@ import type { LostFile, OutboundAttachment } from "../../core/channel.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { patiently } from "../patience.js";
+import { problemOfSize } from "../post-reply.js";
 import { type SlackApi, type SlackBody, type SlackPlace, slackErrorCode } from "./api.js";
 
 /** A file in Slack that nobody but the bot has yet. */
@@ -57,8 +58,8 @@ export async function uploadPrivately(
   const outcomes = await fewAtOnce(files, async (file) => {
     const { filename, size } = file;
     try {
-      if (size === 0) throw new Error("the file is empty");
-      if (size > largestFile) throw new Error("it is over Slack's 1 GB limit");
+      const problem = problemOfSize(size, largestFile);
+      if (problem !== undefined) throw new Error(problem);
       const id = await upload(api, file);
       await api.completeUploads([{ id, title: filename }]);
       return { ...file, id };

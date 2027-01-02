@@ -14,10 +14,9 @@ import type {
   OutboundAttachment,
 } from "../../core/channel.js";
 import type { Logger } from "../../shared/logger.js";
-import { formatBytes } from "../../shared/text.js";
 import { encodeCommandAction } from "../command-actions.js";
 import { answerPauses, patiently } from "../patience.js";
-import { lossNotice, postReply } from "../post-reply.js";
+import { lossNotice, postReply, problemOfSize } from "../post-reply.js";
 import type { DiscordActionRow, DiscordMessagingApi } from "./api.js";
 
 export const discordTextLimit = 2_000;
@@ -103,21 +102,15 @@ export class DiscordPoster {
     // Where the limit cannot be read, Discord's own answer decides.
     const limit = await this.#api.fileLimit(this.#channelId).catch(() => Number.POSITIVE_INFINITY);
     for (const file of attachments) {
-      const reason = problemOf(file.size, limit);
+      const reason =
+        limit === undefined
+          ? "the bot lacks the Attach Files permission in this channel"
+          : problemOfSize(file.size, limit);
       if (reason === undefined) files.push(file);
       else refused.push({ filename: file.filename, reason });
     }
     return { files, refused };
   }
-}
-
-/** Why Discord would refuse a file; `limit` is undefined where the bot may attach none. */
-function problemOf(size: number, limit: number | undefined): string | undefined {
-  if (limit === undefined) return "the bot lacks the Attach Files permission in this channel";
-  if (size === 0) return "it is empty";
-  return size > limit
-    ? `it is ${formatBytes(size)}, over the ${formatBytes(limit)} limit here`
-    : undefined;
 }
 
 /** A button that runs a command where it stands. */
