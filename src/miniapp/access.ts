@@ -9,8 +9,7 @@ import {
   type Subject,
 } from "../core/access.js";
 import type { MessagingChannel } from "../core/channel.js";
-import { kept, withTimeout } from "../shared/async.js";
-import { trimOldest } from "../shared/collections.js";
+import { keptEach, withTimeout } from "../shared/async.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 
 export interface AccessView {
@@ -43,7 +42,11 @@ interface Messenger {
 export class AccessController {
   readonly #messengers: ReadonlyMap<string, Messenger>;
   readonly #isolated: boolean;
-  readonly #lookUps = new Map<string, () => Promise<Known | undefined>>();
+  /** A subject as its messenger shows it, by [messenger, kind, id]. */
+  readonly #lookUp = keptEach(knownForMs, 1_000, async (key) => {
+    const [messenger, kind, id] = JSON.parse(key) as [string, RuleKind, string];
+    return await this.messenger(messenger).directory.lookUp({ kind, id });
+  });
 
   public constructor(channels: readonly MessagingChannel[], isolated: boolean) {
     this.#isolated = isolated;
@@ -140,13 +143,8 @@ export class AccessController {
     messenger: string,
     { kind, id, ...rule }: Subject & Partial<Known>,
   ): Promise<Known> {
-    const key = `${messenger} ${kind} ${id}`;
-    const lookUp =
-      this.#lookUps.get(key) ??
-      kept(knownForMs, async () => await this.messenger(messenger).directory.lookUp({ kind, id }));
-    this.#lookUps.set(key, lookUp);
-    trimOldest(this.#lookUps, 1_000);
-    const known = await withTimeout(lookUp(), lookUpTimeoutMs, "Too slow").catch(() => undefined);
+    const lookUp = this.#lookUp(JSON.stringify([messenger, kind, id]));
+    const known = await withTimeout(lookUp, lookUpTimeoutMs, "Too slow").catch(() => undefined);
     return { name: id, ...rule, ...known, kind, id };
   }
 }
