@@ -54,7 +54,7 @@ export class WaitingNote {
     void stream?.complete(word).catch(() => undefined);
   }
 
-  /** The note's stream as a reply's: it has started, and starting it again leaves it as it is. */
+  /** The note's stream, as a reply's. */
   private takeOver(): OutboundStream | undefined {
     const stream = this.#stream;
     this.#stream = undefined;

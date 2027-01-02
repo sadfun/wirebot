@@ -52,8 +52,6 @@ export interface OpenRequest extends SessionOrigin {
   readonly starting?: Readonly<Record<string, OptionValue>>;
   /** A guest's message: nothing said in its session is kept. */
   readonly guest?: boolean;
-  /** Nobody can be asked: a scheduled run's session, or a task's it hands on. */
-  readonly unattended?: boolean;
 }
 
 type OptionValues = Readonly<Record<string, OptionValue | undefined>>;

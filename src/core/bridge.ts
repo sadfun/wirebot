@@ -1,8 +1,8 @@
 /**
  * The bridge between chats and agents: a message goes to its chat's agent,
  * a Wirebot command is answered here, and any other command goes to the
- * agent as written. Connectors parse commands and say who is the owner;
- * the bridge enforces it.
+ * agent as written. Connectors parse commands; the bridge decides what only
+ * the owner may send.
  */
 import type { AvailableCommand } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { Agents } from "../agents/registry.js";
@@ -441,7 +441,7 @@ export class Bridge implements Inbox {
       await message.responder.sendText(noWebAppText);
       return;
     }
-    const token = await browserAuth.issue({
+    const token = browserAuth.issue({
       owner: senderOf(message),
       conversation: messageConversation(message),
     });

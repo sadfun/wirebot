@@ -506,7 +506,7 @@ export class Conversations {
     return await this.holding(this.tryIdle(request.conversationKey), async () => {
       if ((await this.opened(request, ref)) === undefined) {
         const { name } = this.#agents.get(ref.agent);
-        throw new BridgeError(`${name} no longer has that session.`, "SESSION_NOT_FOUND");
+        throw new BridgeError(`${name} no longer has that session.`);
       }
       return await this.moveTo(request.conversationKey, ref);
     });

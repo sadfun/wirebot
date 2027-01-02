@@ -112,10 +112,6 @@ export class ReplyView {
     return this.#work.soFar;
   }
 
-  public start(): void {
-    this.publish();
-  }
-
   public apply(update: SessionUpdate): void {
     if (this.#ended) return;
     const event = known(update, "sessionUpdate");
@@ -343,7 +339,7 @@ export class ReplyView {
   }
 
   /** Show how far the reply is now, its text without the files it names. */
-  private publish(): void {
+  public publish(): void {
     if (this.unattended) return;
     const thought = [...this.#thoughts.values()].findLast((text) => text.trim().length > 0);
     const summary = this.#status ?? (thought === undefined ? undefined : lastParagraph(thought));
