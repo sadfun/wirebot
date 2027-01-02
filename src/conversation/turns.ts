@@ -7,6 +7,7 @@
 import type { ProviderReference } from "../core/channel.js";
 import type { Database } from "../storage/database.js";
 import type { ScheduledRunName } from "./invocation.js";
+import type { Message } from "./prompt.js";
 import type { SessionRef } from "./session.js";
 
 /** A scheduled run and the session it works in, which may not be its chat's. */
@@ -22,8 +23,11 @@ export interface Turn {
   readonly agent: string;
   /** The scheduled run whose turn it is. */
   readonly run?: RunSession | undefined;
-  /** It is no turn yet, but a person's message on its way: whoever is to send it takes it back when it is stopped. */
-  readonly isMessage?: true | undefined;
+  /**
+   * It is no turn yet, but a person's message on its way, which begins one or joins it: whoever is
+   * to send it takes it back when it is stopped.
+   */
+  readonly message?: Message | undefined;
   /** What was sent to it: its agent may not have it all. */
   readonly words: readonly string[];
   /** How many restarts in a row have cut it short. */
@@ -33,7 +37,7 @@ export interface Turn {
 /** What is known of a turn before anything is sent to it. */
 export type NewTurn = Omit<Turn, "words" | "restarts">;
 
-/** One whose words are still to go to its agent: the last stop cut it short, or others work there first. */
+/** One that is still to go to its agent: the last stop cut it short, or others work there first. */
 export interface WaitingTurn extends Turn {
   readonly id: number;
 }
@@ -60,24 +64,27 @@ export function goOnText({ words }: Turn): string {
   return [goOn, ...words].join("\n\n");
 }
 
-/** A turn, be it one that waits, and not a message on its way. */
-const isBegun = "(state = 'working' or turn ->> 'isMessage' is null)";
+/**
+ * A turn, be it one that waits, and not a message on its way. One that the last
+ * stop left (`isLeft`) is on its way again once it is taken up.
+ */
+const isBegun = "(state = 'working' or turn ->> 'message' is null or turn ->> 'isLeft')";
 
 /**
  * A turn is `waiting` until its words are on their way to its agent, and then
- * `working`. A stop of Wirebot has it wait again, for the words that have it go
- * on. Messages that come before those begin a turn beside it, whose end is not
- * its own.
+ * `working`: one row from the first to the last, so that their order is that in
+ * which they came. A stop of Wirebot has it wait again, for the words that have
+ * it go on. Messages that come before those begin a turn beside it, whose end is
+ * not its own.
  */
 export class Turns {
   readonly #database: Database;
-  /** Those that the last stop of Wirebot cut short. */
+  /** Those that the last stop of Wirebot cut short, and the messages that waited as it came. */
   public readonly cutShort: readonly WaitingTurn[];
 
   public constructor(database: Database) {
     this.#database = database;
-    // A message that waited goes on as a turn from here: nobody else is about to send it.
-    database.run("update turns set state = 'waiting', turn = json_remove(turn, '$.isMessage')");
+    database.run("update turns set state = 'waiting', turn = json_set(turn, '$.isLeft', true)");
     this.cutShort = database.documents("select json_set(turn, '$.id', id) from turns order by id");
   }
 
@@ -87,8 +94,9 @@ export class Turns {
    */
   public take({ id }: WaitingTurn): boolean {
     return this.#database.run(
-      `update turns set turn = json_set(turn, '$.restarts', (turn ->> 'restarts') + 1)
-       where id = $id`,
+      `update turns set turn = json_set(
+         json_remove(turn, '$.isLeft'), '$.restarts', (turn ->> 'restarts') + 1
+       ) where id = $id`,
       { id },
     );
   }
@@ -98,17 +106,9 @@ export class Turns {
     return this.#database.run("update turns set state = 'working' where id = $id", { id });
   }
 
-  /** The words of a waiting turn are others now, as a voice message's once it is heard. Nothing to one that was given up. */
-  public reword({ id }: WaitingTurn, words: string): void {
-    this.#database.run(
-      "update turns set turn = json_set(turn, '$.words', json_array($words)) where id = $id",
-      { id, words },
-    );
-  }
-
-  /** Give up a turn that waits. */
+  /** Give up a turn while it waits. */
   public giveUp({ id }: WaitingTurn): void {
-    this.#database.run("delete from turns where id = $id", { id });
+    this.#database.run("delete from turns where id = $id and state = 'waiting'", { id });
   }
 
   /**
@@ -123,8 +123,8 @@ export class Turns {
   }
 
   /** Put a turn on record ahead of its words' going out: a restart then sends them, and a stop takes them back. */
-  public wait(turn: NewTurn, words: string): WaitingTurn {
-    const waiting: Turn = { ...turn, words: [words], restarts: 0 };
+  public wait(turn: NewTurn, ...words: readonly string[]): WaitingTurn {
+    const waiting: Turn = { ...turn, words, restarts: 0 };
     const [added] = this.#database.documents<number>(
       "insert into turns (turn, state) values ($turn, 'waiting') returning id",
       { turn: JSON.stringify(waiting) },
@@ -132,12 +132,20 @@ export class Turns {
     return { ...waiting, id: added as number };
   }
 
-  /** Words are on their way to a turn, which begins with them or takes them in. */
-  public sent(turn: NewTurn, words: string): void {
+  /** Words are on their way to a turn, which begins with them or takes them in. The message they are has `waited` for that. */
+  public sent(turn: NewTurn, words: string, waited?: WaitingTurn): void {
     const takesIn = `update turns set turn = json_insert(turn, '$.words[#]', $words)
       where id = (select max(id) from turns where key = $key and state = 'working')`;
-    if (this.#database.run(takesIn, { key: turn.key, words })) return;
-    this.goesOn(this.wait(turn, words));
+    if (this.#database.run(takesIn, { key: turn.key, words })) {
+      if (waited !== undefined) this.giveUp(waited);
+      return;
+    }
+    const begun: Turn = { ...turn, words: [words], restarts: 0 };
+    this.#database.run(
+      `insert into turns (id, turn, state) values ($id, $turn, 'working')
+       on conflict do update set turn = $turn, state = 'working'`,
+      { id: waited?.id ?? null, turn: JSON.stringify(begun) },
+    );
   }
 
   /** A turn has ended; false when it had before. One that waits still goes on: a message came before it. */
