@@ -43,15 +43,6 @@ const atHand = {
   annotations: { destructiveHint: false, openWorldHint: false },
 };
 
-/** What a tool answers when the agent's turn is over with it. Claude then ends the turn there; others read it. */
-export class LastResult {
-  public readonly text: string;
-
-  public constructor(text: string) {
-    this.text = text;
-  }
-}
-
 interface Granted {
   /** Settles once the agent has opened it, which may be after the agent asked for its tools. */
   readonly session: Promise<LiveSession>;
@@ -87,12 +78,6 @@ export class WirebotMcpServer implements ToolAccess {
             async (input: Record<string, unknown>) => {
               try {
                 const result = await tool.execute(input, await session);
-                if (result instanceof LastResult) {
-                  return {
-                    content: [{ type: "text" as const, text: result.text }],
-                    _meta: { "claude/endTurn": true },
-                  };
-                }
                 const text = typeof result === "string" ? result : JSON.stringify(result, null, 2);
                 return { content: [{ type: "text" as const, text }] };
               } catch (error) {

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { CallToolResult, DiscoverResult, ListToolsResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { LiveSession } from "../src/conversation/session.js";
-import { LastResult, WirebotMcpServer, wirebotTool } from "../src/mcp/server.js";
+import { WirebotMcpServer, wirebotTool } from "../src/mcp/server.js";
 import { Logger } from "../src/shared/logger.js";
 
 const logger = new Logger("error");
@@ -116,7 +116,7 @@ describe("Wirebot's MCP server", () => {
         description: name,
         atHand: name === "send",
         inputSchema: z.strictObject({}),
-        execute: async () => new LastResult("Sent."),
+        execute: async () => "Sent.",
       });
     server.start([tool("other")], new Map([["telegram", tool("send")]]));
     const session = Promise.resolve({} as LiveSession);
@@ -135,10 +135,7 @@ describe("Wirebot's MCP server", () => {
       expect(other).not.toHaveProperty("annotations");
       expect((await tools("thread")).map(({ name }) => name)).toEqual(["other"]);
       const call = { name: "send", arguments: {} };
-      // Claude ends its turn there.
-      expect((await request(server, "bot", "tools/call", call)).body.result._meta).toMatchObject({
-        "claude/endTurn": true,
-      });
+      expect((await request(server, "bot", "tools/call", call)).body.result.isError).not.toBe(true);
       expect((await request(server, "thread", "tools/call", call)).body.result).toBeUndefined();
     } finally {
       await server.stop();

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import type { MessagingChannel } from "../core/channel.js";
-import { LastResult, type WirebotTool, wirebotTool } from "../mcp/server.js";
+import { type WirebotTool, wirebotTool } from "../mcp/server.js";
 import { KeyedSerialQueue } from "../shared/async.js";
 import { BridgeError } from "../shared/errors.js";
 import { takeAttachments } from "./attachments.js";
@@ -23,7 +23,6 @@ export interface SendToolOptions {
 
 interface Input {
   readonly text: string;
-  readonly end_turn?: boolean | undefined;
   readonly silent?: boolean | undefined;
 }
 
@@ -34,12 +33,6 @@ const schema = z.strictObject({
     .min(1)
     .describe(
       `The message, in Markdown: short and to the point, as to a colleague. To send files with it, name each on a line of its own, <attach path="artifacts/report.pdf"/>, by its path from the workspace or its full path in ${tmpdir()}.`,
-    ),
-  end_turn: z
-    .boolean()
-    .optional()
-    .describe(
-      "True on the last message of your turn, once all else is done and sent: the turn ends with it.",
     ),
 });
 const silentSchema = schema.extend({
@@ -62,7 +55,7 @@ export function sendTool(
     atHand: true,
     inputSchema: channel.sendsSilently === true ? silentSchema : schema,
     execute: async (input, session) => {
-      const { text: written, silent, end_turn: isLast } = input as unknown as Input;
+      const { text: written, silent } = input as unknown as Input;
       const { text, paths } = takeAttachments(written);
       const chat = session.origin.conversationKey;
       return await sending.run(chat, async () => {
@@ -83,7 +76,7 @@ export function sendTool(
           session.sent({ text, files: delivered(files, lost) }, invocation);
           const missing = [unattached, lostText(lost)].filter(Boolean).join(" ");
           if (missing.length > 0) return `Sent, but not whole. ${missing}`;
-          return isLast === true ? new LastResult("Sent. End your turn here.") : "Sent.";
+          return "Sent.";
         } finally {
           void rm(staging, { recursive: true, force: true }).catch(() => undefined);
         }

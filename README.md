@@ -290,7 +290,7 @@ In a group chat, a channel or a thread, the agent is told who wrote each message
 - **Thread mode**, the default, shows you the agent's session as it is: it thinks and works before your eyes, and what it writes last is its reply.
 - In **bot mode** you see none of that. The agent writes to you with a tool, `send_to_user`, in short messages and when it has something to say: that it is on it, what it found, where it is stuck. Whatever else it writes stays its own. Once you have written, the bot is shown typing until its first message, and with Claude before each further one. The agent can send one without a sound when it can wait. Slack lets a bot do neither.
 
-Some things reach you in both modes: questions and permission requests, errors, the output of a provider's own command such as Claude's `/context`, and the last message of a scheduled run. So does an answer to a guest. A session keeps the mode it began in: send `/new` to change an open chat. In bot mode there is no **Stop** button, as nothing shows the work: `/stop` does the same.
+Some things reach you in both modes: questions and permission requests, errors, the output of a provider's own command such as Claude's `/context`, and the last message of a scheduled run. A guest is always answered as in thread mode. A session keeps the mode it began in: send `/new` to change an open chat. In bot mode there is no **Stop** button, as nothing shows the work: `/stop` does the same.
 
 ### Questions and permission requests
 
