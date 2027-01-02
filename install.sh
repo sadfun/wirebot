@@ -197,7 +197,6 @@ ask_secret() { # input stays hidden; validation against the API is the feedback
   IFS='' read -r REPLY </dev/tty || REPLY=''
   { stty echo </dev/tty; } 2>/dev/null || true
   printf '\n'
-  REPLY=$(printf '%s' "$REPLY" | tr -d '[:space:]')
 }
 
 confirm() { # confirm QUESTION Y|N. With --yes the default answers.
@@ -218,10 +217,26 @@ retry() {
   warn "$1"
 }
 
+# want KEY ASK QUESTION CHECK: a setting, asked for with ASK until CHECK takes it. One that came
+# from a flag, the environment or an earlier .env is checked too. CHECK says in ERR what is wrong.
+want() {
+  while :; do
+    eval "want_value=\$$1"
+    if [ -z "$want_value" ]; then
+      [ "$AUTO" != 1 ] || die "With --yes, give $1 too (see --help)."
+      "$2" "$3"
+      eval "$1=\$(strip_spaces \"\$REPLY\")"
+    fi
+    ! "$4" || return 0
+    retry "$ERR"
+    eval "$1=''"
+  done
+}
+
 # ── HTTP + the little JSON we need ───────────────────────────────────────────
 
-# call URL [HEADER] [POST-DATA] → HTTP_CODE, HTTP_BODY. The URL and header go
-# through a curl config on stdin so tokens never appear in the process list.
+# http URL [HEADER] [POST-DATA] → the reply, and its status on a line after it. The URL and header
+# go through a curl config on stdin so tokens never appear in the process list.
 http() {
   {
     printf 'url = "%s"\n' "$1"
@@ -233,7 +248,15 @@ parse_response() {
   HTTP_CODE=${1##*"$NL"}
   HTTP_BODY=${1%"$NL"*}
 }
-call() { parse_response "$(http "$@")"; }
+# call MESSENGER URL [HEADER] [POST-DATA] → HTTP_CODE, HTTP_BODY; fails, with the reason in ERR, when
+# the messenger does not answer.
+call() {
+  call_name=$1
+  shift
+  parse_response "$(http "$@")"
+  ERR="$call_name is unreachable (HTTP $HTTP_CODE). Try again."
+  [ "$HTTP_CODE" = 200 ]
+}
 
 # ponytail: regex scraping, not a JSON parser. Enough for the flat, known API
 # replies read here (first occurrence of a scalar key). Reach for jq if this
@@ -494,34 +517,29 @@ pull_image() {
 # ── Messengers ───────────────────────────────────────────────────────────────
 
 check_telegram() {
-  token_shaped "$TELEGRAM_BOT_TOKEN" || {
-    ERR="That does not look like a bot token. Copy it exactly from BotFather."
+  ERR="That does not look like a bot token. Copy it exactly from BotFather."
+  token_shaped "$TELEGRAM_BOT_TOKEN" || return
+  call Telegram "$TG_API/bot$TELEGRAM_BOT_TOKEN/getMe" || {
+    case $HTTP_CODE in # 401 for revoked tokens, 404 for malformed ones
+      401 | 404) ERR="Telegram rejected this token. Copy it exactly from BotFather." ;;
+    esac
     return 1
   }
-  call "$TG_API/bot$TELEGRAM_BOT_TOKEN/getMe"
-  case $HTTP_CODE in
-    200) ;;
-    401 | 404) # 401 for revoked tokens, 404 for malformed ones
-      ERR="Telegram rejected this token. Copy it exactly from BotFather."
-      return 1
-      ;;
-    *)
-      ERR="Telegram is unreachable (HTTP $HTTP_CODE). Try again."
-      return 1
-      ;;
-  esac
+  ERR="Telegram sent an unexpected reply. Try again."
   TG_BOT=$(json_str username)
-  [ -n "$TG_BOT" ] || {
-    ERR="Telegram sent an unexpected reply. Try again."
-    return 1
-  }
+  [ -n "$TG_BOT" ]
+}
+
+check_telegram_owner() {
+  ERR="The owner's Telegram user ID is a number like 123456789."
+  matches "$TELEGRAM_OWNER_ID" '^0*[1-9][0-9]*$'
 }
 
 # Learns the owner's numeric ID without asking for it: the owner messages the
 # bot and we read it from getUpdates. One update at a time keeps the
 # scraping honest.
 detect_telegram_owner() {
-  call "$TG_API/bot$TELEGRAM_BOT_TOKEN/deleteWebhook?drop_pending_updates=true"
+  call Telegram "$TG_API/bot$TELEGRAM_BOT_TOKEN/deleteWebhook?drop_pending_updates=true" || true
   printf '\n'
   say "The bot will answer only you, its owner. Open this link and press ${BOLD}Start$RESET"
   say "(or send any message if you have chatted with it before):"
@@ -554,84 +572,50 @@ detect_telegram_owner() {
     tg_offset=$((tg_update + 1))
   done
   warn "No message arrived."
-  while :; do
-    ask "Your numeric Telegram user ID (@userinfobot tells you)"
-    TELEGRAM_OWNER_ID=$(strip_spaces "$REPLY")
-    ! matches "$TELEGRAM_OWNER_ID" '^0*[1-9][0-9]*$' || return 0
-    warn "That should be a number like 123456789."
-  done
 }
 
 setup_telegram() {
-  [ "$AUTO" != 1 ] || [ -n "$TELEGRAM_OWNER_ID" ] ||
-    die "Telegram needs --telegram-token and --telegram-owner-id together when using --yes."
   if [ -z "$TELEGRAM_BOT_TOKEN" ]; then
     say "1. Open ${BOLD}@BotFather$RESET in Telegram: ${CYAN}https://t.me/BotFather$RESET"
     say "2. Send ${BOLD}/newbot$RESET, pick a name and a username."
     say "3. Copy the token it gives you."
     printf '\n'
   fi
-  while :; do
-    if [ -z "$TELEGRAM_BOT_TOKEN" ]; then
-      ask_secret "Bot token from @BotFather"
-      TELEGRAM_BOT_TOKEN=$REPLY
-    fi
-    ! check_telegram || break
-    retry "$ERR"
-    TELEGRAM_BOT_TOKEN=''
-  done
+  want TELEGRAM_BOT_TOKEN ask_secret "Bot token from @BotFather" check_telegram
   ok "Connected to @$TG_BOT"
-  [ -n "$TELEGRAM_OWNER_ID" ] || detect_telegram_owner
-  matches "$TELEGRAM_OWNER_ID" '^0*[1-9][0-9]*$' ||
-    die "The owner's Telegram user ID must be a number, got: $TELEGRAM_OWNER_ID"
+  [ "$AUTO" = 1 ] || [ -n "$TELEGRAM_OWNER_ID" ] || detect_telegram_owner
+  want TELEGRAM_OWNER_ID ask "Your numeric Telegram user ID (@userinfobot tells you)" check_telegram_owner
   ok "Telegram's owner is $TELEGRAM_OWNER_ID"
 }
 
 check_slack_app() {
-  case $SLACK_APP_TOKEN in
-    xapp-*) token_shaped "$SLACK_APP_TOKEN" ;;
-    *) false ;;
-  esac || {
-    ERR="App-level tokens start with xapp-"
-    return 1
-  }
-  call https://slack.com/api/apps.connections.open "Authorization: Bearer $SLACK_APP_TOKEN" ""
-  [ "$HTTP_CODE" = 200 ] || {
-    ERR="Slack is unreachable (HTTP $HTTP_CODE). Try again."
-    return 1
-  }
-  json_true ok || {
-    ERR="Slack rejected this app token ($(json_str error)). It must be an app-level token (xapp-…) with connections:write."
-    return 1
-  }
+  ERR="App-level tokens start with xapp-"
+  matches "$SLACK_APP_TOKEN" '^xapp-' && token_shaped "$SLACK_APP_TOKEN" || return
+  call Slack https://slack.com/api/apps.connections.open "Authorization: Bearer $SLACK_APP_TOKEN" "" || return
+  ERR="Slack rejected this app token ($(json_str error)). It must be an app-level token (xapp-…) with connections:write."
+  json_true ok
 }
 
 check_slack_bot() {
-  token_shaped "$SLACK_BOT_TOKEN" || {
-    ERR="That does not look like a Slack token."
-    return 1
-  }
-  call https://slack.com/api/auth.test "Authorization: Bearer $SLACK_BOT_TOKEN" ""
-  [ "$HTTP_CODE" = 200 ] || {
-    ERR="Slack is unreachable (HTTP $HTTP_CODE). Try again."
-    return 1
-  }
+  ERR="That does not look like a Slack token."
+  token_shaped "$SLACK_BOT_TOKEN" || return
+  call Slack https://slack.com/api/auth.test "Authorization: Bearer $SLACK_BOT_TOKEN" "" || return
+  ERR="Slack rejected this bot token ($(json_str error)). Copy the Bot User OAuth Token (xoxb-…)."
   # A user token passes auth.test too, but carries no bot_id.
-  json_true ok && [ -n "$(json_str bot_id)" ] || {
-    ERR="Slack rejected this bot token ($(json_str error)). Copy the Bot User OAuth Token (xoxb-…)."
-    return 1
-  }
+  json_true ok && [ -n "$(json_str bot_id)" ] || return
   SLACK_TEAM=$(json_str team)
 }
 
-check_slack_member() { # one member ID must be a live human in this workspace
-  call "https://slack.com/api/users.info?user=$1" "Authorization: Bearer $SLACK_BOT_TOKEN"
+check_slack_owner() { # a live human in this workspace
+  ERR="Member IDs look like U0123ABCDEF."
+  matches "$SLACK_OWNER_ID" '^[UW][A-Z0-9]+$' || return
+  call Slack "https://slack.com/api/users.info?user=$SLACK_OWNER_ID" "Authorization: Bearer $SLACK_BOT_TOKEN" || return
+  slack_error=$(json_str error)
+  ERR="$SLACK_OWNER_ID is not a person in the $SLACK_TEAM workspace${slack_error:+ ($slack_error)}."
   json_true ok && ! json_true is_bot && ! json_true deleted
 }
 
 setup_slack() {
-  [ "$AUTO" != 1 ] || { [ -n "$SLACK_BOT_TOKEN" ] && [ -n "$SLACK_APP_TOKEN" ] && [ -n "$SLACK_OWNER_ID" ]; } ||
-    die "Slack needs --slack-bot-token, --slack-app-token and --slack-owner-id together when using --yes."
   if [ -z "$SLACK_APP_TOKEN" ] || [ -z "$SLACK_BOT_TOKEN" ]; then
     say "${BOLD}Create the Slack app.$RESET Everything is pre-filled: pick your workspace and click Create."
     link "$SLACK_MANIFEST_URL"
@@ -641,78 +625,40 @@ setup_slack() {
     say "${BOLD}App token.$RESET On the Basic Information page, scroll to App-Level Tokens >"
     say "Generate Token and Scopes, add ${BOLD}connections:write$RESET, and Generate."
   fi
-  while :; do
-    if [ -z "$SLACK_APP_TOKEN" ]; then
-      ask_secret "App-level token (xapp-…)"
-      SLACK_APP_TOKEN=$REPLY
-    fi
-    ! check_slack_app || break
-    retry "$ERR"
-    SLACK_APP_TOKEN=''
-  done
+  want SLACK_APP_TOKEN ask_secret "App-level token (xapp-…)" check_slack_app
   ok "App token works"
   if [ -z "$SLACK_BOT_TOKEN" ]; then
     printf '\n'
     say "${BOLD}Bot token.$RESET In the sidebar open OAuth & Permissions > Install to Workspace > Allow,"
     say "then copy the ${BOLD}Bot User OAuth Token$RESET."
   fi
-  while :; do
-    if [ -z "$SLACK_BOT_TOKEN" ]; then
-      ask_secret "Bot User OAuth Token (xoxb-…)"
-      SLACK_BOT_TOKEN=$REPLY
-    fi
-    ! check_slack_bot || break
-    retry "$ERR"
-    SLACK_BOT_TOKEN=''
-  done
+  want SLACK_BOT_TOKEN ask_secret "Bot User OAuth Token (xoxb-…)" check_slack_bot
   ok "Connected to the $SLACK_TEAM workspace"
   if [ -z "$SLACK_OWNER_ID" ]; then
     printf '\n'
     say "${BOLD}Who owns it?$RESET In Slack, open your profile > ⋯ > ${BOLD}Copy member ID$RESET (like U0123ABCDEF)."
     say "The bot answers you alone, until you let in others in its settings."
   fi
-  while :; do
-    [ -n "$SLACK_OWNER_ID" ] || {
-      ask "Your Slack member ID"
-      SLACK_OWNER_ID=$(strip_spaces "$REPLY")
-    }
-    if ! matches "$SLACK_OWNER_ID" '^[UW][A-Z0-9]+$'; then
-      ERR="Member IDs look like U0123ABCDEF."
-    elif ! check_slack_member "$SLACK_OWNER_ID"; then
-      slack_error=$(json_str error)
-      ERR="$SLACK_OWNER_ID is not a person in the $SLACK_TEAM workspace${slack_error:+ ($slack_error)}."
-    else
-      break
-    fi
-    retry "$ERR"
-    SLACK_OWNER_ID=''
-  done
+  want SLACK_OWNER_ID ask "Your Slack member ID" check_slack_owner
   ok "Slack's owner is $SLACK_OWNER_ID"
 }
 
 check_discord() {
-  token_shaped "$DISCORD_BOT_TOKEN" || {
-    ERR="That does not look like a Discord bot token."
+  ERR="That does not look like a Discord bot token."
+  token_shaped "$DISCORD_BOT_TOKEN" || return
+  call Discord https://discord.com/api/v10/applications/@me "Authorization: Bot $DISCORD_BOT_TOKEN" || {
+    [ "$HTTP_CODE" != 401 ] || ERR="Discord rejected this token. Copy the Bot Token from the developer portal."
     return 1
   }
-  call https://discord.com/api/v10/applications/@me "Authorization: Bot $DISCORD_BOT_TOKEN"
-  case $HTTP_CODE in
-    200) ;;
-    401)
-      ERR="Discord rejected this token. Copy the Bot Token from the developer portal."
-      return 1
-      ;;
-    *)
-      ERR="Discord is unreachable (HTTP $HTTP_CODE). Try again."
-      return 1
-      ;;
-  esac
-  ! json_true bot_require_code_grant || {
-    ERR="Disable \"Requires OAuth2 Code Grant\" on the Bot page, then try again."
-    return 1
-  }
+  ERR="Disable \"Requires OAuth2 Code Grant\" on the Bot page, then try again."
+  ! json_true bot_require_code_grant || return 1
   DISCORD_APP_ID=$(json_str id)
   DISCORD_APP=$(json_str name)
+}
+
+check_discord_owner() {
+  ERR="That doesn't look like a Discord user ID (17 to 20 digits)."
+  matches "$DISCORD_OWNER_ID" '^[0-9]{17,20}$'
 }
 
 # GATEWAY_MESSAGE_CONTENT is bit 18 of the application flags, its "limited"
@@ -720,33 +666,22 @@ check_discord() {
 # ponytail: tests every "flags" number in the reply, since scraping cannot tell
 # the application's from the nested bot user's. A false yes needs an
 # HTTP-interactions-only bot, which a bot made for Wirebot is not.
-message_content_bits() { [ $(($1 / 262144 % 4)) -ne 0 ]; }
 discord_intent_enabled() {
-  call https://discord.com/api/v10/applications/@me "Authorization: Bot $DISCORD_BOT_TOKEN"
+  check_discord || return
   for discord_flags in $(printf '%s' "$HTTP_BODY" | grep -o '"flags" *: *[0-9][0-9]*' | sed 's/.*: *//'); do
-    ! message_content_bits "$discord_flags" || return 0
+    [ $((discord_flags / 262144 % 4)) = 0 ] || return 0
   done
   return 1
 }
 
 setup_discord() {
-  [ "$AUTO" != 1 ] || [ -n "$DISCORD_OWNER_ID" ] ||
-    die "Discord needs --discord-token and --discord-owner-id together when using --yes."
   if [ -z "$DISCORD_BOT_TOKEN" ]; then
     say "${BOLD}Create the app.$RESET Name it anything: that is your bot's name."
     link "https://discord.com/developers/applications?new_application=true"
     say "Then on its ${BOLD}Bot$RESET page press ${BOLD}Reset Token$RESET and copy it."
     printf '\n'
   fi
-  while :; do
-    if [ -z "$DISCORD_BOT_TOKEN" ]; then
-      ask_secret "Bot token"
-      DISCORD_BOT_TOKEN=$REPLY
-    fi
-    ! check_discord || break
-    retry "$ERR"
-    DISCORD_BOT_TOKEN=''
-  done
+  want DISCORD_BOT_TOKEN ask_secret "Bot token" check_discord
   ok "Connected to the $DISCORD_APP application"
 
   if [ -z "$DISCORD_OWNER_ID" ]; then
@@ -755,15 +690,7 @@ setup_discord() {
     say "then right-click your profile > ${BOLD}Copy User ID$RESET. The bot answers you alone, until you let in"
     say "others in its settings."
   fi
-  while :; do
-    [ -n "$DISCORD_OWNER_ID" ] || {
-      ask "Your Discord user ID"
-      DISCORD_OWNER_ID=$(strip_spaces "$REPLY")
-    }
-    ! matches "$DISCORD_OWNER_ID" '^[0-9]{17,20}$' || break
-    retry "That doesn't look like a Discord user ID (17 to 20 digits)."
-    DISCORD_OWNER_ID=''
-  done
+  want DISCORD_OWNER_ID ask "Your Discord user ID" check_discord_owner
   ok "Discord's owner is $DISCORD_OWNER_ID"
 
   until discord_intent_enabled; do
@@ -783,27 +710,20 @@ setup_discord() {
   link "https://discord.com/oauth2/authorize?client_id=$DISCORD_APP_ID&scope=bot+applications.commands&permissions=$DISCORD_PERMISSIONS"
 }
 
+# Whether a messenger is set up by now.
+connected() { [ -n "$TG_BOT$SLACK_TEAM$DISCORD_APP" ]; }
+
 setup_channels() {
   # Whatever came from flags, the environment or an earlier .env gets verified.
-  channels=''
-  if [ -n "$TELEGRAM_BOT_TOKEN" ]; then
-    setup_telegram
-    channels="$channels Telegram"
-  fi
-  if [ -n "$SLACK_BOT_TOKEN$SLACK_APP_TOKEN" ]; then
-    setup_slack
-    channels="$channels Slack"
-  fi
-  if [ -n "$DISCORD_BOT_TOKEN" ]; then
-    setup_discord
-    channels="$channels Discord"
-  fi
+  [ -z "$TELEGRAM_BOT_TOKEN" ] || setup_telegram
+  [ -z "$SLACK_BOT_TOKEN$SLACK_APP_TOKEN" ] || setup_slack
+  [ -z "$DISCORD_BOT_TOKEN" ] || setup_discord
   if [ "$AUTO" = 1 ]; then
-    [ -n "$channels" ] || die "With --yes, configure at least one messenger (see --help)."
+    connected || die "With --yes, configure at least one messenger (see --help)."
     return
   fi
   while :; do
-    if [ -n "$channels" ]; then
+    if connected; then
       printf '\n'
       confirm "Connect another messenger?" N || return 0
     fi
@@ -814,9 +734,9 @@ setup_channels() {
     ask "Pick one" 1
     printf '\n'
     case $REPLY in
-      1 | [Tt]*) setup_telegram && channels="$channels Telegram" ;;
-      2 | [Ss]*) setup_slack && channels="$channels Slack" ;;
-      3 | [Dd]*) setup_discord && channels="$channels Discord" ;;
+      1 | [Tt]*) setup_telegram ;;
+      2 | [Ss]*) setup_slack ;;
+      3 | [Dd]*) setup_discord ;;
       *) warn "Type 1, 2 or 3." ;;
     esac
   done

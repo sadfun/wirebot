@@ -141,7 +141,7 @@ test("the installer says what is wrong with what it is given", async () => {
   expect(await wrong()).toContain("at least one messenger");
   expect(await wrong("--workspace=x")).toContain("Unknown option");
   const telegram = ["--telegram-token=1:good"];
-  expect(await wrong(...telegram)).toContain("--telegram-owner-id");
+  expect(await wrong(...telegram)).toContain("TELEGRAM_OWNER_ID");
   expect(await wrong(...telegram, "--telegram-owner-id=me")).toContain("number");
   expect(await wrong("--telegram-token=1:bad", "--telegram-owner-id=42")).toContain("BotFather");
   const slack = ["--slack-bot-token=xoxb-1", "--slack-app-token=xapp-1"];
