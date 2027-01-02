@@ -172,7 +172,7 @@ function AgentPicker(props: AgentPickerProps): ReactElement {
                 </span>
               )}
             </span>
-            <span className="agentCard-check" aria-hidden="true">
+            <span className="tile agentCard-check" aria-hidden="true">
               {selected ? <Check /> : undefined}
             </span>
           </button>

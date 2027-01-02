@@ -77,11 +77,11 @@ export function SignIn({ error }: { readonly error: string | undefined }): React
         <h1>Sign in to Wirebot</h1>
         <p className="signIn-lead">Manage your providers, skills, schedules and usage.</p>
         <ol className="stack signIn-steps">
-          <li className="signIn-step">
+          <li className="signIn-step tone-accent">
             Send <code>/web</code> to your bot in Telegram or in a direct message in Discord, or{" "}
             <code>/wirebot web</code> in a direct message in Slack.
           </li>
-          <li className="signIn-step">Open the private link it replies with.</li>
+          <li className="signIn-step tone-accent">Open the private link it replies with.</li>
         </ol>
         <p className="signIn-note">
           For Wirebot’s owner only. A link works once and expires in 5 minutes.

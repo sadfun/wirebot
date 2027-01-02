@@ -244,16 +244,20 @@ fieldset {
 }
 
 pre,
-code {
+code,
+.mono {
   font-family: var(--font-mono);
 }
 
 code {
+  padding: 0.08em 0.38em;
+  border-radius: 6px;
+  background: var(--fill);
   font-size: 0.9em;
+  overflow-wrap: anywhere;
 }
 
 .mono {
-  font-family: var(--font-mono);
   font-size: 0.92em;
 }
 
@@ -388,7 +392,8 @@ textarea,
 }
 
 /* A small square in a tint, around an icon or two letters. */
-.tile {
+.tile,
+.signIn-step::before {
   --icon: 17px;
   display: grid;
   width: var(--tile, 30px);
@@ -428,7 +433,6 @@ textarea,
 
 .screenBody {
   flex: 1;
-  min-width: 0;
   padding-top: 6px;
   padding-bottom: calc(112px + var(--safe-bottom));
 }
@@ -468,9 +472,9 @@ textarea,
 }
 
 .pageTitle {
+  --gutter: 20px;
   align-items: flex-end;
   gap: 16px;
-  --gutter: 20px;
   padding-top: 22px;
   padding-bottom: 16px;
 }
@@ -617,16 +621,6 @@ textarea,
   font-size: 13px;
   line-height: 1.5;
   color: var(--text-2);
-}
-
-.hint code,
-.callout code,
-.placeholder-description code,
-.signIn code {
-  padding: 0.08em 0.38em;
-  border-radius: 6px;
-  background: var(--fill);
-  overflow-wrap: anywhere;
 }
 
 .caption {
@@ -947,10 +941,6 @@ label.row-copy {
   cursor: pointer;
 }
 
-.row-skill .row-label {
-  white-space: nowrap;
-}
-
 .row-oneLine .row-detail {
   overflow: hidden;
   white-space: nowrap;
@@ -979,7 +969,6 @@ label.row-copy {
   --width: 51px;
   --height: 31px;
   width: var(--width);
-  height: var(--height);
   flex-shrink: 0;
   padding: 2px;
   border-radius: 999px;
@@ -1403,13 +1392,9 @@ input:is([type="date"], [type="time"]) {
 }
 
 .agentCard-check {
+  --tile: 22px;
   --icon: 13px;
   --stroke: 3;
-  display: grid;
-  width: 22px;
-  height: 22px;
-  flex-shrink: 0;
-  place-items: center;
   border: 1.5px solid var(--line-strong);
   border-radius: 999px;
 }
@@ -1777,19 +1762,22 @@ input:is([type="date"], [type="time"]) {
 
 .prose code {
   padding: 0.1em 0.38em;
-  border-radius: 6px;
-  background: var(--fill);
   font-size: 0.86em;
 }
 
+/* A file, or a piece of one in a text. */
+.source,
 .prose pre {
   padding: 14px 16px;
-  overflow-x: auto;
+  overflow: auto;
   border: 1px solid var(--line);
-  border-radius: 12px;
   background: var(--code-bg);
-  font-size: 13px;
   line-height: 1.6;
+}
+
+.prose pre {
+  border-radius: 12px;
+  font-size: 13px;
 }
 
 .prose pre code {
@@ -1834,13 +1822,8 @@ input:is([type="date"], [type="time"]) {
 }
 
 .source {
-  padding: 14px 16px;
-  overflow: auto;
-  border: 1px solid var(--line);
   border-radius: 14px;
-  background: var(--code-bg);
   font-size: 12.5px;
-  line-height: 1.6;
 }
 
 .imagePreview {
@@ -2053,8 +2036,8 @@ input:is([type="date"], [type="time"]) {
 }
 
 .editor-body {
-  min-height: 0;
   --gutter: 18px;
+  min-height: 0;
   padding-top: 14px;
   padding-bottom: 14px;
 }
@@ -2163,18 +2146,13 @@ input:is([type="date"], [type="time"]) {
 }
 
 .signIn-step::before {
+  --tile: 26px;
   position: absolute;
   top: -1px;
   left: 0;
-  display: grid;
-  width: 26px;
-  height: 26px;
-  place-items: center;
   border-radius: 999px;
-  background: var(--accent-soft);
   font-size: 13px;
   font-weight: 700;
-  color: var(--accent-text);
   content: counter(step);
 }
 
@@ -2210,10 +2188,7 @@ input:is([type="date"], [type="time"]) {
   grid-template-columns: 252px minmax(0, 1fr);
   overflow: hidden;
   font-size: 14px;
-}
-
-/* What is smaller than on a phone, whose sizes stand where each of these is used. */
-.desk {
+  /* What is smaller than on a phone, whose sizes stand where each of these is used. */
   --card-radius: 16px;
   --row-height: 50px;
   --row-padding: 10px 16px;
@@ -2525,7 +2500,6 @@ input:is([type="date"], [type="time"]) {
 
 .listCol-body .row-skill .row-label {
   line-height: inherit;
-  white-space: normal;
 }
 
 .pane {
