@@ -116,19 +116,30 @@ test("the installer asks until it has what works, and learns who the owner is fr
   expect(file("docker-compose.yml")).not.toContain("caddy");
 });
 
-test("the installer takes the owners from an .env of 0.6, and keeps its lines, but not a former owner", async () => {
-  const slack =
-    'SLACK_ALLOWED_USER_IDS="U0A, U0B"\nSLACK_ADMIN_USER_IDS=U0C,U0B\nSLACK_APP_TOKEN=xapp-1\n';
+test("the installer leaves the lists of an .env of 0.6 to Wirebot, and a former owner nothing", async () => {
+  const lists = 'SLACK_ALLOWED_USER_IDS="U0A, u0b"\nSLACK_ADMIN_USER_IDS=U0C,U0B\n';
   const { install, file } = server(
-    `# mine\nTELEGRAM_BOT_TOKEN=1:good\nTELEGRAM_ALLOWED_USER_IDS=42\nSLACK_BOT_TOKEN=xoxb-1\n${slack}`,
+    `# mine\nTELEGRAM_BOT_TOKEN=1:good\nTELEGRAM_ALLOWED_USER_IDS=42\nSLACK_BOT_TOKEN=xoxb-1\nSLACK_APP_TOKEN=xapp-1\n${lists}`,
   );
   const lines = (): string[] => file(".env").trim().split("\n").sort();
   const before = lines();
   expect(await install(["--yes"])).toStartWith("0 ");
-  const after = [...before, "TELEGRAM_OWNER_ID=42", "SLACK_OWNER_ID=U0B"].sort();
-  expect(lines()).toEqual(after);
+  expect(lines()).toEqual(before);
+  expect(await install(["--yes", "--telegram-owner-id=42"])).toStartWith("0 ");
+  expect(lines()).toEqual([...before, "TELEGRAM_OWNER_ID=42"].sort());
   expect(await install(["--yes", "--telegram-owner-id=43"])).toStartWith("0 ");
-  expect(lines()).toEqual(after.map((line) => line.replace("=42", "=43")));
+  expect(lines()).toEqual(
+    [...before, "TELEGRAM_OWNER_ID=42"].map((line) => line.replace("=42", "=43")).sort(),
+  );
+});
+
+test("the installer asks who owns a Slack that is open to everyone", async () => {
+  const { install } = server(
+    "SLACK_BOT_TOKEN=xoxb-1\nSLACK_APP_TOKEN=xapp-1\nSLACK_ALLOWED_USER_IDS=*\n",
+  );
+  const said = await install(["--yes"]);
+  expect(said).toStartWith("1 ");
+  expect(said).toContain("SLACK_OWNER_ID");
 });
 
 test("the installer says what is wrong with what it is given", async () => {

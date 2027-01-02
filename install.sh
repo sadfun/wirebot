@@ -233,6 +233,16 @@ want() {
   done
 }
 
+# want_owner NAME KEY QUESTION CHECK: a messenger's owner, unless Wirebot knows them from the lists of before.
+want_owner() {
+  if listed "$2"; then
+    ok "$1 keeps its owner and whom it lets in"
+  else
+    want "$2_OWNER_ID" ask "$3" "$4"
+    eval "ok \"$1's owner is \$$2_OWNER_ID\""
+  fi
+}
+
 # ── HTTP + the little JSON we need ───────────────────────────────────────────
 
 # http URL [HEADER] [POST-DATA] → the reply, and its status on a line after it. The URL and header
@@ -354,20 +364,11 @@ ensure_docker() {
   ok "Docker $(docker version -f '{{.Server.Version}}') with Compose $(docker compose version --short)"
 }
 
-# listed_owner MESSENGER → whom Wirebot takes for the owner by the lists in an .env of before 0.7 (accessOf in
-# src/config/env.ts): the first it lets in, of its admins if it has any. Slack's whole workspace, *, names nobody.
-listed_owner() {
-  tr -d "\"' " <.env | awk -F= -v name="$1" '
-    $1 == name "_ALLOWED_USER_IDS" { allowed = $2 }
-    $1 == name "_ADMIN_USER_IDS" { admins = $2 }
-    END {
-      count = split(admins == "" ? allowed : admins, ids, ",")
-      for (i = 1; i <= count; i++) {
-        if (ids[i] == "*" || (allowed != "*" && !index("," allowed ",", "," ids[i] ","))) continue
-        print ids[i]
-        exit
-      }
-    }'
+# listed KEY: whether no owner is named, and an .env of before 0.7 lists whom the bot lets in. Wirebot takes one of
+# them for the owner (accessOf in src/config/env.ts). Slack's whole workspace, *, names nobody.
+listed() {
+  eval "[ -z \"\$$1_OWNER_ID\" ]" && grep -Eqs "^$1_ALLOWED_USER_IDS=." .env &&
+    grep -Eqs "^$1_(ADMIN_USER_IDS=.|ALLOWED_USER_IDS=[^*]+$)" .env
 }
 
 load_env() {
@@ -375,8 +376,7 @@ load_env() {
   for env_key in $MANAGED; do
     eval "env_value=\$$env_key"
     [ -z "$env_value" ] || continue
-    env_value=$(sed -n "s/^$env_key=//p" .env | head -n 1)
-    case $env_key in *_OWNER_ID) [ -n "$env_value" ] || env_value=$(listed_owner "${env_key%_OWNER_ID}") ;; esac
+    env_value=$(sed -n "s/^$env_key=//p" .env | tail -n 1)
     eval "$env_key=\$env_value"
   done
   info "Found an existing .env; keeping its settings unless you change them."
@@ -593,9 +593,8 @@ setup_telegram() {
   fi
   want TELEGRAM_BOT_TOKEN ask_secret "Bot token from @BotFather" check_telegram
   ok "Connected to @$TG_BOT"
-  [ "$AUTO" = 1 ] || [ -n "$TELEGRAM_OWNER_ID" ] || detect_telegram_owner
-  want TELEGRAM_OWNER_ID ask "Your numeric Telegram user ID (@userinfobot tells you)" check_telegram_owner
-  ok "Telegram's owner is $TELEGRAM_OWNER_ID"
+  [ "$AUTO" = 1 ] || [ -n "$TELEGRAM_OWNER_ID" ] || listed TELEGRAM || detect_telegram_owner
+  want_owner Telegram TELEGRAM "Your numeric Telegram user ID (@userinfobot tells you)" check_telegram_owner
 }
 
 check_slack_app() {
@@ -644,13 +643,12 @@ setup_slack() {
   fi
   want SLACK_BOT_TOKEN ask_secret "Bot User OAuth Token (xoxb-…)" check_slack_bot
   ok "Connected to the $SLACK_TEAM workspace"
-  if [ -z "$SLACK_OWNER_ID" ]; then
+  if [ -z "$SLACK_OWNER_ID" ] && ! listed SLACK; then
     printf '\n'
     say "${BOLD}Who owns it?$RESET In Slack, open your profile > ⋯ > ${BOLD}Copy member ID$RESET (like U0123ABCDEF)."
     say "The bot answers you alone, until you let in others in its settings."
   fi
-  want SLACK_OWNER_ID ask "Your Slack member ID" check_slack_owner
-  ok "Slack's owner is $SLACK_OWNER_ID"
+  want_owner Slack SLACK "Your Slack member ID" check_slack_owner
 }
 
 check_discord() {
@@ -694,14 +692,13 @@ setup_discord() {
   want DISCORD_BOT_TOKEN ask_secret "Bot token" check_discord
   ok "Connected to the $DISCORD_APP application"
 
-  if [ -z "$DISCORD_OWNER_ID" ]; then
+  if [ -z "$DISCORD_OWNER_ID" ] && ! listed DISCORD; then
     printf '\n'
     say "${BOLD}Who owns it?$RESET In Discord: Settings > Advanced > enable Developer Mode,"
     say "then right-click your profile > ${BOLD}Copy User ID$RESET. The bot answers you alone, until you let in"
     say "others in its settings."
   fi
-  want DISCORD_OWNER_ID ask "Your Discord user ID" check_discord_owner
-  ok "Discord's owner is $DISCORD_OWNER_ID"
+  want_owner Discord DISCORD "Your Discord user ID" check_discord_owner
 
   until discord_intent_enabled; do
     if [ "$AUTO" = 1 ]; then
