@@ -8,7 +8,7 @@ import {
   selectValues,
 } from "../acp/options.js";
 import { compactTruncate } from "../shared/text.js";
-import type { WorkUnderWay } from "./service.js";
+import type { LiveSession } from "./session.js";
 import type { UsableModes } from "./task-modes.js";
 import type { Task } from "./tasks.js";
 
@@ -93,12 +93,14 @@ export function describedTask(task: Task, agentName: string, readOnly: boolean):
 }
 
 /** How far a working task is, and what it waits for. Its agent may not have begun: then nothing of it. */
-export function describedWork(work: WorkUnderWay | undefined, waitsForTasks: boolean): object {
-  const waitsFor = work?.waitsForPerson
-    ? "the person, who was asked something"
-    : work === undefined && waitsForTasks
-      ? "tasks it handed on"
-      : undefined;
+export function describedWork(session: LiveSession | undefined, waitsForTasks: boolean): object {
+  const work = session?.soFar;
+  const waitsFor =
+    work !== undefined && session?.waitsForPerson
+      ? "the person, who was asked something"
+      : work === undefined && waitsForTasks
+        ? "tasks it handed on"
+        : undefined;
   return {
     ...(waitsFor === undefined ? {} : { waits_for: waitsFor }),
     ...(work === undefined ? {} : { steps: work.steps, latest_steps: work.latest }),

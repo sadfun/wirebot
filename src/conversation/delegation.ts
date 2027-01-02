@@ -459,7 +459,7 @@ export class Delegations {
       // Stopped or ended meanwhile, they ended with it: whatever it does now is not theirs to end.
       if (read || this.isStopping || !this.goesOn(task)) return;
       // Stopped before there was a reply to end, which would have said so.
-      if (!conversations.worksIn(chatOf(task))) {
+      if (!conversations.live(chatOf(task))?.busy) {
         await this.ended(task, { state: "stopped", reason: undefined });
       }
     } catch (error) {
@@ -467,7 +467,7 @@ export class Delegations {
       const reason = errorMessage(error);
       if (goesOn !== undefined) turns.giveUp(goesOn);
       // What it was at already goes on, and ends the task.
-      if (conversations.worksIn(chatOf(task))) await this.notTaken(task, said.text, reason);
+      if (conversations.live(chatOf(task))?.busy) await this.notTaken(task, said.text, reason);
       else await this.failed(task, reason);
     }
   }
@@ -496,7 +496,7 @@ export class Delegations {
     await session.idle();
     while (this.#sending.has(id)) {
       await this.#sending.get(id);
-      await this.#options.conversations.idle(chat);
+      await this.#options.conversations.live(chat)?.idle();
     }
     if (this.#latest.get(id) !== reply) return;
     this.#latest.delete(id);
@@ -549,7 +549,9 @@ export class Delegations {
    */
   private works(task: Task): boolean {
     if (task.state === "working") return true;
-    return task.opened === undefined && this.#options.conversations.worksIn(chatOf(task));
+    return (
+      task.opened === undefined && this.#options.conversations.live(chatOf(task))?.busy === true
+    );
   }
 
   /**
@@ -815,12 +817,12 @@ export class Delegations {
       return { ...this.described(task), ...(last && { last_message: last }) };
     }
     const waitsForTasks = this.#tasks.workingFrom(chat).length > 0;
-    const work = this.#options.conversations.workUnderWay(chat);
-    return { ...this.described(task), ...describedWork(work, waitsForTasks) };
+    const session = this.#options.conversations.live(chat);
+    return { ...this.described(task), ...describedWork(session, waitsForTasks) };
   }
 
   private lastStep(task: Task): object {
-    const work = this.#options.conversations.workUnderWay(chatOf(task));
+    const work = this.#options.conversations.live(chatOf(task))?.soFar;
     const at = task.state === "working" ? work?.latest.at(-1)?.at : undefined;
     return at === undefined ? {} : { last_step_at: at };
   }

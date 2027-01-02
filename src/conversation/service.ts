@@ -54,7 +54,6 @@ import {
   transcribingNote,
   WaitingNote,
 } from "./waiting.js";
-import type { WorkSoFar } from "./work-log.js";
 
 type Lease = Readonly<{ release: () => void }>;
 
@@ -129,11 +128,6 @@ export interface RunAnswer {
   readonly agent: string;
   readonly sessionId: string;
   readonly model?: string | undefined;
-}
-
-/** What the chat's session does now. */
-export interface WorkUnderWay extends WorkSoFar {
-  readonly waitsForPerson: boolean;
 }
 
 /** What became of words told to a scheduled run: whether its session took them, and how the turn they began ended. */
@@ -426,28 +420,11 @@ export class Conversations {
     });
   }
 
-  /** Whether the chat's session is working. A scheduled run of the chat's may be beside it, in its own. */
-  public worksIn(conversationKey: string): boolean {
+  /** The chat's session when it is open. A scheduled run of the chat's may be open beside it, in its own. */
+  public live(conversationKey: string): LiveSession | undefined {
     return this.#sessions
       .of(conversationKey)
-      .some(({ busy, ref }) => busy && this.isCurrent(conversationKey, ref));
-  }
-
-  /** How far the work of the chat's session is; undefined when it is at none. */
-  public workUnderWay(conversationKey: string): WorkUnderWay | undefined {
-    const session = this.#sessions
-      .of(conversationKey)
       .find(({ ref }) => this.isCurrent(conversationKey, ref));
-    const soFar = session?.soFar;
-    if (session === undefined || soFar === undefined) return undefined;
-    return { ...soFar, waitsForPerson: session.waitsForPerson };
-  }
-
-  /** Once what the chat's agents do now has ended. */
-  public async idle(conversationKey: string): Promise<void> {
-    await Promise.all(
-      this.#sessions.of(conversationKey).map(async (session) => await session.idle()),
-    );
   }
 
   /**
@@ -933,7 +910,7 @@ export class Conversations {
    * not work. A cron run may, in one of its own.
    */
   private tryIdle(conversationKey: string): Lease | undefined {
-    return this.worksIn(conversationKey) ? undefined : this.#lanes.tryAcquire(conversationKey);
+    return this.live(conversationKey)?.busy ? undefined : this.#lanes.tryAcquire(conversationKey);
   }
 
   /** Change the chat while holding its lane; refused when the lane could not be had. */
