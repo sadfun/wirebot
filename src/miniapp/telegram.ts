@@ -48,9 +48,11 @@ export const nativeTelegramNavigation = telegramReady && webApp?.BackButton !== 
 /** Whether Telegram can show its user their own people and groups to choose from. */
 export const canAskInTelegram = webApp?.requestChat !== undefined && webApp.isVersionAtLeast("9.6");
 
-/** Open the window the bot prepared as `request`; resolves with whether the user chose. */
-export async function askInTelegram(request: string): Promise<boolean> {
-  return await new Promise((resolve) => webApp?.requestChat?.(request, resolve));
+/** Open the window the bot prepared as `request`. Not to be waited for: some clients never answer. */
+export function askInTelegram(request: string, onChosen: () => void): void {
+  webApp?.requestChat?.(request, (isChosen) => {
+    if (isChosen) onChosen();
+  });
 }
 
 /** Paints Telegram's own header and bars in the app's background, which the stylesheet owns. */

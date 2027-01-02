@@ -10,17 +10,22 @@ import { isAbsolute } from "node:path";
 import { GrammyError } from "grammy";
 import type { Chat, KeyboardButton, Message } from "grammy/types";
 import type { Admission, Directory, Known, RuleKind, Subject } from "../../core/access.js";
+import { withTimeout } from "../../shared/async.js";
+import { trimInsertionOrdered } from "../../shared/collections.js";
 import { type FileSource, telegramFileUrl } from "./inbound-files.js";
 import { personName } from "./names.js";
 
 const pictureTimeoutMs = 10_000;
+/** A group is shown without its size rather than late. */
+const membersTimeoutMs = 1_500;
+const rememberedWindows = 20;
 
 export class TelegramDirectory implements Directory {
   public readonly kinds = ["person", "chat"] as const;
   readonly #source: FileSource;
   readonly #admission: Admission;
-  /** The window prepared last. Not to be guessed: an agent can have the bot ask for people too. */
-  #asked: number | undefined;
+  /** The windows prepared and not answered. Not to be guessed: an agent can have the bot ask for people too. */
+  readonly #asked = new Set<string>();
 
   public constructor(source: FileSource, admission: Admission) {
     this.#source = source;
@@ -51,17 +56,17 @@ export class TelegramDirectory implements Directory {
       Number(this.#admission.owner),
       requestButton(kind, requestId),
     );
-    this.#asked = requestId;
+    this.#asked.add(String(requestId));
+    trimInsertionOrdered(this.#asked, rememberedWindows);
     return id;
   }
 
   /** Let in whom a message of the owner's names, if it answers what `askOwner` prepared; says whether it does. */
   public take({ from, chat, users_shared: people, chat_shared: group }: Message): boolean {
     const { owner } = this.#admission;
-    const requestId = people?.request_id ?? group?.request_id;
-    if (requestId === undefined || requestId !== this.#asked) return false;
+    const requestId = String(people?.request_id ?? group?.request_id);
     if (String(from?.id) !== owner || String(chat.id) !== owner) return false;
-    this.#asked = undefined;
+    if (!this.#asked.delete(requestId)) return false;
     for (const { user_id, first_name = "", last_name, username } of people?.users ?? []) {
       const id = String(user_id);
       const name = [first_name, last_name].filter(Boolean).join(" ") || username || id;
@@ -92,8 +97,11 @@ export class TelegramDirectory implements Directory {
   }
 
   private async members(chatId: number): Promise<string | undefined> {
-    const count = await this.#source.api.getChatMemberCount(chatId).catch(() => undefined);
-    return count === undefined ? undefined : `${count} members`;
+    const count = this.#source.api.getChatMemberCount(chatId);
+    return await withTimeout(count, membersTimeoutMs, "Too slow").then(
+      (members) => `${members} members`,
+      () => undefined,
+    );
   }
 
   /** The picture itself, not where it is: its address has the bot's token in it. */

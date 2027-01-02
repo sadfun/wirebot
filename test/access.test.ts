@@ -166,13 +166,13 @@ test("Telegram's own window lets in whom the owner chooses, once, and no one an 
     },
   });
   const requestId = await ask("person");
+  const group = { request_id: await ask("chat"), chat_id: -100, title: "Team" };
   expect(answer(1, people(requestId + 1))).toBe(false);
   expect(answer(2, people(requestId))).toBe(false);
   expect(answer(1, { text: "hello" })).toBe(false);
   expect(access.rules("telegram")).toEqual([]);
   expect(answer(1, people(requestId))).toBe(true);
   expect(answer(1, people(requestId))).toBe(false);
-  const group = { request_id: await ask("chat"), chat_id: -100, title: "Team" };
   expect(answer(1, { chat_shared: group })).toBe(true);
   expect(access.rules("telegram")).toEqual([
     { kind: "person", id: "2", name: "Anna K" },

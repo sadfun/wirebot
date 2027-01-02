@@ -100,7 +100,7 @@ function MessengerSection({ access, busy, change }: MessengerSectionProps): Reac
   /** Taken off the list here; they stay in sight, to be put back, until the page is left. */
   const [taken, setTaken] = useState<readonly Known[]>([]);
   const out = taken.filter((known) => !rules.some((rule) => isSame(rule, known)));
-  const shown = [...rules, ...out.map((known) => ({ ...known, fixed: false }))].toSorted(
+  const shown = [...rules, ...out.map((known) => ({ ...known, fixed: false }))].sort(
     (left, right) =>
       kinds.indexOf(left.kind) - kinds.indexOf(right.kind) || left.name.localeCompare(right.name),
   );
@@ -139,7 +139,7 @@ function MessengerSection({ access, busy, change }: MessengerSectionProps): Reac
               tone={isOut ? "muted" : undefined}
               before={<Face known={rule} />}
               label={rule.name}
-              detail={isOut ? "Not let in any more" : facts}
+              detail={isOut ? "Taken off the list" : facts}
               after={
                 fixed ? (
                   <Badge>Set in .env</Badge>
@@ -259,34 +259,33 @@ function Finder({ access, busy, change }: MessengerSectionProps): ReactElement {
                 )}
               </div>
             ) : (
-              kinds
-                .filter((kind) => found.some((known) => known.kind === kind))
-                .map((kind) => (
-                  <fieldset key={kind}>
-                    <legend className="finder-kind">
-                      <strong>{capitalize(kindWords[kind].name)}</strong> {kindWords[kind].effect}
-                    </legend>
-                    {found
-                      .filter((known) => known.kind === kind)
-                      .map((known) => (
-                        <RowButton
-                          key={known.id}
-                          before={<Face known={known} />}
-                          label={known.name}
-                          detail={known.detail}
-                          after={
-                            isWide(known) ? (
-                              <Badge tone="warning">Everyone</Badge>
-                            ) : (
-                              <UserPlus className="row-chevron" aria-hidden="true" />
-                            )
-                          }
-                          disabled={busy}
-                          onClick={() => pick(known)}
-                        />
-                      ))}
-                  </fieldset>
-                ))
+              // The likeliest comes first, with its kind: Enter takes it.
+              [...new Set(found.map(({ kind }) => kind))].map((kind) => (
+                <fieldset key={kind}>
+                  <legend className="finder-kind">
+                    <strong>{capitalize(kindWords[kind].name)}</strong> {kindWords[kind].effect}
+                  </legend>
+                  {found
+                    .filter((known) => known.kind === kind)
+                    .map((known) => (
+                      <RowButton
+                        key={known.id}
+                        before={<Face known={known} />}
+                        label={known.name}
+                        detail={known.detail}
+                        after={
+                          isWide(known) ? (
+                            <Badge tone="warning">Everyone</Badge>
+                          ) : (
+                            <UserPlus className="row-chevron" aria-hidden="true" />
+                          )
+                        }
+                        disabled={busy}
+                        onClick={() => pick(known)}
+                      />
+                    ))}
+                </fieldset>
+              ))
             )}
           </div>
         ) : undefined}
@@ -313,34 +312,30 @@ const looksForChosen = 8;
 /** Telegram's own window with the owner's people and groups, which no bot can search. */
 function TelegramWindow({ access, busy, change }: MessengerSectionProps): ReactElement {
   const { messenger, rules } = access;
-  const choose = async (kind: RuleKind): Promise<AccessView> => {
-    const isChosen = await askInTelegram(await requestAccessAsk(messenger, kind));
-    for (let looks = 1; isChosen && looks <= looksForChosen; looks += 1) {
+  const look = async (): Promise<AccessView> => {
+    for (let looks = 1; looks <= looksForChosen; looks += 1) {
       await sleep(1_000);
       const view = await requestAccess();
       const now = view.messengers.find((other) => other.messenger === messenger)?.rules ?? [];
       if (now.some((rule) => !rules.some((known) => isSame(rule, known)))) return view;
     }
-    if (isChosen) throw new Error("Nobody was added. Whom you chose may be let in already.");
-    return await requestAccess();
+    throw new Error(
+      "Nobody new is on the list yet. Whom you chose may be let in already, or Telegram is slow: open this page again in a minute.",
+    );
+  };
+  const choose = (kind: RuleKind): void => {
+    void change(async () => {
+      askInTelegram(await requestAccessAsk(messenger, kind), () => void change(look));
+      return await requestAccess();
+    });
   };
   return (
     <div className="finder-window">
-      <Button
-        variant="secondary"
-        size="s"
-        disabled={busy}
-        onClick={() => void change(async () => await choose("person"))}
-      >
+      <Button variant="secondary" size="s" disabled={busy} onClick={() => choose("person")}>
         <UserPlus aria-hidden="true" />
         Choose people…
       </Button>
-      <Button
-        variant="secondary"
-        size="s"
-        disabled={busy}
-        onClick={() => void change(async () => await choose("chat"))}
-      >
+      <Button variant="secondary" size="s" disabled={busy} onClick={() => choose("chat")}>
         <MessagesSquare aria-hidden="true" />
         Choose a group…
       </Button>
