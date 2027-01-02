@@ -4,8 +4,16 @@
  * its bundled files. Phones use Instructions/Files tabs; desktop shows the
  * instructions beside an expandable file tree.
  */
-import { BookOpen, ChevronRight, File, FileText, Folder, Sparkles } from "lucide-react";
-import { type ReactElement, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import {
+  BookOpen,
+  ChevronRight,
+  File,
+  FileText,
+  Folder,
+  type LucideIcon,
+  Sparkles,
+} from "lucide-react";
+import { type ReactElement, type ReactNode, useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { SharedSkill } from "../agents/shared.js";
@@ -171,44 +179,27 @@ function filterSkills(skills: readonly SharedSkill[], query: string): readonly S
   );
 }
 
-type DirectoryCache = ReadonlyMap<string, AsyncState<SkillDirectory>>;
+/** The listings of the directories that were opened, by path. One opened again stays in sight while it is asked for. */
+type Directories = ReadonlyMap<string, AsyncState<SkillDirectory>>;
 
-/** Lazily loaded directory listings for one skill, keyed by path. */
-function useDirectoryCache(skill: string): {
-  readonly directories: DirectoryCache;
-  readonly load: (path: string) => void;
+/** The directories of one skill, the same while the caller lives; the top one is open from the start. */
+function useDirectories(skill: string): {
+  readonly directories: Directories;
+  readonly open: (path: string) => void;
 } {
-  const [directories, setDirectories] = useState<DirectoryCache>(new Map());
-  const skillRef = useRef(skill);
-  skillRef.current = skill;
-  const load = useCallback(
-    (path: string): void => {
-      setDirectories((current) => (current.has(path) ? current : new Map(current).set(path, {})));
-      void call("skillResource", { skill, path })
-        .then((resource) => {
-          if (resource.type !== "directory") throw new Error("This path is not a directory.");
-          if (skillRef.current !== skill) return;
-          setDirectories((current) => new Map(current).set(path, { value: resource }));
-        })
-        .catch((error: unknown) => {
-          if (skillRef.current !== skill) return;
-          setDirectories((current) => new Map(current).set(path, { error }));
-        });
-    },
-    [skill],
-  );
-  useEffect(() => load(""), [load]);
-  return { directories, load };
-}
-
-function useSkillDocument(skill: string): AsyncState<SkillFile> {
-  return useAsync(async (): Promise<SkillFile> => {
-    const resource = await call("skillResource", { skill, path: "SKILL.md" });
-    if (resource.type !== "file" || resource.encoding !== "utf8") {
-      throw new Error("SKILL.md is not a readable text file.");
-    }
-    return resource;
-  }, [skill]);
+  const [directories, setDirectories] = useState<Directories>(new Map());
+  const open = (path: string): void => {
+    const keep = (listing: AsyncState<SkillDirectory>): void =>
+      setDirectories((current) => new Map(current).set(path, listing));
+    void call("skillResource", { skill, path })
+      .then((resource) => {
+        if (resource.type !== "directory") throw new Error("This path is not a directory.");
+        keep({ value: resource });
+      })
+      .catch((error: unknown) => keep({ error }));
+  };
+  useEffect(() => open(""), []);
+  return { directories, open };
 }
 
 function useSkillFile(skill: string, path: string | undefined): AsyncState<SkillFile> {
@@ -228,15 +219,14 @@ function SkillDetailMobile({ skill }: { readonly skill: SharedSkill }): ReactEle
   const [tab, setTab] = useState<"instructions" | "files">("instructions");
   const [directoryPath, setDirectoryPath] = useState("");
   const [previewPath, setPreviewPath] = useState<string>();
-  const document = useSkillDocument(skill.name);
-  const { directories, load } = useDirectoryCache(skill.name);
+  const document = useSkillFile(skill.name, "SKILL.md");
+  const { directories, open } = useDirectories(skill.name);
   const preview = useSkillFile(skill.name, previewPath);
-  const root = directories.get("");
-  const listing = directories.get(directoryPath);
-  useEffect(() => {
-    if (!directories.has(directoryPath)) load(directoryPath);
-  }, [directories, directoryPath, load]);
-  const count = root?.value?.entries.length;
+  const count = directories.get("")?.value?.entries.length;
+  const openDirectory = (path: string): void => {
+    setDirectoryPath(path);
+    open(path);
+  };
   const crumbParts = directoryPath.split("/").filter((part) => part.length > 0);
   return (
     <>
@@ -245,7 +235,7 @@ function SkillDetailMobile({ skill }: { readonly skill: SharedSkill }): ReactEle
         subtitle={skill.builtIn ? "Built into Wirebot" : "Yours"}
         back={skillsPage}
         onBack={
-          directoryPath === "" ? undefined : () => setDirectoryPath(parentDirectory(directoryPath))
+          directoryPath === "" ? undefined : () => openDirectory(parentDirectory(directoryPath))
         }
         intro={
           <div className="skillIntro">
@@ -274,7 +264,7 @@ function SkillDetailMobile({ skill }: { readonly skill: SharedSkill }): ReactEle
             <section className="section">
               {crumbParts.length === 0 ? undefined : (
                 <div className="crumbsSmall">
-                  <button type="button" className="linkButton" onClick={() => setDirectoryPath("")}>
+                  <button type="button" className="linkButton" onClick={() => openDirectory("")}>
                     {skill.name}
                   </button>
                   {crumbParts.map((part, index) => {
@@ -289,7 +279,7 @@ function SkillDetailMobile({ skill }: { readonly skill: SharedSkill }): ReactEle
                           <button
                             type="button"
                             className="linkButton"
-                            onClick={() => setDirectoryPath(path)}
+                            onClick={() => openDirectory(path)}
                           >
                             {part}
                           </button>
@@ -300,8 +290,8 @@ function SkillDetailMobile({ skill }: { readonly skill: SharedSkill }): ReactEle
                 </div>
               )}
               <DirectoryList
-                listing={listing}
-                onDirectory={setDirectoryPath}
+                listing={directories.get(directoryPath)}
+                onDirectory={openDirectory}
                 onFile={setPreviewPath}
               />
             </section>
@@ -315,11 +305,7 @@ function SkillDetailMobile({ skill }: { readonly skill: SharedSkill }): ReactEle
       {previewPath === undefined ? undefined : (
         <Sheet
           title={previewPath.split("/").at(-1) ?? previewPath}
-          description={
-            preview.value === undefined
-              ? previewPath
-              : `${formatBytes(preview.value.size)} · ${preview.value.mediaType}`
-          }
+          description={preview.value === undefined ? previewPath : sizeAndType(preview.value)}
           className="sheet-preview"
           onClose={() => setPreviewPath(undefined)}
         >
@@ -339,62 +325,60 @@ function DirectoryList({
   readonly onDirectory: (path: string) => void;
   readonly onFile: (path: string) => void;
 }): ReactElement {
-  if (listing?.error !== undefined) {
-    return <Banner header="Couldn’t open this folder" subheader={messageOf(listing.error)} />;
-  }
-  if (listing?.value === undefined) {
-    return (
-      <div className="resourceLoading">
-        <Spinner />
-      </div>
-    );
-  }
-  if (listing.value.entries.length === 0) return <Hint>This folder is empty.</Hint>;
   return (
-    <Group>
-      {listing.value.entries.map((entry) => (
-        <RowButton
-          key={entry.path}
-          before={<EntryIcon entry={entry} />}
-          label={entry.name}
-          value={entry.type === "file" && entry.size !== null ? formatBytes(entry.size) : undefined}
-          chevron
-          onClick={() =>
-            entry.type === "directory" ? onDirectory(entry.path) : onFile(entry.path)
-          }
-        />
-      ))}
-    </Group>
+    <Loaded state={listing} failed="Couldn’t open this folder">
+      {({ entries }) =>
+        entries.length === 0 ? (
+          <Hint>This folder is empty.</Hint>
+        ) : (
+          <Group>
+            {entries.map((entry) => (
+              <RowButton
+                key={entry.path}
+                before={<EntryIcon entry={entry} />}
+                label={entry.name}
+                value={
+                  entry.type === "file" && entry.size !== null ? formatBytes(entry.size) : undefined
+                }
+                chevron
+                onClick={() =>
+                  entry.type === "directory" ? onDirectory(entry.path) : onFile(entry.path)
+                }
+              />
+            ))}
+          </Group>
+        )
+      }
+    </Loaded>
   );
 }
 
+function iconOf({ type, name }: SkillDirectoryEntry): LucideIcon {
+  if (type === "directory") return Folder;
+  return name.toLowerCase().endsWith(".md") ? FileText : File;
+}
+
 function EntryIcon({ entry }: { readonly entry: SkillDirectoryEntry }): ReactElement {
-  if (entry.type === "directory") return <IconTile icon={Folder} tone="amber" />;
-  return entry.name.toLowerCase().endsWith(".md") ? (
-    <IconTile icon={FileText} tone="blue" />
-  ) : (
-    <IconTile icon={File} tone="gray" />
+  const icon = iconOf(entry);
+  return (
+    <IconTile icon={icon} tone={icon === Folder ? "amber" : icon === FileText ? "blue" : "gray"} />
   );
 }
 
 function SkillDetailDesktop({ skill }: { readonly skill: SharedSkill }): ReactElement {
   const [selectedPath, setSelectedPath] = useState<string>();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-  const document = useSkillDocument(skill.name);
-  const { directories, load } = useDirectoryCache(skill.name);
+  const document = useSkillFile(skill.name, "SKILL.md");
+  const { directories, open } = useDirectories(skill.name);
   const file = useSkillFile(skill.name, selectedPath);
-  const root = directories.get("");
-  const count = root?.value?.entries.length;
+  const count = directories.get("")?.value?.entries.length;
   const toggle = (path: string): void => {
-    setExpanded((current) => {
-      const next = new Set(current);
-      if (next.has(path)) next.delete(path);
-      else {
-        next.add(path);
-        load(path);
-      }
-      return next;
-    });
+    const next = new Set(expanded);
+    if (!next.delete(path)) {
+      next.add(path);
+      open(path);
+    }
+    setExpanded(next);
   };
   const choose = (path: string): void => setSelectedPath(path === "SKILL.md" ? undefined : path);
   return (
@@ -428,9 +412,7 @@ function SkillDetailDesktop({ skill }: { readonly skill: SharedSkill }): ReactEl
               <>
                 <div className="skillDesk-fileHead">
                   <span className="mono">{selectedPath}</span>
-                  {file.value === undefined ? undefined : (
-                    <span>{`${formatBytes(file.value.size)} · ${file.value.mediaType}`}</span>
-                  )}
+                  {file.value === undefined ? undefined : <span>{sizeAndType(file.value)}</span>}
                 </div>
                 <FilePreview file={file} />
               </>
@@ -439,25 +421,15 @@ function SkillDetailDesktop({ skill }: { readonly skill: SharedSkill }): ReactEl
         </main>
         <aside className="tree" aria-label="Skill files">
           <div className="tree-label">Files</div>
-          {root?.error !== undefined ? (
-            <div className="tree-note">{messageOf(root.error)}</div>
-          ) : root?.value === undefined ? (
-            <div className="tree-note">
-              <Spinner />
-            </div>
-          ) : root.value.entries.length === 0 ? (
-            <div className="tree-note">This skill has no bundled files.</div>
-          ) : (
-            <TreeLevel
-              entries={root.value.entries}
-              depth={0}
-              directories={directories}
-              expanded={expanded}
-              selectedPath={selectedPath ?? "SKILL.md"}
-              onToggle={toggle}
-              onChoose={choose}
-            />
-          )}
+          <TreeLevel
+            path=""
+            depth={0}
+            directories={directories}
+            expanded={expanded}
+            selectedPath={selectedPath ?? "SKILL.md"}
+            onToggle={toggle}
+            onChoose={choose}
+          />
         </aside>
       </div>
     </>
@@ -465,9 +437,10 @@ function SkillDetailDesktop({ skill }: { readonly skill: SharedSkill }): ReactEl
 }
 
 interface TreeLevelProps {
-  readonly entries: readonly SkillDirectoryEntry[];
+  /** The directory whose entries these are. */
+  readonly path: string;
   readonly depth: number;
-  readonly directories: DirectoryCache;
+  readonly directories: Directories;
   readonly expanded: ReadonlySet<string>;
   readonly selectedPath: string;
   readonly onToggle: (path: string) => void;
@@ -475,19 +448,38 @@ interface TreeLevelProps {
 }
 
 function TreeLevel(props: TreeLevelProps): ReactElement {
+  const { depth } = props;
+  const listing = props.directories.get(props.path);
+  const entries = listing?.value?.entries ?? [];
+  const indent = { paddingLeft: `${6 + depth * 14}px` };
+  if (entries.length === 0) {
+    return (
+      <div className="tree-note" style={depth === 0 ? undefined : indent}>
+        {listing === undefined ? (
+          <Spinner />
+        ) : listing.error !== undefined ? (
+          messageOf(listing.error)
+        ) : depth === 0 ? (
+          "This skill has no bundled files."
+        ) : (
+          "Empty folder"
+        )}
+      </div>
+    );
+  }
   return (
     <>
-      {props.entries.map((entry) => {
+      {entries.map((entry) => {
         const isDirectory = entry.type === "directory";
-        const open = isDirectory && props.expanded.has(entry.path);
-        const listing = open ? props.directories.get(entry.path) : undefined;
+        const isOpen = isDirectory && props.expanded.has(entry.path);
+        const Icon = iconOf(entry);
         return (
           <div key={entry.path}>
             <button
               type="button"
               className={cn("tree-row", props.selectedPath === entry.path && "tree-selected")}
-              style={{ paddingLeft: `${6 + props.depth * 14}px` }}
-              aria-expanded={isDirectory ? open : undefined}
+              style={indent}
+              aria-expanded={isDirectory ? isOpen : undefined}
               aria-current={props.selectedPath === entry.path ? "true" : undefined}
               onClick={() =>
                 isDirectory ? props.onToggle(entry.path) : props.onChoose(entry.path)
@@ -495,38 +487,19 @@ function TreeLevel(props: TreeLevelProps): ReactElement {
             >
               <span className="tree-glyph" aria-hidden="true">
                 {isDirectory ? (
-                  <ChevronRight className={cn("tree-chevron", open && "tree-chevronOpen")} />
+                  <ChevronRight className={cn("tree-chevron", isOpen && "tree-chevronOpen")} />
                 ) : undefined}
               </span>
-              {isDirectory ? (
-                <Folder className="tree-icon tree-iconFolder" aria-hidden="true" />
-              ) : entry.name.toLowerCase().endsWith(".md") ? (
-                <FileText className="tree-icon" aria-hidden="true" />
-              ) : (
-                <File className="tree-icon" aria-hidden="true" />
-              )}
+              <Icon
+                className={cn("tree-icon", isDirectory && "tree-iconFolder")}
+                aria-hidden="true"
+              />
               <span className="tree-name">{entry.name}</span>
               {entry.type === "file" && entry.size !== null ? (
                 <span className="tree-size">{formatBytes(entry.size)}</span>
               ) : undefined}
             </button>
-            {open ? (
-              listing?.error !== undefined ? (
-                <div className="tree-note" style={{ paddingLeft: `${20 + props.depth * 14}px` }}>
-                  {messageOf(listing.error)}
-                </div>
-              ) : listing?.value === undefined ? (
-                <div className="tree-note" style={{ paddingLeft: `${20 + props.depth * 14}px` }}>
-                  <Spinner />
-                </div>
-              ) : listing.value.entries.length === 0 ? (
-                <div className="tree-note" style={{ paddingLeft: `${20 + props.depth * 14}px` }}>
-                  Empty folder
-                </div>
-              ) : (
-                <TreeLevel {...props} entries={listing.value.entries} depth={props.depth + 1} />
-              )
-            ) : undefined}
+            {isOpen ? <TreeLevel {...props} path={entry.path} depth={depth + 1} /> : undefined}
           </div>
         );
       })}
@@ -534,47 +507,63 @@ function TreeLevel(props: TreeLevelProps): ReactElement {
   );
 }
 
-function Instructions({ document }: { readonly document: AsyncState<SkillFile> }): ReactElement {
-  if (document.error !== undefined) {
-    return <Banner header="Couldn’t read SKILL.md" subheader={messageOf(document.error)} />;
-  }
-  if (document.value === undefined) {
-    return (
-      <div className="resourceLoading">
-        <Spinner />
-      </div>
-    );
-  }
-  return renderMarkdown(document.value.content, true);
+interface LoadedProps<Value> {
+  readonly state: AsyncState<Value> | undefined;
+  /** What to say when it did not come. */
+  readonly failed: string;
+  readonly children: (value: Value) => ReactNode;
 }
 
-function FilePreview({ file }: { readonly file: AsyncState<SkillFile> }): ReactNode {
-  if (file.error !== undefined) {
-    return <Banner header="Couldn’t preview this file" subheader={messageOf(file.error)} />;
+/** What a page waits for, once it is here. */
+function Loaded<Value>({ state, failed, children }: LoadedProps<Value>): ReactNode {
+  if (state?.error !== undefined) {
+    return <Banner header={failed} subheader={messageOf(state.error)} />;
   }
-  const value = file.value;
-  if (value === undefined) {
-    return (
-      <div className="resourceLoading">
-        <Spinner />
-      </div>
-    );
-  }
-  if (value.encoding === "utf8") {
-    return value.mediaType === "text/markdown" || value.path.toLowerCase().endsWith(".md") ? (
-      renderMarkdown(value.content)
-    ) : (
-      <pre className="source">{value.content}</pre>
-    );
-  }
-  if (value.mediaType.startsWith("image/")) {
-    return (
-      <div className="imagePreview">
-        <img src={`data:${value.mediaType};base64,${value.content}`} alt={value.path} />
-      </div>
-    );
-  }
-  return <Hint>This binary file can be browsed, but it cannot be previewed here.</Hint>;
+  if (state?.value !== undefined) return children(state.value);
+  return (
+    <div className="resourceLoading">
+      <Spinner />
+    </div>
+  );
+}
+
+function Instructions({ document }: { readonly document: AsyncState<SkillFile> }): ReactElement {
+  const failed = "Couldn’t read SKILL.md";
+  return (
+    <Loaded state={document} failed={failed}>
+      {({ encoding, content }) =>
+        encoding === "utf8" ? (
+          renderMarkdown(content, true)
+        ) : (
+          <Banner header={failed} subheader="SKILL.md is not a readable text file." />
+        )
+      }
+    </Loaded>
+  );
+}
+
+function FilePreview({ file }: { readonly file: AsyncState<SkillFile> }): ReactElement {
+  return (
+    <Loaded state={file} failed="Couldn’t preview this file">
+      {({ path, mediaType, encoding, content }) => {
+        if (encoding === "utf8") {
+          return mediaType === "text/markdown" || path.toLowerCase().endsWith(".md") ? (
+            renderMarkdown(content)
+          ) : (
+            <pre className="source">{content}</pre>
+          );
+        }
+        if (mediaType.startsWith("image/")) {
+          return (
+            <div className="imagePreview">
+              <img src={`data:${mediaType};base64,${content}`} alt={path} />
+            </div>
+          );
+        }
+        return <Hint>This binary file can be browsed, but it cannot be previewed here.</Hint>;
+      }}
+    </Loaded>
+  );
 }
 
 function renderMarkdown(content: string, stripFrontmatter = false): ReactElement {
@@ -589,13 +578,15 @@ function renderMarkdown(content: string, stripFrontmatter = false): ReactElement
 }
 
 function parentDirectory(path: string): string {
-  const parts = path.split("/").filter((part) => part.length > 0);
-  parts.pop();
-  return parts.join("/");
+  return path.split("/").slice(0, -1).join("/");
 }
 
 function fileCount(count: number): string {
   return `${count} ${count === 1 ? "file" : "files"}`;
+}
+
+function sizeAndType({ size, mediaType }: SkillFile): string {
+  return `${formatBytes(size)} · ${mediaType}`;
 }
 
 function formatBytes(bytes: number): string {
