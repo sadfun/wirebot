@@ -65,20 +65,6 @@ export function telegramSendParameters(place: TelegramPlace): TelegramSendParame
   }
 }
 
-/** The same for a draft or a chat action, which take a topic alone. */
-export function telegramActivityParameters(
-  place: TelegramPlace,
-): Readonly<{ message_thread_id?: number }> {
-  const { destination } = place;
-  switch (destination.kind) {
-    case "topic":
-      return { message_thread_id: destination.messageThreadId };
-    case "chat":
-    case "directMessagesTopic":
-      return {};
-  }
-}
-
 /** Where a message is, by the parameters a send there takes, and whose it is: for an agent that calls the API itself. */
 export function telegramIds(
   place: TelegramPlace,

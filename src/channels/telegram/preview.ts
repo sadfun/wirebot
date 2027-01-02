@@ -16,7 +16,7 @@ import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { formatThinkingBlock } from "../progress.js";
 import type { DraftBudget, DraftTraffic, HeldPreview } from "./draft-traffic.js";
-import { isPersonalChat, type TelegramPlace, telegramActivityParameters } from "./place.js";
+import { isPersonalChat, type TelegramPlace, telegramSendParameters } from "./place.js";
 import type { TelegramPoster } from "./poster.js";
 import type { TelegramAnswering } from "./responder.js";
 
@@ -218,7 +218,7 @@ export class TelegramReplyStream implements OutboundStream, HeldPreview {
           ...(reply.length === 0 ? [] : [{ type: "paragraph" as const, text: reply }]),
         ],
       },
-      { ...telegramActivityParameters(this.#place), can_stop: true },
+      { ...telegramSendParameters(this.#place), can_stop: true },
       draftTimeout(),
     );
   }
@@ -228,7 +228,7 @@ export class TelegramReplyStream implements OutboundStream, HeldPreview {
       this.#place.chatId,
       this.#draftId,
       (text || heading).slice(-plainTextShown),
-      { ...telegramActivityParameters(this.#place), can_stop: true },
+      { ...telegramSendParameters(this.#place), can_stop: true },
       draftTimeout(),
     );
   }
@@ -261,7 +261,7 @@ export class TelegramReplyStream implements OutboundStream, HeldPreview {
 
   private async sendActivity(action: "typing" | "upload_document"): Promise<void> {
     await this.#api
-      .sendChatAction(this.#place.chatId, action, telegramActivityParameters(this.#place))
+      .sendChatAction(this.#place.chatId, action, telegramSendParameters(this.#place))
       .catch(() => undefined);
   }
 }
