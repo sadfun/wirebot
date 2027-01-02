@@ -701,7 +701,8 @@ export class Conversations {
         await this.#sessions.title(session, work.title);
         const blocks = await promptBlocks(said.text, [], work.context);
         // Checked with nothing awaited before the prompt: once sent, a stop cancels the session's work.
-        if (opening.signal.aborted || work.signal.aborted) throw stoppedBefore();
+        const isStopped = opening.signal.aborted || work.signal.aborted || this.#stopping;
+        if (isStopped) throw stoppedBefore();
         const prompt = { blocks, said, briefed: undefined, kept };
         const sent = await this.dispatch(session, prompt, invocation);
         // It has begun: that its agent does not take it in is how it ends.

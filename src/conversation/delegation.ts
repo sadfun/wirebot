@@ -113,7 +113,8 @@ export class Delegations {
   public start(connector: string): void {
     for (const turn of this.#options.turns.cutShort) {
       if (turn.connector !== connector) continue;
-      this.inOrder(turn, async (isAllowed) => await this.goOn(turn, isAllowed));
+      const going = this.inOrder(turn, async (isAllowed) => await this.goOn(turn, isAllowed));
+      if (turn.run !== undefined) this.#options.runMessages.goesOn(turn.key, going);
     }
     for (const task of this.#tasks.untold()) {
       if (task.from.connector === connector) this.tellAfterRestart(task);
@@ -125,11 +126,11 @@ export class Delegations {
    * hears of its tasks after that, however long the messenger takes to say
    * whether one's owner is let in.
    */
-  private inOrder(
+  private async inOrder(
     { chat, owner }: Pick<Address, "chat" | "owner">,
     goOn: (isAllowed: boolean) => Promise<void>,
-  ): void {
-    this.inBackground(async () => {
+  ): Promise<void> {
+    await this.inBackground(async () => {
       // In an object: the next would wait for the whole of it otherwise, not for its place in the chat.
       const { going } = await this.#afterRestart.run(chat, async () => {
         const isAllowed = await this.#options.mayGoOn(owner, this.#tasks.personChat(chat));
@@ -140,8 +141,8 @@ export class Delegations {
   }
 
   /** Begun once what is being written is kept. */
-  private inBackground(work: () => Promise<void>): void {
-    void Promise.resolve()
+  private async inBackground(work: () => Promise<void>): Promise<void> {
+    await Promise.resolve()
       .then(work)
       .catch((error: unknown) => {
         this.#options.logger.error("Could not see to a task or a turn", error);
@@ -231,7 +232,7 @@ export class Delegations {
   /** Its giver goes on with it only while its owner may use Wirebot; a later start looks again. */
   private tellAfterRestart(task: Task): void {
     const { logger } = this.#options;
-    this.inOrder(task.from, async (isAllowed) => {
+    void this.inOrder(task.from, async (isAllowed) => {
       if (isAllowed) await this.report(task);
       else logger.warn("Left a task alone: its owner is not allowed any more", { task: task.id });
     });
@@ -348,7 +349,7 @@ export class Delegations {
       this.#tasks.change(task.id, resumed);
       return conversations.waiting(requestOf(resumed), said, this.invocationOf(resumed));
     });
-    this.inBackground(async () => await this.send(resumed, said, turn));
+    void this.inBackground(async () => await this.send(resumed, said, turn));
     return this.told(resumed);
   }
 
@@ -401,7 +402,7 @@ export class Delegations {
       this.letGo(chat, forGood);
     });
     // Not waited for: whoever is told of it may be busy.
-    if (isWorking) this.inBackground(async () => await this.report(own));
+    if (isWorking) void this.inBackground(async () => await this.report(own));
     return isWorking || stopped;
   }
 
@@ -475,7 +476,7 @@ export class Delegations {
     if (end.state === "done" && this.goesOn(task)) return;
     this.end(task, end, last.at);
     const { runsOn } = session;
-    this.inBackground(async () => await this.report(task, runsOn));
+    void this.inBackground(async () => await this.report(task, runsOn));
   }
 
   private async failed(task: Task, reason: string): Promise<void> {

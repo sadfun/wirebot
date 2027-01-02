@@ -96,6 +96,13 @@ export class RunMessages {
     });
   }
 
+  /** A turn of a run's that a restart cut short is among the runs at work until it has gone on, or not. */
+  public goesOn(key: string, going: Promise<void>): void {
+    const { atWork } = this.#options.store;
+    atWork.add(key);
+    void going.finally(() => atWork.delete(key));
+  }
+
   /** End a run, or a further turn of one's, that a restart cut short and that does not go on. */
   public async giveUp(place: RunPlace, key: string): Promise<void> {
     const { turns, store } = this.#options;
