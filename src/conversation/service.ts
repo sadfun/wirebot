@@ -413,14 +413,6 @@ export class Conversations {
     return (await this.stop(conversationKey)) || waiting;
   }
 
-  /** Let go of a chat that never began. */
-  private forget(conversationKey: string): void {
-    this.#storage.transaction(() => {
-      this.#store.forget(conversationKey);
-      this.#turns.endIn(conversationKey);
-    });
-  }
-
   /** The chat's session when it is open. A scheduled run of the chat's may be open beside it, in its own. */
   public live(conversationKey: string): LiveSession | undefined {
     return this.#sessions
@@ -456,7 +448,10 @@ export class Conversations {
   /** Move the chat to a session it can continue, such as a scheduled run's. */
   public async activate(request: ChatRequest, ref: SessionRef): Promise<boolean> {
     return await this.holding(this.tryIdle(request.conversationKey), async () => {
-      await this.reopened(request, ref);
+      if ((await this.opened(request, ref)) === undefined) {
+        const { name } = this.#agents.get(ref.agent);
+        throw new BridgeError(`${name} no longer has that session.`, "SESSION_NOT_FOUND");
+      }
       return await this.moveTo(request.conversationKey, ref);
     });
   }
@@ -675,7 +670,10 @@ export class Conversations {
       return session;
     } catch (error) {
       if (session !== undefined) {
-        this.forget(key);
+        this.#storage.transaction(() => {
+          this.#store.forget(key);
+          this.#turns.endIn(key);
+        });
         await this.#sessions.discard(session);
       }
       throw error;
@@ -1194,18 +1192,6 @@ export class Conversations {
         if (!session.busy) await this.#sessions.letGo(session);
       }),
     );
-  }
-
-  /** A session the chat moves to, open: one its agent no longer has is refused. */
-  private async reopened(request: ChatRequest, ref: SessionRef): Promise<void> {
-    await this.#sessions.resume(ref, request).catch((error: unknown) => {
-      if (!isSessionNotFound(error)) throw error;
-      throw new BridgeError(
-        `${this.#agents.get(ref.agent).name} no longer has that session.`,
-        "SESSION_NOT_FOUND",
-        { cause: error },
-      );
-    });
   }
 
   /** A session of the chat's, open; undefined when its agent no longer has it. */
