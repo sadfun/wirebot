@@ -75,8 +75,6 @@ export class ReplyView {
   readonly #work = new WorkLog();
   /** Messages since the last tool call, by id: the reply so far. */
   readonly #answer = new Map<string, string>();
-  /** As much of the reply as the stream was given. */
-  #streamed = "";
   readonly #thoughts = new Map<string, string>();
   /** Images by the message or tool call that holds them, replaced with it. */
   readonly #images = new Map<string, readonly ImageBlock[]>();
@@ -114,8 +112,8 @@ export class ReplyView {
     return this.#work.soFar;
   }
 
-  public async start(): Promise<void> {
-    await this.#stream.start();
+  public start(): void {
+    this.publish();
   }
 
   public apply(update: SessionUpdate): void {
@@ -170,7 +168,7 @@ export class ReplyView {
     for (const [id, text] of this.#answer) {
       if (text.includes(question)) this.#answer.delete(id);
     }
-    this.streamAnswer();
+    this.publish();
   }
 
   /** The agent went idle: deliver what it did. Undefined when the reply had ended before. */
@@ -190,7 +188,7 @@ export class ReplyView {
     } catch (error) {
       this.#context.logger.error("Could not deliver a reply", error);
       const failure = errorMessage(error);
-      await this.#stream.fail(this.errorText(failure)).catch(() => undefined);
+      await this.#stream.complete(this.errorText(failure)).catch(() => undefined);
       return this.settled({ ended: "failed", failure, text });
     } finally {
       void this.dispose();
@@ -201,7 +199,7 @@ export class ReplyView {
   public fail(error: Error): FinishedReply | undefined {
     if (this.#ended) return undefined;
     this.#ended = true;
-    void this.#stream.fail(this.failureText(error)).catch(() => undefined);
+    void this.#stream.complete(this.failureText(error)).catch(() => undefined);
     void this.dispose();
     const text = this.unattended ? this.lastText() : this.answerText();
     return this.settled({ ended: "failed", failure: error.message, text });
@@ -274,7 +272,7 @@ export class ReplyView {
     const delta = textOf([content]);
     if (delta.length === 0) return;
     this.#answer.set(messageId, `${this.#answer.get(messageId) ?? ""}${delta}`);
-    this.streamAnswer();
+    this.publish();
   }
 
   private replaceText(messageId: string, content: readonly ContentBlock[]): void {
@@ -286,7 +284,7 @@ export class ReplyView {
       }),
     );
     this.#answer.set(messageId, textOf(content));
-    this.streamAnswer();
+    this.publish();
   }
 
   private think(messageId: string, text: string, append: boolean): void {
@@ -312,7 +310,6 @@ export class ReplyView {
       this.#commentary = previewText(this.answerText());
       this.#work.said(this.#commentary);
       this.#answer.clear();
-      this.streamAnswer();
     }
     this.#work.apply({ sessionUpdate: "tool_call_update", ...update });
     this.publish();
@@ -343,19 +340,7 @@ export class ReplyView {
     return [...this.#answer.values()].map((text) => text.trim()).filter((text) => text.length > 0);
   }
 
-  /** Bring the stream to the reply as it is now, without the files it names. */
-  private streamAnswer(): void {
-    if (this.unattended) return;
-    const text = previewText(this.answerText());
-    if (text === this.#streamed) return;
-    if (!text.startsWith(this.#streamed)) {
-      this.#stream.clearFinal?.();
-      this.#streamed = "";
-    }
-    if (text.length > 0) this.#stream.appendFinal(text.slice(this.#streamed.length));
-    this.#streamed = text;
-  }
-
+  /** Show how far the reply is now, its text without the files it names. */
   private publish(): void {
     if (this.unattended) return;
     const thought = [...this.#thoughts.values()].findLast((text) => text.trim().length > 0);
@@ -365,8 +350,9 @@ export class ReplyView {
       ...(this.#commentary.length === 0 ? {} : { message: this.#commentary }),
       actions: [...this.#work.tools.values()].map(({ title }) => ({ label: title || "Working" })),
       plan: this.#plan,
+      answer: previewText(this.answerText()),
     };
-    this.#stream.setProgress(progress);
+    this.#stream.show(progress);
   }
 
   private async writeImages(directory: string): Promise<readonly string[]> {
@@ -415,9 +401,6 @@ function lastParagraph(text: string): string {
 }
 
 export const silentStream: OutboundStream = {
-  start: async () => undefined,
-  setProgress: () => undefined,
-  appendFinal: () => undefined,
+  show: () => undefined,
   complete: async () => [],
-  fail: async () => undefined,
 };

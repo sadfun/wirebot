@@ -19,13 +19,16 @@ import { KeyedSerialQueue } from "../../shared/async.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { truncate } from "../../shared/text.js";
-import { splitMessageText } from "../progress.js";
+import { splitMarkdown } from "../markdown.js";
 import {
   closedQuestionText,
   doneLabel,
   notYourQuestionText,
   type OpenQuestion,
   PendingQuestions,
+  type Press,
+  pressValue,
+  readPressValue,
   skipLabel,
   writtenHint,
 } from "../questions.js";
@@ -40,7 +43,9 @@ interface AskedAt {
   readonly text: string;
 }
 
-const customIdPrefix = "wirebot_ask";
+const customIdPrefix = "wirebot_ask:";
+/** The settings that older versions drew in a chat, of which menus may still stand there. */
+const settingsPrefix = "wirebot_cfg:";
 /** Of a message's 2,000 characters, the rest is for the hint and later for the outcome. */
 const questionTextLimit = 1_650;
 const buttonLabelLimit = 80;
@@ -81,7 +86,7 @@ export class DiscordQuestions {
       ): Promise<string> =>
         (await place?.question(content, components)) ??
         (await this.#api.postMessage({ channelId, content, components }));
-      const parts = splitMessageText(questionText(question), questionTextLimit);
+      const parts = splitMarkdown(questionText(question), questionTextLimit);
       for (const part of parts.slice(0, -1)) await post(part);
       const text = parts.at(-1) ?? "";
       const hint = writtenHint(question);
@@ -93,19 +98,15 @@ export class DiscordQuestions {
     });
   }
 
-  /** Whether the person's next message in the channel is an answer, so it needs no mention. */
-  public takesWriting(userId: string, channelId: string): boolean {
-    return this.#pending.takesWriting(userId, (asked) => asked.channelId === channelId);
-  }
-
   public owns(customId: string): boolean {
-    return customId.startsWith(`${customIdPrefix}:`);
+    return customId.startsWith(customIdPrefix) || customId.startsWith(settingsPrefix);
   }
 
   public async press(interaction: ButtonInteraction | StringSelectMenuInteraction): Promise<void> {
-    const [, token = "", action = ""] = interaction.customId.split(":");
-    const open = await this.#pending.pressed(token);
-    if (open === undefined) {
+    // Of a menu, the press is which one it is; what was picked in it comes beside.
+    const pressed = readPressValue(interaction.customId.replace(customIdPrefix, ""));
+    const open = pressed === undefined ? undefined : await this.#pending.pressed(pressed.token);
+    if (pressed === undefined || open === undefined) {
       await this.retire(interaction);
       return;
     }
@@ -114,7 +115,7 @@ export class DiscordQuestions {
       return;
     }
     if (interaction.isStringSelectMenu() && open.question.multiple === true) {
-      this.mark(open, Number(action), interaction.values);
+      this.mark(open, Number(pressed.press), interaction.values);
       // Drawn again with the picks in it, the menu shows them on the person's other devices too.
       await this.#changes.run(open.token, async () => {
         await interaction.update({ components: controls(open) });
@@ -125,7 +126,10 @@ export class DiscordQuestions {
     const acknowledged = interaction.deferUpdate().catch((error: unknown) => {
       this.#logger.debug("Could not acknowledge an answer", { error: errorMessage(error) });
     });
-    await this.settle(open, interaction.isStringSelectMenu() ? interaction.values[0] : action);
+    await this.#pending.press(
+      open,
+      interaction.isStringSelectMenu() ? Number(interaction.values[0]) : pressed.press,
+    );
     await acknowledged;
   }
 
@@ -133,28 +137,11 @@ export class DiscordQuestions {
     await this.#pending.closeAll();
   }
 
-  private async settle(open: OpenQuestion<AskedAt>, answer: string | undefined): Promise<void> {
-    if (answer === "done") {
-      await this.#pending.answer(open.token);
-      return;
-    }
-    if (answer === "skip") {
-      await this.#pending.skip(open.token);
-      return;
-    }
-    const option = open.question.options[Number(answer)];
-    if (option !== undefined) await this.#pending.answer(open.token, [option.id]);
-  }
-
   /** Take a menu's picks as they now are: Discord sends all of them each time. */
-  private mark(open: OpenQuestion<AskedAt>, menu: number, values: readonly string[]): void {
+  private mark({ picked }: OpenQuestion<AskedAt>, menu: number, values: readonly string[]): void {
     const first = menu * optionsPerMenu;
-    const shown = open.question.options.slice(first, first + optionsPerMenu);
-    for (const [index, option] of shown.entries()) {
-      if (values.includes(String(first + index)) !== open.picked.has(option.id)) {
-        this.#pending.toggle(open.token, option.id);
-      }
-    }
+    for (let index = first; index < first + optionsPerMenu; index++) picked.delete(index);
+    for (const value of values) picked.add(Number(value));
   }
 
   /**
@@ -208,7 +195,7 @@ function controls(
 ): DiscordActionRow[] {
   const { token, question } = open;
   const answers = fitsButtons(question)
-    ? [question.options.map((option, index) => button(token, String(index), option.label))]
+    ? [question.options.map((option, index) => button(token, index, option.label))]
     : menus(open).map((menu) => [menu]);
   const others = [
     ...(question.multiple === true ? [button(token, "done", doneLabel)] : []),
@@ -233,10 +220,12 @@ function menus({
     const options = question.options.slice(first, first + optionsPerMenu);
     const placeholder = question.multiple === true ? "Choose any" : "Choose one";
     const drawn = new StringSelectMenuBuilder()
-      .setCustomId(`${customIdPrefix}:${token}:${menu}`)
+      .setCustomId(customIdPrefix + pressValue(token, menu))
       .setPlaceholder(count === 1 ? placeholder : `${placeholder} (${menu + 1} of ${count})`)
       .addOptions(
-        options.map((option, index) => menuOption(option, first + index, picked.has(option.id))),
+        options.map((option, index) =>
+          menuOption(option, first + index, picked.has(first + index)),
+        ),
       );
     return question.multiple === true ? drawn.setMinValues(0).setMaxValues(options.length) : drawn;
   });
@@ -253,9 +242,9 @@ function menuOption(option: ChoiceOption, index: number, picked: boolean) {
   };
 }
 
-function button(token: string, action: string, label: string): ButtonBuilder {
+function button(token: string, press: Press, label: string): ButtonBuilder {
   return new ButtonBuilder()
-    .setCustomId(`${customIdPrefix}:${token}:${action}`)
+    .setCustomId(customIdPrefix + pressValue(token, press))
     .setLabel(label)
     .setStyle(ButtonStyle.Primary);
 }

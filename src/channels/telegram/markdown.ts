@@ -5,7 +5,7 @@
  * becomes that file, and any other image an ordinary link.
  */
 import { basename } from "node:path";
-import { splitMessageText } from "../progress.js";
+import { blocksOf } from "../markdown.js";
 
 /** `![words](target "title")`, the target in angle brackets or with its own brackets balanced. */
 const image =
@@ -35,14 +35,12 @@ export function rewriteImages(
   markdown: string,
   file: (name: string) => string | undefined,
 ): string {
-  return stretches(markdown)
-    .map(({ text, fence }) =>
-      fence !== undefined
-        ? text
-        : text.replace(imagesInText, (match: string, ...found: unknown[]) =>
-            rewritten(match, found.at(-1) as Record<string, string | undefined>, file),
-          ),
-    )
+  const outsideCode = (text: string): string =>
+    text.replace(imagesInText, (match: string, ...found: unknown[]) =>
+      rewritten(match, found.at(-1) as Record<string, string | undefined>, file),
+    );
+  return blocksOf(markdown)
+    .map(({ kind, lines }) => (kind === "fence" ? lines.join("\n") : outsideCode(lines.join("\n"))))
     .join("\n");
 }
 
@@ -101,91 +99,4 @@ function decoded(name: string): string {
 /** Words shown as they are, whatever Markdown would make of them. */
 export function escapeMarkdown(text: string): string {
   return text.replaceAll(/[\\`*_~|=$<>[\]#]/gu, "\\$&");
-}
-
-/** End code the text leaves open, so that what follows the text is not code too. */
-export function closeCode(markdown: string): string {
-  const last = stretches(markdown).at(-1);
-  return last?.fence === undefined || last.closed ? markdown : `${markdown}\n${last.fence.end}`;
-}
-
-/** The paragraphs of a text; fenced code is one, whatever is in it. */
-export function paragraphsOf(markdown: string): readonly string[] {
-  return stretches(markdown)
-    .flatMap(({ text, fence }) => (fence === undefined ? text.split(/\n[ \t]*\n/u) : [text]))
-    .map((paragraph) => paragraph.replaceAll(/^\n+|\n+$/gu, ""))
-    .filter((paragraph) => paragraph.trim().length > 0);
-}
-
-/** Cut a text between paragraphs into parts of `limit` characters at most, code staying code. */
-export function splitMarkdown(markdown: string, limit: number): readonly string[] {
-  if (markdown.length <= limit) return [markdown];
-  const parts: string[] = [];
-  for (const piece of paragraphsOf(markdown).flatMap((text) => fitting(text, limit))) {
-    const last = parts.at(-1);
-    if (last !== undefined && last.length + 2 + piece.length <= limit) {
-      parts[parts.length - 1] = `${last}\n\n${piece}`;
-    } else {
-      parts.push(piece);
-    }
-  }
-  return parts;
-}
-
-/** A paragraph too long for one part, in pieces that are each what it was. */
-function fitting(paragraph: string, limit: number): readonly string[] {
-  if (paragraph.length <= limit) return [paragraph];
-  const [stretch] = stretches(paragraph);
-  if (stretch?.fence === undefined) return splitMessageText(paragraph, limit);
-  const { start, end } = stretch.fence;
-  const lines = paragraph.split("\n").slice(1, stretch.closed ? -1 : undefined);
-  return splitMessageText(lines.join("\n"), limit - start.length - end.length - 2).map(
-    (code) => `${start}\n${code}\n${end}`,
-  );
-}
-
-/** Lines of a text that are fenced code, or that are not. */
-interface Stretch {
-  readonly text: string;
-  readonly fence?: {
-    /** The line that opens it. */
-    readonly start: string;
-    /** The line that closes it, where that one stands. */
-    readonly end: string;
-  };
-  readonly closed: boolean;
-}
-
-/** A fence, in a quote or a list too. What follows an opening one names the language. */
-const fenceLine = /^((?:[\s>]|[-*+] |\d+[.)] )*)(`{3,}|~{3,})(.*)$/u;
-
-function stretches(markdown: string): readonly Stretch[] {
-  const found: Stretch[] = [];
-  let lines: string[] = [];
-  let fence: Stretch["fence"];
-  const end = (closed: boolean): void => {
-    if (lines.length > 0) {
-      found.push({ text: lines.join("\n"), closed, ...(fence === undefined ? {} : { fence }) });
-    }
-    lines = [];
-    fence = undefined;
-  };
-  for (const line of markdown.split("\n")) {
-    const [, before = "", mark = "", after = ""] = fenceLine.exec(line) ?? [];
-    if (fence === undefined && mark.length > 0 && !(mark.startsWith("`") && after.includes("`"))) {
-      end(true);
-      fence = { start: line, end: `${before.replaceAll(/[^\s>]/gu, " ")}${mark}` };
-      lines.push(line);
-      continue;
-    }
-    lines.push(line);
-    if (fence !== undefined && after.trim() === "" && closes(mark, fence.end)) end(true);
-  }
-  end(false);
-  return found;
-}
-
-function closes(mark: string, end: string): boolean {
-  const opened = end.replace(/^[\s>]*/u, "");
-  return mark.startsWith(opened);
 }

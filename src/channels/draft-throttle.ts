@@ -1,81 +1,61 @@
 /**
- * Coalesces streaming updates into at most one in-flight flush per interval:
- * `schedule` marks the latest content dirty, and the flush callback runs once
- * the interval elapses and any previous flush has settled.
+ * Shows a state that keeps changing: one update at a time, at most one per
+ * interval, each of what is newest as it begins. The first goes at once, and
+ * so does what changed while it was on its way.
  */
 export class DraftThrottle {
   readonly #intervalMs: number;
-  readonly #flush: () => Promise<void>;
-  readonly #onError: ((error: unknown) => void) | undefined;
-  readonly #immediateAfterFlush: () => boolean;
-  #lastFlushAt = 0;
-  #dirty = false;
+  readonly #update: () => Promise<void>;
+  readonly #onError: (error: unknown) => void;
+  /** When the next update may begin; undefined before the first. */
+  #nextAt: number | undefined;
+  /** There is something newer to show. */
+  #isStale = false;
+  #isStopped = false;
   #timer: NodeJS.Timeout | undefined;
   #inFlight: Promise<void> | undefined;
 
   public constructor(
     intervalMs: number,
-    flush: () => Promise<void>,
-    options: {
-      readonly onError?: (error: unknown) => void;
-      /** Whether a pending update may skip the interval once a flush settles. */
-      readonly immediateAfterFlush?: () => boolean;
-    } = {},
+    update: () => Promise<void>,
+    onError: (error: unknown) => void,
   ) {
     this.#intervalMs = intervalMs;
-    this.#flush = flush;
-    this.#onError = options.onError;
-    this.#immediateAfterFlush = options.immediateAfterFlush ?? ((): boolean => false);
+    this.#update = update;
+    this.#onError = onError;
   }
 
-  public get dirty(): boolean {
-    return this.#dirty;
-  }
-
-  public markDirty(): void {
-    this.#dirty = true;
-  }
-
-  /** Record an out-of-band publish so the next flush waits a full interval. */
-  public touch(): void {
-    this.#lastFlushAt = Date.now();
-  }
-
-  public schedule(immediate = false): void {
-    this.#dirty = true;
-    if (this.#inFlight !== undefined) return;
-    const wait = immediate ? 0 : Math.max(0, this.#intervalMs - (Date.now() - this.#lastFlushAt));
-    if (wait === 0) {
-      this.startFlush();
+  /** Show the state as it is now, once it may be. */
+  public schedule(): void {
+    this.#isStale = true;
+    if (this.#isStopped || this.#inFlight !== undefined || this.#timer !== undefined) return;
+    const wait = (this.#nextAt ?? 0) - Date.now();
+    if (wait <= 0) {
+      this.begin();
       return;
     }
-    if (this.#timer !== undefined) return;
     this.#timer = setTimeout(() => {
       this.#timer = undefined;
-      this.startFlush();
+      this.begin();
     }, wait);
     this.#timer.unref();
   }
 
-  public clear(): void {
-    if (this.#timer !== undefined) clearTimeout(this.#timer);
-    this.#timer = undefined;
-    this.#dirty = false;
+  /** Show no more; resolves once the update on its way has ended. */
+  public async stop(): Promise<void> {
+    this.#isStopped = true;
+    clearTimeout(this.#timer);
+    await this.#inFlight;
   }
 
-  public async settle(): Promise<void> {
-    await this.#inFlight?.catch(() => undefined);
-  }
-
-  private startFlush(): void {
-    if (this.#inFlight !== undefined || !this.#dirty) return;
-    this.#dirty = false;
-    this.#lastFlushAt = Date.now();
-    const update = this.#flush().catch((error: unknown) => this.#onError?.(error));
-    this.#inFlight = update;
-    void update.finally(() => {
-      if (this.#inFlight === update) this.#inFlight = undefined;
-      if (this.#dirty) this.schedule(this.#immediateAfterFlush());
-    });
+  private begin(): void {
+    this.#isStale = false;
+    this.#nextAt = this.#nextAt === undefined ? 0 : Date.now() + this.#intervalMs;
+    this.#inFlight = this.#update()
+      .catch(this.#onError)
+      .finally(() => {
+        this.#inFlight = undefined;
+        if (this.#isStale) this.schedule();
+      });
   }
 }

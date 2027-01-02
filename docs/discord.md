@@ -112,13 +112,13 @@ begins with `/` for a menu command, so `!` is the easier one to type. A word wit
 never a command.
 
 In a server each thread is its own conversation, so commands about a conversation (`/new`, `/stop`,
-`/model`, `/agent`, `/schedules`) work inside a thread and not in the channel above it. Everyone in
-the thread sees the answers of `/new`, `/stop`, `/model` and `/agent`; the answers of the others are
-for you alone.
+`/model`, `/readonly`, `/agent`, `/schedules`) work inside a thread and not in the channel above it.
+Everyone in the thread sees the answers of `/new`, `/stop`, `/model` and `/agent`; the answers of the
+others are for you alone.
 
 `/config` and `/web` give the owner a private browser sign-in link, when picked from the menu: only
 there can the bot answer so that the agents do not see it. It expires after 5 minutes and works once; the browser session lasts 12 hours. Set `PUBLIC_URL` to an HTTPS origin or use the
-automatic quick tunnel. Without either, `/config` opens a settings menu in the chat.
+automatic quick tunnel. Without either, `/config` asks in the chat which setting to change.
 
 ### Questions and approvals
 

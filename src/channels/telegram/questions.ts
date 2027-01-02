@@ -9,18 +9,12 @@ import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { truncate } from "../../shared/text.js";
 import { DraftThrottle } from "../draft-throttle.js";
-import {
-  closedQuestionText,
-  notYourQuestionText,
-  type OpenQuestion,
-  PendingQuestions,
-} from "../questions.js";
+import { closedQuestionText, notYourQuestionText, PendingQuestions } from "../questions.js";
 import { plainTextLimit } from "./classic.js";
 import type { DraftTraffic } from "./draft-traffic.js";
 import { escapeMarkdown } from "./markdown.js";
 import { isPersonalChat, replyingTo, type TelegramPlace, telegramSendParameters } from "./place.js";
 import { answerHint, questionButtons, questionText, readPress } from "./question-text.js";
-import { telegramConversationKey } from "./references.js";
 
 /** Whom to ask, and where. */
 export interface AskedPerson {
@@ -74,15 +68,6 @@ export class TelegramQuestions {
     }
   }
 
-  /** Whether a person's next message in a place is the answer to a question. */
-  public expects(userId: number, place: TelegramPlace): boolean {
-    const key = telegramConversationKey(place);
-    return this.#pending.takesWriting(
-      String(userId),
-      (posted) => telegramConversationKey(posted.place) === key,
-    );
-  }
-
   /** A press on a button that is no command: on a question's, open or not any more. */
   public async press(query: CallbackQuery): Promise<void> {
     const press = readPress(query.data ?? "");
@@ -98,25 +83,12 @@ export class TelegramQuestions {
     }
     // Telegram's app turns the button's wheel until the press is acknowledged.
     void this.tell(query);
-    if (press.press === "skip") await this.#pending.skip(press.token);
-    else if (press.press === "done") await this.#pending.answer(press.token);
-    else await this.pick(open, press.press);
+    if (await this.#pending.press(open, press.press)) open.context.buttons.schedule();
   }
 
   /** Close every question, as the connector stops. */
   public async closeAll(): Promise<void> {
     await this.#pending.closeAll();
-  }
-
-  private async pick(open: OpenQuestion<PostedQuestion>, index: number): Promise<void> {
-    const option = open.question.options[index];
-    if (option === undefined) return;
-    if (open.question.multiple !== true) {
-      await this.#pending.answer(open.token, [option.id]);
-      return;
-    }
-    this.#pending.toggle(open.token, option.id);
-    open.context.buttons.schedule();
   }
 
   private async post(
@@ -173,20 +145,16 @@ export class TelegramQuestions {
       const markup = questionButtons(open, token);
       await this.#api.editMessageReplyMarkup(chatId, messageId, { reply_markup: markup });
     };
-    return new DraftThrottle(0, update, {
+    return new DraftThrottle(0, update, (error) => {
       // Two presses that undo each other change nothing, which Telegram calls an error.
-      onError: (error) =>
-        this.#logger.debug("Could not update a question's buttons", {
-          error: errorMessage(error),
-        }),
+      this.#logger.debug("Could not update a question's buttons", { error: errorMessage(error) });
     });
   }
 
   /** Take the buttons away, and say under the question what became of it. */
   private async close(posted: PostedQuestion, outcome: string): Promise<void> {
     const { chatId } = posted.place;
-    posted.buttons.clear();
-    await posted.buttons.settle();
+    await posted.buttons.stop();
     const separator = "\n\n";
     const { isRich, text } = posted;
     const closed = isRich

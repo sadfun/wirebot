@@ -153,7 +153,7 @@ export class RunMessages {
       const message: OutboundMessage = {
         text: [`⏱ ${run.name}`, text, unattached && `⚠️ ${unattached}`].filter(Boolean).join("\n\n"),
         ...(files.length === 0 ? {} : { attachments: files }),
-        actions: [{ label: "Continue this run", command: { name: "continue", args: run.id } }],
+        action: { label: "Continue this run", command: { name: "continue", args: run.id } },
       };
       if (signal.aborted) throw runStopped();
       const sent = delivered(files, await this.publish(target, message));

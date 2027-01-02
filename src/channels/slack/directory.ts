@@ -4,15 +4,18 @@
  */
 import type { WebClient } from "@slack/web-api";
 import { type Directory, type Known, matching, type Subject } from "../../core/access.js";
-import { kept } from "../../shared/async.js";
+import { kept, keptEach } from "../../shared/async.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { slackErrorCode } from "./api.js";
 import { type SlackStanding, standingOf } from "./authorization.js";
 
-const rememberedNames = 500;
-/** How long the lists count: a big workspace takes many calls, and Slack allows some twenty a minute. */
-const listsKeptMs = 10 * 60_000;
+/**
+ * How long what Slack said counts. A big workspace's lists take many calls, and
+ * Slack allows some twenty a minute; who leaves it is out without a restart.
+ */
+const keptMs = 10 * 60_000;
+const mostOfEach = 1_000;
 /** The most that Slack takes for channels. */
 const listPage = 999;
 
@@ -33,11 +36,11 @@ export class SlackDirectory implements Directory {
   public readonly kinds = ["workspace", "channel", "person"] as const;
   readonly #web: WebClient;
   readonly #logger: Logger;
-  readonly #people = new Map<string, string>();
-  readonly #asking = new Map<string, Promise<SlackPerson | undefined>>();
-  /** Channel → `#name`; undefined when the app may not read channels (no `channels:read`). */
-  readonly #channels = new Map<string, string | undefined>();
-  readonly #listed = kept(listsKeptMs, async () => await this.list());
+  /** A person, for their name and for whether they are still a member; undefined when the bot cannot see them. */
+  public readonly person = keptEach(keptMs, mostOfEach, async (id) => await this.askFor(id));
+  /** A channel's `#name`; undefined when the app may not read channels (no `channels:read`). */
+  readonly #channel = keptEach(keptMs, mostOfEach, async (id) => await this.askForChannel(id));
+  readonly #listed = kept(keptMs, async () => await this.list());
   #team: SlackTeam | undefined;
 
   public constructor(web: WebClient, logger: Logger) {
@@ -62,7 +65,7 @@ export class SlackDirectory implements Directory {
   public async lookUp({ kind, id }: Subject): Promise<Known | undefined> {
     if (kind === "workspace") return knownWorkspace(this.signedIn());
     if (kind === "person") {
-      const person = await this.askAbout(id);
+      const person = await this.person(id);
       return person === undefined ? undefined : knownPerson(person, id);
     }
     const name = await this.channelName(id);
@@ -104,49 +107,40 @@ export class SlackDirectory implements Directory {
     return [knownWorkspace(team), ...(await Promise.all(lists)).flat()];
   }
 
-  /** Ask Slack about a person now, for what may have changed: whether they are still a member. */
-  public async askAbout(userId: string): Promise<SlackPerson | undefined> {
-    // A thread names the same few people many times over, all of it read at once.
-    const asking = this.#asking.get(userId) ?? this.ask(userId);
-    this.#asking.set(userId, asking);
-    try {
-      return await asking;
-    } finally {
-      this.#asking.delete(userId);
-    }
-  }
-
-  private async ask(userId: string): Promise<SlackPerson | undefined> {
-    const { user } = await this.#web.users.info({ user: userId });
-    const name = user === undefined ? undefined : nameOf(user);
-    if (name !== undefined) remember(this.#people, userId, name);
-    return user;
-  }
-
   public async personName(userId: string): Promise<string> {
-    if (!this.#people.has(userId)) {
-      // A lookup that failed is tried again next time, so an id is not kept as a name.
-      await this.askAbout(userId).catch((error: unknown) => {
-        this.#logger.debug("Slack user lookup failed", { userId, error: errorMessage(error) });
-      });
-    }
-    return this.#people.get(userId) ?? userId;
+    const person = await this.person(userId).catch((error: unknown) => {
+      this.#logger.debug("Slack user lookup failed", { userId, error: errorMessage(error) });
+      return undefined;
+    });
+    return (person === undefined ? undefined : nameOf(person)) ?? userId;
   }
 
   public async channelName(channelId: string): Promise<string | undefined> {
-    if (this.#channels.has(channelId)) return this.#channels.get(channelId);
+    return await this.#channel(channelId).catch((error: unknown) => {
+      this.#logger.debug("Slack channel lookup failed", { channelId, error: errorMessage(error) });
+      return undefined;
+    });
+  }
+
+  private async askFor(userId: string): Promise<SlackPerson | undefined> {
+    try {
+      return (await this.#web.users.info({ user: userId })).user;
+    } catch (error) {
+      // Such as an outsider of Slack Connect.
+      if (["user_not_found", "user_not_visible"].includes(slackErrorCode(error) ?? "")) {
+        return undefined;
+      }
+      throw error;
+    }
+  }
+
+  private async askForChannel(channelId: string): Promise<string | undefined> {
     try {
       const { channel } = await this.#web.conversations.info({ channel: channelId });
-      const name = channel?.name === undefined ? undefined : `#${channel.name}`;
-      remember(this.#channels, channelId, name);
-      return name;
+      return channel?.name === undefined ? undefined : `#${channel.name}`;
     } catch (error) {
-      // Without the scope it stays nameless; any other failure is tried again next time.
-      this.#logger.debug("Slack channel lookup failed", { channelId, error: errorMessage(error) });
-      if (slackErrorCode(error) === "missing_scope") {
-        remember(this.#channels, channelId, undefined);
-      }
-      return undefined;
+      if (slackErrorCode(error) === "missing_scope") return undefined;
+      throw error;
     }
   }
 }
@@ -170,9 +164,4 @@ function knownWorkspace({ id, name }: SlackTeam): Known {
 /** A name on one line, so that nobody's can pass for the start of another message. */
 export function oneLine(name: string): string {
   return name.replaceAll(/\s+/gu, " ").trim();
-}
-
-function remember<T>(names: Map<string, T>, id: string, name: T): void {
-  if (names.size >= rememberedNames) names.clear();
-  names.set(id, name);
 }

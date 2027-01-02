@@ -26,18 +26,9 @@ import type {
   OutboundMessage,
   ProviderReference,
 } from "../../core/channel.js";
-import {
-  type CommandReading,
-  notLetInText,
-  ownerOnlyText,
-  privateChatOnlyText,
-  readCommand,
-  takesBack,
-} from "../../core/commands.js";
-import { trimOldest } from "../../shared/collections.js";
+import { type CommandReading, notLetInText, readCommand, takesBack } from "../../core/commands.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
-import { ArrivalQueue } from "../arrivals.js";
 import { untilAnswered } from "../connect.js";
 import type { Journal } from "../journal.js";
 import { idList } from "../native-ids.js";
@@ -54,7 +45,6 @@ import {
   threadPermissions,
 } from "./chat.js";
 import { menuCommands } from "./commands.js";
-import { DiscordConfigUi } from "./config-ui.js";
 import { DiscordDirectory, knownPerson } from "./directory.js";
 import { DiscordDispatches } from "./dispatches.js";
 import { messageIds, readIncoming } from "./incoming.js";
@@ -67,11 +57,11 @@ import {
   parseDiscordCommand,
   writtenText,
 } from "./message.js";
+import { commandRow, DiscordPoster } from "./post.js";
 import { DiscordQuestions } from "./questions.js";
 import { discordDeliveryTarget, parseDiscordDeliveryTarget } from "./references.js";
-import { DiscordResponder, publishDiscordMessage, type ReplyChat } from "./reply.js";
+import { DiscordResponder, type ReplyChat } from "./reply.js";
 
-const recentEventLimit = 1_000;
 /** Of one request, its files included: 20 MB take a slow line longer than discord.js waits by itself. */
 const requestTimeoutMs = 120_000;
 
@@ -84,19 +74,15 @@ export class DiscordChannel implements MessagingChannel {
   public readonly access: Access;
   readonly #attachmentDirectory: string;
   readonly #logger: Logger;
-  readonly #configUi: DiscordConfigUi | undefined;
   readonly #questions: DiscordQuestions;
   readonly #interactions: DiscordInteractions;
   readonly #dispatches: DiscordDispatches;
   readonly #journal: Journal;
-  readonly #recentEvents = new Set<string>();
-  readonly #arrivals = new ArrivalQueue(async (message) => await this.deliver(message));
   #inbox: Inbox | undefined;
-  #botUserId: string | undefined;
 
   public constructor(
     { botToken }: BotConfig,
-    { access, attachmentDirectory, journal, logger, chatSettings }: ChannelParts,
+    { access, attachmentDirectory, journal, logger }: ChannelParts,
   ) {
     this.#journal = journal;
     this.#botToken = botToken;
@@ -124,24 +110,14 @@ export class DiscordChannel implements MessagingChannel {
     this.#api = discordMessagingApi(this.#client);
     this.#dispatches = new DiscordDispatches(journal, this.#client, logger);
     this.#questions = new DiscordQuestions(this.#api, logger);
-    this.#configUi =
-      chatSettings === undefined
-        ? undefined
-        : new DiscordConfigUi(
-            this.#api,
-            chatSettings,
-            logger.child({ component: "discord-config" }),
-          );
     this.#interactions = new DiscordInteractions({
       client: this.#client,
       questions: this.#questions,
-      configUi: this.#configUi,
       logger,
       letsIn: (userId, place) => isLetIn(this.access, userId, place),
-      isOwner: (userId) => this.isOwner(userId),
       responder: (chat, personName) => this.respond(chat, personName),
-      receive: async (channelId, command, read) =>
-        await this.receive(channelId, takesBack(command), read),
+      take: async (channelId, command, read) =>
+        await this.#inbox?.take(discordChatKey(channelId), read, { isUrgent: takesBack(command) }),
       suggest: async (address, command, typed) =>
         (await this.#inbox?.suggest(address, command, typed)) ?? [],
     });
@@ -163,7 +139,6 @@ export class DiscordChannel implements MessagingChannel {
     });
     await this.#client.login(this.#botToken);
     const client = this.#client.isReady() ? this.#client : await ready;
-    this.#botUserId = client.user.id;
     // The list replaces the one of before, whatever was on it.
     await client.application.commands.set(menuCommands()).catch((error: unknown) => {
       this.#logger.warn("Could not register Discord application commands", {
@@ -193,10 +168,11 @@ export class DiscordChannel implements MessagingChannel {
 
   public async publish(
     target: ProviderReference,
-    message: OutboundMessage,
+    { text, attachments, action }: OutboundMessage,
   ): Promise<readonly LostFile[]> {
-    const channelId = parseDiscordDeliveryTarget(target);
-    return await publishDiscordMessage(this.#api, channelId, message, this.#logger);
+    const poster = new DiscordPoster(this.#api, parseDiscordDeliveryTarget(target), this.#logger);
+    const buttons = action === undefined ? undefined : [commandRow(action)];
+    return await poster.post(text, attachments, buttons);
   }
 
   public responder(target: ProviderReference, person: ProviderReference): MessageResponder {
@@ -244,7 +220,9 @@ export class DiscordChannel implements MessagingChannel {
   }
 
   public async stop(): Promise<void> {
+    const inbox = this.#inbox;
     this.#inbox = undefined;
+    await inbox?.settled();
     await this.#questions.closeAll();
     await this.#client.destroy();
     this.#dispatches.settle();
@@ -259,11 +237,7 @@ export class DiscordChannel implements MessagingChannel {
       });
     });
     this.#client.on(Events.InteractionCreate, (interaction) => {
-      const again = this.wasRecentlyProcessed(`interaction:${interaction.id}`);
-      this.#dispatches.decided(
-        interaction.id,
-        again ? undefined : this.#interactions.take(interaction),
-      );
+      this.#dispatches.decided(interaction.id, this.#interactions.take(interaction));
     });
     this.#client.on(Events.Error, (error) => {
       this.#logger.error("Discord client error", error);
@@ -276,36 +250,36 @@ export class DiscordChannel implements MessagingChannel {
     });
   }
 
-  /** Whether the message is Wirebot's is known before the first await: the journal waits on it. */
+  /**
+   * Whether the message is Wirebot's is known before the first await: the
+   * journal waits on it. None comes twice: one that Discord sends again is in
+   * discord.js's cache, and it gives nobody a message from there.
+   */
   private async handleMessage(message: Message): Promise<void> {
-    const botUserId = this.#botUserId;
-    if (this.#inbox === undefined || botUserId === undefined) {
+    const inbox = this.#inbox;
+    if (inbox === undefined) {
       this.#dispatches.decided(message.id, false);
-      return;
-    }
-    if (this.wasRecentlyProcessed(`message:${message.channelId}:${message.id}`)) {
-      this.#dispatches.decided(message.id, undefined);
       return;
     }
     // While a question may be answered in writing, what the person writes there is to the bot.
     const answers =
-      isFromPerson(message) && this.#questions.takesWriting(message.author.id, message.channelId);
-    const taken = this.takes(message, botUserId, answers);
+      isFromPerson(message) && inbox.awaits(discordChatKey(message.channelId), message.author.id);
+    const taken = this.takes(message, answers);
     this.#dispatches.decided(message.id, taken);
     if (!taken) return;
-    const written = writtenText(message, botUserId);
+    const written = writtenText(message);
     const reading = readCommand(parseDiscordCommand(written), carriesMedia(message));
     // A message that opens a thread shares its id, and so its place in the queue, with the thread.
     const opensThread = message.inGuild() && !message.channel.isThread() && !answers;
-    await this.receive(
-      opensThread ? message.id : message.channelId,
-      reading.urgent,
-      async () => await this.read(message, botUserId, answers, { ...reading, written }),
+    await inbox.take(
+      discordChatKey(opensThread ? message.id : message.channelId),
+      async () => await this.read(message, answers, { ...reading, written }),
+      { isUrgent: reading.urgent },
     );
   }
 
-  private takes(message: Message, botUserId: string, answers: boolean): boolean {
-    if (!answers && !isToBot(message, botUserId)) return false;
+  private takes(message: Message, answers: boolean): boolean {
+    if (!answers && !isToBot(message)) return false;
     const userId = message.author.id;
     if (isLetIn(this.access, userId, message)) return true;
     this.#logger.warn("Ignored Discord message from unauthorized user", { userId });
@@ -321,7 +295,6 @@ export class DiscordChannel implements MessagingChannel {
   /** The message as the core takes it; undefined when it has no chat to be answered in. */
   private async read(
     message: Message,
-    botUserId: string,
     answers: boolean,
     { written, command, whole }: CommandReading & { readonly written: string },
   ): Promise<InboundMessage | undefined> {
@@ -337,7 +310,6 @@ export class DiscordChannel implements MessagingChannel {
     const isPrivate = message.channel.isDMBased();
     const { context, ...content } = whole
       ? await readIncoming(message, {
-          botUserId,
           attachmentDirectory: this.#attachmentDirectory,
           logger: this.#logger,
         })
@@ -348,67 +320,11 @@ export class DiscordChannel implements MessagingChannel {
       acknowledge: async () => {
         await message.react("👀");
       },
-      isOwner: this.isOwner(userId),
       responder: this.respond({ ...chat, userId }, displayName),
       ...(command === undefined ? {} : { command }),
       ...content,
       context: { ...context, ...messageIds(message, chat.channelId) },
     };
-  }
-
-  /** Read a chat's next message or command and give it to the core. */
-  private async receive(
-    channelId: string,
-    urgent: boolean,
-    read: () => Promise<InboundMessage | undefined>,
-  ): Promise<void> {
-    const chat = discordChatKey(channelId);
-    const arrival = this.#inbox?.arriving(chat);
-    if (arrival === undefined) return;
-    if (urgent) await this.#arrivals.takeNow(chat, arrival, read);
-    else await this.#arrivals.take(chat, arrival, read);
-  }
-
-  private async deliver(inbound: InboundMessage): Promise<void> {
-    const inbox = this.#inbox;
-    if (inbox === undefined) return;
-    const { command, sender, address } = inbound;
-    this.#logger.info("Discord message received", {
-      userId: sender.id,
-      userName: sender.displayName,
-      conversation: address.key,
-      ...(command === undefined ? {} : { command: command.name }),
-      chars: inbound.text.length,
-      attachments: inbound.attachments.length,
-    });
-    try {
-      if (command?.name === "config" && this.#configUi !== undefined) {
-        await this.openConfig(inbound, this.#configUi);
-      } else {
-        await inbox.received(inbound);
-      }
-    } catch (error) {
-      this.#logger.error("Discord message handler failed", error, {
-        conversation: inbound.address.key,
-      });
-      await inbound.responder
-        .sendText(`Bridge error: ${errorMessage(error)}`)
-        .catch(() => undefined);
-    }
-  }
-
-  /** The bridge never sees this command, so its gates cannot apply here. */
-  private async openConfig(inbound: InboundMessage, configUi: DiscordConfigUi): Promise<void> {
-    const { address, responder } = inbound;
-    if (!inbound.isOwner) {
-      await responder.sendText(ownerOnlyText);
-      return;
-    }
-    if (!address.isPrivate || address.deliveryTarget === undefined) {
-      await responder.sendText(privateChatOnlyText);
-      return;
-    }
-    await configUi.open(parseDiscordDeliveryTarget(address.deliveryTarget));
   }
 
   private respond(chat: ReplyChat, personName?: string): DiscordResponder {
@@ -422,16 +338,5 @@ export class DiscordChannel implements MessagingChannel {
         conversation: discordChatKey(chat.channelId),
       }),
     });
-  }
-
-  private isOwner(userId: string): boolean {
-    return this.access.owner === userId;
-  }
-
-  private wasRecentlyProcessed(key: string): boolean {
-    if (this.#recentEvents.has(key)) return true;
-    this.#recentEvents.add(key);
-    trimOldest(this.#recentEvents, recentEventLimit);
-    return false;
   }
 }

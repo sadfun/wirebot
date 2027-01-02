@@ -6,8 +6,9 @@
 import { type Message, MessageType } from "discord.js";
 import type { InboundMessage, MessageContext } from "../../core/channel.js";
 import type { Logger } from "../../shared/logger.js";
+import { type SavedFiles, saveFiles } from "../incoming-files.js";
 import { nativeIds } from "../native-ids.js";
-import { type DiscordFile, filesOf, type SavedFiles, saveFiles } from "./file.js";
+import { type DiscordFile, filesOf, sizeLimit } from "./file.js";
 import { carriedText, discordDisplayName, thisBotName, wholeText, writtenText } from "./message.js";
 
 export type IncomingContent = Required<
@@ -15,7 +16,6 @@ export type IncomingContent = Required<
 >;
 
 export interface IncomingOptions {
-  readonly botUserId: string;
   readonly attachmentDirectory: string;
   readonly logger: Logger;
 }
@@ -24,18 +24,23 @@ const bareMentionText = "[Mentioned you without a word]";
 
 export async function readIncoming(
   message: Message,
-  { botUserId, attachmentDirectory, logger }: IncomingOptions,
+  { attachmentDirectory, logger }: IncomingOptions,
 ): Promise<IncomingContent> {
   const repliedTo = await repliedToMessage(message);
   const files = [
     ...filesOf(message),
     ...(repliedTo === undefined ? [] : filesOf(repliedTo, "Replied-to")),
   ];
-  const saved = await saveFiles(files, attachmentDirectory, logger);
+  const saved = await saveFiles(files, {
+    messenger: "Discord",
+    directory: attachmentDirectory,
+    limit: sizeLimit,
+    logger,
+  });
   return {
-    ...textOf(message, files, saved, botUserId),
+    ...textOf(message, files, saved),
     attachments: saved.attachments,
-    context: repliedTo === undefined ? {} : replyContext(repliedTo, botUserId),
+    context: repliedTo === undefined ? {} : replyContext(repliedTo),
   };
 }
 
@@ -61,13 +66,12 @@ function textOf(
   message: Message,
   files: readonly DiscordFile[],
   saved: SavedFiles,
-  botUserId: string,
 ): Pick<IncomingContent, "text" | "syntheticText"> {
   const text = [
-    writtenText(message, botUserId),
-    carriedText(message, botUserId),
+    writtenText(message),
+    carriedText(message),
     // Said of the files that did not come, so no filler: a transcript goes beside it, not in its place.
-    ...saved.failures,
+    ...saved.notes,
   ]
     .filter((part) => part.length > 0)
     .join("\n\n");
@@ -85,10 +89,11 @@ async function repliedToMessage(message: Message): Promise<Message | undefined> 
   return await message.fetchReference().catch(() => undefined);
 }
 
-function replyContext(repliedTo: Message, botUserId: string): MessageContext {
-  const said = wholeText(repliedTo, botUserId);
+function replyContext(repliedTo: Message): MessageContext {
+  const said = wholeText(repliedTo);
   if (said.length === 0) return {};
-  const author = repliedTo.author.id === botUserId ? thisBotName : discordDisplayName(repliedTo);
+  const isBots = repliedTo.author.id === repliedTo.client.user.id;
+  const author = isBots ? thisBotName : discordDisplayName(repliedTo);
   return { "discord.reply": `The message replies to this one from ${author}:\n${said}` };
 }
 

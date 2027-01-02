@@ -9,21 +9,12 @@ import type {
   SendOptions,
 } from "../../core/channel.js";
 import type { Logger } from "../../shared/logger.js";
-import { encodeCommandAction } from "../command-actions.js";
 import { DraftReplyStream } from "../draft-stream.js";
 import type { SlackApi, SlackBody, SlackPlace } from "./api.js";
-import { buttonRows, label, section } from "./blocks.js";
+import { buttonRow, section } from "./blocks.js";
 import { escapeSlackEntities, mrkdwnParts } from "./format.js";
-import { commandActionPrefix } from "./interaction.js";
-import {
-  cutToBytes,
-  filesPerMessage,
-  markdownLimit,
-  sectionByteLimit,
-  textByteLimit,
-} from "./limits.js";
-import { splitMarkdown } from "./markdown.js";
-import { linkButton, SlackPoster } from "./post.js";
+import { cutToBytes, sectionByteLimit } from "./limits.js";
+import { commandButton, linkButton, SlackPoster } from "./post.js";
 import type { SlackQuestions } from "./questions.js";
 
 const webhookTimeoutMs = 10_000;
@@ -36,14 +27,18 @@ export interface ResponderOptions {
   readonly place: SlackPlace;
   /** Whom the responder answers, and who alone may answer its questions. */
   readonly userId: string;
+  /** Begins the first text, such as whose press of a button it answers: that leaves no trace in a thread. */
+  readonly opening?: string | undefined;
   readonly logger: Logger;
 }
 
 export class SlackResponder implements MessageResponder {
   protected readonly options: ResponderOptions;
+  #opening: string | undefined;
 
   public constructor(options: ResponderOptions) {
     this.options = options;
+    this.#opening = options.opening;
   }
 
   public createStream(): OutboundStream {
@@ -58,10 +53,9 @@ export class SlackResponder implements MessageResponder {
       await api.postEphemeral(place, userId, withButton(text, button));
       return;
     }
-    await new SlackPoster(api, place, logger).say(
-      text,
-      button === undefined ? [] : [linkButton(button)],
-    );
+    const words = this.#opening === undefined ? text : `${this.#opening} ${text}`;
+    this.#opening = undefined;
+    await new SlackPoster(api, place, logger).say(words, button && linkButton(button));
   }
 
   public async ask(
@@ -70,25 +64,6 @@ export class SlackResponder implements MessageResponder {
   ): Promise<readonly string[] | undefined> {
     const { questions, place, userId } = this.options;
     return await questions.ask(place, userId, question, signal);
-  }
-}
-
-/**
- * Answers a button pressed in a thread. The press leaves no trace there, so
- * the first answer says whose it was.
- */
-export class SlackPressResponder extends SlackResponder {
-  #pressed: string | undefined;
-
-  public constructor(options: ResponderOptions, pressed: string) {
-    super(options);
-    this.#pressed = pressed;
-  }
-
-  public override async sendText(text: string, options?: SendOptions): Promise<void> {
-    const pressed = this.#pressed;
-    this.#pressed = undefined;
-    await super.sendText(pressed === undefined ? text : `${pressed} ${text}`, options);
   }
 }
 
@@ -137,7 +112,7 @@ export class SlackCommandResponder extends SlackResponder {
 }
 
 function withButton(text: string, button: ActionButton): SlackBody {
-  return { text, blocks: [section(text), ...buttonRows([linkButton(button)])] };
+  return { text, blocks: [section(text), ...buttonRow(linkButton(button))] };
 }
 
 async function answeredAtUrl(url: string | undefined, body: SlackBody): Promise<boolean> {
@@ -161,60 +136,43 @@ class SlackReplyStream extends DraftReplyStream {
   readonly #poster: SlackPoster;
 
   public constructor({ api, place, logger }: Omit<ResponderOptions, "questions" | "userId">) {
-    super(logger, "Slack", { text: markdownLimit, filesPerMessage, editIntervalMs });
+    super(logger, "Slack", editIntervalMs);
     this.#api = api;
     this.#place = place;
     this.#poster = new SlackPoster(api, place, logger);
   }
 
-  protected async postInitial(content: string): Promise<string> {
-    return await this.#api.postMessage(this.#place, progressBody(content));
+  protected async postInitial(progress: string): Promise<string> {
+    return await this.#api.postMessage(this.#place, progressBody(progress));
   }
 
-  protected async post(
-    content: string,
-    files: readonly OutboundAttachment[],
-  ): Promise<readonly LostFile[]> {
-    return await this.#poster.post(content, files);
-  }
-
-  protected async update(messageTs: string, content: string): Promise<void> {
-    await this.#api.updateMessage(this.#place.channel, messageTs, progressBody(content));
+  protected async update(messageTs: string, progress: string): Promise<void> {
+    await this.#api.updateMessage(this.#place.channel, messageTs, progressBody(progress));
   }
 
   protected async remove(messageTs: string): Promise<void> {
     await this.#api.deleteMessage(this.#place.channel, messageTs);
   }
 
-  // Escaping matters even in previews: `<command>` fragments would vanish and
-  // `<!channel>` would ping everyone.
-  protected renderProgress(block: string): string {
-    return cutToBytes(escapeSlackEntities(block), sectionByteLimit);
-  }
-
-  protected renderFinal(text: string): string {
-    return text;
-  }
-
-  protected override splitFinal(text: string, limit: number): readonly string[] {
-    return splitMarkdown(text, limit);
+  protected async deliver(
+    text: string,
+    files: readonly OutboundAttachment[],
+  ): Promise<readonly LostFile[]> {
+    return await this.#poster.post(text, files);
   }
 }
 
-/** The work so far, with a button that stops it. */
-function progressBody(content: string): SlackBody {
+/**
+ * The work so far, with a button that stops it. Escaping matters even here:
+ * `<command>` fragments would vanish and `<!channel>` would ping everyone.
+ */
+function progressBody(progress: string): SlackBody {
+  const text = cutToBytes(escapeSlackEntities(progress), sectionByteLimit);
   return {
-    text: cutToBytes(content, textByteLimit),
+    text,
     blocks: [
-      section(content),
-      ...buttonRows([
-        {
-          type: "button",
-          text: label("Stop"),
-          action_id: `${commandActionPrefix}_stop`,
-          value: encodeCommandAction("stop", ""),
-        },
-      ]),
+      section(text),
+      ...buttonRow(commandButton({ label: "Stop", command: { name: "stop", args: "" } })),
     ],
   };
 }

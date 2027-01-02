@@ -9,8 +9,9 @@ import type { LostFile, OutboundAttachment } from "../../core/channel.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { truncate } from "../../shared/text.js";
-import { splitMessageText } from "../progress.js";
-import { safeFileName } from "./carried-files.js";
+import { closeCode, splitMarkdown } from "../markdown.js";
+import { answerPauses, patiently } from "../patience.js";
+import { lossNotice } from "../post-reply.js";
 import { type Album, albumsOf, ClassicMessages, captionLimit, plainTextLimit } from "./classic.js";
 import {
   asDocument,
@@ -21,8 +22,8 @@ import {
   textOf,
   withDocuments,
 } from "./composition.js";
-import { closeCode, escapeMarkdown } from "./markdown.js";
-import { judgeFiles, type OutboundFile, type OutboundFileKind } from "./outbound-files.js";
+import { escapeMarkdown } from "./markdown.js";
+import { judgeFiles, type OutboundFile } from "./outbound-files.js";
 import { replyingTo, type TelegramPlace, telegramSendParameters } from "./place.js";
 
 export interface Reply {
@@ -61,7 +62,7 @@ export class TelegramPoster {
     placeholder: Placeholder = noPlaceholder,
   ): Promise<readonly LostFile[]> {
     const { files, refused } = await judgeFiles(reply.attachments, this.#uploadLimitMegabytes);
-    const text = [closeCode(reply.text), ...refused.map(refusalText)]
+    const text = [closeCode(reply.text), ...lossNotice(0, refused).map(escapeMarkdown)]
       .filter((paragraph) => paragraph.length > 0)
       .join("\n\n");
     if (text.length === 0 && files.length === 0) return [];
@@ -70,10 +71,7 @@ export class TelegramPoster {
   }
 }
 
-/** Markdown. */
-function refusalText({ filename, reason }: LostFile): string {
-  return `⚠️ ${escapeMarkdown(`Could not attach ${safeFileName(filename, "attachment")}: ${reason}.`)}`;
-}
+const brokeOff = "the connection broke while it was sent, so it may have arrived or not";
 
 /** One reply on its way: what of it was posted, and what was lost. */
 class Delivery {
@@ -85,11 +83,8 @@ class Delivery {
   /** The first message posted: files that come after it answer it. */
   #first: number | undefined;
   #lostTexts = 0;
-  readonly #lostFiles: OutboundFile[] = [];
-  /** Files on their way as the connection broke. */
-  readonly #unsureFiles: OutboundFile[] = [];
-  /** What the bot may not send in this chat: a group may take photos and no files. */
-  readonly #barredKinds = new Set<OutboundFileKind>();
+  readonly #pauses = answerPauses();
+  readonly #lostFiles: LostFile[] = [];
 
   public constructor(api: Api, place: TelegramPlace, placeholder: Placeholder, logger: Logger) {
     this.#api = api;
@@ -111,13 +106,7 @@ class Delivery {
       else await this.sendPart(part, buttons);
     }
     await this.sayWhatWasLost();
-    return [
-      ...this.#lostFiles.map(({ linkedAs }) => ({ filename: linkedAs })),
-      ...this.#unsureFiles.map(({ linkedAs }) => ({
-        filename: linkedAs,
-        reason: "the connection broke while it was sent, so it may have arrived or not",
-      })),
-    ];
+    return this.#lostFiles;
   }
 
   /** Text with its files, by the first way of these Telegram takes. */
@@ -132,13 +121,13 @@ class Delivery {
 
     // It may have arrived after all: the text is worth saying twice, the files are not.
     const isUnsure = failure instanceof HttpError;
-    if (isUnsure) this.#unsureFiles.push(...files);
+    if (isUnsure) this.lose(files, brokeOff);
     const remaining = isUnsure ? [] : files;
     const text = textOf(part);
     if ((files.length > 0 || isUnsure) && text.length > 0 && !isAboutText(failure)) {
       const alone = { body: text, placed: [], beside: [] };
       if ((await this.sendRich(alone, markup)) === undefined) {
-        await this.sendOneByOne(remaining);
+        for (const file of remaining) await this.sendAlbum([file]);
         return;
       }
     }
@@ -158,11 +147,12 @@ class Delivery {
       const failure = await this.sendRich(part, markup);
       if (failure === undefined) return;
       if (failure instanceof HttpError) {
-        this.#unsureFiles.push(...files);
+        this.lose(files, brokeOff);
         return;
       }
     }
-    await this.sendAlbums([album, ...others], markup);
+    await this.sendAlbum(album, markup);
+    for (const other of others) await this.sendAlbum(other);
   }
 
   /** What Telegram takes in no rich message: the text as it is written, then the files. */
@@ -174,26 +164,26 @@ class Delivery {
     const [album, ...others] = albumsOf(files);
     if (album === undefined || text.length === 0 || !isCaption(text, album, markup)) {
       await this.sendChunks(text, markup);
-      await this.sendAlbums(albumsOf(files));
+      for (const each of albumsOf(files)) await this.sendAlbum(each);
       return;
     }
     await this.#placeholder.becomePlain(text);
-    const failure = await this.sendAlbum(album, { caption: text, markup });
+    const failure = await this.tryAlbum(album, { caption: text, markup });
     if (failure !== undefined) {
       await this.sendChunks(text, markup);
-      await this.recoverAlbum(album, failure);
+      await this.recover(album, failure);
     }
-    await this.sendAlbums(others);
+    for (const other of others) await this.sendAlbum(other);
   }
 
   private async sendChunks(text: string, markup?: InlineKeyboardMarkup): Promise<void> {
     if (text.length === 0) return;
-    const chunks = splitMessageText(text, plainTextLimit);
+    const chunks = splitMarkdown(text, plainTextLimit);
     await this.#placeholder.becomePlain(chunks[0] ?? "");
     let failure: unknown;
     for (const [index, chunk] of chunks.entries()) {
       const buttons = index === chunks.length - 1 ? markup : undefined;
-      const failed = await this.attempt(async () => await this.#classic.text(chunk, buttons));
+      const failed = await this.attempt([], async () => await this.#classic.text(chunk, buttons));
       if (failed === undefined) continue;
       failure = failed;
       this.#lostTexts += 1;
@@ -202,61 +192,38 @@ class Delivery {
     if (this.#first === undefined) throw failure;
   }
 
-  private async sendAlbums(albums: readonly Album[], markup?: InlineKeyboardMarkup): Promise<void> {
-    for (const album of albums) {
-      const failure = await this.sendAlbum(album, album === albums[0] ? { markup } : {});
-      if (failure !== undefined) await this.recoverAlbum(album, failure);
-    }
+  private async sendAlbum(album: Album, markup?: InlineKeyboardMarkup): Promise<void> {
+    const failure = await this.tryAlbum(album, { markup });
+    if (failure !== undefined) await this.recover(album, failure);
   }
 
-  private async recoverAlbum(album: Album, failure: unknown): Promise<void> {
+  /** An album that did not go: its files go one by one, each as what it is, or else as a document. */
+  private async recover(album: Album, failure: unknown): Promise<void> {
     const [file, ...others] = album;
-    if (failure instanceof HttpError) this.#unsureFiles.push(...album);
-    else if (others.length > 0) await this.sendOneByOne(album);
-    else if (file.kind === "document") this.#lostFiles.push(file);
-    else await this.sendAlone(asDocument(file));
+    if (failure instanceof HttpError) this.lose(album, brokeOff);
+    else if (others.length > 0) for (const each of album) await this.sendAlbum([each]);
+    else if (file.kind !== "document") await this.sendAlbum([asDocument(file)]);
+    else this.lose(album);
   }
 
-  /** Each file as a message of its own, so that a bad one stops no other. */
-  private async sendOneByOne(files: readonly OutboundFile[]): Promise<void> {
-    for (const file of files) await this.sendAlone(file);
-  }
-
-  /** A file as what it is, or else as a document. */
-  private async sendAlone(file: OutboundFile): Promise<void> {
-    for (const version of file.kind === "document" ? [file] : [file, asDocument(file)]) {
-      if (this.#barredKinds.has(version.kind)) continue;
-      const failure = await this.sendAlbum([version]);
-      if (failure === undefined) return;
-      if (failure instanceof HttpError) {
-        this.#unsureFiles.push(file);
-        return;
-      }
-      if (isAboutRights(failure)) this.#barredKinds.add(version.kind);
+  private lose(files: readonly OutboundFile[], reason?: string): void {
+    for (const { linkedAs: filename } of files) {
+      this.#lostFiles.push(reason === undefined ? { filename } : { filename, reason });
     }
-    this.#lostFiles.push(file);
   }
 
   private async sayWhatWasLost(): Promise<void> {
-    const lines = [
-      this.#lostTexts === 0
-        ? undefined
-        : `⚠️ ${this.#lostTexts} part${this.#lostTexts === 1 ? "" : "s"} of the reply could not be delivered.`,
-      this.#lostFiles.length === 0 ? undefined : `⚠️ Could not attach ${namesOf(this.#lostFiles)}.`,
-      this.#unsureFiles.length === 0
-        ? undefined
-        : `⚠️ The connection broke while I was sending ${namesOf(this.#unsureFiles)}. Ask me again for what did not come.`,
-    ].filter((line) => line !== undefined);
+    const lines = lossNotice(this.#lostTexts, this.#lostFiles);
     if (lines.length === 0) return;
     const notice = truncate(lines.join("\n"), plainTextLimit);
-    const failure = await this.attempt(async () => await this.#classic.text(notice));
+    const failure = await this.attempt([], async () => await this.#classic.text(notice));
     if (this.#first === undefined) throw failure;
   }
 
   private async sendRich(part: RichPart, markup?: InlineKeyboardMarkup): Promise<unknown> {
     // What is only files belongs to the message with the text.
     const answered = part.body.length === 0 ? this.#first : undefined;
-    return await this.attempt(async () => {
+    return await this.attempt(filesOf(part), async () => {
       const sent = await this.#api.sendRichMessage(this.#place.chatId, richMessage(part), {
         ...telegramSendParameters(this.#place),
         ...(answered === undefined ? {} : replyingTo(answered)),
@@ -266,17 +233,26 @@ class Delivery {
     });
   }
 
-  private async sendAlbum(
+  private async tryAlbum(
     album: Album,
     options?: Parameters<ClassicMessages["album"]>[1],
   ): Promise<unknown> {
-    return await this.attempt(async () => await this.#classic.album(album, options, this.#first));
+    return await this.attempt(
+      album,
+      async () => await this.#classic.album(album, options, this.#first),
+    );
   }
 
-  /** Make one message; what went wrong, or undefined once it is posted. */
-  private async attempt(send: () => Promise<number>): Promise<unknown> {
+  /** Make one message, with these files; what went wrong, or undefined once it is posted. */
+  private async attempt(
+    files: readonly OutboundFile[],
+    send: () => Promise<number>,
+  ): Promise<unknown> {
+    // What the connection broke on may have arrived: a text is worth saying twice, files are not.
+    const passes = (error: unknown): boolean =>
+      error instanceof GrammyError ? error.error_code >= 500 : files.length === 0;
     try {
-      const messageId = await send();
+      const messageId = await patiently(send, passes, this.#pauses);
       this.#first ??= messageId;
       return undefined;
     } catch (error) {
@@ -288,10 +264,6 @@ class Delivery {
       return error;
     }
   }
-}
-
-function namesOf(files: readonly OutboundFile[]): string {
-  return files.map((file) => file.name).join(", ");
 }
 
 /** Whether a text may stand under an album, which takes no buttons. */

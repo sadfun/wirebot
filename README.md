@@ -181,7 +181,7 @@ and reverse-proxy that origin to the container's port 8787 (publish it in your c
 
 Without `PUBLIC_URL`, Wirebot opens a [TryCloudflare quick tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/) with the cloudflared in the image. Quick tunnels are best-effort: Cloudflare offers no uptime guarantee, and the URL is a new one each time a tunnel opens. When a tunnel goes down, Wirebot opens another by itself, and links sent before stop working. Set `PUBLIC_URL` for an address that stays.
 
-`WIREBOT_TUNNEL=off` never opens a tunnel. With neither a tunnel nor `PUBLIC_URL` there are no browser sign-in links and no Settings button in Telegram, and `/config` in Slack and Discord opens a settings menu in the chat instead.
+`WIREBOT_TUNNEL=off` never opens a tunnel. With neither a tunnel nor `PUBLIC_URL` there are no browser sign-in links and no Settings button in Telegram, and `/config` asks in the chat which setting to change.
 
 ### Configuration reference
 

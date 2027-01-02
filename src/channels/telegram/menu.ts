@@ -21,30 +21,16 @@ const commandLists: readonly {
   { scope: { type: "all_private_chats" }, commands: everyCommand },
 ];
 
-/** Set the lists that are not as they should be. The bot works without them: a failure is logged. */
+/** The bot works without its lists of commands: a failure is logged. */
 export async function registerCommands(api: Api, logger: Logger): Promise<void> {
   for (const { scope, commands } of commandLists) {
-    try {
-      if (isSameList(await api.getMyCommands({ scope }), commands)) continue;
-      await api.setMyCommands(commands, { scope });
-      logger.info("Telegram commands registered", { scope: scope.type });
-    } catch (error) {
+    await api.setMyCommands(commands, { scope }).catch((error: unknown) => {
       logger.warn("Could not register Telegram commands", {
         scope: scope.type,
         error: errorMessage(error),
       });
-    }
+    });
   }
-}
-
-function isSameList(left: readonly BotCommand[], right: readonly BotCommand[]): boolean {
-  return (
-    left.length === right.length &&
-    left.every(
-      ({ command, description }, index) =>
-        command === right[index]?.command && description === right[index].description,
-    )
-  );
 }
 
 /** The owner's button opens the settings; everyone else's shows the commands. */
@@ -59,28 +45,16 @@ export async function registerMenuButton(
     miniAppUrl === undefined
       ? commands
       : { type: "web_app", text: "Settings", web_app: { url: miniAppUrl } };
-  const scopes = ownerId === undefined ? [undefined] : [undefined, ownerId];
-  let configuredScopes = 0;
-
-  for (const chatId of scopes) {
-    try {
-      await api.setChatMenuButton({
-        menu_button: chatId === undefined ? commands : settings,
-        ...(chatId === undefined ? {} : { chat_id: chatId }),
-      });
-      configuredScopes += 1;
-    } catch (error) {
-      logger.warn("Could not register the Telegram Mini App menu button", {
-        scope: chatId === undefined ? "default" : "private-chat",
-        ...(chatId === undefined ? {} : { chatId }),
+  const buttons = [
+    { menu_button: commands },
+    ...(ownerId === undefined ? [] : [{ menu_button: settings, chat_id: ownerId }]),
+  ];
+  for (const button of buttons) {
+    await api.setChatMenuButton(button).catch((error: unknown) => {
+      logger.warn("Could not register the Telegram menu button", {
+        button: button.menu_button.type,
         error: errorMessage(error),
       });
-    }
+    });
   }
-
-  logger.info("Telegram menu button registered", {
-    miniAppEnabled: miniAppUrl !== undefined,
-    configuredScopes,
-    totalScopes: scopes.length,
-  });
 }

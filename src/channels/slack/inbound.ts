@@ -2,7 +2,6 @@
  * What people write to the bot in Slack, as the messages the core takes: the
  * words and the files, what is forwarded with them, and Slack's ids of them.
  */
-import { join } from "node:path";
 import type { WebClient } from "@slack/web-api";
 import type {
   InboundCommand,
@@ -10,11 +9,11 @@ import type {
   MessageContext,
   MessageResponder,
 } from "../../core/channel.js";
+import { typedCommand } from "../../core/command-text.js";
 import { type CommandReading, readCommand } from "../../core/commands.js";
 import type { Logger } from "../../shared/logger.js";
 import { nativeIds } from "../native-ids.js";
 import type { SlackApi, SlackPlace } from "./api.js";
-import type { SlackAuthorization } from "./authorization.js";
 import { attachedTo, attachmentWords, plainWords } from "./content.js";
 import type { SlackDirectory } from "./directory.js";
 import { receiveFiles } from "./file.js";
@@ -32,7 +31,6 @@ interface SlackReading {
   readonly api: SlackApi;
   readonly web: WebClient;
   readonly directory: SlackDirectory;
-  readonly authorization: SlackAuthorization;
   readonly botToken: string;
   /** Files go into a directory of their own in it, for each message. */
   readonly attachmentDirectory: string;
@@ -94,7 +92,7 @@ export class SlackInbound {
   ): Promise<InboundMessage> {
     return {
       ...(await this.chatWith(userId, place, isDirectChat(place.channel))),
-      text: [`/${command.name}`, command.args].filter(Boolean).join(" "),
+      text: typedCommand(command),
       command,
       attachments: [],
       context: this.ids(place.channel, userId, place.threadTs, undefined),
@@ -122,8 +120,8 @@ export class SlackInbound {
     userId: string,
     { channel, threadTs }: SlackPlace,
     isDirect: boolean,
-  ): Promise<Pick<InboundMessage, "address" | "sender" | "isOwner">> {
-    const { directory, authorization } = this.#reading;
+  ): Promise<Pick<InboundMessage, "address" | "sender">> {
+    const { directory } = this.#reading;
     const displayName = await directory.personName(userId);
     const title = isDirect ? displayName : await this.threadTitle(channel);
     return {
@@ -141,7 +139,6 @@ export class SlackInbound {
           : {}),
       },
       sender: { id: userId, displayName },
-      isOwner: authorization.isOwner(userId),
     };
   }
 
@@ -163,12 +160,7 @@ export class SlackInbound {
     if (!reading.whole) return { text: words, ...command, attachments: [] };
 
     const [received, forwarded] = await Promise.all([
-      receiveFiles(files, {
-        api,
-        botToken,
-        directory: join(attachmentDirectory, crypto.randomUUID()),
-        logger,
-      }),
+      receiveFiles(files, { api, botToken, directory: attachmentDirectory, logger }),
       Promise.all(forwards.map(async (forward) => await attachmentWords(forward, directory))),
     ]);
     const said = forwarded.filter((text) => text.length > 0);

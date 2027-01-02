@@ -24,6 +24,8 @@ import {
   type ChoiceOption,
   type InboundMessage,
   type MessageResponder,
+  type ProviderReference,
+  senderOf,
 } from "./channel.js";
 import { commandText } from "./command-text.js";
 
@@ -54,6 +56,7 @@ export interface SignInOptions {
   readonly conversations: Conversations;
   /** To make the agent picked on a first start the one new chats use. */
   readonly settings: AgentSettings;
+  readonly isOwner: (person: ProviderReference) => boolean;
   readonly logger: Logger;
 }
 
@@ -61,6 +64,7 @@ export class SignIn {
   readonly #agents: Agents;
   readonly #conversations: Conversations;
   readonly #settings: AgentSettings;
+  readonly #isOwner: (person: ProviderReference) => boolean;
   readonly #logger: Logger;
   /** The sign-in under way for each agent: one at a time, as the account is shared. */
   readonly #running = new Map<string, Running>();
@@ -69,6 +73,7 @@ export class SignIn {
     this.#agents = options.agents;
     this.#conversations = options.conversations;
     this.#settings = options.settings;
+    this.#isOwner = options.isOwner;
     this.#logger = options.logger;
   }
 
@@ -95,7 +100,7 @@ export class SignIn {
 
   public async gate(agentId: string, message: InboundMessage): Promise<SignInGate> {
     const agent = this.#agents.get(agentId);
-    const maySignIn = message.isOwner && isPrivate(message);
+    const maySignIn = this.isOwnerInPrivate(message);
     // Until a sign-in under way has ended, the messages that could start one wait for it, in order.
     const running = this.#running.get(agent.id);
     if (maySignIn && running !== undefined) return await this.hold(running, message);
@@ -155,7 +160,7 @@ export class SignIn {
 
   /** A line per agent, for `/status` and `/start`; which account only to the owner in private. */
   public async statusLines(message: InboundMessage): Promise<readonly string[]> {
-    const detailed = message.isOwner && isPrivate(message);
+    const detailed = this.isOwnerInPrivate(message);
     return await Promise.all(
       this.#agents.list().map(async (agent) => {
         try {
@@ -169,6 +174,10 @@ export class SignIn {
         }
       }),
     );
+  }
+
+  private isOwnerInPrivate(message: InboundMessage): boolean {
+    return isPrivate(message) && this.#isOwner(senderOf(message));
   }
 
   /**

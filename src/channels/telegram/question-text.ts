@@ -2,8 +2,17 @@
 import type { InlineKeyboardButton, InlineKeyboardMarkup } from "grammy/types";
 import type { Question } from "../../core/channel.js";
 import { truncate } from "../../shared/text.js";
-import { doneLabel, type OpenQuestion, skipLabel, writtenHint } from "../questions.js";
-import { closeCode, escapeMarkdown, withoutImages } from "./markdown.js";
+import { closeCode } from "../markdown.js";
+import {
+  doneLabel,
+  type OpenQuestion,
+  type Press,
+  pressValue,
+  readPressValue,
+  skipLabel,
+  writtenHint,
+} from "../questions.js";
+import { escapeMarkdown, withoutImages } from "./markdown.js";
 
 /** Telegram cuts a button's label to what the screen takes, about this much on a phone. */
 const longestLabel = 30;
@@ -11,20 +20,11 @@ const longestLabel = 30;
 const shortLabel = 12;
 const buttonsPerRow = 3;
 
-/** What a button of a question does: pick the option at an index, send those picked, or pass. */
-type QuestionPress = number | "done" | "skip";
+/** Begins what a question's button carries, within the 64 bytes Telegram gives it. */
+const pressPrefix = "q:";
 
-/** `q:<token>:<press>`, within the 64 bytes Telegram gives a button. */
-function pressData(token: string, press: QuestionPress): string {
-  return `q:${token}:${press}`;
-}
-
-export function readPress(
-  data: string,
-): Readonly<{ token: string; press: QuestionPress }> | undefined {
-  const [, token, press] = /^q:([0-9a-f]{16}):(\d+|done|skip)$/u.exec(data) ?? [];
-  if (token === undefined || press === undefined) return undefined;
-  return { token, press: press === "done" || press === "skip" ? press : Number(press) };
+export function readPress(data: string): ReturnType<typeof readPressValue> {
+  return data.startsWith(pressPrefix) ? readPressValue(data.slice(pressPrefix.length)) : undefined;
 }
 
 /** The question in Markdown, its options listed where their buttons cannot say it all. */
@@ -61,19 +61,19 @@ export function questionButtons(
   token: string,
 ): InlineKeyboardMarkup {
   const isNumbered = isListed(question);
-  const options = question.options.map(({ id, label }, index): InlineKeyboardButton => {
-    const isPicked = picked.has(id);
+  const options = question.options.map(({ label }, index): InlineKeyboardButton => {
+    const isPicked = picked.has(index);
     const text = isNumbered ? `${index + 1}. ${label}` : label;
     return {
       text: truncate(isPicked ? `✓ ${text}` : text, 64),
-      callback_data: pressData(token, index),
+      callback_data: pressPrefix + pressValue(token, index),
       ...(isPicked ? { style: "primary" as const } : {}),
     };
   });
   const isShort = question.options.every(({ label }) => label.length <= shortLabel);
-  const button = (text: string, press: QuestionPress): InlineKeyboardButton => ({
+  const button = (text: string, press: Press): InlineKeyboardButton => ({
     text,
-    callback_data: pressData(token, press),
+    callback_data: pressPrefix + pressValue(token, press),
   });
   const rows = [
     ...inRows(options, isShort ? buttonsPerRow : 1),

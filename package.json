@@ -32,7 +32,6 @@
     "@agentclientprotocol/claude-agent-acp": "0.119.0",
     "@agentclientprotocol/codex-acp": "2.14.1",
     "@agentclientprotocol/sdk": "2.14.0",
-    "@grammyjs/runner": "^2.0.3",
     "@modelcontextprotocol/server": "^2.0.0",
     "@slack/socket-mode": "^3.2.1",
     "@slack/web-api": "^8.10.0",
@@ -48,6 +47,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.4",
+    "@slack/types": "^3.6.0",
     "@types/bun": "1.5.0",
     "@types/node": "^24.13.3",
     "@types/react": "^18.3.24",

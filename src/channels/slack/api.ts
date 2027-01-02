@@ -4,8 +4,9 @@
  * answer and tries a failed call a few times, not for half an hour.
  */
 import { openAsBlob } from "node:fs";
+import type { KnownBlock } from "@slack/types";
 import { LogLevel, WebClient } from "@slack/web-api";
-import type { SlackBlock } from "./blocks.js";
+import type { OutboundAttachment } from "../../core/channel.js";
 import { cutToBytes, textByteLimit } from "./limits.js";
 import type { SlackFile } from "./message.js";
 
@@ -18,14 +19,7 @@ export interface SlackPlace {
 export interface SlackBody {
   /** The message as mrkdwn; beside blocks, what notifications and screen readers get. */
   readonly text: string;
-  readonly blocks?: readonly SlackBlock[];
-}
-
-/** A file on this computer, on its way to Slack. */
-export interface LocalFile {
-  readonly path: string;
-  readonly filename: string;
-  readonly size: number;
+  readonly blocks?: readonly KnownBlock[];
 }
 
 export interface SlackApi {
@@ -42,7 +36,7 @@ export interface SlackApi {
   /** Post what only one person sees. */
   postEphemeral(place: SlackPlace, userId: string, body: SlackBody): Promise<void>;
   /** Send a file's bytes and return its id. Nobody has it until `completeUploads`. */
-  uploadFile(file: LocalFile): Promise<string>;
+  uploadFile(file: OutboundAttachment): Promise<string>;
   /** Take in uploaded files: for the bot alone, or as a message of their own at `place`. */
   completeUploads(
     files: readonly Readonly<{ id: string; title: string }>[],
@@ -172,7 +166,7 @@ export function isFormRefused(error: unknown): boolean {
   return refusedForItsForm.has(slackErrorCode(error));
 }
 
-function bodyArguments({ text, blocks }: SlackBody): { text: string; blocks?: SlackBlock[] } {
+function bodyArguments({ text, blocks }: SlackBody): { text: string; blocks?: KnownBlock[] } {
   return { text, ...(blocks === undefined ? {} : { blocks: [...blocks] }) };
 }
 

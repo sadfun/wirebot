@@ -3,6 +3,7 @@
  * memory, so a test talks to Wirebot as a person does and reads what came back.
  */
 import { setTimeout as sleep } from "node:timers/promises";
+import type { Access } from "../../src/core/access.js";
 import {
   type InboundAttachment,
   type InboundMessage,
@@ -73,6 +74,8 @@ export interface OpenedTestChat {
 
 export class TestChannel implements MessagingChannel {
   public readonly name = channelName;
+  /** Whoever writes here is the owner. */
+  public readonly access = { isOwner: () => true } as unknown as Access;
   public readonly published: Published[] = [];
   public readonly opened: OpenedTestChat[] = [];
   /** What Wirebot wrote in chats without a message to answer, by the chat's key. */
@@ -186,7 +189,8 @@ export class Chat {
   ): { readonly exchange: Exchange; readonly done: Promise<void> } {
     const exchange = emptyExchange();
     const streams: Promise<void>[] = [];
-    const handled = this.#inbox().received(this.message(text, attachments, exchange, streams));
+    const message = this.message(text, attachments, exchange, streams);
+    const handled = this.#inbox().take(this.#key, async () => message);
     const done = handled.then(async () => {
       while (streams.length > 0 || this.#busy()) {
         await Promise.all(streams.splice(0));
@@ -214,7 +218,6 @@ export class Chat {
       context: {
         "e2e.ids": `E2E ids of this message: chat=${this.#key}, message_id=m${++nextMessage}.`,
       },
-      isOwner: true,
       acknowledge: async () => {
         exchange.reactions.push("👀");
       },
@@ -283,6 +286,9 @@ async function aborted(signal: AbortSignal | undefined): Promise<void> {
   await new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true }));
 }
 
+/** Wirebot's word for a turn that broke off, which stands in the reply's place. */
+const isFailure = /^\S+ error: |goes on once it runs again\.$/u;
+
 function recordingStream(exchange: Exchange): OutboundStream & { readonly ended: Promise<void> } {
   let end: () => void = () => {};
   const ended = new Promise<void>((resolve) => {
@@ -290,22 +296,15 @@ function recordingStream(exchange: Exchange): OutboundStream & { readonly ended:
   });
   return {
     ended,
-    start: async (initial) => {
-      if (initial !== undefined) exchange.progress.push(initial);
-    },
-    setProgress: (progress) => {
+    show: (progress) => {
       exchange.progress.push(progress);
     },
-    appendFinal: () => {},
     complete: async (text, attachments: readonly OutboundAttachment[] = []) => {
-      if (text.length > 0 || attachments.length > 0) exchange.replies.push(text);
+      if (isFailure.test(text)) exchange.failures.push(text);
+      else if (text.length > 0 || attachments.length > 0) exchange.replies.push(text);
       exchange.files.push(...attachments.map((file) => file.filename));
       end();
       return [];
-    },
-    fail: async (message) => {
-      exchange.failures.push(message);
-      end();
     },
   };
 }

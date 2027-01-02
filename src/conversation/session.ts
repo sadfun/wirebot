@@ -440,9 +440,7 @@ export class LiveSession implements SessionListener {
       this.#render,
     );
     this.#view = view;
-    void view
-      .start()
-      .catch((error: unknown) => this.#render.logger.warn("Could not show a reply", { error }));
+    view.start();
     return view;
   }
 
