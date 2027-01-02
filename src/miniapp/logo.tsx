@@ -1,10 +1,10 @@
 import type { ReactElement } from "react";
 
 /** Full logo from https://wirebot.ai/. */
-export function WirebotLogo({ className }: { readonly className?: string }): ReactElement {
+export function WirebotLogo(): ReactElement {
   return (
     <svg
-      className={className}
+      className="logo"
       viewBox="0 0 428.7 100.7"
       role="img"
       aria-label="Wirebot"

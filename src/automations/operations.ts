@@ -71,9 +71,7 @@ export const webCreateSchema = createSchema.extend({
 });
 
 export const webUpdateSchema = changesSchema.extend({
+  id,
   /** The revision the person was looking at: a change made since is not written over. */
   expected_revision: z.number().int().nonnegative(),
 });
-
-export type WebCreate = z.input<typeof webCreateSchema>;
-export type WebUpdate = z.input<typeof webUpdateSchema>;

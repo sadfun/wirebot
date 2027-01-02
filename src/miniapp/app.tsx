@@ -1,13 +1,14 @@
 /** The signed-in application shell shared by the browser app and the Mini App. */
 import type { ReactElement } from "react";
 import { AppDataProvider, useAppData } from "./data.js";
-import { Rail, useDesktop } from "./layout.js";
+import { useDesktop } from "./layout.js";
 import { WirebotLogo } from "./logo.js";
+import { Rail } from "./rail.js";
 import { useRoute } from "./route.js";
 import { SchedulesTab } from "./schedules.js";
-import { SettingsTab, settingsRailPages } from "./settings.js";
+import { SettingsTab } from "./settings.js";
 import { SkillsTab } from "./skills.js";
-import { Notice } from "./ui.js";
+import { Failure } from "./ui.js";
 import { UsageTab } from "./usage.js";
 
 export function SettingsApp({
@@ -27,7 +28,7 @@ export function SettingsApp({
 function Shell(): ReactElement {
   const route = useRoute();
   const desktop = useDesktop();
-  const data = useAppData();
+  const { signOut } = useAppData();
   const content =
     route.tab === "settings" ? (
       <SettingsTab />
@@ -39,24 +40,13 @@ function Shell(): ReactElement {
       <UsageTab />
     );
   if (!desktop) return content;
-  const activeSchedules = data.schedules?.filter((schedule) => schedule.status === "active").length;
   return (
     <div className="desk">
-      <Rail
-        route={route}
-        settingsPages={data.settings === undefined ? [] : settingsRailPages(data.settings)}
-        meta={{
-          skills: data.skills === undefined ? undefined : String(data.skills.length),
-          schedules: activeSchedules === undefined ? undefined : `${activeSchedules} active`,
-        }}
-        version={data.settings?.wirebotVersion}
-        signOutBusy={data.signOutBusy}
-        onSignOut={data.signOut}
-      />
-      <div className="deskContent">
-        {data.signOutError === undefined ? undefined : (
+      <Rail />
+      <div className="stack deskContent">
+        {signOut.error === undefined ? undefined : (
           <div className="deskNotice">
-            <Notice tone="error">{data.signOutError}</Notice>
+            <Failure error={signOut.error} />
           </div>
         )}
         {content}
@@ -68,16 +58,16 @@ function Shell(): ReactElement {
 export function SignIn({ error }: { readonly error: string | undefined }): ReactElement {
   return (
     <main className="signIn">
-      <div className="signIn-card">
-        <WirebotLogo className="signIn-logo" />
+      <div className="card signIn-card">
+        <WirebotLogo />
         <h1>Sign in to Wirebot</h1>
         <p className="signIn-lead">Manage your providers, skills, schedules and usage.</p>
-        <ol className="signIn-steps">
-          <li className="signIn-step">
+        <ol className="stack signIn-steps">
+          <li className="signIn-step tone-accent">
             Send <code>/web</code> to your bot in Telegram or in a direct message in Discord, or{" "}
             <code>/wirebot web</code> in a direct message in Slack.
           </li>
-          <li className="signIn-step">Open the private link it replies with.</li>
+          <li className="signIn-step tone-accent">Open the private link it replies with.</li>
         </ol>
         <p className="signIn-note">
           For Wirebot’s owner only. A link works once and expires in 5 minutes.

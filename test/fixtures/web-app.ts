@@ -1,9 +1,9 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ZodError } from "zod";
 import type { AccessController } from "../../src/miniapp/access.js";
 import { type AppPrincipal, BrowserAuth } from "../../src/miniapp/browser-auth.js";
+import { webCalls } from "../../src/miniapp/calls.js";
 import type { MiniAppController, SettingsView } from "../../src/miniapp/controller.js";
 import { MiniAppServer, type MiniAppServerOptions } from "../../src/miniapp/server.js";
 import { BridgeError } from "../../src/shared/errors.js";
@@ -41,9 +41,6 @@ export const settingsView: SettingsView = {
   remoteClientContext: true,
   mcpServers: [],
 };
-
-/** A URL the fake refuses, as the settings store would, to show the issue's wire shape. */
-export const refusedMcpUrl = "not a url";
 
 type ControllerSurface = Pick<
   MiniAppController,
@@ -88,13 +85,6 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
       return settingsView;
     },
     updateWirebot: async (input) => {
-      const servers = (input as { readonly mcpServers?: readonly { readonly url?: string }[] })
-        .mcpServers;
-      if (servers?.[0]?.url === refusedMcpUrl) {
-        throw new ZodError([
-          { code: "custom", path: ["mcpServers", 0, "url"], message: "Invalid URL", input: "" },
-        ]);
-      }
       wirebotUpdates.push(input);
       return settingsView;
     },
@@ -122,11 +112,13 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
     skillResource: async () => {
       throw new Error("Not used");
     },
-    restartAgents: async () => {
+    restartAgents: () => {
       restarts += 1;
+      // The running turns take their time.
+      return new Promise(() => undefined);
     },
   };
-  const server = new MiniAppServer({
+  const options: MiniAppServerOptions = {
     host: "127.0.0.1",
     port: 0,
     browserAuth: auth,
@@ -150,12 +142,15 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
       },
     },
     logger: new Logger("error"),
-  } satisfies MiniAppServerOptions);
+  };
+  const server = new MiniAppServer(options);
   const url = await server.start();
   return {
     server,
     url,
     auth,
+    /** The names of all calls, as the server serves them. */
+    calls: Object.keys(webCalls(options)),
     scheduleBindings,
     fieldUpdates,
     wirebotUpdates,

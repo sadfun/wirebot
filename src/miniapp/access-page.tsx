@@ -5,15 +5,17 @@ import { isSame, type Known, type RuleKind } from "../core/access.js";
 import { sleep } from "../shared/async.js";
 import { capitalize } from "../shared/text.js";
 import type { AccessView, MessengerAccess } from "./access.js";
-import { changeAccess, requestAccess, requestAccessAsk, requestAccessSearch } from "./api.js";
+import { call } from "./api.js";
+import { cn } from "./cn.js";
 import { ConfirmDialog } from "./dialogs.js";
 import { useDesktop } from "./layout.js";
-import { messageOf, useAsync } from "./shared.js";
-import { askInTelegram, canAskInTelegram, notifyHaptic } from "./telegram.js";
+import { messageOf, useAction, useAsync } from "./shared.js";
+import { askInTelegram, canAskInTelegram } from "./telegram.js";
 import {
   Avatar,
   Badge,
   Button,
+  Failure,
   Group,
   Hint,
   IconTile,
@@ -22,7 +24,7 @@ import {
   Row,
   RowButton,
   SearchField,
-  SectionLabel,
+  Section,
   Spinner,
 } from "./ui.js";
 
@@ -34,44 +36,40 @@ const kindWords: Readonly<Record<RuleKind, { readonly name: string; readonly eff
   server: { name: "servers", effect: "Everyone on the server, in all its channels" },
   workspace: { name: "the workspace", effect: "Every full member, in channels and direct chats" },
 };
+/** Whom a call lets in or shuts out; their picture stays here. */
+const ruleOf = (messenger: string, { kind, id, name }: Known) => ({ messenger, kind, id, name });
 const isWide = ({ kind }: Known): boolean => kind === "server" || kind === "workspace";
 const searchHints: Readonly<Record<string, string>> = {
   telegram: "Search people and groups the bot has seen, or enter a user ID.",
   discord: "Enter the start of a name on a shared server, or a user ID.",
 };
 
-type Change = (make: () => Promise<AccessView>) => Promise<void>;
+/** Whatever is asked for here answers with the whole list. */
+type Make = () => Promise<AccessView>;
+type Change = (make: Make) => Promise<void>;
 
 export function AccessPage(): ReactElement {
   const [view, setView] = useState<AccessView>();
-  const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const change: Change = async (make) => {
-    setBusy(true);
-    setError(undefined);
-    try {
-      setView(await make());
-    } catch (reason) {
-      setError(messageOf(reason));
-      notifyHaptic("error");
-    } finally {
-      setBusy(false);
-    }
-  };
-  // biome-ignore lint/correctness/useExhaustiveDependencies: loaded once, when the page opens.
-  useEffect(() => void change(requestAccess), []);
+  const {
+    busy,
+    error,
+    run: change,
+  } = useAction(async (make: Make) => setView(await make()), { quiet: true });
+  // Once, when the page opens.
+  useEffect(() => void change(() => call("access")), []);
   if (view === undefined) {
     return (
       <LoadingState
-        header={error === undefined ? "Loading who is let in" : "Couldn’t load who is let in"}
+        loading="Loading who is let in"
         error={error}
-        onRetry={() => void change(requestAccess)}
+        failed="Couldn’t load who is let in"
+        onRetry={() => void change(() => call("access"))}
       />
     );
   }
   return (
     <>
-      {error === undefined ? undefined : <Notice tone="error">{error}</Notice>}
+      <Failure error={error} />
       {view.isolated ? undefined : (
         <Notice tone="warning">
           Outside the Docker image nothing keeps the agents from Wirebot’s own files. Let in only
@@ -106,11 +104,10 @@ function MessengerSection({ access, busy, change }: MessengerSectionProps): Reac
   );
   const takeOut = (rule: Known): void => {
     setTaken([...out, rule]);
-    void change(() => changeAccess("DELETE", messenger, rule));
+    void change(() => call("shutOut", ruleOf(messenger, rule)));
   };
   return (
-    <section className="section">
-      <SectionLabel>{capitalize(messenger)}</SectionLabel>
+    <Section label={capitalize(messenger)}>
       <Finder access={access} busy={busy} change={change} />
       {canAskInTelegram && messenger === "telegram" ? (
         <TelegramWindow access={access} busy={busy} change={change} />
@@ -149,7 +146,7 @@ function MessengerSection({ access, busy, change }: MessengerSectionProps): Reac
                     size="s"
                     aria-label={`Let ${rule.name} in again`}
                     disabled={busy}
-                    onClick={() => void change(() => changeAccess("POST", messenger, rule))}
+                    onClick={() => void change(() => call("letIn", ruleOf(messenger, rule)))}
                   >
                     Undo
                   </Button>
@@ -169,7 +166,7 @@ function MessengerSection({ access, busy, change }: MessengerSectionProps): Reac
           );
         })}
       </Group>
-    </section>
+    </Section>
   );
 }
 
@@ -193,13 +190,13 @@ function Finder({ access, busy, change }: MessengerSectionProps): ReactElement {
   // Only show results for the current text and list, including while a new search is pending.
   const { value, error } = useAsync(
     open
-      ? async () => ({ query, rules, rows: await requestAccessSearch(messenger, query) })
+      ? async () => ({ query, rules, rows: await call("findToLetIn", { messenger, words: query }) })
       : undefined,
     [open, messenger, query, rules],
   );
   const found = value?.query === words && value.rules === rules ? value.rows : undefined;
   const letIn = async (known: Known): Promise<void> => {
-    await change(() => changeAccess("POST", messenger, known));
+    await change(() => call("letIn", ruleOf(messenger, known)));
     setWide(undefined);
   };
   const pick = (known: Known): void => {
@@ -247,11 +244,11 @@ function Finder({ access, busy, change }: MessengerSectionProps): ReactElement {
         {open ? (
           // The field keeps the focus, and with it the keyboard of a phone.
           // biome-ignore lint/a11y/noStaticElementInteractions: only its buttons are pressed.
-          <div className="finder-popup" onMouseDown={(event) => event.preventDefault()}>
+          <div className="popup finder-popup" onMouseDown={(event) => event.preventDefault()}>
             {found === undefined || found.length === 0 ? (
               <div className="finder-status" role="status">
                 {error !== undefined && words === query ? (
-                  <span className="text-danger">{error}</span>
+                  <span className="text-danger">{messageOf(error)}</span>
                 ) : found === undefined ? (
                   <Spinner />
                 ) : (
@@ -294,7 +291,6 @@ function Finder({ access, busy, change }: MessengerSectionProps): ReactElement {
         <ConfirmDialog
           title={`Let in everyone in ${wide.name}?`}
           description="All of them will be able to give work to your agents, now and when they join later."
-          error={undefined}
           busy={busy}
           confirmLabel="Let everyone in"
           variant="primary"
@@ -315,7 +311,7 @@ function TelegramWindow({ access, busy, change }: MessengerSectionProps): ReactE
   const look = async (): Promise<AccessView> => {
     for (let looks = 1; looks <= looksForChosen; looks += 1) {
       await sleep(1_000);
-      const view = await requestAccess();
+      const view = await call("access");
       const now = view.messengers.find((other) => other.messenger === messenger)?.rules ?? [];
       if (now.some((rule) => !rules.some((known) => isSame(rule, known)))) return view;
     }
@@ -325,8 +321,8 @@ function TelegramWindow({ access, busy, change }: MessengerSectionProps): ReactE
   };
   const choose = (kind: RuleKind): void => {
     void change(async () => {
-      askInTelegram(await requestAccessAsk(messenger, kind), () => void change(look));
-      return await requestAccess();
+      askInTelegram(await call("askToLetIn", { messenger, kind }), () => void change(look));
+      return await call("access");
     });
   };
   return (
@@ -349,7 +345,7 @@ const placeIcons = { chat: MessagesSquare, channel: Hash, server: Server, worksp
 function Face({ known: { kind, id, name, picture } }: { readonly known: Known }): ReactElement {
   const [lost, setLost] = useState<string>();
   if (picture !== undefined && picture !== lost) {
-    const shape = kind === "person" ? "avatar avatar-person" : "avatar";
+    const shape = cn("tile avatar", kind === "person" && "avatar-person");
     return <img className={shape} src={picture} alt="" onError={() => setLost(picture)} />;
   }
   if (kind === "person") return <Avatar id={id} name={name} className="avatar-person" />;

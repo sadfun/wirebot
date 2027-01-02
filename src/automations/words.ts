@@ -23,7 +23,7 @@ interface Start {
   readonly month: number;
 }
 
-const weekdayNames = {
+export const weekdayNames = {
   MO: "Monday",
   TU: "Tuesday",
   WE: "Wednesday",

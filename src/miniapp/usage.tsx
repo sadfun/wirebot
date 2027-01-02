@@ -6,89 +6,83 @@
  */
 import type { QuotaMeter, QuotaPool } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { Gauge, RotateCw } from "lucide-react";
-import type { ReactElement } from "react";
+import { type ReactElement, useState } from "react";
 import { cn } from "./cn.js";
 import type { AgentUsage } from "./controller.js";
-import { usePolledUsage } from "./data.js";
-import { ContentHeader, PageTitle, Screen, ScreenBody, TabBar, useDesktop } from "./layout.js";
-import { useRoute } from "./route.js";
-import { isDefined } from "./shared.js";
+import { useAppData } from "./data.js";
+import { Page, useDesktop } from "./layout.js";
+import { isDefined, messageOf, usePolled } from "./shared.js";
 import { Avatar, Badge, Button, Hint, LoadingState, Placeholder } from "./ui.js";
 
 type Level = "healthy" | "medium" | "low";
 
 export function UsageTab(): ReactElement {
-  const route = useRoute();
   const desktop = useDesktop();
-  const usage = usePolledUsage();
+  const { usage } = useAppData();
+  usePolled(usage);
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = (): void => {
+    setRefreshing(true);
+    void usage.load().finally(() => setRefreshing(false));
+  };
   const checked =
-    usage.checkedAt === undefined
+    usage.at === undefined
       ? undefined
-      : `Updated ${new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(usage.checkedAt)}`;
-  const refresh = (
-    <Button
-      variant="secondary"
-      size="s"
-      className="btn-icon"
-      aria-label="Refresh usage"
-      title="Refresh"
-      disabled={usage.refreshing}
-      onClick={() => void usage.refresh()}
-    >
-      <RotateCw className={cn(usage.refreshing && "spin")} aria-hidden="true" />
-    </Button>
-  );
-  const body =
-    usage.value === undefined ? (
-      <LoadingState
-        header={usage.error === undefined ? "Checking usage" : "Usage unavailable"}
-        description="Asking each provider for its limits…"
-        error={usage.error}
-        onRetry={() => void usage.refresh()}
-      />
-    ) : (
-      <>
-        {usage.value.length === 0 ? (
-          <Placeholder
-            icon={Gauge}
-            header="No providers"
-            description="Wirebot runs no providers."
-          />
-        ) : (
-          <div className="usageGrid">
-            {usage.value.map((agent) => (
-              <AgentCard key={agent.id} agent={agent} />
-            ))}
-          </div>
-        )}
-        {usage.error === undefined ? undefined : (
-          <Hint className="text-danger">{`Could not refresh: ${usage.error}`}</Hint>
-        )}
-        <Hint>As each provider reports it, checked every minute while this page is open.</Hint>
-      </>
-    );
-
-  if (desktop) {
-    return (
-      <>
-        <ContentHeader crumbs={["Usage"]}>
-          {checked === undefined ? undefined : (
-            <span className="contentHeader-status">{checked}</span>
-          )}
-          {refresh}
-        </ContentHeader>
-        <main className="paneBody">
-          <div className="pageColumn pageColumn-wide stack">{body}</div>
-        </main>
-      </>
-    );
-  }
+      : `Updated ${new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(usage.at)}`;
   return (
-    <Screen>
-      <PageTitle title="Usage" subtitle={checked ?? "Each provider’s limits"} action={refresh} />
-      <ScreenBody className="stack">{body}</ScreenBody>
-      <TabBar route={route} />
-    </Screen>
+    <Page
+      title="Usage"
+      subtitle={checked ?? "Each provider’s limits"}
+      wide
+      action={
+        <>
+          {desktop && checked !== undefined ? (
+            <span className="contentHeader-status">{checked}</span>
+          ) : undefined}
+          <Button
+            variant="secondary"
+            size="s"
+            className="btn-icon"
+            aria-label="Refresh usage"
+            title="Refresh"
+            disabled={refreshing}
+            onClick={refresh}
+          >
+            <RotateCw className={cn(refreshing && "spin")} aria-hidden="true" />
+          </Button>
+        </>
+      }
+    >
+      {usage.value === undefined ? (
+        <LoadingState
+          loading="Checking usage"
+          description="Asking each provider for its limits…"
+          error={usage.error}
+          failed="Usage unavailable"
+          onRetry={refresh}
+        />
+      ) : (
+        <>
+          {usage.value.length === 0 ? (
+            <Placeholder
+              icon={Gauge}
+              header="No providers"
+              description="Wirebot runs no providers."
+            />
+          ) : (
+            <div className="usageGrid">
+              {usage.value.map((agent) => (
+                <AgentCard key={agent.id} agent={agent} />
+              ))}
+            </div>
+          )}
+          {usage.error === undefined ? undefined : (
+            <Hint className="text-danger">{`Could not refresh: ${messageOf(usage.error)}`}</Hint>
+          )}
+          <Hint>As each provider reports it, checked every minute while this page is open.</Hint>
+        </>
+      )}
+    </Page>
   );
 }
 
@@ -96,10 +90,10 @@ function AgentCard({ agent }: { readonly agent: AgentUsage }): ReactElement {
   const note =
     agent.error ?? (agent.pools.length === 0 ? "This provider reports no usage." : undefined);
   return (
-    <section className="usageCard" aria-label={`${agent.name} usage`}>
+    <section className="card stack usageCard" aria-label={`${agent.name} usage`}>
       <header className="usageCard-head">
         <Avatar id={agent.id} name={agent.name} />
-        <div className="usageCard-title">
+        <div className="stack usageCard-title">
           <strong>{agent.name}</strong>
           {note === undefined ? undefined : (
             <span className={cn(agent.error !== undefined && "text-danger")}>{note}</span>
@@ -107,9 +101,9 @@ function AgentCard({ agent }: { readonly agent: AgentUsage }): ReactElement {
         </div>
       </header>
       {agent.pools.map((pool) => (
-        <div key={pool.poolId} className="usagePool">
+        <div key={pool.poolId} className="stack usagePool">
           {showsPoolHeader(agent, pool) ? (
-            <div className="usagePool-head">
+            <div className="spread usagePool-head">
               <span>{pool.label ?? "Usage"}</span>
               {poolStateLabel(pool) === undefined ? undefined : (
                 <Badge tone="danger">{poolStateLabel(pool)}</Badge>
@@ -129,22 +123,23 @@ function AgentCard({ agent }: { readonly agent: AgentUsage }): ReactElement {
 function Meter({ meter }: { readonly meter: QuotaMeter }): ReactElement {
   const label = meter.label ?? meter.meterId;
   const percent = meter.usedPercent ?? undefined;
-  const level = meterLevel(meter);
   const amount = amountText(meter);
   const reset = resetText(meter.resetsAt ?? undefined);
   const foot = [percent === undefined ? undefined : amount, reset].filter(isDefined);
   return (
-    <div className="meter">
-      <div className="meter-head">
+    <div className={`stack meter meter-${meterLevel(meter)}`}>
+      <div className="spread meter-head">
         <span className="meter-name">{label}</span>
-        {percent === undefined ? (
-          <span className={`meter-value meter-${level}`}>{amount ?? statusLabel(meter)}</span>
-        ) : (
-          <span className={`meter-value meter-${level}`}>
-            {percentText(percent)}
-            <small>% used</small>
-          </span>
-        )}
+        <span className="meter-value">
+          {percent === undefined ? (
+            (amount ?? statusLabel(meter))
+          ) : (
+            <>
+              {percentText(percent)}
+              <small>% used</small>
+            </>
+          )}
+        </span>
       </div>
       {percent === undefined ? undefined : (
         <div
@@ -156,13 +151,13 @@ function Meter({ meter }: { readonly meter: QuotaMeter }): ReactElement {
           aria-valuenow={Math.round(clampPercent(percent))}
         >
           <span
-            className={`meter-fill meter-${level}`}
+            className="meter-fill"
             style={{ width: `${Math.max(clampPercent(percent), 1.5)}%` }}
           />
         </div>
       )}
       {foot.length === 0 ? undefined : (
-        <div className="meter-foot">
+        <div className="spread meter-foot">
           {foot.map((part) => (
             <span key={part}>{part}</span>
           ))}

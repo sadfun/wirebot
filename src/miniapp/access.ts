@@ -1,5 +1,4 @@
 /** What the web app's Access page shows and does: whom each messenger's owner lets in, and whom they could. */
-import { z } from "zod";
 import {
   type Access,
   type Directory,
@@ -7,7 +6,6 @@ import {
   type Known,
   matching,
   type RuleKind,
-  ruleKinds,
   type Subject,
 } from "../core/access.js";
 import type { MessagingChannel } from "../core/channel.js";
@@ -28,14 +26,9 @@ export interface MessengerAccess {
   readonly rules: readonly (Known & { readonly fixed: boolean })[];
 }
 
-const ruleSchema = z.strictObject({
-  messenger: z.string(),
-  kind: z.enum(ruleKinds),
-  id: z.string().min(1).max(64),
-  name: z.string().max(500),
-});
-
-const askSchema = z.strictObject({ messenger: z.string(), kind: z.enum(ruleKinds) });
+interface InMessenger {
+  readonly messenger: string;
+}
 
 const shownAtOnce = 20;
 const searchTimeoutMs = 20_000;
@@ -112,8 +105,7 @@ export class AccessController {
     return candidates([...found, ...lately]);
   }
 
-  public letIn(input: unknown): void {
-    const { messenger, ...known } = ruleSchema.parse(input);
+  public letIn({ messenger, ...known }: InMessenger & Known): void {
     const { access, directory } = this.messenger(messenger);
     if (!directory.kinds.includes(known.kind) || known.id === "*") {
       throw new BridgeError(`There is no ${known.kind} to let in there.`);
@@ -121,14 +113,15 @@ export class AccessController {
     access.letIn(known);
   }
 
-  public shutOut(input: unknown): void {
-    const { messenger, ...known } = ruleSchema.parse(input);
-    this.messenger(messenger).access.shutOut(known);
+  public shutOut({ messenger, ...subject }: InMessenger & Subject): void {
+    this.messenger(messenger).access.shutOut(subject);
   }
 
   /** What opens the messenger's own window, where the owner chooses whom to let in. */
-  public async ask(input: unknown): Promise<string> {
-    const { messenger, kind } = askSchema.parse(input);
+  public async ask({
+    messenger,
+    kind,
+  }: InMessenger & { readonly kind: RuleKind }): Promise<string> {
     const { directory } = this.messenger(messenger);
     if (directory.askOwner === undefined || !directory.kinds.includes(kind)) {
       throw new BridgeError(`${messenger} has no window to choose in.`);

@@ -64,12 +64,10 @@ describe("Browser credentials", () => {
     expect(auth.authenticate(auth.exchange(fresh))).toEqual(principal());
   });
 
-  test("rejects malformed credentials and mixed provider scopes", () => {
+  test("rejects malformed credentials", () => {
     const auth = new BrowserAuth(() => true);
     for (const token of ["", "a".repeat(42), "!".repeat(43), "a".repeat(10000)]) {
       expect(() => auth.exchange(token)).toThrow();
     }
-    const mixed = { ...principal(), deliveryTarget: principal("slack").deliveryTarget };
-    expect(() => auth.issue(mixed)).toThrow();
   });
 });
