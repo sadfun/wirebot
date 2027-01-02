@@ -403,6 +403,7 @@ Development commands:
 
 ```sh
 bun run check      # typecheck + biome
+bun test           # the tests, the installer's among them
 bun run compile    # dist/wirebot and the agents' adapters beside it, for the platform they are built on
 docker build .     # the release image
 ```
@@ -429,10 +430,10 @@ bun run e2e             # check them with the real agents
 ### Publishing a release
 
 1. Update the version in `package.json`.
-2. Run `bun run check` and `bun run compile`.
+2. Run `bun run check` and `bun test`.
 3. Push a matching tag such as `v0.2.0`.
 
-The Release workflow verifies the tag, runs the checks, builds the `linux/amd64` and `linux/arm64` images, each on a machine of its own architecture, and pushes them to `ghcr.io/sadfun/wirebot` tagged with the version and `latest` (prereleases skip `latest`).
+The Release workflow runs all that CI does, verifies the tag, builds the `linux/amd64` and `linux/arm64` images, each on a machine of its own architecture, and pushes them to `ghcr.io/sadfun/wirebot` tagged with the version and `latest` (prereleases skip `latest`).
 
 ## Uninstall
 
