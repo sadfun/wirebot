@@ -11,7 +11,7 @@ import type {
 import type { Logger } from "../../shared/logger.js";
 import { DraftReplyStream } from "../draft-stream.js";
 import type { SlackApi, SlackBody, SlackPlace } from "./api.js";
-import { buttonRows, section } from "./blocks.js";
+import { buttonRow, section } from "./blocks.js";
 import { escapeSlackEntities, mrkdwnParts } from "./format.js";
 import { cutToBytes, sectionByteLimit } from "./limits.js";
 import { commandButton, linkButton, SlackPoster } from "./post.js";
@@ -49,10 +49,7 @@ export class SlackResponder implements MessageResponder {
       await api.postEphemeral(place, userId, withButton(text, button));
       return;
     }
-    await new SlackPoster(api, place, logger).say(
-      text,
-      button === undefined ? [] : [linkButton(button)],
-    );
+    await new SlackPoster(api, place, logger).say(text, button && linkButton(button));
   }
 
   public async ask(
@@ -128,7 +125,7 @@ export class SlackCommandResponder extends SlackResponder {
 }
 
 function withButton(text: string, button: ActionButton): SlackBody {
-  return { text, blocks: [section(text), ...buttonRows([linkButton(button)])] };
+  return { text, blocks: [section(text), ...buttonRow(linkButton(button))] };
 }
 
 async function answeredAtUrl(url: string | undefined, body: SlackBody): Promise<boolean> {
@@ -188,7 +185,7 @@ function progressBody(progress: string): SlackBody {
     text,
     blocks: [
       section(text),
-      ...buttonRows([commandButton({ label: "Stop", command: { name: "stop", args: "" } })]),
+      ...buttonRow(commandButton({ label: "Stop", command: { name: "stop", args: "" } })),
     ],
   };
 }

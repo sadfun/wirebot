@@ -4,9 +4,9 @@
  * answer and tries a failed call a few times, not for half an hour.
  */
 import { openAsBlob } from "node:fs";
+import type { KnownBlock } from "@slack/types";
 import { LogLevel, WebClient } from "@slack/web-api";
 import type { OutboundAttachment } from "../../core/channel.js";
-import type { SlackBlock } from "./blocks.js";
 import { cutToBytes, textByteLimit } from "./limits.js";
 import type { SlackFile } from "./message.js";
 
@@ -19,7 +19,7 @@ export interface SlackPlace {
 export interface SlackBody {
   /** The message as mrkdwn; beside blocks, what notifications and screen readers get. */
   readonly text: string;
-  readonly blocks?: readonly SlackBlock[];
+  readonly blocks?: readonly KnownBlock[];
 }
 
 export interface SlackApi {
@@ -166,7 +166,7 @@ export function isFormRefused(error: unknown): boolean {
   return refusedForItsForm.has(slackErrorCode(error));
 }
 
-function bodyArguments({ text, blocks }: SlackBody): { text: string; blocks?: SlackBlock[] } {
+function bodyArguments({ text, blocks }: SlackBody): { text: string; blocks?: KnownBlock[] } {
   return { text, ...(blocks === undefined ? {} : { blocks: [...blocks] }) };
 }
 

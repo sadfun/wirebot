@@ -3,18 +3,11 @@
  * others stand one under another with what they mean, and more than ten are a
  * menu. A question with several answers has boxes to tick, and Done.
  */
+import type { Button, KnownBlock, PlainTextOption, SectionBlock } from "@slack/types";
 import type { Question } from "../../core/channel.js";
 import { doneLabel, type Press, pressValue, skipLabel, writtenHint } from "../questions.js";
 import type { SlackBody } from "./api.js";
-import {
-  contextLine,
-  label,
-  type SlackBlock,
-  type SlackButton,
-  type SlackOption,
-  type SlackSection,
-  section,
-} from "./blocks.js";
+import { contextLine, label, section } from "./blocks.js";
 import { escapeSlackEntities, markdownToMrkdwn, mrkdwnParts } from "./format.js";
 import { cutToBytes, labelLimit, sectionByteLimit, splitToBytes, textByteLimit } from "./limits.js";
 
@@ -46,7 +39,7 @@ export function openQuestion(
   const { prompt, options, multiple = false, skippable = false } = question;
   const layout = layoutOf(question);
   const visibility = onlyFor === undefined ? {} : { visible_to_user_ids: [onlyFor] };
-  const button = (text: string, press: Press): SlackButton => ({
+  const button = (text: string, press: Press): Button => ({
     type: "button",
     text: label(text),
     action_id: `${actionPrefix}_${press}`,
@@ -64,7 +57,7 @@ export function openQuestion(
     blocks: [
       ...sections(mrkdwnParts(prompt, sectionByteLimit)),
       ...optionSections(question).map(
-        (option, index): SlackBlock =>
+        (option, index): KnownBlock =>
           layout === "lines" ? { ...option, accessory: button("Choose", index) } : option,
       ),
       ...(layout === "list" ? lists(question, token, visibility) : []),
@@ -91,7 +84,7 @@ export function closedMessage(
   message: Readonly<{ text?: string; blocks?: readonly unknown[] }>,
   outcome: string,
 ): SlackBody {
-  const words = ((message.blocks ?? []) as readonly SlackBlock[]).flatMap((block) => {
+  const words = ((message.blocks ?? []) as readonly KnownBlock[]).flatMap((block) => {
     if (block.type !== "section") return [];
     const { accessory: _button, ...text } = block;
     return [text];
@@ -112,7 +105,7 @@ function layoutOf({ options, multiple = false }: Question): "row" | "lines" | "l
 }
 
 /** The options as the message says them, where its controls alone would not. */
-function optionSections(question: Question): readonly SlackSection[] {
+function optionSections(question: Question): readonly SectionBlock[] {
   const { options } = question;
   switch (layoutOf(question)) {
     case "row":
@@ -141,10 +134,10 @@ function lists(
   question: Question,
   token: string,
   visibility: Readonly<{ visible_to_user_ids?: readonly string[] }>,
-): readonly SlackBlock[] {
+): readonly KnownBlock[] {
   const numbered = !fitControls(question);
   const options = question.options.map(
-    ({ label: name, description = "" }, index): SlackOption => ({
+    ({ label: name, description = "" }, index): PlainTextOption => ({
       text: label(numbered ? `${index + 1}. ${name}` : name),
       ...(numbered || description.trim().length === 0 ? {} : { description: label(description) }),
       value: pressValue(token, index),
@@ -153,7 +146,7 @@ function lists(
   const pages = Array.from({ length: Math.ceil(options.length / mostInMenu) }, (_, page) =>
     options.slice(page * mostInMenu, (page + 1) * mostInMenu),
   );
-  return pages.map((page, index): SlackBlock => {
+  return pages.map((page, index): KnownBlock => {
     const action = `${actionPrefix}_list_${index}`;
     if (question.multiple !== true) {
       const placeholder = label("Choose one");
@@ -184,7 +177,7 @@ function fitControls({ options }: Question): boolean {
   );
 }
 
-function sections(parts: readonly string[]): readonly SlackSection[] {
+function sections(parts: readonly string[]): readonly SectionBlock[] {
   const cut = parts.length > mostTextSections ? ["…"] : [];
   return [...parts.slice(0, mostTextSections), ...cut].map(section);
 }

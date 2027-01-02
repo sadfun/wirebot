@@ -4,6 +4,7 @@
  * Slack draws with its headings and tables, or, when it refuses that, as
  * plain mrkdwn.
  */
+import type { Button, KnownBlock } from "@slack/types";
 import type {
   ActionButton,
   LostFile,
@@ -16,7 +17,7 @@ import { encodeCommandAction } from "../command-actions.js";
 import { answerPauses, patiently } from "../patience.js";
 import { postReply } from "../post-reply.js";
 import { isFormRefused, isRefusal, type SlackApi, type SlackBody, type SlackPlace } from "./api.js";
-import { buttonRows, label, type SlackBlock, type SlackButton, section } from "./blocks.js";
+import { buttonRow, label, section } from "./blocks.js";
 import {
   escapeForMarkdownBlock,
   escapeSlackEntities,
@@ -53,13 +54,13 @@ export class SlackPoster {
   }
 
   /**
-   * Post an agent's words with their files, and buttons under their end. It
+   * Post an agent's words with their files, and a button under their end. It
    * rejects when nothing was posted, and resolves with the files that did not go.
    */
   public async post(
     markdown: string,
     files: readonly OutboundAttachment[] = [],
-    buttons: readonly SlackButton[] = [],
+    button?: Button,
   ): Promise<readonly LostFile[]> {
     return await postReply(
       { text: markdown, files },
@@ -67,34 +68,34 @@ export class SlackPoster {
         textLimit: markdownLimit,
         filesPerMessage,
         post: async (part, attached, isEnd) =>
-          await this.postPart(part, attached, isEnd ? buttons : []),
+          await this.postPart(part, attached, isEnd ? button : undefined),
         logger: this.#logger,
       },
     );
   }
 
-  /** Post mrkdwn in as many messages as it takes, with buttons under the last, which it resolves with. */
-  public async say(markdown: string, buttons: readonly SlackButton[] = []): Promise<Posted> {
+  /** Post mrkdwn in as many messages as it takes, with a button under the last, which it resolves with. */
+  public async say(markdown: string, button?: Button): Promise<Posted> {
     const parts = mrkdwnParts(markdown, sectionByteLimit);
-    for (const part of parts.slice(0, -1)) await this.postText(part, []);
-    return await this.postText(parts.at(-1) ?? "", buttons);
+    for (const part of parts.slice(0, -1)) await this.postText(part);
+    return await this.postText(parts.at(-1) ?? "", button);
   }
 
   private async postPart(
     markdown: string,
     files: readonly OutboundAttachment[],
-    buttons: readonly SlackButton[],
+    button: Button | undefined,
   ): Promise<readonly LostFile[]> {
     const uploading = uploadPrivately(this.#api, files, this.#logger);
     if (markdown.length > 0) {
       // The words do not wait for the files: a slow one holds them up no more than a lost one.
-      return await this.postWith(uploading, async () => await this.postMarkdown(markdown, buttons));
+      return await this.postWith(uploading, async () => await this.postMarkdown(markdown, button));
     }
     const { uploaded, failures } = await uploading;
     if (uploaded.length === 0) return failures;
     return await this.postWith(
       uploading,
-      async () => await this.postBody(filesBody(uploaded, buttons)),
+      async () => await this.postBody(filesBody(uploaded, button)),
     );
   }
 
@@ -115,30 +116,30 @@ export class SlackPoster {
     return [...failures, ...(await attachFiles(this.#api, message, uploaded, this.#logger))];
   }
 
-  private async postMarkdown(markdown: string, buttons: readonly SlackButton[]): Promise<Posted> {
+  private async postMarkdown(markdown: string, button: Button | undefined): Promise<Posted> {
     try {
-      return await this.postBody(markdownBody(markdown, buttons));
+      return await this.postBody(markdownBody(markdown, button));
     } catch (error) {
       if (!isFormRefused(error)) throw error;
       this.#logger.info("Slack refused a markdown block; posting it as text", {
         error: errorMessage(error),
       });
     }
-    return await this.say(markdown, buttons);
+    return await this.say(markdown, button);
   }
 
-  /** Post mrkdwn. When Slack refuses its buttons, they go as links: the words must arrive. */
-  private async postText(text: string, buttons: readonly SlackButton[]): Promise<Posted> {
+  /** Post mrkdwn. When Slack refuses its button, that goes as a link: the words must arrive. */
+  private async postText(text: string, button?: Button): Promise<Posted> {
     try {
-      return await this.postBody(textBody(text, buttons));
+      return await this.postBody(textBody(text, button));
     } catch (error) {
-      if (buttons.length === 0 || !isFormRefused(error)) throw error;
-      const links = buttons.flatMap(({ url, text: name }) =>
+      if (button === undefined || !isFormRefused(error)) throw error;
+      const { url, text: name } = button;
+      const link =
         url === undefined
-          ? []
-          : [`<${escapeSlackEntities(url)}|${escapeSlackEntities(name.text)}>`],
-      );
-      return await this.postBody(textBody([text, ...links].join("\n"), []));
+          ? ""
+          : `\n<${escapeSlackEntities(url)}|${escapeSlackEntities(name.text)}>`;
+      return await this.postBody(textBody(text + link));
     }
   }
 
@@ -153,7 +154,7 @@ export class SlackPoster {
 }
 
 /** The button of a text that opens a page. */
-export function linkButton(button: ActionButton): SlackButton {
+export function linkButton(button: ActionButton): Button {
   return {
     type: "button",
     text: label(button.label),
@@ -163,7 +164,7 @@ export function linkButton(button: ActionButton): SlackButton {
 }
 
 /** A button that runs a command where it stands. */
-export function commandButton({ label: name, command }: MessageCommandAction): SlackButton {
+export function commandButton({ label: name, command }: MessageCommandAction): Button {
   return {
     type: "button",
     text: label(name),
@@ -173,31 +174,31 @@ export function commandButton({ label: name, command }: MessageCommandAction): S
 }
 
 /** Slack notifies, and tells who is mentioned, by `text`, so nothing in it may read as a tag. */
-function markdownBody(markdown: string, buttons: readonly SlackButton[]): SlackBody {
+function markdownBody(markdown: string, button: Button | undefined): SlackBody {
   return {
     text: cutToBytes(markdownToMrkdwn(markdown), textByteLimit),
-    blocks: [{ type: "markdown", text: escapeForMarkdownBlock(markdown) }, ...buttonRows(buttons)],
+    blocks: [{ type: "markdown", text: escapeForMarkdownBlock(markdown) }, ...buttonRow(button)],
   };
 }
 
-function textBody(text: string, buttons: readonly SlackButton[]): SlackBody {
-  if (buttons.length === 0) return { text };
+function textBody(text: string, button?: Button): SlackBody {
+  if (button === undefined) return { text };
   const sections = splitToBytes(text, sectionByteLimit).map(section);
-  return { text, blocks: [...sections, ...buttonRows(buttons)] };
+  return { text, blocks: [...sections, ...buttonRow(button)] };
 }
 
 /** A message that is its files alone still needs words, for notifications: their names, as they are. */
 function filesBody(
   files: readonly Readonly<{ filename: string }>[],
-  buttons: readonly SlackButton[],
+  button: Button | undefined,
 ): SlackBody {
   const names = files.map((file) => file.filename).join(", ");
-  const shown: SlackBlock = {
+  const shown: KnownBlock = {
     type: "section",
     text: { type: "plain_text", text: cutToBytes(names, sectionByteLimit) },
   };
   return {
     text: cutToBytes(escapeSlackEntities(names), textByteLimit),
-    blocks: [shown, ...buttonRows(buttons)],
+    blocks: [shown, ...buttonRow(button)],
   };
 }

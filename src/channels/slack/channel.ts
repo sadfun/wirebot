@@ -154,8 +154,7 @@ export class SlackChannel implements MessagingChannel {
     { text, attachments, action }: OutboundMessage,
   ): Promise<readonly LostFile[]> {
     const poster = new SlackPoster(this.#api, parseSlackDeliveryTarget(target), this.#logger);
-    const buttons = action === undefined ? undefined : [commandButton(action)];
-    return await poster.post(text, attachments, buttons);
+    return await poster.post(text, attachments, action && commandButton(action));
   }
 
   public responder(target: ProviderReference, person: ProviderReference): MessageResponder {
