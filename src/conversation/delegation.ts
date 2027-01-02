@@ -62,6 +62,10 @@ import {
 /** How many ended tasks a list shows. */
 const listedEnded = 10;
 
+/** What a person is told of a turn of theirs that restarts have cut short too often. */
+const leftAlone =
+  "Restarts of Wirebot keep cutting this short, so it no longer goes on by itself. Write again to go on.";
+
 /** Where a session works, for whom, and for which scheduled run. */
 type Address = Pick<Task["from"], "chat" | "connector" | "target" | "owner" | "run">;
 
@@ -136,7 +140,7 @@ export class Delegations {
     const isAllowed = await mayGoOn(owner, target);
     if (!isAllowed || turn.restarts >= restartLimit) {
       logger.warn("Left a turn alone that a restart cut short", { chat, isAllowed });
-      await this.leave(turn);
+      await this.leave(turn, isAllowed);
       return;
     }
     const isTaken = turns.take(turn);
@@ -163,10 +167,10 @@ export class Delegations {
     }
   }
 
-  /** A turn that the restart cut short does not go on: whatever it was of has failed. */
-  private async leave(turn: WaitingTurn): Promise<void> {
-    const { turns, runMessages, storage } = this.#options;
-    const { chat, target, run, key } = turn;
+  /** A turn that the restart cut short does not go on: whatever it was of has failed. Its owner is told while still let in. */
+  private async leave(turn: WaitingTurn, isAllowed: boolean): Promise<void> {
+    const { turns, runMessages, storage, chats } = this.#options;
+    const { chat, owner, target, run, key } = turn;
     if (run !== undefined) {
       await runMessages.giveUp({ run, chat, target }, key);
       return;
@@ -177,6 +181,7 @@ export class Delegations {
       if (task !== undefined) this.end(task, { state: "failed", reason: cutByRestart });
     });
     if (task !== undefined) await this.tellAfterRestart(task);
+    else if (isAllowed) await chats.responder(target, owner).sendText(leftAlone);
   }
 
   /** A scheduled run's turn goes on in its session, also where the person has gone on there since, and ends as any of a run's. */

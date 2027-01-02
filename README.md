@@ -227,7 +227,7 @@ A chat belongs to no provider. The one you move it to gets, with your next messa
 
 A session is closed after ten minutes with nothing sent and nothing running, so it holds no provider process, and the provider opens it again where it was on its next use. After a restart each chat resumes its session the same way, with its model, effort and mode. If a provider has lost a session, the chat gets a new one with what was said in it.
 
-What a restart, an update or a crash of Wirebot cuts short goes on by itself: a chat's turn, a scheduled run, a handed-over task. The provider is told to go on where it left off, and to check what may have taken effect before it repeats it. What you stopped with `/stop` stays stopped, and work that three restarts in a row have cut short is left until you write again. Work goes on only with the provider it was with: if that one is no longer run here, you are told instead. Commands the provider had left running in the background are not started again.
+What a restart, an update or a crash of Wirebot cuts short goes on by itself: a chat's turn, a scheduled run, a handed-over task. The provider is told to go on where it left off, and to check what may have taken effect before it repeats it. What you stopped with `/stop` stays stopped, and work that three restarts in a row have cut short is left until you write again, which you are told. Work goes on only with the provider it was with: if that one is no longer run here, you are told instead. Commands the provider had left running in the background are not started again.
 
 Wirebot keeps all that was said in each chat. A provider that is given only a part of it gets the whole in a file, which it can read and search.
 
