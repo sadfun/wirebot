@@ -36,8 +36,8 @@ export const reference = (
 interface Asked {
   readonly session: string;
   readonly text: string;
-  /** The agent starts to call a tool. */
-  calls(title: string): void;
+  /** The agent starts to call a tool, which may give it something. */
+  calls(title: string, content?: readonly object[]): void;
   answer(text: string): void;
 }
 
@@ -58,7 +58,7 @@ export async function until<T>(what: () => T | undefined | false): Promise<T> {
 
 /** One life of Wirebot on a data folder. The agents' sessions (`kept`) outlive it. */
 export function wirebot(data: string, kept: Set<string>) {
-  const waits = { opening: async () => {} };
+  const waits = { opening: async () => {}, publishing: async () => {} };
   /** What is in the chats, as `chat: words`. */
   const said: string[] = [];
   /** The chats the bot was seen typing in. */
@@ -73,8 +73,9 @@ export function wirebot(data: string, kept: Set<string>) {
     asked.push({
       session,
       text,
-      calls: (title) => {
-        update("tool_call_update", { toolCallId: crypto.randomUUID(), title, status: "pending" });
+      calls: (title, content) => {
+        const toolCallId = crypto.randomUUID();
+        update("tool_call_update", { toolCallId, title, status: "pending", content });
       },
       answer: (words) => {
         const content = { type: "text", text: words };
@@ -147,7 +148,13 @@ export function wirebot(data: string, kept: Set<string>) {
   const channel = {
     name: connector,
     responder,
+    named: (id: string) => id,
+    openChat: async (beside: string, _: ProviderReference, title: string) => ({
+      key: `${beside}:own`,
+      title,
+    }),
     publish: async (chat: string, { text }: OutboundMessage) => {
+      await waits.publishing();
       said.push(`${chat}: ${text}`);
       return [];
     },

@@ -253,7 +253,10 @@ export class ReplyView {
       {
         workspace: this.#context.workspace,
         attached: paths,
-        generated: await this.writeImages(join(this.#directory, "generated")),
+        // In bot mode those are the agent's own, a command's output or not.
+        generated: this.#context.botMode
+          ? []
+          : await this.writeImages(join(this.#directory, "generated")),
       },
       join(this.#directory, "staged"),
     );

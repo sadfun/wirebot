@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sessionKey } from "../src/conversation/session.js";
@@ -20,7 +20,7 @@ function lives() {
     cpSync(folder, copy, { recursive: true });
     return wirebot(copy, sessions);
   };
-  return { first: wirebot(folder, sessions), again };
+  return { first: wirebot(folder, sessions), again, folder };
 }
 
 const chat = "slack:C1:1.1";
@@ -241,4 +241,60 @@ test("in bot mode a run's last message is posted all the same, and its agent sen
   run.answer("seen to");
   await until(() => first.said.length > 0);
   expect(first.said).toEqual([`${chat}: ⏱ Watch\n\nseen to`]);
+});
+
+test("in bot mode nothing more is sent of work that was stopped", async () => {
+  const { first } = lives();
+  first.preferences.update((current) => ({ ...current, communicationMode: "bot" }));
+  void first.say(chat, "ann", "build it");
+  const asked = await first.asked("build it");
+  const upload = Promise.withResolvers<void>();
+  first.waits.publishing = async () => await upload.promise;
+  const sent = first.sendToUser(chat, "The build.");
+  const next = first.sendToUser(chat, "And its log.");
+  await Bun.sleep(5);
+  const stopped = first.conversations.stop(chat);
+  upload.resolve();
+  expect(await sent).toBe("Sent.");
+  await expect(next).rejects.toThrow("was stopped");
+  asked.answer("");
+  await stopped;
+  expect(first.said).toEqual([`${chat}: The build.`]);
+});
+
+test("in bot mode a command's output comes alone, whatever its agent saw and sent before", async () => {
+  const { first } = lives();
+  first.preferences.update((current) => ({ ...current, communicationMode: "bot" }));
+  void first.say(chat, "ann", "look at it");
+  const image = { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" };
+  (await first.asked("look at it")).calls("Read", [{ type: "content", content: image }]);
+  const upload = Promise.withResolvers<void>();
+  first.waits.publishing = async () => await upload.promise;
+  const sent = first.sendToUser(chat, "Looking.");
+  await Bun.sleep(5);
+  void first.say(chat, "ann", "/context");
+  const command = await first.asked("/context");
+  upload.resolve();
+  await sent;
+  command.answer("10% used");
+  await until(() => first.conversations.live(chat)?.busy === false);
+  expect(first.said).toEqual([`${chat}: Looking.`, `${chat}: 10% used`]);
+  const [, output] = first.transcripts.answers(chat, "");
+  expect([output?.text, output?.files]).toEqual(["10% used", undefined]);
+});
+
+test("in bot mode a task's words come back to who handed it over, though a file went after them", async () => {
+  const { first, folder } = lives();
+  writeFileSync(join(folder, "report.md"), "# Report");
+  first.preferences.update((current) => ({ ...current, communicationMode: "bot" }));
+  void first.say(chat, "ann", "hand it over");
+  const given = await first.asked("hand it over");
+  const session = await until(() => first.conversations.live(chat));
+  await first.delegations.begin(session, { agent: "codex", task: "dig", start_in_chat: chat });
+  given.answer("");
+  const digging = await first.asked("dig");
+  await first.sendToUser(`${chat}:own`, "Found the leak.");
+  await first.sendToUser(`${chat}:own`, '<attach path="report.md"/>');
+  digging.answer("");
+  expect((await first.asked("dig")).text).toContain("Found the leak.");
 });

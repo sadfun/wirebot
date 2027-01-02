@@ -71,6 +71,10 @@ export function sendTool(
           if (text.length === 0 && files.length === 0) {
             throw new BridgeError(unattached ?? "There is nothing in the message.");
           }
+          // While its files were copied, or a message before it went.
+          if (session.isStopped) {
+            throw new BridgeError("This work was stopped: the message was not sent.");
+          }
           const message = { text, attachments: files, silent: silent === true };
           const lost = await channel.publish(chat, message);
           session.sent({ text, files: delivered(files, lost) }, invocation);

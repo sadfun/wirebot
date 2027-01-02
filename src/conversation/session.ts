@@ -172,6 +172,9 @@ export class LiveSession implements SessionListener {
   /** Whether the agent's process ended in the middle of something. */
   public cutShort = false;
 
+  /** Whether its work was told to stop, and nothing was asked of it since. */
+  public isStopped = false;
+
   /** Whether the agent is working on something shown here, or its reply is still on its way. */
   public get busy(): boolean {
     return this.#view !== undefined || this.#pending.length > 0 || this.#delivering > 0;
@@ -238,6 +241,7 @@ export class LiveSession implements SessionListener {
   ): Promise<Sent> {
     const pending: Pending = { invocation, said };
     this.#pending.push(pending);
+    this.isStopped = false;
     const view = this.#view === undefined ? this.open(invocation, said) : undefined;
     try {
       const context = await this.agent.context();
@@ -261,10 +265,9 @@ export class LiveSession implements SessionListener {
 
   /** The agent wrote to the person with the tool of bot mode. */
   public sent(message: SentMessage, invocation: Invocation): void {
-    if (this.#view !== undefined) {
-      this.#view.isOutput = false;
-      this.#view.typing.stop();
-    }
+    // A command that joined the work while the message went has its output yet to come.
+    if (this.#view?.invocation === invocation) this.#view.isOutput = false;
+    this.#view?.typing.stop();
     this.afterDelivered(() => this.#events.sent(message, invocation));
   }
 
@@ -283,6 +286,7 @@ export class LiveSession implements SessionListener {
   public async cancel(): Promise<boolean> {
     const asking = this.withdraw();
     if (!this.busy) return asking || this.runsOn;
+    this.isStopped = true;
     await (await this.agent.context()).notify("session/cancel", { sessionId: this.ref.sessionId });
     return true;
   }
