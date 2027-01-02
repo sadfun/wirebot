@@ -85,6 +85,8 @@ export async function postReply(
       if (!alone || !(await goes("", [file]))) lostFiles.push({ filename: file.filename });
     }
   }
+  // One that was lost whole is for whoever gave it to tell of.
+  if (!isPosted && lostTexts > 0) throw failure;
   const notice = lossNotice(lostTexts, lostFiles);
   if (notice.length > 0) await goes(notice.join("\n"), []);
   if (!isPosted) throw failure;

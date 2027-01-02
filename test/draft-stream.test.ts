@@ -210,4 +210,24 @@ describe("postReply", () => {
       ["", 1, false],
     ]);
   });
+
+  it("posts nothing about an answer that was lost whole, which fails instead", async () => {
+    const posts: string[] = [];
+    const posting = postReply(
+      { text: "Done", files: [] },
+      {
+        textLimit: 100,
+        filesPerMessage: 10,
+        post: async (text) => {
+          if (text === "Done") throw new Error("refused");
+          posts.push(text);
+          return [];
+        },
+        logger: new Logger("error"),
+      },
+    );
+
+    await expect(posting).rejects.toThrow("refused");
+    expect(posts).toEqual([]);
+  });
 });
