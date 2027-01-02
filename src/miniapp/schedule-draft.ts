@@ -12,7 +12,7 @@ import {
   workdayCodes,
 } from "../automations/rule.js";
 import type { ManagedSchedule } from "../automations/schedules.js";
-import { runsOnceAt, scheduleWords } from "../automations/words.js";
+import { scheduleWords } from "../automations/words.js";
 import { messageOf } from "./shared.js";
 
 export type Cadence = "minutely" | "hourly" | "daily" | "weekdays" | "weekly" | "custom";
@@ -59,9 +59,9 @@ export function newDraft(): ScheduleDraft {
 export function draftOf(schedule: ManagedSchedule): ScheduleDraft {
   const { name, prompt, time_zone: timeZone } = schedule;
   const draft = { ...newDraft(), name, prompt, timeZone };
-  const onceAt = runsOnceAt(savedTimes(schedule));
-  if (onceAt !== undefined) return { ...draft, runs: "once", ...clockAt(onceAt, timeZone) };
-  return schedule.rrule === undefined ? draft : { ...draft, ...cadenceOf(schedule.rrule, draft) };
+  return schedule.rrule === undefined
+    ? { ...draft, runs: "once", ...clockAt(schedule.run_at, timeZone) }
+    : { ...draft, ...cadenceOf(schedule.rrule, draft) };
 }
 
 /** Whether both would run at the same times. */
@@ -140,13 +140,6 @@ function runsText(words: string): string {
   return /^(?:Every|Once)\b/u.test(words)
     ? `Runs ${words.charAt(0).toLowerCase()}${words.slice(1)}.`
     : `Runs by the rule ${words}.`;
-}
-
-function savedTimes(schedule: ManagedSchedule): Parameters<typeof runsOnceAt>[0] {
-  const timeZone = schedule.time_zone;
-  return schedule.rrule === undefined
-    ? { type: "once", runAt: schedule.run_at, timeZone }
-    : { type: "recurring", rrule: schedule.rrule, startAt: schedule.start_at, timeZone };
 }
 
 /** The preset a rule is written by, with what is chosen in it; the custom rule when it is none's. */

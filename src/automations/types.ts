@@ -2,8 +2,6 @@
 import { z } from "zod";
 import type { ProviderReference } from "../core/channel.js";
 
-export type { ProviderReference } from "../core/channel.js";
-
 const isoInstant = z.iso.datetime({ offset: true });
 
 /** A moment in ISO 8601, with its offset from UTC. */

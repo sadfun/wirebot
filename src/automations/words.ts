@@ -2,14 +2,7 @@
  * A schedule in words, as everyone is told it: `/schedules`, the web app and
  * the agents. What it has no words for it tells as the rule itself.
  */
-import {
-  checkedFields,
-  ruleEnd,
-  ruleFields,
-  type WeekdayCode,
-  weekdayCodes,
-  workdayCodes,
-} from "./rule.js";
+import { checkedFields, ruleEnd, type WeekdayCode, weekdayCodes, workdayCodes } from "./rule.js";
 import type { AutomationSchedule, RecurringSchedule } from "./types.js";
 
 type Fields = ReadonlyMap<string, string>;
@@ -69,16 +62,6 @@ export function momentWords(instant: string, timeZone: string): string {
   return `${at.weekday} ${at.day} ${at.month} ${at.year}, ${at.hour}:${at.minute}`;
 }
 
-/** The moment of a schedule that runs once, as it is written now or was while every schedule had a rule. */
-export function runsOnceAt(schedule: AutomationSchedule): string | undefined {
-  if (schedule.type === "once") return schedule.runAt;
-  const end = ruleEnd(ruleFields(schedule.rrule).get("UNTIL") ?? "");
-  // A date is no moment: its rule may come due all that day.
-  const endsAtStart =
-    end?.includes("T") === true && Date.parse(end) === Date.parse(schedule.startAt);
-  return endsAtStart ? schedule.startAt : undefined;
-}
-
 function onceWords(instant: string, timeZone: string): string {
   const at = partsOf(instant, timeZone);
   return `Once, on ${at.day} ${at.month} ${at.year} at ${at.hour}:${at.minute} (${timeZone})`;
@@ -86,8 +69,6 @@ function onceWords(instant: string, timeZone: string): string {
 
 function ruleWords(schedule: RecurringSchedule): string | undefined {
   const { startAt, timeZone } = schedule;
-  const onceAt = runsOnceAt(schedule);
-  if (onceAt !== undefined) return onceWords(onceAt, timeZone);
   const fields = checkedFields(schedule.rrule);
   const end = ruleEnd(fields.get("UNTIL") ?? "");
   const words = cadenceWords(fields, startOf(startAt, timeZone), timeZone);
