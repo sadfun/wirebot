@@ -46,7 +46,7 @@ import {
   type SlackEvent,
   type SlackMessageEvent,
 } from "./message.js";
-import { publishSlackMessage } from "./post.js";
+import { commandButton, SlackPoster } from "./post.js";
 import { isQuestionAction } from "./question-blocks.js";
 import { SlackQuestions } from "./questions.js";
 import { parseSlackDeliveryTarget, slackDeliveryTarget } from "./references.js";
@@ -160,10 +160,11 @@ export class SlackChannel implements MessagingChannel {
 
   public async publish(
     target: ProviderReference,
-    message: OutboundMessage,
+    { text, attachments, action }: OutboundMessage,
   ): Promise<readonly LostFile[]> {
-    const place = parseSlackDeliveryTarget(target);
-    return await publishSlackMessage(this.#api, place, message, this.#logger);
+    const poster = new SlackPoster(this.#api, parseSlackDeliveryTarget(target), this.#logger);
+    const buttons = action === undefined ? undefined : [commandButton(action)];
+    return await poster.post(text, attachments, buttons);
   }
 
   public responder(target: ProviderReference, person: ProviderReference): MessageResponder {

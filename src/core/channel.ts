@@ -59,7 +59,7 @@ export interface OutboundAttachment {
   readonly size: number;
 }
 
-/** A file that did not go with its message, which names it in the chat. */
+/** A file that did not go with its message; the chat is told of it. */
 export interface LostFile {
   readonly filename: string;
   /** Why, when the messenger or the connector can say. */
@@ -159,7 +159,8 @@ export interface OutboundStream {
    * the messenger's messages carry both, and as few as it allows otherwise. A
    * file that cannot go is named in the chat and holds up nothing else: those
    * it resolves with, for the agent to know of. An empty reply shows nothing.
-   * Either way the progress goes. One that failed may be tried again.
+   * Either way the progress goes. It rejects when nothing at all could be
+   * posted, and may then be tried again.
    */
   complete(text: string, attachments?: readonly OutboundAttachment[]): Promise<readonly LostFile[]>;
 }

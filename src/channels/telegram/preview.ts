@@ -89,14 +89,9 @@ export class TelegramReplyStream implements OutboundStream, HeldPreview {
     await this.end();
     const post = async (): Promise<readonly LostFile[]> =>
       await this.#poster.post(this.#place, { text, attachments }, this);
-    try {
-      return await (attachments.length === 0
-        ? post()
-        : this.whileSending(attachments.length, text, post));
-    } catch (error) {
-      this.#logger.warn("Telegram reply could not be delivered", { error: errorMessage(error) });
-      return attachments.map(({ filename }) => ({ filename }));
-    }
+    return await (attachments.length === 0
+      ? post()
+      : this.whileSending(attachments.length, text, post));
   }
 
   /** End the preview, with no draft left that could reach Telegram after the reply. */

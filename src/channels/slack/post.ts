@@ -9,12 +9,10 @@ import type {
   LostFile,
   MessageCommandAction,
   OutboundAttachment,
-  OutboundMessage,
 } from "../../core/channel.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { encodeCommandAction } from "../command-actions.js";
-import { splitMarkdown } from "../markdown.js";
 import { postReply } from "../post-reply.js";
 import { isFormRefused, type SlackApi, type SlackBody, type SlackPlace } from "./api.js";
 import { buttonRows, label, type SlackBlock, type SlackButton, section } from "./blocks.js";
@@ -29,21 +27,12 @@ import {
   textByteLimit,
 } from "./limits.js";
 import { escapeForMarkdownBlock } from "./markdown.js";
-import {
-  attachFiles,
-  discard,
-  failureText,
-  type Uploads,
-  uploadPrivately,
-} from "./outbound-files.js";
-
-/** A message, with a note under its words when there is one. */
-type Body = (note: string) => SlackBody;
+import { attachFiles, discard, type Uploads, uploadPrivately } from "./outbound-files.js";
 
 /** A message that stands in the chat. */
 interface Posted {
   readonly ts: string;
-  readonly body: Body;
+  readonly body: SlackBody;
 }
 
 export class SlackPoster {
@@ -58,13 +47,37 @@ export class SlackPoster {
   }
 
   /**
-   * Post an agent's words with their files. It rejects when nothing was
-   * posted, and resolves with the files that did not go, which the message names.
+   * Post an agent's words with their files, and buttons under their end. It
+   * rejects when nothing was posted, and resolves with the files that did not go.
    */
   public async post(
     markdown: string,
-    files: readonly OutboundAttachment[],
+    files: readonly OutboundAttachment[] = [],
     buttons: readonly SlackButton[] = [],
+  ): Promise<readonly LostFile[]> {
+    return await postReply(
+      { text: markdown, files },
+      {
+        textLimit: markdownLimit,
+        filesPerMessage,
+        post: async (part, attached, isEnd) =>
+          await this.postPart(part, attached, isEnd ? buttons : []),
+        logger: this.#logger,
+      },
+    );
+  }
+
+  /** Post mrkdwn in as many messages as it takes, with buttons under the last, which it resolves with. */
+  public async say(markdown: string, buttons: readonly SlackButton[] = []): Promise<Posted> {
+    const parts = mrkdwnParts(markdown, sectionByteLimit);
+    for (const part of parts.slice(0, -1)) await this.postText(part, []);
+    return await this.postText(parts.at(-1) ?? "", buttons);
+  }
+
+  private async postPart(
+    markdown: string,
+    files: readonly OutboundAttachment[],
+    buttons: readonly SlackButton[],
   ): Promise<readonly LostFile[]> {
     const uploading = uploadPrivately(this.#api, files, this.#logger);
     if (markdown.length > 0) {
@@ -72,22 +85,11 @@ export class SlackPoster {
       return await this.postWith(uploading, async () => await this.postMarkdown(markdown, buttons));
     }
     const { uploaded, failures } = await uploading;
-    if (uploaded.length === 0) {
-      await this.postText(escapeSlackEntities(failureText(failures)), buttons);
-      return failures;
-    }
+    if (uploaded.length === 0) return failures;
     return await this.postWith(
       uploading,
       async () => await this.postBody(filesBody(uploaded, buttons)),
     );
-  }
-
-  /** Post the bot's own words, as they read in mrkdwn, with buttons under their end. */
-  public async say(markdown: string, buttons: readonly SlackButton[] = []): Promise<void> {
-    const parts = mrkdwnParts(markdown, sectionByteLimit);
-    for (const [index, part] of parts.entries()) {
-      await this.postText(part, index === parts.length - 1 ? buttons : []);
-    }
   }
 
   /** Post a message and put its files on it; resolves with those it lacks. When it does not go, neither do they. */
@@ -103,38 +105,8 @@ export class SlackPoster {
       throw error;
     }
     const { uploaded, failures } = await uploading;
-    const outcome = await attachFiles(
-      this.#api,
-      { place: this.#place, ts: posted.ts, body: posted.body("") },
-      uploaded,
-      this.#logger,
-    );
-    const lost = [...failures, ...outcome.failures];
-    await this.nameLost(posted, outcome.attached, lost);
-    return lost;
-  }
-
-  /** Say in a message which files it lacks, or after it when it takes no more words. */
-  private async nameLost(
-    { ts, body }: Posted,
-    attached: readonly string[],
-    lost: readonly LostFile[],
-  ): Promise<void> {
-    if (lost.length === 0) return;
-    const note = failureText(lost);
-    const files = attached.length === 0 ? undefined : attached;
-    try {
-      await this.#api.updateMessage(this.#place.channel, ts, body(note), files);
-    } catch (error) {
-      this.#logger.info("Slack did not take the note on the missing files into the message", {
-        error: errorMessage(error),
-      });
-      await this.postText(escapeSlackEntities(note), []).catch((refused: unknown) => {
-        this.#logger.warn("The missing files could not be named in the chat", {
-          error: errorMessage(refused),
-        });
-      });
-    }
+    const message = { place: this.#place, ...posted };
+    return [...failures, ...(await attachFiles(this.#api, message, uploaded, this.#logger))];
   }
 
   private async postMarkdown(markdown: string, buttons: readonly SlackButton[]): Promise<Posted> {
@@ -146,28 +118,7 @@ export class SlackPoster {
         error: errorMessage(error),
       });
     }
-    return await this.postAsText(markdown, buttons);
-  }
-
-  /** What Slack would not take as one block, as a few plain messages; the last one is the reply's end. */
-  private async postAsText(markdown: string, buttons: readonly SlackButton[]): Promise<Posted> {
-    const parts = mrkdwnParts(markdown, sectionByteLimit);
-    let next = 0;
-    let end: Posted | undefined;
-    await postReply(
-      { texts: parts, files: [] },
-      {
-        filesPerMessage,
-        post: async (part) => {
-          next += 1;
-          end = await this.postText(part, next === parts.length ? buttons : []);
-          return [];
-        },
-        logger: this.#logger,
-      },
-    );
-    if (end === undefined) throw new Error("Slack took no part of the text");
-    return end;
+    return await this.say(markdown, buttons);
   }
 
   /** Post mrkdwn. When Slack refuses its buttons, they go as links: the words must arrive. */
@@ -185,49 +136,9 @@ export class SlackPoster {
     }
   }
 
-  private async postBody(body: Body): Promise<Posted> {
-    return { ts: await this.#api.postMessage(this.#place, body("")), body };
+  private async postBody(body: SlackBody): Promise<Posted> {
+    return { ts: await this.#api.postMessage(this.#place, body), body };
   }
-}
-
-/**
- * Post a message nobody asked for in the chat, such as a scheduled run's. It
- * rejects when none of it was posted, for the one who sent it to know, and
- * resolves with the files that did not go.
- */
-export async function publishSlackMessage(
-  api: SlackApi,
-  place: SlackPlace,
-  message: OutboundMessage,
-  logger: Logger,
-): Promise<readonly LostFile[]> {
-  const poster = new SlackPoster(api, place, logger);
-  const texts = splitMarkdown(message.text, markdownLimit);
-  const end = texts.at(-1) ?? "";
-  let buttons = message.action === undefined ? [] : [commandButton(message.action)];
-  let delivered = false;
-  let failure: unknown;
-  const lost = await postReply(
-    { texts, files: message.attachments ?? [] },
-    {
-      filesPerMessage,
-      post: async (text, files) => {
-        const atEnd = text === end;
-        try {
-          const lacks = await poster.post(text, files, atEnd ? buttons : []);
-          delivered = true;
-          if (atEnd) buttons = [];
-          return lacks;
-        } catch (error) {
-          failure ??= error;
-          throw error;
-        }
-      },
-      logger,
-    },
-  );
-  if (!delivered && failure !== undefined) throw failure;
-  return lost;
 }
 
 /** The button of a text that opens a page. */
@@ -251,47 +162,31 @@ export function commandButton({ label: name, command }: MessageCommandAction): S
 }
 
 /** Slack notifies, and tells who is mentioned, by `text`, so nothing in it may read as a tag. */
-function markdownBody(markdown: string, buttons: readonly SlackButton[]): Body {
-  return (note) => {
-    const text = joined(markdown, note, "\n\n");
-    return {
-      text: cutToBytes(markdownToMrkdwn(text), textByteLimit),
-      blocks: [{ type: "markdown", text: escapeForMarkdownBlock(text) }, ...buttonRows(buttons)],
-    };
+function markdownBody(markdown: string, buttons: readonly SlackButton[]): SlackBody {
+  return {
+    text: cutToBytes(markdownToMrkdwn(markdown), textByteLimit),
+    blocks: [{ type: "markdown", text: escapeForMarkdownBlock(markdown) }, ...buttonRows(buttons)],
   };
 }
 
-function textBody(text: string, buttons: readonly SlackButton[]): Body {
-  return (note) => {
-    const whole = joined(text, escapeSlackEntities(note), "\n");
-    return buttons.length === 0
-      ? { text: whole }
-      : {
-          text: whole,
-          blocks: [...splitToBytes(whole, sectionByteLimit).map(section), ...buttonRows(buttons)],
-        };
-  };
+function textBody(text: string, buttons: readonly SlackButton[]): SlackBody {
+  if (buttons.length === 0) return { text };
+  const sections = splitToBytes(text, sectionByteLimit).map(section);
+  return { text, blocks: [...sections, ...buttonRows(buttons)] };
 }
 
 /** A message that is its files alone still needs words, for notifications: their names, as they are. */
 function filesBody(
   files: readonly Readonly<{ filename: string }>[],
   buttons: readonly SlackButton[],
-): Body {
-  return (note) => {
-    const names = files.map((file) => file.filename).join(", ");
-    const text = joined(names, note, "\n");
-    const shown: SlackBlock = {
-      type: "section",
-      text: { type: "plain_text", text: cutToBytes(text, sectionByteLimit) },
-    };
-    return {
-      text: cutToBytes(escapeSlackEntities(text), textByteLimit),
-      blocks: [shown, ...buttonRows(buttons)],
-    };
+): SlackBody {
+  const names = files.map((file) => file.filename).join(", ");
+  const shown: SlackBlock = {
+    type: "section",
+    text: { type: "plain_text", text: cutToBytes(names, sectionByteLimit) },
   };
-}
-
-function joined(text: string, note: string, separator: string): string {
-  return [text, note].filter((part) => part.length > 0).join(separator);
+  return {
+    text: cutToBytes(escapeSlackEntities(names), textByteLimit),
+    blocks: [shown, ...buttonRows(buttons)],
+  };
 }

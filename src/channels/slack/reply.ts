@@ -13,13 +13,7 @@ import { DraftReplyStream } from "../draft-stream.js";
 import type { SlackApi, SlackBody, SlackPlace } from "./api.js";
 import { buttonRows, section } from "./blocks.js";
 import { escapeSlackEntities, mrkdwnParts } from "./format.js";
-import {
-  cutToBytes,
-  filesPerMessage,
-  markdownLimit,
-  sectionByteLimit,
-  textByteLimit,
-} from "./limits.js";
+import { cutToBytes, sectionByteLimit } from "./limits.js";
 import { commandButton, linkButton, SlackPoster } from "./post.js";
 import type { SlackQuestions } from "./questions.js";
 
@@ -158,44 +152,42 @@ class SlackReplyStream extends DraftReplyStream {
   readonly #poster: SlackPoster;
 
   public constructor({ api, place, logger }: Omit<ResponderOptions, "questions" | "userId">) {
-    super(logger, "Slack", { text: markdownLimit, filesPerMessage, editIntervalMs });
+    super(logger, "Slack", editIntervalMs);
     this.#api = api;
     this.#place = place;
     this.#poster = new SlackPoster(api, place, logger);
   }
 
-  protected async postInitial(content: string): Promise<string> {
-    return await this.#api.postMessage(this.#place, progressBody(content));
+  protected async postInitial(progress: string): Promise<string> {
+    return await this.#api.postMessage(this.#place, progressBody(progress));
   }
 
-  protected async post(
-    content: string,
-    files: readonly OutboundAttachment[],
-  ): Promise<readonly LostFile[]> {
-    return await this.#poster.post(content, files);
-  }
-
-  protected async update(messageTs: string, content: string): Promise<void> {
-    await this.#api.updateMessage(this.#place.channel, messageTs, progressBody(content));
+  protected async update(messageTs: string, progress: string): Promise<void> {
+    await this.#api.updateMessage(this.#place.channel, messageTs, progressBody(progress));
   }
 
   protected async remove(messageTs: string): Promise<void> {
     await this.#api.deleteMessage(this.#place.channel, messageTs);
   }
 
-  // Escaping matters even in previews: `<command>` fragments would vanish and
-  // `<!channel>` would ping everyone.
-  protected renderProgress(block: string): string {
-    return cutToBytes(escapeSlackEntities(block), sectionByteLimit);
+  protected async deliver(
+    text: string,
+    files: readonly OutboundAttachment[],
+  ): Promise<readonly LostFile[]> {
+    return await this.#poster.post(text, files);
   }
 }
 
-/** The work so far, with a button that stops it. */
-function progressBody(content: string): SlackBody {
+/**
+ * The work so far, with a button that stops it. Escaping matters even here:
+ * `<command>` fragments would vanish and `<!channel>` would ping everyone.
+ */
+function progressBody(progress: string): SlackBody {
+  const text = cutToBytes(escapeSlackEntities(progress), sectionByteLimit);
   return {
-    text: cutToBytes(content, textByteLimit),
+    text,
     blocks: [
-      section(content),
+      section(text),
       ...buttonRows([commandButton({ label: "Stop", command: { name: "stop", args: "" } })]),
     ],
   };

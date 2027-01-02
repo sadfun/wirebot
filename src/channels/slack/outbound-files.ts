@@ -48,13 +48,6 @@ const reasons: Readonly<Record<string, string>> = {
   file_uploads_except_images_disabled: "this workspace allows images only",
 };
 
-/** The names of the files that did not go, each with why. */
-export function failureText(failures: readonly LostFile[]): string {
-  return failures
-    .map(({ filename, reason }) => `⚠️ Could not attach ${filename}: ${reason}.`)
-    .join("\n");
-}
-
 /** It never rejects: a file that fails is among the failures. */
 export async function uploadPrivately(
   api: SlackApi,
@@ -83,17 +76,14 @@ export async function uploadPrivately(
   return { uploaded, failures };
 }
 
-/**
- * Put uploaded files on a message, and what it does not take after it.
- * Returns the ids now on the message, and the files that went nowhere.
- */
+/** Put uploaded files on a message, and what it does not take after it; resolves with those that went nowhere. */
 export async function attachFiles(
   api: SlackApi,
   message: PostedMessage,
   files: readonly UploadedFile[],
   logger: Logger,
-): Promise<Readonly<{ attached: readonly string[]; failures: readonly LostFile[] }>> {
-  if (files.length === 0) return { attached: [], failures: [] };
+): Promise<readonly LostFile[]> {
+  if (files.length === 0) return [];
   const { place, ts, body } = message;
   const put = async (list: readonly UploadedFile[]): Promise<void> => {
     const ids = list.map((file) => file.id);
@@ -101,13 +91,13 @@ export async function attachFiles(
   };
   try {
     await put(files);
-    return { attached: files.map((file) => file.id), failures: [] };
+    return [];
   } catch (error) {
     logger.warn("Slack did not attach the files to the reply", { error: errorMessage(error) });
     // Without an answer the files may be on the message after all: sent again, they would be there twice.
     if (slackErrorCode(error) === undefined) {
       const reason = reasonOf(error);
-      return { attached: [], failures: files.map(({ filename }) => ({ filename, reason })) };
+      return files.map(({ filename }) => ({ filename, reason }));
     }
   }
 
@@ -127,7 +117,7 @@ export async function attachFiles(
   }
   const failures = await postApart(api, place, refused, logger);
   await discard(api, refused, logger);
-  return { attached: taken.map((file) => file.id), failures };
+  return failures;
 }
 
 /** Delete uploaded files that no message shows. */

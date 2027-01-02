@@ -8,8 +8,6 @@ import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { truncate } from "../shared/text.js";
 import { DraftThrottle } from "./draft-throttle.js";
-import { splitMarkdown } from "./markdown.js";
-import { postReply } from "./post-reply.js";
 import { formatThinkingBlock } from "./progress.js";
 
 /**
@@ -18,8 +16,8 @@ import { formatThinkingBlock } from "./progress.js";
  * anyone and the answer belongs below any follow-ups sent during the turn. Edits
  * are throttled to one per `editIntervalMs`. It shows the work alone and not the
  * answer so far, which would stand beside the whole one where the message could
- * not be deleted. Connectors supply the transport (post/update/delete) and the
- * channel-specific text rendering; all draft/lifecycle state lives here.
+ * not be deleted. Connectors supply the transport; all draft/lifecycle state
+ * lives here.
  */
 export abstract class DraftReplyStream implements OutboundStream {
   /** What the progress message is to say. */
@@ -29,58 +27,36 @@ export abstract class DraftReplyStream implements OutboundStream {
   #loggedActions = 0;
   #lastReasoning = "";
   readonly #channelLabel: string;
-  readonly #textLimit: number;
-  readonly #filesPerMessage: number;
-  readonly #bytesPerMessage: number | undefined;
   protected readonly logger: Logger;
 
-  protected constructor(
-    logger: Logger,
-    channelLabel: string,
-    limits: Readonly<{
-      text: number;
-      filesPerMessage: number;
-      bytesPerMessage?: number;
-      editIntervalMs: number;
-    }>,
-  ) {
+  protected constructor(logger: Logger, channelLabel: string, editIntervalMs: number) {
     this.logger = logger;
+    this.#channelLabel = channelLabel;
     this.#drafts = new DraftThrottle(
-      limits.editIntervalMs,
+      editIntervalMs,
       async () => await this.draw(),
       (error) => {
-        this.logger.debug(`${channelLabel} progress could not be shown`, {
+        logger.debug(`${channelLabel} progress could not be shown`, {
           error: errorMessage(error),
         });
       },
     );
-    this.#channelLabel = channelLabel;
-    this.#textLimit = limits.text;
-    this.#filesPerMessage = limits.filesPerMessage;
-    this.#bytesPerMessage = limits.bytesPerMessage;
   }
 
   /** Post the progress message and return its channel-native message id. */
-  protected abstract postInitial(content: string): Promise<string>;
-
-  /**
-   * Post part of the final answer as a new message in the same conversation,
-   * its files in it. `content` is empty for files alone. Resolves with the
-   * files it lost and named in the chat.
-   */
-  protected abstract post(
-    content: string,
-    files: readonly OutboundAttachment[],
-  ): Promise<readonly LostFile[]>;
+  protected abstract postInitial(progress: string): Promise<string>;
 
   /** Edit the progress message in place. */
-  protected abstract update(messageId: string, content: string): Promise<void>;
+  protected abstract update(messageId: string, progress: string): Promise<void>;
 
   /** Delete the progress message when the turn ends. */
   protected abstract remove(messageId: string): Promise<void>;
 
-  /** Adapt the rendered thinking block for the channel (e.g. entity escaping). */
-  protected abstract renderProgress(block: string): string;
+  /** Post the answer as new messages, as `complete` does. */
+  protected abstract deliver(
+    text: string,
+    files: readonly OutboundAttachment[],
+  ): Promise<readonly LostFile[]>;
 
   public show(progress: ProgressSnapshot): void {
     // Mirror the run into stdout: every tool call once, and reasoning
@@ -94,7 +70,7 @@ export abstract class DraftReplyStream implements OutboundStream {
       this.#lastReasoning = reasoning;
       this.logger.debug("Agent reasoning", { text: truncate(reasoning, 600) });
     }
-    const block = this.renderProgress(formatThinkingBlock(progress)).slice(0, this.#textLimit);
+    const block = formatThinkingBlock(progress);
     if (block === this.#progress) return;
     this.#progress = block;
     this.#drafts.schedule();
@@ -105,19 +81,13 @@ export abstract class DraftReplyStream implements OutboundStream {
     files: readonly OutboundAttachment[] = [],
   ): Promise<readonly LostFile[]> {
     await this.#drafts.stop();
-    if (text.length > 0) this.logger.info("Answer delivered", { chars: text.length });
-    const texts = splitMarkdown(text, this.#textLimit);
-    const lost = await postReply(
-      { texts, files },
-      {
-        filesPerMessage: this.#filesPerMessage,
-        bytesPerMessage: this.#bytesPerMessage,
-        post: async (content, attached) => await this.post(content, attached),
-        logger: this.logger,
-      },
-    );
-    await this.removeProgress();
-    return lost;
+    try {
+      const lost = await this.deliver(text, files);
+      if (text.length > 0) this.logger.info("Answer delivered", { chars: text.length });
+      return lost;
+    } finally {
+      await this.removeProgress();
+    }
   }
 
   private async removeProgress(): Promise<void> {

@@ -67,9 +67,10 @@ import {
   parseDiscordCommand,
   writtenText,
 } from "./message.js";
+import { commandRow, DiscordPoster } from "./post.js";
 import { DiscordQuestions } from "./questions.js";
 import { discordDeliveryTarget, parseDiscordDeliveryTarget } from "./references.js";
-import { DiscordResponder, publishDiscordMessage, type ReplyChat } from "./reply.js";
+import { DiscordResponder, type ReplyChat } from "./reply.js";
 
 const recentEventLimit = 1_000;
 /** Of one request, its files included: 20 MB take a slow line longer than discord.js waits by itself. */
@@ -193,10 +194,11 @@ export class DiscordChannel implements MessagingChannel {
 
   public async publish(
     target: ProviderReference,
-    message: OutboundMessage,
+    { text, attachments, action }: OutboundMessage,
   ): Promise<readonly LostFile[]> {
-    const channelId = parseDiscordDeliveryTarget(target);
-    return await publishDiscordMessage(this.#api, channelId, message, this.#logger);
+    const poster = new DiscordPoster(this.#api, parseDiscordDeliveryTarget(target), this.#logger);
+    const buttons = action === undefined ? undefined : [commandRow(action)];
+    return await poster.post(text, attachments, buttons);
   }
 
   public responder(target: ProviderReference, person: ProviderReference): MessageResponder {

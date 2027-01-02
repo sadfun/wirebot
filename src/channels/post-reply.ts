@@ -7,60 +7,88 @@
 import type { LostFile, OutboundAttachment } from "../core/channel.js";
 import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
+import { splitMarkdown } from "./markdown.js";
 
 export interface ReplyParts {
-  /** The text, cut to what one message takes; none when the reply is its files alone. */
-  readonly texts: readonly string[];
+  /** Markdown; empty when the reply is its files alone. */
+  readonly text: string;
   readonly files: readonly OutboundAttachment[];
 }
 
 export interface ReplyPoster {
+  /** How much text one message takes. */
+  readonly textLimit: number;
   /** How many files one message takes. */
   readonly filesPerMessage: number;
   /** How much they may weigh together, where the messenger limits it: a larger file goes alone. */
-  readonly bytesPerMessage?: number | undefined;
+  readonly bytesPerMessage?: number;
   /**
    * Post one message: text, files, or both. It rejects when nothing was posted,
-   * and resolves with the files it lost, which it has named in the chat.
+   * and resolves with the files it lost. `isEnd` is the message with the last of
+   * the text, or with the first files when there is none, which buttons go under.
    */
-  post(text: string, files: readonly OutboundAttachment[]): Promise<readonly LostFile[]>;
+  post(
+    text: string,
+    files: readonly OutboundAttachment[],
+    isEnd: boolean,
+  ): Promise<readonly LostFile[]>;
   readonly logger: Logger;
 }
 
-/** Resolves with the files that did not go. */
+/** Resolves with the files that did not go; rejects when nothing at all did. */
 export async function postReply(
-  parts: ReplyParts,
+  { text, files }: ReplyParts,
   poster: ReplyPoster,
 ): Promise<readonly LostFile[]> {
-  const batches = batched(parts.files, poster);
+  if (text.length === 0 && files.length === 0) return [];
+  const texts = splitMarkdown(text, poster.textLimit);
+  const batches = batched(files, poster);
+  const end = { text: texts.at(-1) ?? "", files: batches[0] ?? [] };
   const messages = [
-    ...parts.texts.slice(0, -1).map((text) => ({ text, files: [] })),
-    ...(parts.texts.length === 0 && batches.length === 0
-      ? []
-      : [{ text: parts.texts.at(-1) ?? "", files: batches[0] ?? [] }]),
-    ...batches.slice(1).map((files) => ({ text: "", files })),
+    ...texts.slice(0, -1).map((part) => ({ text: part, files: [] })),
+    end,
+    ...batches.slice(1).map((batch) => ({ text: "", files: batch })),
   ];
+  let isPosted = false;
+  /** The end is due, and no message has gone as it. */
+  let owesEnd = false;
+  let failure: unknown;
   let lostTexts = 0;
-  /** What the poster has named itself. */
-  const named: LostFile[] = [];
   const lostFiles: LostFile[] = [];
-  const goes = async (text: string, files: readonly OutboundAttachment[]): Promise<boolean> => {
-    const lost = await posted(poster, text, files);
-    named.push(...(lost ?? []));
-    return lost !== undefined;
+  const goes = async (words: string, attached: readonly OutboundAttachment[]): Promise<boolean> => {
+    try {
+      const lost = await poster.post(words, attached, owesEnd);
+      lostFiles.push(...lost);
+      // Files alone that were all lost leave no message.
+      if (words.length > 0 || lost.length < attached.length) {
+        isPosted = true;
+        owesEnd = false;
+      }
+      return true;
+    } catch (error) {
+      failure ??= error;
+      poster.logger.warn("A part of a reply could not be posted", {
+        files: attached.map((file) => file.filename),
+        error: errorMessage(error),
+      });
+      return false;
+    }
   };
-  for (const { text, files } of messages) {
-    if (await goes(text, files)) continue;
+  for (const message of messages) {
+    if (message === end) owesEnd = true;
+    if (await goes(message.text, message.files)) continue;
     // One file may have held up the rest of its message.
-    if (text.length > 0 && (files.length === 0 || !(await goes(text, [])))) lostTexts += 1;
-    for (const file of files) {
-      const alone = text.length > 0 || files.length > 1;
+    const hasText = message.text.length > 0;
+    if (hasText && (message.files.length === 0 || !(await goes(message.text, [])))) lostTexts += 1;
+    for (const file of message.files) {
+      const alone = hasText || message.files.length > 1;
       if (!alone || !(await goes("", [file]))) lostFiles.push({ filename: file.filename });
     }
   }
   const notice = lossNotice(lostTexts, lostFiles);
-  if (notice.length > 0) await posted(poster, notice.join("\n"), []);
-  return [...named, ...lostFiles];
+  if (notice.length > 0) await goes(notice.join("\n"), []);
+  if (!isPosted) throw failure;
+  return lostFiles;
 }
 
 /** What the chat is told of a reply's texts and files that did not go: a line for each reason. */
@@ -73,23 +101,6 @@ export function lossNotice(texts: number, files: readonly LostFile[]): readonly 
       return `⚠️ Could not attach ${names}${reason === undefined ? "" : `: ${reason}`}.`;
     }),
   ];
-}
-
-/** Post a message; the files it lost, or undefined when it did not go. */
-async function posted(
-  poster: ReplyPoster,
-  text: string,
-  files: readonly OutboundAttachment[],
-): Promise<readonly LostFile[] | undefined> {
-  try {
-    return await poster.post(text, files);
-  } catch (error) {
-    poster.logger.warn("A part of a reply could not be posted", {
-      files: files.map((file) => file.filename),
-      error: errorMessage(error),
-    });
-    return undefined;
-  }
 }
 
 /** The files in the order they came, as many to a message as it takes. */
