@@ -1,7 +1,6 @@
 /**
  * Builds the Mini App browser assets into dist/miniapp/public: copies
- * index.html and bundles client.tsx with Bun. The Tailwind CSS step runs
- * separately in the package build script.
+ * index.html, and bundles client.tsx and its styles.
  */
 import { copyFile, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -16,7 +15,7 @@ for (const name of ["index.html", "favicon.ico"]) {
 }
 
 const result = await Bun.build({
-  entrypoints: [`${sourceDirectory}/client.tsx`],
+  entrypoints: [`${sourceDirectory}/client.tsx`, `${sourceDirectory}/styles.css`],
   outdir: outputDirectory,
   naming: "app.[ext]",
   target: "browser",

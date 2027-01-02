@@ -18,7 +18,7 @@
     "bun": ">=1.5.0"
   },
   "scripts": {
-    "build": "bun scripts/build-assets.ts && tailwindcss -i ./src/miniapp/styles.css -o ./dist/miniapp/public/app.css --minify",
+    "build": "bun scripts/build-assets.ts",
     "compile": "bun run build && bun build --compile --aot --define WIREBOT_COMPILED=true src/cli/main.ts --outfile dist/wirebot && bun run compile:codex && bun run compile:claude",
     "compile:codex": "bun build --compile --aot node_modules/@agentclientprotocol/codex-acp/dist/index.js --outfile dist/codex-acp",
     "compile:claude": "bun build --compile --aot node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js --outfile dist/claude-agent-acp",
@@ -37,7 +37,6 @@
     "@radix-ui/react-switch": "^1.2.6",
     "@slack/socket-mode": "^3.2.1",
     "@slack/web-api": "^8.10.0",
-    "clsx": "^2.1.1",
     "discord.js": "^14.27.0",
     "grammy": "^1.48.0",
     "lucide-react": "^0.468.0",
@@ -46,17 +45,14 @@
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
     "rrule-temporal": "2.3.2",
-    "tailwind-merge": "^3.3.0",
     "zod": "^4.1.12"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.4",
-    "@tailwindcss/cli": "^4.1.11",
     "@types/node": "^24.13.3",
     "@types/node-fetch": "2.6.2",
     "@types/react": "^18.3.24",
     "@types/react-dom": "^18.3.7",
-    "tailwindcss": "^4.1.11",
     "typescript": "7.0.2"
   },
   "overrides": {

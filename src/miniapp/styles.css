@@ -1,5 +1,3 @@
-@import "tailwindcss";
-
 /* ---------------------------------------------------------------------------
  * Palette. Wirebot's own, light and dark: the browser follows the system,
  * Telegram its user's theme (client.tsx sets data-appearance on <html>), and
@@ -149,20 +147,30 @@
 }
 
 /* ---------------------------------------------------------------------------
- * Base
+ * Base: nothing starts with a browser's own margins, borders and looks.
  * ------------------------------------------------------------------------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0 solid;
+}
 
 html {
   min-height: 100%;
   background: var(--bg);
   overscroll-behavior-y: none;
+  tab-size: 4;
+  -webkit-tap-highlight-color: transparent;
   -webkit-text-size-adjust: 100%;
 }
 
 body {
   min-width: 0;
   min-height: 100dvh;
-  margin: 0;
   overflow-x: hidden;
   background: var(--bg);
   color: var(--text);
@@ -175,24 +183,75 @@ body {
 
 button,
 input,
-select,
 textarea {
+  border-radius: 0;
+  background: none;
   font: inherit;
+  letter-spacing: inherit;
   color: inherit;
-}
-
-a,
-button {
-  -webkit-tap-highlight-color: transparent;
 }
 
 button:not(:disabled) {
   cursor: pointer;
 }
 
+/* Firefox puts a glow around what is not valid yet. */
+input {
+  box-shadow: none;
+}
+
+::placeholder {
+  opacity: 1;
+  color: var(--text-3);
+}
+
+/* Safari's own date and time fields are higher than the other fields. */
+::-webkit-datetime-edit {
+  display: inline-flex;
+}
+
+::-webkit-datetime-edit,
+::-webkit-datetime-edit-fields-wrapper {
+  padding: 0;
+}
+
+::-webkit-date-and-time-value {
+  min-height: 1lh;
+  text-align: left;
+}
+
+::-webkit-search-cancel-button,
+::-webkit-search-decoration {
+  appearance: none;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-size: inherit;
+  font-weight: inherit;
+}
+
 a {
   color: var(--accent-text);
   text-decoration: none;
+}
+
+img,
+svg {
+  display: block;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+}
+
+fieldset {
+  min-width: 0;
 }
 
 :focus-visible {
@@ -210,8 +269,12 @@ a {
   min-height: 100dvh;
 }
 
+pre,
 code {
   font-family: var(--font-mono);
+}
+
+code {
   font-size: 0.9em;
 }
 
@@ -280,18 +343,9 @@ code {
   width: 1px;
   height: 1px;
   margin: -1px;
-  padding: 0;
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
-  border: 0;
-}
-
-fieldset {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
 }
 
 /* ---------------------------------------------------------------------------
@@ -357,7 +411,6 @@ fieldset {
 }
 
 .pageTitle h1 {
-  margin: 0;
   font-size: 32px;
   font-weight: 700;
   line-height: 1.1;
@@ -540,9 +593,6 @@ fieldset {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 0;
-  border: 0;
-  background: none;
   font-size: 14px;
   font-weight: 550;
   color: var(--accent-text);
@@ -572,15 +622,14 @@ fieldset {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  border: 0;
   font-weight: 600;
   white-space: nowrap;
-  text-decoration: none;
   transition:
     background-color 0.15s var(--ease),
     filter 0.15s var(--ease),
     transform 0.1s var(--ease),
     opacity 0.15s var(--ease);
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -660,7 +709,6 @@ fieldset {
 
 .btn-plain {
   color: var(--accent-text);
-  background: transparent;
 }
 
 .btn-plain:hover:not(:disabled) {
@@ -890,11 +938,8 @@ img.avatar {
   align-items: center;
   gap: 12px;
   padding: 11px 16px;
-  border: 0;
-  background: transparent;
   color: var(--text);
   text-align: left;
-  text-decoration: none;
 }
 
 .row + .row::before {
@@ -946,7 +991,6 @@ img.avatar {
   flex-direction: column;
   gap: 2px;
   color: inherit;
-  text-decoration: none;
 }
 
 .row-label {
@@ -1085,8 +1129,6 @@ img.avatar {
   height: 31px;
   flex-shrink: 0;
   align-items: center;
-  padding: 0;
-  border: 0;
   border-radius: 999px;
   background: var(--switch-off);
   transition: background-color 0.2s var(--ease);
@@ -1162,9 +1204,7 @@ img.avatar {
   min-width: 0;
   height: 34px;
   padding: 0 8px;
-  border: 0;
   border-radius: 9px;
-  background: transparent;
   font-size: 14px;
   font-weight: 550;
   color: var(--text-2);
@@ -1270,10 +1310,6 @@ img.avatar {
     box-shadow 0.15s var(--ease);
 }
 
-.control::placeholder {
-  color: var(--text-3);
-}
-
 .control:focus {
   border-color: var(--accent);
   outline: none;
@@ -1308,20 +1344,12 @@ img.avatar {
   font-size: 14px;
 }
 
-input[type="date"].control,
-input[type="time"].control,
-input[type="number"].control {
+input:is([type="date"], [type="time"], [type="number"]) {
   font-variant-numeric: tabular-nums;
 }
 
-input[type="date"].control,
-input[type="time"].control {
-  -webkit-appearance: none;
+input:is([type="date"], [type="time"]) {
   appearance: none;
-  text-align: left;
-}
-
-input:is([type="date"], [type="time"]).control::-webkit-date-and-time-value {
   text-align: left;
 }
 
@@ -1341,7 +1369,6 @@ input:is([type="date"], [type="time"]).control::-webkit-date-and-time-value {
   width: 32px;
   height: 32px;
   place-items: center;
-  border: 0;
   border-radius: 9px;
   background: var(--fill);
   color: var(--text-2);
@@ -1382,19 +1409,11 @@ input:is([type="date"], [type="time"]).control::-webkit-date-and-time-value {
     box-shadow 0.15s var(--ease);
 }
 
-.search-input::placeholder {
-  color: var(--text-3);
-}
-
 .search-input:focus {
   border-color: var(--accent);
   outline: none;
   background: var(--surface);
   box-shadow: 0 0 0 4px var(--accent-soft);
-}
-
-.search-input::-webkit-search-cancel-button {
-  -webkit-appearance: none;
 }
 
 .intervalControl {
@@ -1827,9 +1846,7 @@ input:is([type="date"], [type="time"]).control::-webkit-date-and-time-value {
   justify-content: space-between;
   gap: 12px;
   padding: 0 14px;
-  border: 0;
   border-radius: 13px;
-  background: transparent;
   font-size: 16px;
   color: var(--text);
   text-align: left;
@@ -2150,10 +2167,6 @@ input:is([type="date"], [type="time"]).control::-webkit-date-and-time-value {
   list-style: disc;
 }
 
-.prose ol {
-  list-style: decimal;
-}
-
 .prose li + li {
   margin-top: 5px;
 }
@@ -2220,26 +2233,21 @@ input:is([type="date"], [type="time"]).control::-webkit-date-and-time-value {
 
 .prose hr {
   margin: 22px 0;
-  border: 0;
   border-top: 1px solid var(--line);
 }
 
 .prose img {
-  max-width: 100%;
   border-radius: 10px;
 }
 
 .source {
-  margin: 0;
   padding: 14px 16px;
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--code-bg);
-  font-family: var(--font-mono);
   font-size: 12.5px;
   line-height: 1.6;
-  white-space: pre;
 }
 
 .imagePreview {
@@ -2252,7 +2260,6 @@ input:is([type="date"], [type="time"]).control::-webkit-date-and-time-value {
 }
 
 .imagePreview img {
-  max-width: 100%;
   max-height: 60vh;
   border-radius: 8px;
 }
@@ -2287,7 +2294,6 @@ input:is([type="date"], [type="time"]).control::-webkit-date-and-time-value {
 }
 
 .modal-title {
-  margin: 0;
   font-size: 18px;
   font-weight: 650;
   letter-spacing: -0.01em;
@@ -2318,7 +2324,6 @@ input:is([type="date"], [type="time"]).control::-webkit-date-and-time-value {
 }
 
 .modal-facts dd {
-  margin: 0;
   font-weight: 600;
 }
 
@@ -2400,7 +2405,6 @@ input:is([type="date"], [type="time"]).control::-webkit-date-and-time-value {
   height: 32px;
   flex-shrink: 0;
   place-items: center;
-  border: 0;
   border-radius: 999px;
   background: var(--fill);
   color: var(--text-2);
@@ -2520,9 +2524,7 @@ input:is([type="date"], [type="time"]).control::-webkit-date-and-time-value {
 .editor-textarea {
   width: 100%;
   height: 100%;
-  border: 0;
   outline: none;
-  background: transparent;
   font-size: 16px;
   line-height: 1.6;
   color: var(--text);
@@ -2610,7 +2612,6 @@ input:is([type="date"], [type="time"]).control::-webkit-date-and-time-value {
 }
 
 .signIn h1 {
-  margin: 0;
   font-size: 26px;
   font-weight: 700;
   letter-spacing: -0.025em;
@@ -2626,8 +2627,6 @@ input:is([type="date"], [type="time"]).control::-webkit-date-and-time-value {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  margin: 0;
-  padding: 0;
   counter-reset: step;
   list-style: none;
 }
@@ -2838,9 +2837,7 @@ input:is([type="date"], [type="time"]).control::-webkit-date-and-time-value {
   align-items: center;
   gap: 6px;
   padding: 5px 8px;
-  border: 0;
   border-radius: 8px;
-  background: none;
   font-size: 12.5px;
   font-weight: 550;
   color: var(--text-2);
@@ -3122,9 +3119,7 @@ input:is([type="date"], [type="time"]).control::-webkit-date-and-time-value {
   align-items: center;
   gap: 6px;
   padding-right: 8px;
-  border: 0;
   border-radius: 8px;
-  background: transparent;
   font-size: 13px;
   color: var(--text);
   text-align: left;
