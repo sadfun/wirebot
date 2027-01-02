@@ -16,7 +16,6 @@ export type IncomingContent = Required<
 >;
 
 export interface IncomingOptions {
-  readonly botUserId: string;
   readonly attachmentDirectory: string;
   readonly logger: Logger;
 }
@@ -25,7 +24,7 @@ const bareMentionText = "[Mentioned you without a word]";
 
 export async function readIncoming(
   message: Message,
-  { botUserId, attachmentDirectory, logger }: IncomingOptions,
+  { attachmentDirectory, logger }: IncomingOptions,
 ): Promise<IncomingContent> {
   const repliedTo = await repliedToMessage(message);
   const files = [
@@ -39,9 +38,9 @@ export async function readIncoming(
     logger,
   });
   return {
-    ...textOf(message, files, saved, botUserId),
+    ...textOf(message, files, saved),
     attachments: saved.attachments,
-    context: repliedTo === undefined ? {} : replyContext(repliedTo, botUserId),
+    context: repliedTo === undefined ? {} : replyContext(repliedTo),
   };
 }
 
@@ -67,11 +66,10 @@ function textOf(
   message: Message,
   files: readonly DiscordFile[],
   saved: SavedFiles,
-  botUserId: string,
 ): Pick<IncomingContent, "text" | "syntheticText"> {
   const text = [
-    writtenText(message, botUserId),
-    carriedText(message, botUserId),
+    writtenText(message),
+    carriedText(message),
     // Said of the files that did not come, so no filler: a transcript goes beside it, not in its place.
     ...saved.notes,
   ]
@@ -91,10 +89,11 @@ async function repliedToMessage(message: Message): Promise<Message | undefined> 
   return await message.fetchReference().catch(() => undefined);
 }
 
-function replyContext(repliedTo: Message, botUserId: string): MessageContext {
-  const said = wholeText(repliedTo, botUserId);
+function replyContext(repliedTo: Message): MessageContext {
+  const said = wholeText(repliedTo);
   if (said.length === 0) return {};
-  const author = repliedTo.author.id === botUserId ? thisBotName : discordDisplayName(repliedTo);
+  const isBots = repliedTo.author.id === repliedTo.client.user.id;
+  const author = isBots ? thisBotName : discordDisplayName(repliedTo);
   return { "discord.reply": `The message replies to this one from ${author}:\n${said}` };
 }
 

@@ -27,7 +27,6 @@ import type {
   ProviderReference,
 } from "../../core/channel.js";
 import { type CommandReading, notLetInText, readCommand, takesBack } from "../../core/commands.js";
-import { trimOldest } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { untilAnswered } from "../connect.js";
@@ -63,7 +62,6 @@ import { DiscordQuestions } from "./questions.js";
 import { discordDeliveryTarget, parseDiscordDeliveryTarget } from "./references.js";
 import { DiscordResponder, type ReplyChat } from "./reply.js";
 
-const recentEventLimit = 1_000;
 /** Of one request, its files included: 20 MB take a slow line longer than discord.js waits by itself. */
 const requestTimeoutMs = 120_000;
 
@@ -80,9 +78,7 @@ export class DiscordChannel implements MessagingChannel {
   readonly #interactions: DiscordInteractions;
   readonly #dispatches: DiscordDispatches;
   readonly #journal: Journal;
-  readonly #recentEvents = new Set<string>();
   #inbox: Inbox | undefined;
-  #botUserId: string | undefined;
 
   public constructor(
     { botToken }: BotConfig,
@@ -143,7 +139,6 @@ export class DiscordChannel implements MessagingChannel {
     });
     await this.#client.login(this.#botToken);
     const client = this.#client.isReady() ? this.#client : await ready;
-    this.#botUserId = client.user.id;
     // The list replaces the one of before, whatever was on it.
     await client.application.commands.set(menuCommands()).catch((error: unknown) => {
       this.#logger.warn("Could not register Discord application commands", {
@@ -242,11 +237,7 @@ export class DiscordChannel implements MessagingChannel {
       });
     });
     this.#client.on(Events.InteractionCreate, (interaction) => {
-      const again = this.wasRecentlyProcessed(`interaction:${interaction.id}`);
-      this.#dispatches.decided(
-        interaction.id,
-        again ? undefined : this.#interactions.take(interaction),
-      );
+      this.#dispatches.decided(interaction.id, this.#interactions.take(interaction));
     });
     this.#client.on(Events.Error, (error) => {
       this.#logger.error("Discord client error", error);
@@ -259,37 +250,36 @@ export class DiscordChannel implements MessagingChannel {
     });
   }
 
-  /** Whether the message is Wirebot's is known before the first await: the journal waits on it. */
+  /**
+   * Whether the message is Wirebot's is known before the first await: the
+   * journal waits on it. None comes twice: one that Discord sends again is in
+   * discord.js's cache, and it gives nobody a message from there.
+   */
   private async handleMessage(message: Message): Promise<void> {
-    const botUserId = this.#botUserId;
     const inbox = this.#inbox;
-    if (inbox === undefined || botUserId === undefined) {
+    if (inbox === undefined) {
       this.#dispatches.decided(message.id, false);
-      return;
-    }
-    if (this.wasRecentlyProcessed(`message:${message.channelId}:${message.id}`)) {
-      this.#dispatches.decided(message.id, undefined);
       return;
     }
     // While a question may be answered in writing, what the person writes there is to the bot.
     const answers =
       isFromPerson(message) && inbox.awaits(discordChatKey(message.channelId), message.author.id);
-    const taken = this.takes(message, botUserId, answers);
+    const taken = this.takes(message, answers);
     this.#dispatches.decided(message.id, taken);
     if (!taken) return;
-    const written = writtenText(message, botUserId);
+    const written = writtenText(message);
     const reading = readCommand(parseDiscordCommand(written), carriesMedia(message));
     // A message that opens a thread shares its id, and so its place in the queue, with the thread.
     const opensThread = message.inGuild() && !message.channel.isThread() && !answers;
     await inbox.take(
       discordChatKey(opensThread ? message.id : message.channelId),
-      async () => await this.read(message, botUserId, answers, { ...reading, written }),
+      async () => await this.read(message, answers, { ...reading, written }),
       { isUrgent: reading.urgent },
     );
   }
 
-  private takes(message: Message, botUserId: string, answers: boolean): boolean {
-    if (!answers && !isToBot(message, botUserId)) return false;
+  private takes(message: Message, answers: boolean): boolean {
+    if (!answers && !isToBot(message)) return false;
     const userId = message.author.id;
     if (isLetIn(this.access, userId, message)) return true;
     this.#logger.warn("Ignored Discord message from unauthorized user", { userId });
@@ -305,7 +295,6 @@ export class DiscordChannel implements MessagingChannel {
   /** The message as the core takes it; undefined when it has no chat to be answered in. */
   private async read(
     message: Message,
-    botUserId: string,
     answers: boolean,
     { written, command, whole }: CommandReading & { readonly written: string },
   ): Promise<InboundMessage | undefined> {
@@ -321,7 +310,6 @@ export class DiscordChannel implements MessagingChannel {
     const isPrivate = message.channel.isDMBased();
     const { context, ...content } = whole
       ? await readIncoming(message, {
-          botUserId,
           attachmentDirectory: this.#attachmentDirectory,
           logger: this.#logger,
         })
@@ -350,12 +338,5 @@ export class DiscordChannel implements MessagingChannel {
         conversation: discordChatKey(chat.channelId),
       }),
     });
-  }
-
-  private wasRecentlyProcessed(key: string): boolean {
-    if (this.#recentEvents.has(key)) return true;
-    this.#recentEvents.add(key);
-    trimOldest(this.#recentEvents, recentEventLimit);
-    return false;
   }
 }

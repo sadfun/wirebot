@@ -39,14 +39,15 @@ export function isFromPerson(message: Message): boolean {
  * Whether a person's message is to the bot: a direct message, a mention, a
  * reply to one of the bot's, or anything in a thread the bot opened.
  */
-export function isToBot(message: Message, botUserId: string): boolean {
+export function isToBot(message: Message): boolean {
   if (!isFromPerson(message)) return false;
+  const me = message.client.user.id;
   return (
     message.channel.isDMBased() ||
-    message.mentions.users.has(botUserId) ||
-    botRoles(message, botUserId).length > 0 ||
-    message.mentions.repliedUser?.id === botUserId ||
-    (message.channel.isThread() && message.channel.ownerId === botUserId)
+    message.mentions.users.has(me) ||
+    botRoles(message).length > 0 ||
+    message.mentions.repliedUser?.id === me ||
+    (message.channel.isThread() && message.channel.ownerId === me)
   );
 }
 
@@ -69,17 +70,17 @@ export function agentCommand(typed: string): InboundCommand | undefined {
 }
 
 /** What the message's author wrote, the bot's mention left out and names in place of ids. */
-export function writtenText(message: Message, botUserId: string): string {
-  return shownText(message, message, botUserId);
+export function writtenText(message: Message): string {
+  return shownText(message, message);
 }
 
 /** What a message carries beside its text and files, in words: a forwarded message, stickers, a poll. */
-export function carriedText(message: Message, botUserId: string): string {
+export function carriedText(message: Message): string {
   const forwarded = [...message.messageSnapshots.values()].map((snapshot) =>
     [
       "[Forwarded Discord message]",
       // Discord does not say who wrote it, or where the bot is not.
-      shownText(snapshot, message, botUserId),
+      shownText(snapshot, message),
       ...stickerNames(snapshot),
     ]
       .filter((line) => line.length > 0)
@@ -89,7 +90,7 @@ export function carriedText(message: Message, botUserId: string): string {
 }
 
 /** Everything a message says, its files by name: how it reads to somebody going through the chat. */
-export function wholeText(message: Message, botUserId: string): string {
+export function wholeText(message: Message): string {
   const files = [message, ...message.messageSnapshots.values()].flatMap((carrier) =>
     [...carrier.attachments.values()].map((attachment) =>
       isVoiceMessage(carrier)
@@ -97,7 +98,7 @@ export function wholeText(message: Message, botUserId: string): string {
         : `[${fileName(attachment)}, ${formatBytes(attachment.size)}]`,
     ),
   );
-  return [writtenText(message, botUserId), carriedText(message, botUserId), ...files]
+  return [writtenText(message), carriedText(message), ...files]
     .filter((part) => part.length > 0)
     .join("\n");
 }
@@ -140,8 +141,8 @@ export function fileName(attachment: Attachment): string {
 }
 
 /** A message's text, or for a bot's post without one, what its embeds and layout show. */
-function shownText(carrier: Carrier, message: Message, botUserId: string): string {
-  const written = withoutMentions(carrier.content, message, botUserId);
+function shownText(carrier: Carrier, message: Message): string {
+  const written = withoutMentions(carrier.content, message);
   const shown =
     written.length > 0
       ? written
@@ -152,18 +153,15 @@ function shownText(carrier: Carrier, message: Message, botUserId: string): strin
 }
 
 /** The roles in the message that are the bot's own: the `@` menu offers it beside the bot, by the same name. */
-function botRoles(message: Message, botUserId: string): readonly string[] {
+function botRoles(message: Message): readonly string[] {
   return [...message.mentions.roles.values()]
-    .filter((role) => role.tags?.botId === botUserId)
+    .filter((role) => role.tags?.botId === message.client.user.id)
     .map((role) => role.id);
 }
 
-function withoutMentions(content: string, message: Message, botUserId: string): string {
-  const mentions = [
-    `<@${botUserId}>`,
-    `<@!${botUserId}>`,
-    ...botRoles(message, botUserId).map((role) => `<@&${role}>`),
-  ];
+function withoutMentions(content: string, message: Message): string {
+  const me = message.client.user.id;
+  const mentions = [`<@${me}>`, `<@!${me}>`, ...botRoles(message).map((role) => `<@&${role}>`)];
   return mentions
     .reduce((text, mention) => text.replaceAll(mention, " "), content)
     .replaceAll(/[ \t]{2,}/gu, " ")

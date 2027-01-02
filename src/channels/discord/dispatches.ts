@@ -30,7 +30,6 @@ const ofMessages: ReadonlySet<string> = new Set([
   "MESSAGE_UPDATE",
   "MESSAGE_DELETE",
 ]);
-const waitingLimit = 1_000;
 /** By then discord.js has gone through what came before it was ready, a few in each turn of the event loop. */
 const catchUpMs = 10_000;
 
@@ -64,15 +63,10 @@ export class DiscordDispatches {
     });
   }
 
-  /**
-   * Whether the message or the interaction of this id was Wirebot's.
-   * Undefined leaves it out, as one Discord sent again.
-   */
-  public decided(id: string, toWirebot: boolean | undefined): void {
-    const decide = this.#waiting.get(id);
-    if (decide === undefined) return;
+  /** Whether the message or the interaction of this id was Wirebot's. */
+  public decided(id: string, toWirebot: boolean): void {
+    this.#waiting.get(id)?.(toWirebot);
     this.#waiting.delete(id);
-    if (toWirebot !== undefined) decide(toWirebot);
   }
 
   /**
@@ -98,20 +92,11 @@ export class DiscordDispatches {
     // Scripts need the token for their own interactions. Only Wirebot may answer its own.
     if (t === "INTERACTION_CREATE") {
       const own = this.#journal.hold({ t, d: { ...d, token: undefined } });
-      this.wait(id, (taken) => (taken ? own : decide)(taken));
-    } else this.wait(id, decide);
+      this.#waiting.set(id, (taken) => (taken ? own : decide)(taken));
+    } else this.#waiting.set(id, decide);
     // Once the client is ready, discord.js hands the connector the dispatch before this runs;
     // before, it keeps the dispatch until it is.
     if (this.#client.isReady()) queueMicrotask(() => this.decided(id, false));
-  }
-
-  private wait(id: string, decide: Decide): void {
-    this.#waiting.set(id, decide);
-    for (const [oldest, waiting] of this.#waiting) {
-      if (this.#waiting.size <= waitingLimit) return;
-      this.#waiting.delete(oldest);
-      waiting(false);
-    }
   }
 
   /** The bot's own message, or its edit or deletion of one: it comes back as the bot writes. */
