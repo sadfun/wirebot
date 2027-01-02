@@ -197,7 +197,7 @@ function writtenOutcome(question: Question, { text }: WrittenAnswer): string {
 /** How a person goes on from a question a restart closed: to one that takes writing, an answer still counts. */
 function wayOn({ written, command }: Question): string {
   if (written !== undefined) return " Send me your answer to go on.";
-  // An agent that goes on by itself asks anew.
+  // Of any other, whoever asked says more: an agent that goes on asks anew.
   return command === undefined ? "" : ` Send ${command} to try again.`;
 }
 

@@ -1,5 +1,4 @@
 import type { Access, Directory } from "./access.js";
-import { commandText } from "./command-text.js";
 
 export interface ConversationAddress {
   readonly channel: string;
@@ -179,15 +178,12 @@ export interface MessageResponder {
   ask(question: Question, signal?: AbortSignal): Promise<readonly string[] | undefined>;
 }
 
-/** Ask the sender of a message for one of the options, as `command` does; undefined when none was picked. */
+/** Ask for one of the options; undefined when none was picked. */
 export async function askChoice(
-  { address, responder }: Pick<InboundMessage, "address" | "responder">,
-  command: string,
-  prompt: string,
-  options: readonly ChoiceOption[],
+  responder: Pick<MessageResponder, "ask">,
+  question: Question,
   signal?: AbortSignal,
 ): Promise<string | undefined> {
-  const question = { prompt, options, command: commandText(address, command) };
   return (await responder.ask(question, signal))?.[0];
 }
 

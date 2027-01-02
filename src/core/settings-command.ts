@@ -10,32 +10,31 @@ const backId = "back";
 
 export async function settingsCommand(
   settings: AgentSettings,
-  message: InboundMessage,
+  { address, responder }: InboundMessage,
 ): Promise<void> {
-  const again = commandText(message.address, "config");
+  const command = commandText(address, "config");
   for (;;) {
-    const field = await askField(settings, message.responder, again);
+    const field = await askField(settings, responder, command);
     if (field === undefined) return;
-    const picked = await askChoice(
-      message,
-      "config",
-      [`**${nameOf(field)}** — current: ${field.value}`, field.description ?? ""]
+    const picked = await askChoice(responder, {
+      prompt: [`**${nameOf(field)}** — current: ${field.value}`, field.description ?? ""]
         .filter(Boolean)
         .join("\n\n"),
-      [
+      options: [
         ...field.choices.map(({ value, label }, index) => ({
           id: String(index),
           label: `${value === field.selected ? "✓ " : ""}${label}`,
         })),
         { id: backId, label: "← Back" },
       ],
-    );
+      command,
+    });
     if (picked === backId) continue;
     const choice = field.choices[Number(picked)];
     if (choice === undefined) return;
     await settings.set(field.key, choice.value);
-    await message.responder.sendText(
-      `✅ Saved. New chats start with it. Send ${again} to change another setting.`,
+    await responder.sendText(
+      `✅ Saved. New chats start with it. Send ${command} to change another setting.`,
     );
     return;
   }

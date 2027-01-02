@@ -288,15 +288,18 @@ export class SignIn {
     const choice =
       signedIn.length === 0
         ? await choose(
-            message,
-            agent,
+            message.responder,
             welcomeText,
             agents.map((option) => ({ id: option.id, label: option.name })),
           )
-        : await choose(message, agent, `${agent.name} isn't signed in, so it can't answer yet.`, [
-            { id: agent.id, label: `Sign in to ${agent.name}` },
-            ...signedIn.map((option) => ({ id: option.id, label: `Use ${option.name}` })),
-          ]);
+        : await choose(
+            message.responder,
+            `${agent.name} isn't signed in, so it can't answer yet.`,
+            [
+              { id: agent.id, label: `Sign in to ${agent.name}` },
+              ...signedIn.map((option) => ({ id: option.id, label: `Use ${option.name}` })),
+            ],
+          );
     return choice === undefined ? undefined : this.#agents.find(choice);
   }
 
@@ -336,8 +339,7 @@ export class SignIn {
         methods.length <= 1
           ? methods[0]?.methodId
           : await choose(
-              message,
-              agent,
+              responder,
               `How do you want to sign in to ${agent.name}?`,
               methods.map((option) => ({ id: option.methodId, label: option.name })),
             );
@@ -390,13 +392,11 @@ export class SignIn {
 }
 
 async function choose(
-  message: InboundMessage,
-  agent: AcpAgent,
+  responder: MessageResponder,
   prompt: string,
   options: readonly ChoiceOption[],
 ): Promise<string | undefined> {
-  const signal = AbortSignal.timeout(choiceMs);
-  return await askChoice(message, `login ${agent.id}`, prompt, options, signal);
+  return await askChoice(responder, { prompt, options }, AbortSignal.timeout(choiceMs));
 }
 
 export function accountSummary(status: AuthStatusResponse): string {
