@@ -26,7 +26,7 @@ import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { decodeCommandAction } from "../command-actions.js";
 import { untilAnswered } from "../connect.js";
-import type { Decide, Journal } from "../journal.js";
+import type { Journal } from "../journal.js";
 import { idList } from "../native-ids.js";
 import type { ChannelParts } from "../parts.js";
 import { isRefusal, type SlackApi, type SlackPlace, slackWebClient, webSlackApi } from "./api.js";
@@ -80,7 +80,6 @@ export class SlackChannel implements MessagingChannel {
    */
   readonly #verdicts = new Map<string, Promise<boolean>>();
   #inbox: Inbox | undefined;
-  #bot: BotIdentity | undefined;
 
   public constructor(
     config: SlackConfig,
@@ -103,17 +102,6 @@ export class SlackChannel implements MessagingChannel {
       logger,
     });
     this.#socket = new SocketModeClient({ appToken: config.appToken, logLevel: LogLevel.ERROR });
-    const envelopes = new SlackEnvelopes(
-      journal,
-      {
-        bot: () => this.#bot,
-        event: async (event, bot, decide) => await this.handleEvent(event, bot, decide),
-        slashCommand: async (payload) => await this.handleSlashCommand(payload),
-        press: async (press) => await this.handlePress(press),
-      },
-      logger,
-    );
-    envelopes.listen(this.#socket);
   }
 
   public async start(inbox: Inbox, ending: AbortSignal): Promise<void> {
@@ -128,7 +116,17 @@ export class SlackChannel implements MessagingChannel {
       throw new Error("Slack auth.test did not identify the bot user and its workspace");
     }
     this.directory.signedInTo({ id: auth.team_id, name: auth.team ?? "The workspace" });
-    this.#bot = { userId: auth.user_id, botId: auth.bot_id };
+    const bot = { userId: auth.user_id, botId: auth.bot_id };
+    new SlackEnvelopes(
+      this.#journal,
+      bot,
+      {
+        event: async (event) => await this.handleEvent(event, bot),
+        slashCommand: async (payload) => await this.handleSlashCommand(payload),
+        press: async (press) => await this.handlePress(press),
+      },
+      this.#logger,
+    ).listen(this.#socket);
     await untilAnswered(async () => await this.#socket.start(), isRefusal, ending, this.#logger);
     this.#logger.info("Slack bot connected through Socket Mode", {
       botUserId: auth.user_id,
@@ -206,73 +204,48 @@ export class SlackChannel implements MessagingChannel {
     };
   }
 
-  /** Only a message, or a mention, can be Wirebot's. */
-  private async handleEvent(event: SlackEvent, bot: BotIdentity, decide: Decide): Promise<void> {
-    if (event.type === "message") {
-      await this.handleMessage(event as SlackMessageEvent, bot, decide);
-    } else if (event.type === "app_mention") {
-      await this.handleMention(event as SlackMessageEvent, bot, decide);
-    } else decide(false);
-  }
-
   /**
-   * The message that invites the bot to a channel comes as a mention only. An
-   * edit that adds a mention does too, and is no new message.
+   * Whether an event is Wirebot's: only a message, or a mention, can be. The
+   * message that invites the bot to a channel comes as a mention only. An edit
+   * that adds a mention does too, and is no new message.
    */
-  private async handleMention(
-    event: SlackMessageEvent,
-    bot: BotIdentity,
-    decide: Decide,
-  ): Promise<void> {
-    if (event.edited !== undefined) {
-      decide(false);
-      return;
-    }
+  private async handleEvent(event: SlackEvent, bot: BotIdentity): Promise<boolean> {
+    const message = event as SlackMessageEvent;
+    if (event.type === "message") return await this.handleMessage(message, bot);
+    if (event.type !== "app_mention" || message.edited !== undefined) return false;
     await sleep(mentionGraceMs);
-    await this.handleMessage({ ...event, channel_type: "channel" }, bot, decide);
+    return await this.handleMessage({ ...message, channel_type: "channel" }, bot);
   }
 
   /** A message, or the mention that is its twin: the first of the two is taken, and both are given its verdict. */
-  private async handleMessage(
-    event: SlackMessageEvent,
-    bot: BotIdentity,
-    decide: Decide,
-  ): Promise<void> {
+  private async handleMessage(event: SlackMessageEvent, bot: BotIdentity): Promise<boolean> {
     const key = `${event.channel}:${event.ts}`;
-    const twin = this.#verdicts.get(key);
-    if (twin !== undefined) {
-      void twin.then(decide);
-      return;
-    }
-    const verdict = Promise.withResolvers<boolean>();
-    this.#verdicts.set(key, verdict.promise);
+    const verdict = this.#verdicts.get(key) ?? this.takeMessage(event, bot);
+    this.#verdicts.set(key, verdict);
     trimOldest(this.#verdicts, rememberedEvents);
-    void verdict.promise.then(decide);
-    try {
-      await this.takeMessage(event, bot, () => verdict.resolve(true));
-    } finally {
-      verdict.resolve(false);
-    }
+    return await verdict;
   }
 
-  /** `taken` is called once the message is Wirebot's to answer. */
-  private async takeMessage(
-    event: SlackMessageEvent,
-    bot: BotIdentity,
-    taken: () => void,
-  ): Promise<void> {
+  /** Resolves once it is known whether the message is Wirebot's to answer; the answering goes on by itself. */
+  private async takeMessage(event: SlackMessageEvent, bot: BotIdentity): Promise<boolean> {
     const userId = event.user;
     const inbox = this.#inbox;
-    if (userId === undefined || inbox === undefined) return;
+    if (userId === undefined || inbox === undefined) return false;
     const chat = conversationKey(conversationOf(event));
     const isForUs = (): boolean => isForBot(event, bot.userId, inbox.awaits(chat, userId));
-    if (!isForUs()) return;
-    await inbox.take(
-      chat,
-      // A message just before this one may have answered the question that made this one ours.
-      async () => (isForUs() ? await this.read(event, userId, bot, taken) : undefined),
-      { isUrgent: this.#inbound.reading(event, bot).urgent },
-    );
+    if (!isForUs()) return false;
+    const verdict = Promise.withResolvers<boolean>();
+    void inbox
+      .take(
+        chat,
+        // A message just before this one may have answered the question that made this one ours.
+        async () =>
+          isForUs() ? await this.read(event, userId, bot, () => verdict.resolve(true)) : undefined,
+        { isUrgent: this.#inbound.reading(event, bot).urgent },
+      )
+      .catch((error: unknown) => this.#logger.error("Slack event handling failed", error))
+      .finally(() => verdict.resolve(false));
+    return await verdict.promise;
   }
 
   /** A message as the core takes it; undefined when there is nothing for it, or its sender was told why not. */
