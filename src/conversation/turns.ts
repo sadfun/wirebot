@@ -24,6 +24,8 @@ export interface Turn {
   readonly agent: string;
   /** The scheduled run whose turn it is. */
   readonly run?: RunSession | undefined;
+  /** It is no turn yet, but a person's message on its way: whoever is to send it takes it back when it is stopped. */
+  readonly isMessage?: true | undefined;
   /** What was sent to it: its agent may not have it all. */
   readonly words: readonly string[];
   /** How many restarts in a row have cut it short. */
@@ -60,6 +62,9 @@ export function goOnText({ words }: Turn): string {
   return [goOn, ...words].join("\n\n");
 }
 
+/** A turn, be it one that waits, and not a message on its way. */
+const isBegun = "(state = 'working' or turn ->> 'isMessage' is null)";
+
 /**
  * A turn is `waiting` until its words are on their way to its agent, and then
  * `working`. A stop of Wirebot has it wait again, for the words that have it go
@@ -73,7 +78,8 @@ export class Turns {
 
   public constructor(database: Database) {
     this.#database = database;
-    database.run("update turns set state = 'waiting'");
+    // A message that waited goes on as a turn from here: nobody else is about to send it.
+    database.run("update turns set state = 'waiting', turn = json_remove(turn, '$.isMessage')");
     this.cutShort = database.documents("select json_set(turn, '$.id', id) from turns order by id");
   }
 
@@ -99,10 +105,14 @@ export class Turns {
     this.#database.run("delete from turns where id = $id", { id });
   }
 
-  /** Whether a person has a turn in a chat, be it one that waits, with whichever agent; a scheduled run's is not theirs. */
+  /**
+   * Whether a person has a turn in a chat, be it one that waits, with whichever
+   * agent. A scheduled run's is not theirs.
+   */
   public has(chat: string, { id }: ProviderReference): boolean {
     const theirs = `select 1 from turns
-      where chat = $chat and turn ->> '$.owner.id' = $id and turn ->> 'run' is null`;
+      where chat = $chat and turn ->> '$.owner.id' = $id and turn ->> 'run' is null
+        and ${isBegun}`;
     return this.#database.get(theirs, { chat, id }) !== undefined;
   }
 
@@ -134,8 +144,8 @@ export class Turns {
     this.#database.run("delete from turns where key = $key", { key });
   }
 
-  /** Someone stopped all turns of a chat; false when there were none. */
+  /** Someone stopped all turns of a chat; false when there were none. What waits for them is next. */
   public endIn(chat: string): boolean {
-    return this.#database.run("delete from turns where chat = $chat", { chat });
+    return this.#database.run(`delete from turns where chat = $chat and ${isBegun}`, { chat });
   }
 }

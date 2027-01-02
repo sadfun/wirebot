@@ -49,6 +49,7 @@ import type { Incoming, Transcripts, Unseen } from "./transcript.js";
 import { type NewTurn, type Turns, turnOf, type WaitingTurn } from "./turns.js";
 import {
   answerNote,
+  goesOnNote,
   queuedNote,
   restartingNote,
   transcribingNote,
@@ -98,6 +99,8 @@ export interface OnRecord {
 
 /** A message as it goes to a session: its words, and what the session has not been told. */
 interface Prompt extends OnRecord {
+  /** The message as it is on record until then. */
+  readonly waited?: WaitingTurn | undefined;
   readonly blocks: readonly ContentBlock[];
   readonly said: Incoming;
   readonly briefed: Briefed | undefined;
@@ -173,18 +176,15 @@ function turnKey(
   return turn ?? run?.id ?? turnOf(owner, chat, agent);
 }
 
-/** The turn that work in a chat is; undefined for a guest's, which is for nobody Wirebot could write to later. */
+/** The turn that work with an agent in a chat is; undefined for a guest's, which is for nobody Wirebot could write to later. */
 function turnIn(
   { conversationKey: chat, connector }: ChatRequest,
-  ref: SessionRef,
+  agent: string,
   invocation: Invocation,
 ): NewTurn | undefined {
-  const { owner, deliveryTarget: target, run } = invocation;
+  const { owner, deliveryTarget: target } = invocation;
   if (owner === undefined || target === undefined) return undefined;
-  const { agent } = ref;
-  const key = turnKey(owner, chat, agent, invocation);
-  const own = run === undefined ? {} : { run: { ...run, ...ref } };
-  return { key, agent, chat, connector, owner, target, ...own };
+  return { key: turnKey(owner, chat, agent, invocation), agent, chat, connector, owner, target };
 }
 
 /** A session's for a scheduled run: nobody can be asked in one of its own. */
@@ -343,7 +343,11 @@ export class Conversations {
 
   /** The provider the chat talks to: its session's, or the one a new session starts on. */
   public agentOf(conversationKey: string): string {
-    return this.#agents.providerOf(this.current(conversationKey)?.agent ?? this.defaultAgent());
+    return this.#agents.providerOf(this.agentFor(conversationKey));
+  }
+
+  private agentFor(conversationKey: string): string {
+    return this.current(conversationKey)?.agent ?? this.defaultAgent();
   }
 
   /** Whether the chat's session is read-only. */
@@ -367,9 +371,23 @@ export class Conversations {
     else if (startsOver || this.live(key)?.busy !== true) waiting.show();
     const all = [...(this.#sideWork.get(key) ?? [])];
     const work = all.find((one) => one === message.arrival) ?? this.sideWork(key);
+    let waited: WaitingTurn | undefined;
     // Voice is turned into words while the chat's session opens.
-    const transcribing = this.transcribed(message, waiting);
+    const transcribing = this.transcribed(message, waiting).then((said) => {
+      // On record while it waits: a stop of Wirebot, or a crash, would lose it.
+      const turn = turnIn(request, this.agentFor(key), message.invocation);
+      const words = messageText(said.text, message.connector, said.attachments);
+      this.keep(() => {
+        waited = turn && this.#turns.wait({ ...turn, isMessage: true }, words);
+      });
+      return said;
+    });
     transcribing.catch(() => undefined);
+    const takeBack = (): void => {
+      const left = waited;
+      if (left !== undefined) this.keep(() => this.#turns.giveUp(left));
+    };
+    work.signal.addEventListener("abort", takeBack);
     let isTold = false;
     // Someone else's question stays open for as long as they like, which a line in the chat has to say.
     const waitsBehind = (session: LiveSession): void => {
@@ -385,17 +403,29 @@ export class Conversations {
         request,
         waiting.invocation,
         work,
-        async (session) => await this.promptFor(session, message, await transcribing),
+        async (session) => ({
+          ...(await this.promptFor(session, message, await transcribing)),
+          waited,
+        }),
         waitsBehind,
       );
       waiting.end();
       await sent.taken;
     } catch (error) {
+      const isStopped = work.signal.aborted;
+      if (!isStopped && this.#stopping && waited !== undefined) {
+        // Left on record, for the next start.
+        waited = undefined;
+        waiting.end(goesOnNote);
+        return;
+      }
       // Told to wait by a line in the chat, it has no note to end.
-      if (isTold && work.signal.aborted) waiting.show();
-      waiting.end(work.signal.aborted ? "Stopped." : "");
-      if (!work.signal.aborted) throw error;
+      if (isTold && isStopped) waiting.show();
+      waiting.end(isStopped ? "Stopped." : "");
+      if (!isStopped) throw error;
     } finally {
+      // Also once its voice is words, which may be later: only then is it on record.
+      void transcribing.then(takeBack, () => undefined);
       work.done();
     }
   }
@@ -620,9 +650,8 @@ export class Conversations {
   public async runScheduled({ session: ref, title, ...words }: ScheduledRun): Promise<RunAnswer> {
     const { chat, invocation } = words;
     const request = { ...runRequest(words), options: invocation.run.options ?? {} };
-    const agent = this.current(chat.conversationKey)?.agent ?? this.defaultAgent();
     const session = await (ref === undefined
-      ? this.#sessions.create(agent, request)
+      ? this.#sessions.create(this.agentFor(chat.conversationKey), request)
       : this.#sessions.resume(ref, request));
     try {
       await this.#sessions.title(session, title);
@@ -726,8 +755,7 @@ export class Conversations {
 
   /** Put such words on record ahead of `tell`, which sends them as the turn this answers. */
   public waiting(request: ChatRequest, said: Incoming, by: Invocation): WaitingTurn | undefined {
-    const ref = this.requireSession(request.conversationKey);
-    const turn = turnIn(request, ref, by);
+    const turn = turnIn(request, this.requireAgent(request.conversationKey), by);
     return turn && this.#turns.wait(turn, said.text);
   }
 
@@ -747,10 +775,10 @@ export class Conversations {
     const work = this.sideWork(key);
     try {
       const agent = onRecord.goesOn?.agent;
-      this.requireSession(key, agent);
+      this.requireAgent(key, agent);
       const compose = async (session: LiveSession): Promise<Prompt> => {
         // The chat may have moved to another agent while the words waited.
-        this.requireSession(key, agent);
+        this.requireAgent(key, agent);
         return { ...(await this.promptOf(session, said)), ...onRecord };
       };
       return await (await this.deliver(request, invocation, work, compose)).taken;
@@ -837,9 +865,11 @@ export class Conversations {
    * a restart cut short only to the agent it was with: a new session, or
    * another agent, may be allowed more.
    */
-  public requireSession(conversationKey: string, agent?: string): SessionRef {
-    const current = this.current(conversationKey);
-    if (current !== undefined && (agent === undefined || agent === current.agent)) return current;
+  public requireAgent(
+    conversationKey: string,
+    agent = this.current(conversationKey)?.agent,
+  ): string {
+    if (agent !== undefined && agent === this.agentFor(conversationKey)) return agent;
     throw new BridgeError(
       "There is no session to go on in: the agent had not begun, is no longer run, or the chat has moved to another. Begin the work anew.",
     );
@@ -970,6 +1000,7 @@ export class Conversations {
           if (!this.#sessions.keeps(session)) continue;
           // Nothing is awaited from here to the sending: the agent may start work of its own at any time.
           work.signal.throwIfAborted();
+          if (this.#stopping) throw new BridgeError("Wirebot is stopping.", "STOPPED");
           if (!joins(session, invocation)) return { behind: session };
           return { sent: await this.dispatch(session, prompt, invocation) };
         }
@@ -1038,12 +1069,16 @@ export class Conversations {
 
   /** Keep what is on its way to a session; false when it is not to be sent. */
   private underWay(session: LiveSession, prompt: Prompt, invocation: Invocation): boolean {
-    const turn = turnIn(session.origin, session.ref, invocation);
+    const { origin, ref } = session;
+    const turn = turnIn(origin, ref.agent, invocation);
+    const { run } = invocation;
     return this.#storage.transaction(() => {
       if (prompt.kept?.(session) === false) return false;
+      if (prompt.waited !== undefined) this.#turns.giveUp(prompt.waited);
       if (turn === undefined) return true;
       if (prompt.goesOn !== undefined) return this.#turns.goesOn(prompt.goesOn);
-      this.#turns.sent(turn, prompt.said.text);
+      const own = run === undefined ? turn : { ...turn, run: { ...run, ...ref } };
+      this.#turns.sent(own, prompt.said.text);
       return true;
     });
   }

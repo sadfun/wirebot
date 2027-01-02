@@ -319,7 +319,7 @@ export class Delegations {
     text: string,
     signal: AbortSignal,
   ): Promise<object> {
-    this.#options.conversations.requireSession(chatOf(task));
+    this.#options.conversations.requireAgent(chatOf(task));
     await this.refuseWider(from, task);
     await this.show(task, `🤝 ${from.agent.name} wrote to this task:\n\n${text}`);
     if (signal.aborted) throw stoppedBefore();
