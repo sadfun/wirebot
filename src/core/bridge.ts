@@ -415,13 +415,10 @@ export class Bridge implements Inbox {
   private async openBrowserApp(message: InboundMessage): Promise<void> {
     const { browserAuth } = this.#options;
     const publicUrl = this.#options.publicUrl();
-    if (publicUrl === undefined) {
+    const { deliveryTarget } = message.address;
+    // A private chat always has one.
+    if (publicUrl === undefined || deliveryTarget === undefined) {
       await message.responder.sendText(noWebAppText);
-      return;
-    }
-    const deliveryTarget = message.address.deliveryTarget;
-    if (deliveryTarget === undefined) {
-      await message.responder.sendText("This messenger does not support browser sign-in yet.");
       return;
     }
     const token = await browserAuth.issue({
