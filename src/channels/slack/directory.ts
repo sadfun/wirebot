@@ -5,6 +5,7 @@
 import type { WebClient } from "@slack/web-api";
 import { type Directory, type Known, matching, type Subject } from "../../core/access.js";
 import { kept, keptEach } from "../../shared/async.js";
+import { trimOldest } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { slackErrorCode } from "./api.js";
@@ -40,6 +41,8 @@ export class SlackDirectory implements Directory {
   public readonly person = keptEach(keptMs, mostOfEach, async (id) => await this.askFor(id));
   /** A channel's `#name`; undefined when the app may not read channels (no `channels:read`). */
   readonly #channel = keptEach(keptMs, mostOfEach, async (id) => await this.askForChannel(id));
+  /** What each person and channel was called last, by id. */
+  readonly #names = new Map<string, string>();
   readonly #listed = kept(keptMs, async () => await this.list());
   #team: SlackTeam | undefined;
 
@@ -108,18 +111,31 @@ export class SlackDirectory implements Directory {
   }
 
   public async personName(userId: string): Promise<string> {
-    const person = await this.person(userId).catch((error: unknown) => {
-      this.#logger.debug("Slack user lookup failed", { userId, error: errorMessage(error) });
-      return undefined;
-    });
-    return (person === undefined ? undefined : nameOf(person)) ?? userId;
+    const asked = this.person(userId).then((person) => person && nameOf(person));
+    return (await this.lastName(userId, asked)) ?? userId;
   }
 
   public async channelName(channelId: string): Promise<string | undefined> {
-    return await this.#channel(channelId).catch((error: unknown) => {
-      this.#logger.debug("Slack channel lookup failed", { channelId, error: errorMessage(error) });
-      return undefined;
-    });
+    return await this.lastName(channelId, this.#channel(channelId));
+  }
+
+  /** The name heard last, while it is asked anew: no message and no Stop waits for one that is known. */
+  private async lastName(
+    id: string,
+    asked: Promise<string | undefined>,
+  ): Promise<string | undefined> {
+    const heard = asked.then(
+      (name) => {
+        if (name !== undefined) this.#names.set(id, name);
+        trimOldest(this.#names, 2 * mostOfEach);
+        return name;
+      },
+      (error: unknown) => {
+        this.#logger.debug("Slack did not say a name", { id, error: errorMessage(error) });
+        return undefined;
+      },
+    );
+    return this.#names.get(id) ?? (await heard);
   }
 
   private async askFor(userId: string): Promise<SlackPerson | undefined> {

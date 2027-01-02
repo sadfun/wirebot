@@ -396,7 +396,7 @@ async function choose(
   prompt: string,
   options: readonly ChoiceOption[],
 ): Promise<string | undefined> {
-  return await askChoice(responder, prompt, options, AbortSignal.timeout(choiceMs));
+  return await askChoice(responder, { prompt, options }, AbortSignal.timeout(choiceMs));
 }
 
 export function accountSummary(status: AuthStatusResponse): string {

@@ -9,7 +9,7 @@
 import type { LostFile, OutboundAttachment } from "../../core/channel.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
-import { patiently } from "../patience.js";
+import { Patience } from "../patience.js";
 import { problemOfSize } from "../post-reply.js";
 import { type SlackApi, type SlackBody, type SlackPlace, slackErrorCode } from "./api.js";
 
@@ -36,7 +36,7 @@ const notReady: ReadonlySet<string | undefined> = new Set([
   "file_not_found",
   "unable_to_share_files",
 ]);
-const readyPausesMs = [1_000, 2_000, 4_000];
+const readyMs = 10_000;
 
 const reasons: Readonly<Record<string, string>> = {
   blocked_file_type: "this workspace does not allow files of its type",
@@ -88,10 +88,9 @@ export async function attachFiles(
   if (files.length === 0) return [];
   const ids = files.map((file) => file.id);
   try {
-    await patiently(
+    await new Patience(readyMs).do(
       async () => await api.updateMessage(place.channel, ts, body, ids),
       (error) => notReady.has(slackErrorCode(error)),
-      readyPausesMs.values(),
     );
     return [];
   } catch (error) {
@@ -155,11 +154,12 @@ async function postApart(
 
 /** Send a file's bytes, once more when Slack did not say no: nobody sees the first try. */
 async function upload(api: SlackApi, file: OutboundAttachment): Promise<string> {
-  return await patiently(
-    async () => await api.uploadFile(file),
-    (error) => slackErrorCode(error) === undefined,
-    [1_000].values(),
-  );
+  try {
+    return await api.uploadFile(file);
+  } catch (error) {
+    if (slackErrorCode(error) !== undefined) throw error;
+    return await api.uploadFile(file);
+  }
 }
 
 function reasonOf(error: unknown): string {

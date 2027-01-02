@@ -141,11 +141,11 @@ export class PendingQuestions<TContext> {
     return false;
   }
 
-  /** Close every question, as the connector stops: an answer still counts, as a message. */
+  /** Close every question, as the connector stops. */
   public async closeAll(): Promise<void> {
-    const closing = [...this.#open.keys()].map(
-      async (token) =>
-        await this.settle(token, undefined, "Wirebot restarted. Send me your answer to go on."),
+    const closing = [...this.#open].map(
+      async ([token, { question }]) =>
+        await this.settle(token, undefined, `Wirebot restarted.${wayOn(question)}`),
     );
     // One left with its buttons closes when it is pressed.
     await withTimeout(Promise.all(closing), closingTimeoutMs, "Too slow.").catch(() => undefined);
@@ -192,6 +192,13 @@ function writtenOutcome(question: Question, { text }: WrittenAnswer): string {
   return question.written === "instead"
     ? `Declined: ${truncate(text, longestOutcome)}`
     : answered([text]);
+}
+
+/** How a person goes on from a question a restart closed: to one that takes writing, an answer still counts. */
+function wayOn({ written, command }: Question): string {
+  if (written !== undefined) return " Send me your answer to go on.";
+  // Of any other, whoever asked says more: an agent that goes on asks anew.
+  return command === undefined ? "" : ` Send ${command} to try again.`;
 }
 
 function answered(answers: readonly string[]): string {

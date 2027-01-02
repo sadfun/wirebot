@@ -3,7 +3,6 @@ import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
-  DiscordAPIError,
   type MessageActionRowComponentBuilder,
   SnowflakeUtil,
 } from "discord.js";
@@ -15,9 +14,10 @@ import type {
 } from "../../core/channel.js";
 import type { Logger } from "../../shared/logger.js";
 import { encodeCommandAction } from "../command-actions.js";
-import { answerPauses, patiently } from "../patience.js";
+import { splitMarkdown } from "../markdown.js";
+import { Patience } from "../patience.js";
 import { lossNotice, postReply, problemOfSize } from "../post-reply.js";
-import type { DiscordActionRow, DiscordMessagingApi } from "./api.js";
+import { type DiscordActionRow, type DiscordMessagingApi, isAway } from "./api.js";
 
 export const discordTextLimit = 2_000;
 const filesPerMessage = 10;
@@ -33,7 +33,7 @@ export class DiscordPoster {
   readonly #api: DiscordMessagingApi;
   readonly #channelId: string;
   readonly #logger: Logger;
-  readonly #pauses = answerPauses();
+  readonly #patience = new Patience();
   /** The person's message, until one of the bot's has answered it. */
   #unanswered: string | undefined;
 
@@ -59,13 +59,10 @@ export class DiscordPoster {
     buttons?: readonly DiscordActionRow[],
   ): Promise<readonly LostFile[]> {
     const { files, refused } = await this.judge(attachments);
+    const words = [text, ...lossNotice(0, refused)].filter((part) => part.length > 0).join("\n\n");
     const lost = await postReply(
+      { texts: splitMarkdown(words, discordTextLimit), files },
       {
-        text: [text, ...lossNotice(0, refused)].filter((part) => part.length > 0).join("\n\n"),
-        files,
-      },
-      {
-        textLimit: discordTextLimit,
         filesPerMessage,
         bytesPerMessage,
         post: async (content, attached, isEnd) => {
@@ -77,11 +74,7 @@ export class DiscordPoster {
             replyToMessageId: this.#unanswered,
             nonce: SnowflakeUtil.generate().toString(),
           };
-          await patiently(
-            async () => await this.#api.postMessage(message),
-            (error) => !(error instanceof DiscordAPIError),
-            this.#pauses,
-          );
+          await this.#patience.do(async () => await this.#api.postMessage(message), isAway);
           this.#unanswered = undefined;
           return [];
         },

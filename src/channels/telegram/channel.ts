@@ -27,7 +27,7 @@ import { registerCommands, registerMenuButton } from "./menu.js";
 import { isPersonalChat, type TelegramPlace, telegramChatIds } from "./place.js";
 import { TelegramPoster } from "./poster.js";
 import { TelegramQuestions } from "./questions.js";
-import { waitingOutRateLimits } from "./rate-limit.js";
+import { givingUpOnSilence, waitingOutRateLimits } from "./rate-limit.js";
 import { isLetIn, TelegramReceiver } from "./receiver.js";
 import { telegramConversationKey, telegramPlaceOf } from "./references.js";
 import { type TelegramAnswering, TelegramResponder } from "./responder.js";
@@ -69,7 +69,8 @@ export class TelegramChannel implements MessagingChannel {
     this.#logger = logger;
     this.#bot = new Bot(botToken, { client: { apiRoot } });
     const { api } = this.#bot;
-    api.config.use(waitingOutRateLimits(logger));
+    // In this order, a silence is measured for each try, without the waits between them.
+    api.config.use(givingUpOnSilence, waitingOutRateLimits(logger));
     this.#files = { api, apiRoot, botToken, directory: attachmentDirectory };
     this.directory = new TelegramDirectory(this.#files, access);
     const traffic = new DraftTraffic();

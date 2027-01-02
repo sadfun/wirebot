@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { AcpAgent } from "../src/acp/agent.js";
 import type { Agents } from "../src/agents/registry.js";
 import { AgentSettings } from "../src/agents/settings.js";
+import { PendingQuestions } from "../src/channels/questions.js";
 import type { InboundMessage, Question } from "../src/core/channel.js";
 import { settingsCommand } from "../src/core/settings-command.js";
 import { WirebotSettingsStore } from "../src/core/settings-store.js";
@@ -95,5 +96,26 @@ describe("/config in the chat", () => {
       expect(left.said).toEqual([]);
       expect(left.settings.agentOptions).toEqual({});
     }
+  });
+
+  test("is to be sent again when Wirebot restarts amid it; an agent's question still takes an answer", async () => {
+    const closed: string[] = [];
+    const open = new PendingQuestions<undefined>(
+      async (_question, outcome) => void closed.push(outcome),
+    );
+    const [settings] = (await config(undefined)).asked;
+    const questions: readonly Partial<Question>[] = [settings ?? {}, { written: "answer" }, {}];
+    for (const question of questions) {
+      const asked = { prompt: "Which one?", options: [], ...question };
+      void open.ask("U1", asked, undefined, async () => undefined);
+    }
+    await Bun.sleep(0);
+    await open.closeAll();
+
+    expect(closed).toEqual([
+      "Wirebot restarted. Send /wirebot config to try again.",
+      "Wirebot restarted. Send me your answer to go on.",
+      "Wirebot restarted.",
+    ]);
   });
 });

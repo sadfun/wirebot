@@ -101,14 +101,14 @@ export class TelegramReceiver {
     }
     const { isFirst, whole } = this.#albums.join(albumId, message);
     // Of a group's album, only the item with the caption tells whom it is to.
-    const read: Read = async () => {
-      const messages = await whole;
+    const read = whole.then(async (messages) => {
       if (!this.isToBot(messages, sent)) return undefined;
       taken();
       return isFirst ? await this.read(messages, sent) : undefined;
-    };
-    if (isFirst) await this.arrive(message, sent, read());
-    else await read();
+    });
+    if (isFirst) await this.arrive(message, sent, read);
+    // A stop takes it back before it is whole: it is Wirebot's all the same.
+    await whole;
   }
 
   /** Bring a message to the core in its sender's order; it is read meanwhile, beside the others. */

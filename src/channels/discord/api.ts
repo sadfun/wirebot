@@ -131,6 +131,11 @@ function serverFileLimit(tier: GuildPremiumTier, features: ReadonlySet<string>):
   return 20 * mebibyte;
 }
 
+/** Whether Discord did not say no, and may yet take a message: one sent again with its nonce is no copy. */
+export function isAway(error: unknown): boolean {
+  return !(error instanceof DiscordAPIError);
+}
+
 function isReplyRefusal(error: unknown): boolean {
   return (
     error instanceof DiscordAPIError &&

@@ -2,6 +2,7 @@
  * Answering a person in a Discord channel: replies that stream, texts and
  * questions. A reply's first message answers the person's own.
  */
+import { SnowflakeUtil } from "discord.js";
 import type {
   LostFile,
   MessageResponder,
@@ -13,7 +14,7 @@ import type {
 import type { Logger } from "../../shared/logger.js";
 import { DraftReplyStream } from "../draft-stream.js";
 import { splitMarkdown } from "../markdown.js";
-import type { DiscordMessagingApi } from "./api.js";
+import { type DiscordMessagingApi, isAway } from "./api.js";
 import type { CommandAnswer } from "./command-answer.js";
 import { DiscordPoster, discordTextLimit, linkRow } from "./post.js";
 import type { DiscordQuestions } from "./questions.js";
@@ -80,9 +81,10 @@ class DiscordReplyStream extends DraftReplyStream {
   readonly #channelId: string;
   readonly #replyToMessageId: string | undefined;
   readonly #poster: DiscordPoster;
+  readonly #nonce = SnowflakeUtil.generate().toString();
 
   public constructor({ api, channelId, replyToMessageId, logger }: DiscordResponderOptions) {
-    super(logger, "Discord", editIntervalMs);
+    super(logger, "Discord", editIntervalMs, isAway);
     this.#api = api;
     this.#channelId = channelId;
     this.#replyToMessageId = replyToMessageId;
@@ -94,6 +96,7 @@ class DiscordReplyStream extends DraftReplyStream {
       channelId: this.#channelId,
       content: progress,
       replyToMessageId: this.#replyToMessageId,
+      nonce: this.#nonce,
     });
     void this.#api.sendTyping(this.#channelId).catch(() => undefined);
     return await posting;

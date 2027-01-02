@@ -27,10 +27,20 @@ export abstract class DraftReplyStream implements OutboundStream {
   #loggedActions = 0;
   #lastReasoning = "";
   readonly #channelLabel: string;
+  readonly #isAway: (error: unknown) => boolean;
+  /** The progress was refused, or may stand where nobody can edit or delete it: no other is posted. */
+  #isGivenUp = false;
   protected readonly logger: Logger;
 
-  protected constructor(logger: Logger, channelLabel: string, editIntervalMs: number) {
+  /** `isAway` tells by its error that a message surely was not posted, and may be later. */
+  protected constructor(
+    logger: Logger,
+    channelLabel: string,
+    editIntervalMs: number,
+    isAway: (error: unknown) => boolean,
+  ) {
     this.logger = logger;
+    this.#isAway = isAway;
     this.#channelLabel = channelLabel;
     this.#drafts = new DraftThrottle(
       editIntervalMs,
@@ -104,7 +114,16 @@ export abstract class DraftReplyStream implements OutboundStream {
 
   /** The first progress is posted, and what follows edits it. */
   private async draw(): Promise<void> {
-    if (this.#messageId === undefined) this.#messageId = await this.postInitial(this.#progress);
-    else await this.update(this.#messageId, this.#progress);
+    if (this.#messageId !== undefined) {
+      await this.update(this.#messageId, this.#progress);
+      return;
+    }
+    if (this.#isGivenUp) return;
+    try {
+      this.#messageId = await this.postInitial(this.#progress);
+    } catch (error) {
+      this.#isGivenUp = !this.#isAway(error);
+      throw error;
+    }
   }
 }

@@ -77,6 +77,18 @@ describe("the files of a message", () => {
     }
   });
 
+  test("have nothing in their names that a shell would run", async () => {
+    const given = "$(touch PWNED)`touch PWNED`\"; touch PWNED; '!!& №1 (копия) «план» 👍🏽.txt";
+    const saved = await save([file(given)]);
+    expect(names(saved)).toEqual([
+      "01-_(touch PWNED)_touch PWNED_ touch PWNED_ _ №1 (копия) «план» 👍🏽.txt",
+    ]);
+    const [path = ""] = saved.attachments.map((attachment) => attachment.path);
+    const shell = Bun.spawnSync(["sh", "-c", `cat "${path}" '${path}'`], { cwd: folder });
+    expect(shell.stdout.toString()).toBe("what is in itwhat is in it");
+    expect(readdirSync(folder)).not.toContain("PWNED");
+  });
+
   test("come without the one that is too large, whatever its messenger says of it", async () => {
     server = (address) => new Response(address.includes("/5/") ? "" : "more than ten bytes");
     const saved = await save(

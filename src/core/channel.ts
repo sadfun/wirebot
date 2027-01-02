@@ -114,6 +114,8 @@ export interface Question {
   readonly skippable?: boolean;
   /** What is written is a secret, which the prompt does not repeat. */
   readonly secret?: boolean;
+  /** What to send to be asked again, for a question of one of Wirebot's commands. */
+  readonly command?: string;
   /** Called once the prompt is in the chat: only a message that comes after that can answer it. */
   readonly shown?: () => void;
 }
@@ -179,11 +181,10 @@ export interface MessageResponder {
 /** Ask for one of the options; undefined when none was picked. */
 export async function askChoice(
   responder: Pick<MessageResponder, "ask">,
-  prompt: string,
-  options: readonly ChoiceOption[],
+  question: Question,
   signal?: AbortSignal,
 ): Promise<string | undefined> {
-  return (await responder.ask({ prompt, options }, signal))?.[0];
+  return (await responder.ask(question, signal))?.[0];
 }
 
 /** Named texts the agent receives beside a message's own words. */

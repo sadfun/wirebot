@@ -141,12 +141,13 @@ async function download(
 
 /**
  * The file's own name in any language, without what would trip up a path or a
- * terminal. One without an extension takes that of its source, as it says what
- * the file is.
+ * terminal, end a quote or start another command in a shell: the name is the
+ * sender's, the command around it the agent's. One without an extension takes
+ * that of its source, as it says what the file is.
  */
 function localName(given: string, source: string): string {
   const safe = basename(given.replaceAll("\\", "/"))
-    .replaceAll(/[\p{C}\p{Zl}\p{Zp}/]+/gu, "_")
+    .replaceAll(/[\p{C}\p{Zl}\p{Zp}/$`"'!;&|<>]+/gu, "_")
     .replace(/^[.\s]+/u, "")
     .trim();
   const name = safe.length === 0 ? "attachment" : safe;

@@ -1,7 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
+import type { WebClient } from "@slack/web-api";
 import { plainWords } from "../src/channels/slack/content.js";
-import type { SlackDirectory } from "../src/channels/slack/directory.js";
+import { SlackDirectory } from "../src/channels/slack/directory.js";
 import { escapeForMarkdownBlock, markdownToMrkdwn } from "../src/channels/slack/format.js";
+import { Logger } from "../src/shared/logger.js";
 
 describe("an agent's Markdown in Slack", () => {
   test.each([
@@ -19,10 +21,15 @@ describe("an agent's Markdown in Slack", () => {
     expect(markdownToMrkdwn(markdown)).toBe(mrkdwn);
   });
 
-  test("calls nobody, and shows code as it stands", () => {
-    expect(
-      escapeForMarkdownBlock("<!channel> `a < b`\n```\na < b\n> ```\na < b\n```\n<!here>"),
-    ).toBe("&lt;!channel> `a < b`\n```\na < b\n> ```\na < b\n```\n&lt;!here>");
+  test.each([
+    [
+      "<!channel> `a < b`\n```\na < b\n> ```\na < b\n```\n<!here>",
+      "&lt;!channel> `a < b`\n```\na < b\n> ```\na < b\n```\n&lt;!here>",
+    ],
+    ["- ```\n  ls\n  ```\n\n<!channel> <T>", "- ```\n  ls\n  ```\n\n&lt;!channel> &lt;T>"],
+    ["\\` <@U1> \\` `<!-- a -->`", "\\` &lt;@U1> \\` `<!-- a -->`"],
+  ])("calls nobody in %j, and shows code as it stands", (markdown, block) => {
+    expect(escapeForMarkdownBlock(markdown)).toBe(block);
   });
 });
 
@@ -38,5 +45,17 @@ describe("what a person writes in Slack", () => {
     ["<https://a.example|a &amp; b> <!here> &lt;3", "a & b (https://a.example) @here <3"],
   ])("reads %j as %j", async (text, words) => {
     expect(await plainWords(text, directory)).toBe(words);
+  });
+
+  test("waits for no name it has heard before", async () => {
+    const answers = [Promise.resolve({ user: { real_name: "Ann" } }), new Promise(() => undefined)];
+    const web = { users: { info: () => answers.shift() } } as unknown as WebClient;
+    const asking = new SlackDirectory(web, new Logger("error"));
+
+    expect(await asking.personName("U1")).toBe("Ann");
+    setSystemTime(Date.now() + 11 * 60_000);
+    expect(await asking.personName("U1")).toBe("Ann");
+    setSystemTime();
+    expect(answers).toEqual([]);
   });
 });

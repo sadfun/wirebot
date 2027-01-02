@@ -10,7 +10,7 @@ import type {
 } from "../../core/channel.js";
 import type { Logger } from "../../shared/logger.js";
 import { DraftReplyStream } from "../draft-stream.js";
-import type { SlackApi, SlackBody, SlackPlace } from "./api.js";
+import { isAway, type SlackApi, type SlackBody, type SlackPlace } from "./api.js";
 import { buttonRow, section } from "./blocks.js";
 import { escapeSlackEntities, mrkdwnParts } from "./format.js";
 import { cutToBytes, sectionByteLimit } from "./limits.js";
@@ -136,7 +136,7 @@ class SlackReplyStream extends DraftReplyStream {
   readonly #poster: SlackPoster;
 
   public constructor({ api, place, logger }: Omit<ResponderOptions, "questions" | "userId">) {
-    super(logger, "Slack", editIntervalMs);
+    super(logger, "Slack", editIntervalMs, isAway);
     this.#api = api;
     this.#place = place;
     this.#poster = new SlackPoster(api, place, logger);

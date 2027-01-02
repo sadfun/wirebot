@@ -5,8 +5,10 @@
  */
 import { openAsBlob } from "node:fs";
 import type { KnownBlock } from "@slack/types";
-import { LogLevel, WebClient } from "@slack/web-api";
+import { ErrorCode, LogLevel, WebClient } from "@slack/web-api";
 import type { OutboundAttachment } from "../../core/channel.js";
+import { errorMessage } from "../../shared/errors.js";
+import { neverLeft } from "../patience.js";
 import { cutToBytes, textByteLimit } from "./limits.js";
 import type { SlackFile } from "./message.js";
 
@@ -23,6 +25,8 @@ export interface SlackBody {
 }
 
 export interface SlackApi {
+  /** Resolves when Slack answers, and leaves nothing in any chat. */
+  ping(): Promise<void>;
   /** Post a message and return its `ts`. */
   postMessage(place: SlackPlace, body: SlackBody): Promise<string>;
   /** Replace a message, and with `fileIds` its whole list of files. */
@@ -59,6 +63,9 @@ export function slackWebClient(botToken: string): WebClient {
 
 export function webSlackApi(web: WebClient): SlackApi {
   return {
+    async ping() {
+      await web.auth.test();
+    },
     async postMessage({ channel, threadTs }, body) {
       const { ts } = await web.chat.postMessage({
         channel,
@@ -151,6 +158,18 @@ const troubles: ReadonlySet<string> = new Set([
 export function isRefusal(error: unknown): boolean {
   const code = slackErrorCode(error);
   return code !== undefined && !troubles.has(code);
+}
+
+/**
+ * Whether Slack surely did not take a message, and may later. Where it may have
+ * taken it, the client's own tries were enough: each one more may be a copy.
+ */
+export function isAway(error: unknown): boolean {
+  const answer = slackErrorCode(error);
+  if (answer !== undefined) return troubles.has(answer);
+  const { code, cause } = error as { readonly code?: unknown; readonly cause?: unknown };
+  const isBusy = /rate limit/u.test(errorMessage(error));
+  return code === ErrorCode.HTTPError || isBusy || neverLeft(cause);
 }
 
 const refusedForItsForm: ReadonlySet<string | undefined> = new Set([
