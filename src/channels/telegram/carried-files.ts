@@ -1,6 +1,7 @@
 /** The files a Telegram message carries, as references to fetch them by. */
 import { basename, extname } from "node:path";
 import type { Audio, LivePhoto, PhotoSize, Sticker } from "grammy/types";
+import type { InboundAttachment } from "../../core/channel.js";
 import { formatBytes } from "../../shared/text.js";
 
 export interface TelegramFileReference {
@@ -9,8 +10,7 @@ export interface TelegramFileReference {
   readonly suggestedName: string;
   readonly mimeType: string | undefined;
   readonly size: number | undefined;
-  readonly nativeImage: boolean;
-  readonly voiceMessage: boolean;
+  readonly kind: InboundAttachment["kind"];
 }
 
 export function describeTelegramFile(file: TelegramFileReference): string {
@@ -138,8 +138,7 @@ export class CarriedFiles {
       suggestedName,
       mimeType: file.mime_type ?? mimeType,
       size: file.file_size,
-      nativeImage: isNativeImage(mimeTypeOf(file) ?? mimeType, suggestedName),
-      voiceMessage: kind === "voice message",
+      kind: attachmentKind(kind, mimeTypeOf(file) ?? mimeType, suggestedName),
     });
   }
 }
@@ -148,9 +147,18 @@ function mimeTypeOf(file: FileLike): string | undefined {
   return file.mime_type?.split(";", 1)[0]?.trim().toLowerCase();
 }
 
-function isNativeImage(mimeType: string | undefined, name: string): boolean {
-  if (mimeType !== undefined) return nativeImageMimes.has(mimeType);
-  return nativeImageExtensions.has(extname(name).toLowerCase());
+/** As an image goes only what agents are shown as one. */
+function attachmentKind(
+  kind: string,
+  mimeType: string | undefined,
+  name: string,
+): InboundAttachment["kind"] {
+  if (kind === "voice message") return "voice";
+  const isImage =
+    mimeType === undefined
+      ? nativeImageExtensions.has(extname(name).toLowerCase())
+      : nativeImageMimes.has(mimeType);
+  return isImage ? "image" : "file";
 }
 
 export function safeFileName(raw: string | undefined, fallback: string): string {

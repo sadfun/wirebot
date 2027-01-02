@@ -6,8 +6,9 @@
 import { type Message, MessageType } from "discord.js";
 import type { InboundMessage, MessageContext } from "../../core/channel.js";
 import type { Logger } from "../../shared/logger.js";
+import { type SavedFiles, saveFiles } from "../incoming-files.js";
 import { nativeIds } from "../native-ids.js";
-import { type DiscordFile, filesOf, type SavedFiles, saveFiles } from "./file.js";
+import { type DiscordFile, filesOf, sizeLimit } from "./file.js";
 import { carriedText, discordDisplayName, thisBotName, wholeText, writtenText } from "./message.js";
 
 export type IncomingContent = Required<
@@ -31,7 +32,12 @@ export async function readIncoming(
     ...filesOf(message),
     ...(repliedTo === undefined ? [] : filesOf(repliedTo, "Replied-to")),
   ];
-  const saved = await saveFiles(files, attachmentDirectory, logger);
+  const saved = await saveFiles(files, {
+    messenger: "Discord",
+    directory: attachmentDirectory,
+    limit: sizeLimit,
+    logger,
+  });
   return {
     ...textOf(message, files, saved, botUserId),
     attachments: saved.attachments,
@@ -67,7 +73,7 @@ function textOf(
     writtenText(message, botUserId),
     carriedText(message, botUserId),
     // Said of the files that did not come, so no filler: a transcript goes beside it, not in its place.
-    ...saved.failures,
+    ...saved.notes,
   ]
     .filter((part) => part.length > 0)
     .join("\n\n");

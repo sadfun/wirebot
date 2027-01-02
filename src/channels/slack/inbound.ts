@@ -2,7 +2,6 @@
  * What people write to the bot in Slack, as the messages the core takes: the
  * words and the files, what is forwarded with them, and Slack's ids of them.
  */
-import { join } from "node:path";
 import type { WebClient } from "@slack/web-api";
 import type {
   InboundCommand,
@@ -163,12 +162,7 @@ export class SlackInbound {
     if (!reading.whole) return { text: words, ...command, attachments: [] };
 
     const [received, forwarded] = await Promise.all([
-      receiveFiles(files, {
-        api,
-        botToken,
-        directory: join(attachmentDirectory, crypto.randomUUID()),
-        logger,
-      }),
+      receiveFiles(files, { api, botToken, directory: attachmentDirectory, logger }),
       Promise.all(forwards.map(async (forward) => await attachmentWords(forward, directory))),
     ]);
     const said = forwarded.filter((text) => text.length > 0);

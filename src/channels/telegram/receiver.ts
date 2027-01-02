@@ -23,7 +23,7 @@ import { AlbumCollector, type AlbumMessages } from "./albums.js";
 import { matchTelegramCommand } from "./command.js";
 import { knownChat } from "./directory.js";
 import { TelegramGuestResponder } from "./guest.js";
-import { type FileSource, InboundFiles } from "./inbound-files.js";
+import { type FileSource, receiveFiles } from "./inbound-files.js";
 import { callsBot, isTelegramTopicLifecycleMessage, normalizeTelegramMessage } from "./message.js";
 import { chatName, personName, telegramChatTitle } from "./names.js";
 import { isPersonalChat, type TelegramPlace, telegramIds, telegramPlace } from "./place.js";
@@ -328,12 +328,14 @@ export class TelegramReceiver {
     references: readonly Message[] = [],
   ): Promise<Pick<Said, "text" | "syntheticText" | "context" | "attachments">> {
     const said = normalizeTelegramMessage(messages, references);
-    const files = new InboundFiles(this.#reception.files, this.#logger);
-    files.add(said.files);
-    const { attachments, failures } = await files.settled();
+    const { attachments, notes } = await receiveFiles(
+      said.files,
+      this.#reception.files,
+      this.#logger,
+    );
     return {
-      text: [said.text, ...failures].join("\n\n"),
-      syntheticText: said.syntheticText && failures.length === 0,
+      text: [said.text, ...notes].join("\n\n"),
+      syntheticText: said.syntheticText && notes.length === 0,
       ...(said.context.length === 0 ? {} : { context: { "telegram.reply": said.context } }),
       attachments,
     };
