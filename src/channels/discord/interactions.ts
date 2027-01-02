@@ -14,7 +14,6 @@ import {
 import type { InboundCommand, Inbox, Read } from "../../core/channel.js";
 import { typedCommand } from "../../core/command-text.js";
 import { agentCommandName, isConversationCommand, notLetInText } from "../../core/commands.js";
-import { withTimeout } from "../../shared/async.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { compactTruncate } from "../../shared/text.js";
@@ -40,8 +39,6 @@ export interface InteractionHost {
 
 type RunCommand = ChatInputCommandInteraction | ButtonInteraction;
 
-/** Discord waits 3 seconds for a completion. */
-const suggestTimeoutMs = 2_500;
 const noSuchCommandText = `Give the command as the provider calls it, such as \`/${agentCommandName} compact\`.`;
 const threadNeededText =
   "In servers each Discord thread is its own conversation. Run this command in a Wirebot thread or a direct message.";
@@ -102,15 +99,11 @@ export class DiscordInteractions {
       const suggestions =
         channelId === null
           ? []
-          : await withTimeout(
-              this.#host.suggest(
-                this.address(interaction, channelId),
-                commandName,
-                interaction.options.getFocused(),
-              ),
-              suggestTimeoutMs,
-              "No suggestions in time",
-            ).catch(() => []);
+          : await this.#host.suggest(
+              this.address(interaction, channelId),
+              commandName,
+              interaction.options.getFocused(),
+            );
       await interaction.respond(menuChoices(suggestions));
     } catch (error) {
       // The person types on without a list; what they type is taken as it is.
