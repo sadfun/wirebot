@@ -172,7 +172,8 @@ export function ExpandableTextarea({
   rows,
   ...textareaProps
 }: ExpandableTextareaProps): ReactElement {
-  const [expanded, setExpanded] = useState(false);
+  /** The text as it was when its full-screen editor was opened; undefined while that is not open. */
+  const [expanded, setExpanded] = useState<string>();
   return (
     <>
       <div className="expandable">
@@ -191,23 +192,27 @@ export function ExpandableTextarea({
           aria-label={`Edit ${label} full screen`}
           title="Edit full screen"
           disabled={disabled}
-          onClick={() => setExpanded(true)}
+          onClick={() => {
+            // Whoever holds the text learns that it is being written from now on.
+            onValueChange(value);
+            setExpanded(value);
+          }}
         >
           <Maximize2 aria-hidden="true" />
         </button>
       </div>
-      {expanded ? (
+      {expanded === undefined ? undefined : (
         <FullscreenTextEditor
           label={label}
-          initialValue={value}
+          initialValue={expanded}
           textareaProps={textareaProps}
           onApply={(nextValue) => {
             onValueChange(nextValue);
-            setExpanded(false);
+            setExpanded(undefined);
           }}
-          onCancel={() => setExpanded(false)}
+          onCancel={() => setExpanded(undefined)}
         />
-      ) : undefined}
+      )}
     </>
   );
 }

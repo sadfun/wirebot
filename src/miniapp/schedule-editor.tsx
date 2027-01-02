@@ -1,17 +1,17 @@
 /** The schedule editor: a draft, saved as a new schedule or over the one it was opened from, which it can delete too. */
-import { Trash2 } from "lucide-react";
+import { CalendarClock, Trash2 } from "lucide-react";
 import { type ReactElement, useState } from "react";
 import type { ManagedSchedule } from "../automations/schedules.js";
-import { ApiError, call } from "./api.js";
+import { call } from "./api.js";
 import { useAppData } from "./data.js";
 import { ConfirmDialog } from "./dialogs.js";
 import { Page, useDesktop } from "./layout.js";
 import { navigate } from "./route.js";
 import {
+  changesOf,
   draftOf,
   newDraft,
   type ScheduleDraft,
-  sameTimes,
   taskProblem,
   timesOf,
   timesProblem,
@@ -19,39 +19,40 @@ import {
 import { ScheduleFields } from "./schedule-fields.js";
 import { useAction } from "./shared.js";
 import { discardDraft, notifyHaptic, useUnsavedChanges } from "./telegram.js";
-import { Button, Failure, Notice } from "./ui.js";
+import { Button, Failure, Notice, Placeholder } from "./ui.js";
 
 /** The list, which the editor lies under. */
 export const schedulesPage = { label: "Schedules", route: { tab: "schedules" } } as const;
 
 interface ScheduleEditorProps {
+  /** As it is now. None for a new one, and for one that is over, was deleted or never was. */
   readonly schedule: ManagedSchedule | undefined;
+  readonly isNew: boolean;
   readonly onSaved: (schedule: ManagedSchedule, created: boolean) => void;
   readonly onDeleted: (schedule: ManagedSchedule) => void;
 }
 
-/** What is written here, and the schedule as it was when that was begun, which it is saved over. */
+/** What the person wrote here, and the schedule as it was when they began, which it is saved over. */
 interface Edit {
   readonly from: ManagedSchedule | undefined;
-  readonly initial: ScheduleDraft;
-  readonly draft: ScheduleDraft;
+  readonly written: Partial<ScheduleDraft>;
 }
 
-function editOf(from: ManagedSchedule | undefined): Edit {
-  const initial = from === undefined ? newDraft() : draftOf(from);
-  return { from, initial, draft: initial };
-}
-
-export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
-  const existing = props.schedule;
+export function ScheduleEditor({ schedule, isNew, ...props }: ScheduleEditorProps): ReactElement {
   const { schedules } = useAppData();
   const desktop = useDesktop();
-  // Until something is written here, the schedule is shown as it is now, also when it changes in a chat.
+  const [blank] = useState(newDraft);
   const [edit, setEdit] = useState<Edit>();
-  const { from, initial, draft } = edit ?? editOf(existing);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const { from, written } = edit ?? { from: schedule, written: {} };
+  // One that ends or is deleted while it is being written over stays, with what was written.
+  const existing = schedule ?? from;
+  const saved = existing === undefined ? blank : draftOf(existing, blank);
+  // What the person did not write is as it is now, also when it changes in a chat.
+  const draft = { ...saved, ...written };
+  const { name: _, prompt: __, ...times } = written;
+  const dirty = Object.keys(written).length > 0;
   // Times left as they were are not sent, so what the schedule waits for stays as it is.
-  const moved = from === undefined || !sameTimes(draft, initial);
+  const moved = isNew || Object.keys(times).length > 0;
   const [problem, setProblem] = useState<string>();
   const [deleting, setDeleting] = useState(false);
   // One per opened editor: sending the same draft again makes no second schedule.
@@ -60,7 +61,6 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
     busy: saving,
     error,
     run: save,
-    clear,
   } = useAction(async () => {
     const values = {
       name: draft.name.trim(),
@@ -68,7 +68,7 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
       ...(moved ? timesOf(draft) : {}),
     };
     try {
-      const schedule =
+      const kept =
         from === undefined
           ? await call("createSchedule", { ...values, idempotency_key: attempt })
           : await call("updateSchedule", {
@@ -78,14 +78,15 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
             });
       // On a desktop the editor stays open, on what is saved now.
       setEdit(undefined);
-      props.onSaved(schedule, from === undefined);
+      props.onSaved(kept, isNew);
     } catch (reason) {
-      if (reason instanceof ApiError && reason.status === 409) {
-        // Told that it changed since, the person may save what they wrote over it all the same.
-        const now = (await schedules.load())?.find(({ id }) => id === from?.id);
-        if (now !== undefined) setEdit({ ...editOf(now), draft });
-      }
-      throw reason;
+      // The schedule may be another by now, which needs a second word, or gone, which the editor shows.
+      const now = (await schedules.load())?.find(({ id }) => id === from?.id);
+      if (now === undefined || now.revision === from?.revision) throw reason;
+      setEdit({ from: now, written });
+      throw new Error(
+        "This schedule was changed meanwhile. Save again to put your changes over it.",
+      );
     }
   });
   useUnsavedChanges(dirty);
@@ -97,8 +98,7 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
 
   const change = (changes: Partial<ScheduleDraft>): void => {
     setProblem(undefined);
-    clear();
-    setEdit({ from, initial, draft: { ...draft, ...changes } });
+    setEdit({ from, written: changesOf({ ...written, ...changes }, saved) });
   };
   const submit = (): void => {
     const found = taskProblem(draft) ?? (moved ? timesProblem(draft) : undefined);
@@ -107,10 +107,13 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
     else notifyHaptic("warning");
   };
 
+  if (existing === undefined && !isNew) return <ScheduleNotFound />;
+  const isGone = schedule === undefined && !isNew;
+  const canSave = isNew || (dirty && !isGone);
   return (
     <>
       <Page
-        title={existing === undefined ? "New schedule" : "Edit schedule"}
+        title={isNew ? "New schedule" : "Edit schedule"}
         subtitle={existing?.kind === "heartbeat" ? "Heartbeat" : undefined}
         crumbs={existing === undefined ? undefined : ["Editing", existing.name]}
         back={schedulesPage}
@@ -119,7 +122,7 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
         action={
           desktop ? (
             <>
-              {existing === undefined ? undefined : (
+              {schedule === undefined ? undefined : (
                 <Button
                   variant="danger"
                   size="s"
@@ -129,39 +132,35 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
                   Delete
                 </Button>
               )}
-              <Button
-                size="s"
-                loading={saving}
-                disabled={existing !== undefined && !dirty}
-                onClick={submit}
-              >
-                {existing === undefined ? "Create" : "Save"}
+              <Button size="s" loading={saving} disabled={!canSave} onClick={submit}>
+                {isNew ? "Create" : "Save"}
               </Button>
             </>
           ) : undefined
         }
         bottomBar={
-          <Button
-            size="l"
-            stretched
-            loading={saving}
-            disabled={existing !== undefined && !dirty}
-            onClick={submit}
-          >
-            {existing === undefined ? "Create schedule" : "Save changes"}
+          <Button size="l" stretched loading={saving} disabled={!canSave} onClick={submit}>
+            {isNew ? "Create schedule" : "Save changes"}
           </Button>
         }
         body="form"
       >
         {problem === undefined ? undefined : <Notice tone="danger">{problem}</Notice>}
-        <Failure error={error} />
-        {existing === undefined || existing.reason === null ? undefined : (
+        {isGone ? (
+          <Notice tone="danger">
+            This schedule has ended or was deleted, so it cannot be saved. You can still copy what
+            you wrote.
+          </Notice>
+        ) : (
+          <Failure error={error} />
+        )}
+        {schedule === undefined || schedule.reason === null ? undefined : (
           <Notice tone="warning">
-            {existing.status === "paused" ? "Paused" : "Waiting"}: {existing.reason}
+            {schedule.status === "paused" ? "Paused" : "Waiting"}: {schedule.reason}
           </Notice>
         )}
         <ScheduleFields draft={draft} schedule={existing} disabled={saving} onChange={change} />
-        {existing === undefined || desktop ? undefined : (
+        {schedule === undefined || desktop ? undefined : (
           <Button
             variant="danger"
             size="l"
@@ -183,6 +182,23 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
         />
       ) : undefined}
     </>
+  );
+}
+
+function ScheduleNotFound(): ReactElement {
+  const desktop = useDesktop();
+  const missing = (
+    <Placeholder
+      icon={CalendarClock}
+      header="Schedule not found"
+      description="It may have been deleted."
+    />
+  );
+  if (desktop) return <div className="paneBody">{missing}</div>;
+  return (
+    <Page title="Schedule" back={schedulesPage}>
+      {missing}
+    </Page>
   );
 }
 

@@ -56,18 +56,23 @@ export function newDraft(): ScheduleDraft {
   };
 }
 
-export function draftOf(schedule: ManagedSchedule): ScheduleDraft {
+/** A schedule as a draft. What it has no use for, such as the day of a repeated one, is as in `blank`. */
+export function draftOf(schedule: ManagedSchedule, blank: ScheduleDraft): ScheduleDraft {
   const { name, prompt, time_zone: timeZone } = schedule;
-  const draft = { ...newDraft(), name, prompt, timeZone };
+  const draft = { ...blank, name, prompt, timeZone };
   return schedule.rrule === undefined
     ? { ...draft, runs: "once", ...clockAt(schedule.run_at, timeZone) }
     : { ...draft, ...cadenceOf(schedule.rrule, draft) };
 }
 
-/** Whether both would run at the same times. */
-export function sameTimes(left: ScheduleDraft, right: ScheduleDraft): boolean {
-  const times = ({ name: _, prompt: __, ...rest }: ScheduleDraft): string => JSON.stringify(rest);
-  return times(left) === times(right);
+/** What is written that is not as it was saved. */
+export function changesOf(
+  written: Partial<ScheduleDraft>,
+  saved: ScheduleDraft,
+): Partial<ScheduleDraft> {
+  const isChanged = ([field, value]: [string, unknown]): boolean =>
+    JSON.stringify(value) !== JSON.stringify(saved[field as keyof ScheduleDraft]);
+  return Object.fromEntries(Object.entries(written).filter(isChanged));
 }
 
 /** What keeps the task from being saved. */
