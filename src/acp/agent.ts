@@ -30,7 +30,6 @@ import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { truncate } from "../shared/text.js";
 import { wirebotVersion } from "../shared/version.js";
-import { HeldSession } from "./held-session.js";
 import { known } from "./known.js";
 import { type AgentCommand, endProcess, startProcess } from "./process.js";
 
@@ -84,7 +83,7 @@ const initializeTimeoutMs = 60_000;
 const quotaSessionIdleMs = 3 * 60_000;
 
 export interface AcpAgentOptions {
-  /** The agent reads its account's quota only through an open session (see `HeldSession`). */
+  /** The agent reads its account's quota only through an open session: one is held open for it. */
   readonly quotaThroughSession?: boolean;
   /** End the process once it has been without a session, and unasked, for this long. */
   readonly endsUnusedMs?: number;
@@ -105,7 +104,9 @@ export class AcpAgent {
   #ended: Promise<void> = Promise.resolve();
   #requestElicitation: RequestElicitationHandler | undefined;
   readonly #stopping = new AbortController();
-  readonly #quotaSession: HeldSession | undefined;
+  readonly #quotaThroughSession: boolean;
+  #quotaSession: Promise<{ readonly sessionId: SessionId }> | undefined;
+  #quotaIdle: NodeJS.Timeout | undefined;
   readonly #endsUnusedMs: number | undefined;
   #unused: NodeJS.Timeout | undefined;
 
@@ -121,27 +122,7 @@ export class AcpAgent {
     this.command = command;
     this.#logger = logger;
     this.#endsUnusedMs = options.endsUnusedMs;
-    this.#quotaSession = options.quotaThroughSession
-      ? new HeldSession(
-          {
-            open: async () =>
-              (
-                await (
-                  await this.context()
-                ).request("session/new", {
-                  cwd: command.cwd,
-                  mcpServers: [],
-                })
-              ).sessionId,
-            // One that went with its connection needs no ending, nor a process started for it.
-            end: async (sessionId) => {
-              if (this.#live !== undefined) await this.discard(sessionId);
-            },
-          },
-          quotaSessionIdleMs,
-          logger,
-        )
-      : undefined;
+    this.#quotaThroughSession = options.quotaThroughSession === true;
   }
 
   /** Aborts when Wirebot stops the agent for good: work of its own, as a sign-in, ends with it. */
@@ -242,20 +223,42 @@ export class AcpAgent {
     };
   }
 
-  /**
-   * How much of its plan the account has used; nothing from an agent that cannot
-   * tell. An agent that reads it only through an open session gets one held for it.
-   */
+  /** How much of its plan the account has used; nothing from an agent that cannot tell. */
   public async quota(): Promise<readonly QuotaPool[]> {
     if ((await this.initialize()).capabilities?.quota == null) return [];
-    const holdFailure = await this.#quotaSession?.hold().then(
+    const failure = await this.holdForQuota().then(
       () => undefined,
       (error: unknown) => error,
     );
     const { pools } = await (await this.context()).request("quota/status", {});
     // What it read before still stands; with nothing read, why there is nothing.
-    if (pools.length === 0 && holdFailure !== undefined) throw holdFailure;
+    if (pools.length === 0 && failure !== undefined) throw failure;
     return pools;
+  }
+
+  /**
+   * Keep an empty session open for an agent that reads its quota only through
+   * one, until nobody has asked for a while: Claude's has no quota to tell
+   * before its first session, and no newer one once its last has closed.
+   */
+  private async holdForQuota(): Promise<void> {
+    if (!this.#quotaThroughSession) return;
+    const context = await this.context();
+    this.#quotaSession ??= context.request("session/new", {
+      cwd: this.command.cwd,
+      mcpServers: [],
+    });
+    const held = this.#quotaSession;
+    clearTimeout(this.#quotaIdle);
+    this.#quotaIdle = setTimeout(() => {
+      this.#quotaSession = undefined;
+      void held.then(async ({ sessionId }) => await this.discard(sessionId)).catch(() => undefined);
+    }, quotaSessionIdleMs).unref();
+    await held.catch((error: unknown) => {
+      // The next ask tries again.
+      if (this.#quotaSession === held) this.#quotaSession = undefined;
+      throw error;
+    });
   }
 
   /** Name a session, where the agent keeps names. */
@@ -485,7 +488,9 @@ export class AcpAgent {
   /** Leave the connection: its sessions must be resumed on the next one, so their owners hear why. */
   private dropConnection(error: Error): void {
     this.#live = undefined;
-    this.#quotaSession?.forget();
+    // It went with the connection.
+    clearTimeout(this.#quotaIdle);
+    this.#quotaSession = undefined;
     // Nothing more is published on it.
     for (const settle of [...this.#authUpdates]) settle();
     for (const listener of [...this.#listeners.values()]) listener.disconnected(error);
