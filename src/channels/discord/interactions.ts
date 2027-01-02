@@ -223,7 +223,7 @@ async function tellAlone(interaction: RepliableInteraction, content: string): Pr
 async function reportFailure(interaction: Interaction, error: unknown): Promise<void> {
   if (!interaction.isRepliable()) return;
   const message = {
-    content: `Bridge error: ${errorMessage(error)}`.slice(0, 2_000),
+    content: `Error: ${errorMessage(error)}`.slice(0, 2_000),
     flags: MessageFlags.Ephemeral,
   } as const;
   await (interaction.deferred || interaction.replied
