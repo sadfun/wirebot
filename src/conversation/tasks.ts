@@ -22,7 +22,7 @@ export interface Task {
     readonly connector: string;
     /** The person's chat all of it is for, and where in it the bot writes. */
     readonly personChat: string;
-    readonly target?: ProviderReference | undefined;
+    readonly target: ProviderReference;
     readonly owner: ProviderReference;
     /** The scheduled run it was handed over in: its session hears how the task ended, not its chat's. */
     readonly run?: RunSession | undefined;
