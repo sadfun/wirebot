@@ -160,6 +160,10 @@ async function agreed(question: string): Promise<boolean> {
   return window.confirm(question);
 }
 
+export function isAnythingUnsaved(): boolean {
+  return unsaved > 0;
+}
+
 export function navigateWithUnsavedGuard(action: () => void): void {
-  void discardDraft(unsaved > 0, action);
+  void discardDraft(isAnythingUnsaved(), action);
 }

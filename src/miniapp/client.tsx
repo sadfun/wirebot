@@ -2,7 +2,7 @@
 import { createRoot } from "react-dom/client";
 import { ApiError, call, signOut as endSession, signIn } from "./api.js";
 import { SettingsApp, SignIn } from "./app.js";
-import { paintTelegramChrome, webApp } from "./telegram.js";
+import { isAnythingUnsaved, paintTelegramChrome, webApp } from "./telegram.js";
 import { Placeholder, Spinner } from "./ui.js";
 
 const loginToken = new URLSearchParams(window.location.hash.slice(1)).get("login");
@@ -57,6 +57,8 @@ async function signOut(): Promise<void> {
 }
 
 window.addEventListener("wirebot:session-expired", () => {
+  // A draft is not thrown away. Saving it says what is wrong, and a new link opened in another tab mends this one too.
+  if (isAnythingUnsaved()) return;
   showSignIn("Your session ended. Request a fresh sign-in link from the bot.");
 });
 // A sign-in link opened in an already-open tab can be a same-document navigation.
@@ -78,7 +80,8 @@ if (webApp !== undefined) {
     if (loginToken !== null) await signIn(loginToken);
     showApp((await call("session")).provider);
   } catch (error) {
-    const signedOut = loginToken === null && error instanceof ApiError && error.status === 401;
+    const signedOut =
+      loginToken === null && error instanceof ApiError && error.code === "MINIAPP_UNAUTHORIZED";
     showSignIn(signedOut ? undefined : error instanceof Error ? error.message : "Sign-in failed.");
   }
 }

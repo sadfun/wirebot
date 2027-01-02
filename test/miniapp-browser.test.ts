@@ -68,7 +68,10 @@ describe("Browser HTTP app", () => {
     expect((await call("login", headers, { token })).status).toBe(401);
     const logout = await call("logout", headers);
     expect(logout.headers.get("set-cookie")).toContain("Max-Age=0");
-    expect((await call("settings", headers)).status).toBe(401);
+    // By its code the page tells the end of its session from a proxy's refusal.
+    const ended = await call("settings", headers);
+    expect(ended.status).toBe(401);
+    expect(await ended.json()).toMatchObject({ code: "MINIAPP_UNAUTHORIZED" });
     // A page of an older version, which asks by GET, is sent to sign in as well.
     expect((await request("/api/settings", { headers })).status).toBe(401);
   });
