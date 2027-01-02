@@ -365,7 +365,7 @@ export function Field(props: FieldProps): ReactElement {
   );
 }
 
-interface ChoiceOption<Value extends string> {
+export interface ChoiceOption<Value extends string> {
   readonly value: Value;
   readonly label: string;
 }

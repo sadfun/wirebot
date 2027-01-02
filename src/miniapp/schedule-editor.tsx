@@ -54,7 +54,8 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
   const moved = from === undefined || !sameTimes(draft, initial);
   const [problem, setProblem] = useState<string>();
   const [deleting, setDeleting] = useState(false);
-  const [attempt] = useState(attemptKey);
+  // One per opened editor: sending the same draft again makes no second schedule.
+  const [attempt] = useState(() => crypto.randomUUID());
   const {
     busy: saving,
     error,
@@ -159,13 +160,7 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
             {existing.status === "paused" ? "Paused" : "Waiting"}: {existing.reason}
           </Notice>
         )}
-        <ScheduleFields
-          draft={draft}
-          schedule={existing}
-          desktop={desktop}
-          disabled={saving}
-          onChange={change}
-        />
+        <ScheduleFields draft={draft} schedule={existing} disabled={saving} onChange={change} />
         {existing === undefined || desktop ? undefined : (
           <Button
             variant="danger"
@@ -216,9 +211,4 @@ function DeleteDialog({ schedule, onClose, onDeleted }: DeleteDialogProps): Reac
       onConfirm={() => void run()}
     />
   );
-}
-
-/** One per opened editor: sending the same draft again makes no second schedule. */
-function attemptKey(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `schedule-${Date.now()}-${Math.random()}`;
 }

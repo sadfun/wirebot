@@ -3,8 +3,10 @@ import { CalendarClock } from "lucide-react";
 import type { ReactElement } from "react";
 import { type WeekdayCode, weekdayCodes } from "../automations/rule.js";
 import type { ManagedSchedule } from "../automations/schedules.js";
+import { weekdayNames } from "../automations/words.js";
 import { cn } from "./cn.js";
 import { ExpandableTextarea } from "./dialogs.js";
+import { useDesktop } from "./layout.js";
 import { type Cadence, maximumInterval, type ScheduleDraft, timesText } from "./schedule-draft.js";
 import { Chips, Field, SectionLabel, Segmented } from "./ui.js";
 
@@ -29,27 +31,17 @@ const intervalUnits: Readonly<Partial<Record<Cadence, string>>> = {
   weekly: "week",
 };
 
-const weekdayLabels: Readonly<Record<WeekdayCode, string>> = {
-  MO: "Monday",
-  TU: "Tuesday",
-  WE: "Wednesday",
-  TH: "Thursday",
-  FR: "Friday",
-  SA: "Saturday",
-  SU: "Sunday",
-};
-
 interface ScheduleFieldsProps {
   readonly draft: ScheduleDraft;
   /** The schedule being edited; none for a new one. */
   readonly schedule: ManagedSchedule | undefined;
-  readonly desktop: boolean;
   readonly disabled: boolean;
   readonly onChange: (changes: Partial<ScheduleDraft>) => void;
 }
 
 export function ScheduleFields(props: ScheduleFieldsProps): ReactElement {
   const { draft, schedule, disabled, onChange } = props;
+  const desktop = useDesktop();
   return (
     <>
       <SectionLabel>Task</SectionLabel>
@@ -72,7 +64,7 @@ export function ScheduleFields(props: ScheduleFieldsProps): ReactElement {
           label="schedule instructions"
           value={draft.prompt}
           maxLength={20_000}
-          rows={props.desktop ? 5 : 4}
+          rows={desktop ? 5 : 4}
           placeholder="Check the repository for failed CI runs and summarize anything actionable."
           disabled={disabled}
           onValueChange={(prompt) => onChange({ prompt })}
@@ -272,11 +264,11 @@ function WeekdaysField({ draft, disabled, onChange }: TimeFieldsProps): ReactEle
               type="button"
               className={cn("weekday", selected && "weekday-selected")}
               aria-pressed={selected}
-              aria-label={weekdayLabels[day]}
+              aria-label={weekdayNames[day]}
               disabled={disabled}
               onClick={() => onChange({ days: toggled(day) })}
             >
-              {weekdayLabels[day].slice(0, 2)}
+              {weekdayNames[day].slice(0, 2)}
             </button>
           );
         })}

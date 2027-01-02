@@ -37,7 +37,7 @@ export function useDesktop(): boolean {
   return wide && webApp === undefined;
 }
 
-export const tabItems = [
+const tabItems = [
   { id: "settings", label: "Settings", icon: SlidersHorizontal },
   { id: "skills", label: "Skills", icon: Sparkles },
   { id: "schedules", label: "Schedules", icon: CalendarClock },

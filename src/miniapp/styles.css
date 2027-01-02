@@ -470,13 +470,6 @@ fieldset {
   pointer-events: auto;
 }
 
-.bottomBar-status {
-  margin-bottom: 8px;
-  font-size: 13px;
-  text-align: center;
-  color: var(--text-2);
-}
-
 .appFooter {
   display: flex;
   flex-direction: column;
