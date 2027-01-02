@@ -14,10 +14,10 @@ import type {
   OutboundMessage,
   ProviderReference,
 } from "../../core/channel.js";
-import { trimOldest } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { encodeCommandAction } from "../command-actions.js";
+import { untilAnswered } from "../connect.js";
 import type { Journal } from "../journal.js";
 import { idList } from "../native-ids.js";
 import type { ChannelParts } from "../parts.js";
@@ -27,7 +27,6 @@ import type { FileSource } from "./inbound-files.js";
 import { uploadLimitMegabytes } from "./limits.js";
 import { registerCommands, registerMenuButton } from "./menu.js";
 import { isPersonalChat, type TelegramPlace, telegramChatIds } from "./place.js";
-import { TelegramPolling } from "./polling.js";
 import { TelegramPoster } from "./poster.js";
 import { TelegramQuestions } from "./questions.js";
 import { waitingOutRateLimits } from "./rate-limit.js";
@@ -44,10 +43,20 @@ interface WithReferences {
   readonly reference_messages?: readonly Message[];
 }
 
-/** How long a poll waits for an update. */
-const pollTimeoutSeconds = 30;
-/** getUpdates' largest batch. */
-const rememberedUpdates = 100;
+/** How long Telegram holds a poll that has nothing to bring. */
+const pollSeconds = 30;
+/** Edits, channel posts, reactions and the bot's own membership are for the journal alone. */
+const allowedUpdates = [
+  "message",
+  "edited_message",
+  "channel_post",
+  "edited_channel_post",
+  "guest_message",
+  "callback_query",
+  "message_reaction",
+  "my_chat_member",
+  "stopped_message_generation",
+] as const;
 
 export class TelegramChannel implements MessagingChannel {
   public readonly name = "telegram";
@@ -58,9 +67,9 @@ export class TelegramChannel implements MessagingChannel {
   readonly #files: FileSource;
   readonly #answering: TelegramAnswering;
   readonly #journal: Journal;
-  readonly #seenUpdates = new Set<string>();
+  readonly #stopped = new AbortController();
   #receiver: TelegramReceiver | undefined;
-  #polling: TelegramPolling | undefined;
+  #polling: Promise<void> | undefined;
 
   public constructor(
     { botToken, apiBase: apiRoot }: TelegramConfig,
@@ -104,30 +113,7 @@ export class TelegramChannel implements MessagingChannel {
       logger: this.#logger,
     });
     this.listen(this.#receiver);
-    this.#polling = new TelegramPolling(
-      this.#bot,
-      {
-        fetch: {
-          timeout: pollTimeoutSeconds,
-          // Edits, channel posts, reactions and the bot's own membership are for the journal alone.
-          allowed_updates: [
-            "message",
-            "edited_message",
-            "channel_post",
-            "edited_channel_post",
-            "guest_message",
-            "callback_query",
-            "message_reaction",
-            "my_chat_member",
-            "stopped_message_generation",
-          ],
-        },
-        retryInterval: "exponential",
-        silent: true,
-      },
-      this.#logger,
-    );
-    this.#polling.start();
+    this.#polling = this.poll().catch(() => undefined);
   }
 
   /** Point the button beside the message field at the web app, or at the commands where there is none. */
@@ -149,7 +135,8 @@ export class TelegramChannel implements MessagingChannel {
   }
 
   public async stop(): Promise<void> {
-    await this.#polling?.stop();
+    this.#stopped.abort();
+    await this.#polling;
     await this.#receiver?.finish();
     await this.#answering.questions.closeAll();
     await this.#journal.settled();
@@ -218,24 +205,31 @@ export class TelegramChannel implements MessagingChannel {
     };
   }
 
-  /**
-   * A poll begun again starts from Telegram's last confirmed offset, so it
-   * gets again what the last poll took and did not confirm: at most one batch,
-   * of at most 100 updates. Not by the highest id: after a week without
-   * updates Telegram picks the next id at random.
-   */
-  private cameBefore(updateId: number): boolean {
-    const key = String(updateId);
-    if (this.#seenUpdates.has(key)) return true;
-    this.#seenUpdates.add(key);
-    trimOldest(this.#seenUpdates, rememberedUpdates);
-    return false;
+  /** Telegram's updates until the connector stops, each handled at once, beside the others. */
+  private async poll(): Promise<void> {
+    const { api } = this.#bot;
+    const { signal } = this.#stopped;
+    for (let offset = 0; ; ) {
+      const ask = async (): Promise<Update[]> =>
+        await api.getUpdates(
+          { offset, timeout: pollSeconds, allowed_updates: allowedUpdates },
+          signal as Parameters<typeof api.getUpdates>[1],
+        );
+      // Another reader of the updates, a webhook or a refused token may go as it came: none ends Wirebot.
+      for (const update of await untilAnswered(ask, () => false, signal, this.#logger)) {
+        offset = update.update_id + 1;
+        void this.#bot.handleUpdate(update).catch((error: unknown) => {
+          this.#logger.error("Could not handle a Telegram update", error, {
+            updateId: update.update_id,
+          });
+        });
+      }
+    }
   }
 
   private listen(receiver: TelegramReceiver): void {
     // First of all, and as it came: what the handlers below make of an update, the receiver tells already.
     this.#bot.use(async (context, next) => {
-      if (this.cameBefore(context.update.update_id)) return;
       if (context.message !== undefined && this.directory.take(context.message)) {
         this.#journal.write(context.update, true);
         return;
@@ -263,11 +257,6 @@ export class TelegramChannel implements MessagingChannel {
       "stopped_message_generation",
       async (context) => await receiver.generationStopped(context.stoppedMessageGeneration),
     );
-    this.#bot.catch((error) => {
-      this.#logger.error("Telegram middleware failed", error.error, {
-        updateId: error.ctx.update.update_id,
-      });
-    });
   }
 
   private userId(principal: ProviderReference): number | undefined {
