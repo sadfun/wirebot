@@ -13,46 +13,20 @@ import {
   Plug,
   UsersRound,
 } from "lucide-react";
-import type { ReactElement, ReactNode } from "react";
+import type { ReactElement } from "react";
 import { AccessPage } from "./access-page.js";
 import { call } from "./api.js";
 import type { SettingsView } from "./controller.js";
 import { useAppData } from "./data.js";
-import {
-  ContentHeader,
-  PageTitle,
-  type RailSettingsPage,
-  Screen,
-  ScreenBody,
-  SubpageHeader,
-  TabBar,
-  useDesktop,
-  useSubpageBack,
-} from "./layout.js";
+import { LoadingTab, Page, type RailSettingsPage, useDesktop } from "./layout.js";
 import { WirebotLogo } from "./logo.js";
 import { McpServers } from "./mcp-servers.js";
 import { NewChatDefaults } from "./new-chats.js";
 import { ProvidersPage } from "./providers.js";
-import {
-  isSettingsPage,
-  type Route,
-  routeLink,
-  type SettingsPage,
-  settingsPages,
-  useRoute,
-} from "./route.js";
+import { isSettingsPage, routeLink, type SettingsPage, settingsPages, useRoute } from "./route.js";
 import { messageOf, useAction } from "./shared.js";
 import { webApp } from "./telegram.js";
-import {
-  Failure,
-  Group,
-  Hint,
-  IconTile,
-  LoadingState,
-  RowLink,
-  ToggleRow,
-  type Tone,
-} from "./ui.js";
+import { Failure, Group, Hint, IconTile, RowLink, ToggleRow, type Tone } from "./ui.js";
 
 const pageTitles: Readonly<Record<SettingsPage, string>> = {
   "new-chats": "New chats",
@@ -75,34 +49,28 @@ function PageIcon({ page }: { readonly page: SettingsPage }): ReactElement {
   return <IconTile icon={icon} tone={tone} />;
 }
 
-const settingsRoute: Route = { tab: "settings" };
-
 export function SettingsTab(): ReactElement {
   const route = useRoute();
   const desktop = useDesktop();
-  const data = useAppData();
-  const page = isSettingsPage(route.detail) ? route.detail : undefined;
-  const { value: settings, error, load } = data.settings;
+  const { value: settings, error, load } = useAppData().settings;
   if (settings === undefined) {
-    const loading = (
-      <LoadingState
-        header={error === undefined ? "Loading settings" : "Couldn’t open settings"}
+    return (
+      <LoadingTab
+        loading="Loading settings"
         description="Asking the providers for their options…"
         error={error}
+        failed="Couldn’t open settings"
         onRetry={() => void load()}
       />
     );
-    if (desktop) return loading;
-    return (
-      <Screen>
-        {loading}
-        <TabBar route={route} />
-      </Screen>
-    );
   }
-  if (desktop) return <SettingsPageView page={page ?? settingsPages[0]} desktop />;
-  if (page === undefined) return <SettingsHome settings={settings} route={route} />;
-  return <SettingsPageView page={page} desktop={false} />;
+  const page = isSettingsPage(route.detail) ? route.detail : desktop ? settingsPages[0] : undefined;
+  if (page === undefined) return <SettingsHome settings={settings} />;
+  return (
+    <Page title={pageTitles[page]} back={{ label: "Settings", route: { tab: "settings" } }}>
+      <PageBody page={page} settings={settings} />
+    </Page>
+  );
 }
 
 /** Labels and current values for the desktop rail and the phone home list. */
@@ -132,89 +100,55 @@ function countLabel(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-function SettingsHome({
-  settings,
-  route,
-}: {
-  readonly settings: SettingsView;
-  readonly route: Route;
-}): ReactElement {
-  const data = useAppData();
+function SettingsHome({ settings }: { readonly settings: SettingsView }): ReactElement {
+  const { signOut } = useAppData();
   // The remote toggle sits on the home itself; a page for one switch is a needless tap.
   const rows = settingsRailPages(settings).filter((entry) => entry.page !== "remote");
   return (
-    <Screen>
-      <PageTitle title="Settings" />
-      <ScreenBody className="stack">
-        <section className="section">
-          <Group>
-            {rows.map((entry) => (
-              <RowLink
-                key={entry.page}
-                before={<PageIcon page={entry.page} />}
-                label={entry.label}
-                value={
-                  entry.page === "providers" && notSignedIn(settings) > 0 ? (
-                    <span className="text-warning">{entry.value}</span>
-                  ) : (
-                    entry.value
-                  )
-                }
-                chevron
-                {...routeLink({ tab: "settings", detail: entry.page })}
-              />
-            ))}
-          </Group>
-          <Hint>Changes save at once and apply to sessions started after them.</Hint>
-        </section>
-        <section className="section">
-          <Group>
-            <RemoteContextToggle />
-          </Group>
-        </section>
-        <footer className="appFooter">
-          <WirebotLogo className="appFooter-logo" />
-          <span>{settings.wirebotVersion}</span>
-          {webApp === undefined ? (
-            <button
-              type="button"
-              className="linkButton"
-              disabled={data.signOut.busy}
-              onClick={() => void data.signOut.run()}
-            >
-              <LogOut aria-hidden="true" />
-              Sign out
-            </button>
-          ) : undefined}
-        </footer>
-        <Failure error={data.signOut.error} />
-      </ScreenBody>
-      <TabBar route={route} />
-    </Screen>
-  );
-}
-
-function SettingsPageView({
-  page,
-  desktop,
-}: {
-  readonly page: SettingsPage;
-  readonly desktop: boolean;
-}): ReactElement {
-  useSubpageBack(settingsRoute);
-  const settings = useAppData().settings.value;
-  if (settings === undefined) throw new Error("Settings pages need the loaded settings");
-  const frame = (
-    <PageFrame page={page} desktop={desktop}>
-      <PageBody page={page} settings={settings} />
-    </PageFrame>
-  );
-  if (desktop) return frame;
-  return (
-    <Screen className="screen-subpage">
-      <SubpageHeader back={{ label: "Settings", route: settingsRoute }} title={pageTitles[page]} />
-      {frame}
-    </Screen>
+    <Page title="Settings">
+      <section className="section">
+        <Group>
+          {rows.map((entry) => (
+            <RowLink
+              key={entry.page}
+              before={<PageIcon page={entry.page} />}
+              label={entry.label}
+              value={
+                entry.page === "providers" && notSignedIn(settings) > 0 ? (
+                  <span className="text-warning">{entry.value}</span>
+                ) : (
+                  entry.value
+                )
+              }
+              chevron
+              {...routeLink({ tab: "settings", detail: entry.page })}
+            />
+          ))}
+        </Group>
+        <Hint>Changes save at once and apply to sessions started after them.</Hint>
+      </section>
+      <section className="section">
+        <Group>
+          <RemoteContextToggle />
+        </Group>
+      </section>
+      <footer className="appFooter">
+        <WirebotLogo className="appFooter-logo" />
+        <span>{settings.wirebotVersion}</span>
+        {webApp === undefined ? (
+          <button
+            type="button"
+            className="linkButton"
+            disabled={signOut.busy}
+            onClick={() => void signOut.run()}
+          >
+            <LogOut aria-hidden="true" />
+            Sign out
+          </button>
+        ) : undefined}
+      </footer>
+      <Failure error={signOut.error} />
+    </Page>
   );
 }
 
@@ -237,29 +171,6 @@ function PageBody({
     case "remote":
       return <RemotePage />;
   }
-}
-
-/** The desktop content header and pane, or the phone sub-page body. */
-function PageFrame({
-  page,
-  desktop,
-  children,
-}: {
-  readonly page: SettingsPage;
-  readonly desktop: boolean;
-  readonly children: ReactNode;
-}): ReactElement {
-  if (desktop) {
-    return (
-      <>
-        <ContentHeader crumbs={["Settings", pageTitles[page]]} />
-        <main className="paneBody">
-          <div className="pageColumn stack">{children}</div>
-        </main>
-      </>
-    );
-  }
-  return <ScreenBody className="stack">{children}</ScreenBody>;
 }
 
 function RemotePage(): ReactElement {

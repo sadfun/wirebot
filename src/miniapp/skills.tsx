@@ -14,27 +14,15 @@ import { call } from "./api.js";
 import { cn } from "./cn.js";
 import { useAppData } from "./data.js";
 import { Sheet } from "./dialogs.js";
-import {
-  ContentHeader,
-  ListColHeader,
-  PageTitle,
-  Screen,
-  ScreenBody,
-  SplitView,
-  SubpageHeader,
-  TabBar,
-  useDesktop,
-} from "./layout.js";
-import { navigate, type Route, routeLink, useRoute } from "./route.js";
+import { ContentHeader, ListColHeader, LoadingTab, Page, SplitView, useDesktop } from "./layout.js";
+import { routeLink, useRoute } from "./route.js";
 import { type AsyncState, messageOf, useAsync } from "./shared.js";
-import { useTelegramBackButton } from "./telegram.js";
 import {
   Badge,
   Banner,
   Group,
   Hint,
   IconTile,
-  LoadingState,
   Placeholder,
   RowButton,
   RowLink,
@@ -43,7 +31,7 @@ import {
   Spinner,
 } from "./ui.js";
 
-const skillsRoute: Route = { tab: "skills" };
+const skillsPage = { label: "Skills", route: { tab: "skills" } } as const;
 
 export function SkillsTab(): ReactElement {
   const route = useRoute();
@@ -52,20 +40,14 @@ export function SkillsTab(): ReactElement {
   const [query, setQuery] = useState("");
   const selectedName = route.detail;
   if (skills === undefined) {
-    const loading = (
-      <LoadingState
-        header={error === undefined ? "Loading skills" : "Couldn’t load skills"}
+    return (
+      <LoadingTab
+        loading="Loading skills"
         description="Reading the shared skills…"
         error={error}
+        failed="Couldn’t load skills"
         onRetry={() => void load()}
       />
-    );
-    if (desktop) return loading;
-    return (
-      <Screen>
-        {loading}
-        <TabBar route={route} />
-      </Screen>
     );
   }
   const filtered = filterSkills(skills, query);
@@ -119,7 +101,9 @@ export function SkillsTab(): ReactElement {
         {active !== undefined ? (
           <SkillDetailDesktop key={active.name} skill={active} />
         ) : selectedName !== undefined ? (
-          <SkillMissing name={selectedName} />
+          <div className="paneBody">
+            <SkillMissing name={selectedName} />
+          </div>
         ) : (
           <div className="paneBody">
             <Placeholder
@@ -134,54 +118,49 @@ export function SkillsTab(): ReactElement {
   }
   if (selectedName !== undefined) {
     return selected === undefined ? (
-      <Screen className="screen-subpage">
-        <SubpageHeader back={{ label: "Skills", route: skillsRoute }} title={selectedName} />
+      <Page title={selectedName} back={skillsPage}>
         <SkillMissing name={selectedName} />
-      </Screen>
+      </Page>
     ) : (
       <SkillDetailMobile key={selected.name} skill={selected} />
     );
   }
   return (
-    <Screen>
-      <PageTitle title="Skills" subtitle={`${skills.length} shared by every provider`} />
-      <ScreenBody className="stack">
-        <SearchField
-          placeholder="Search skills"
-          aria-label="Search skills"
-          value={query}
-          onChange={(event) => setQuery(event.currentTarget.value)}
-        />
-        {skills.length === 0 ? (
-          <Placeholder icon={Sparkles} header="No skills yet" />
-        ) : filtered.length === 0 ? (
-          <Hint>No skills match “{query}”.</Hint>
-        ) : (
-          <Group>
-            {filtered.map((skill) => (
-              <RowLink
-                key={skill.name}
-                className="row-skill"
-                before={<SkillIcon skill={skill} />}
-                label={
-                  <>
-                    {skill.name}
-                    {skill.builtIn ? <Badge tone="accent">Built-in</Badge> : undefined}
-                  </>
-                }
-                detail={skill.description}
-                chevron
-                {...routeLink({ tab: "skills", detail: skill.name })}
-              />
-            ))}
-          </Group>
-        )}
-        <Hint>
-          <SkillsFolderNote />
-        </Hint>
-      </ScreenBody>
-      <TabBar route={route} />
-    </Screen>
+    <Page title="Skills" subtitle={`${skills.length} shared by every provider`}>
+      <SearchField
+        placeholder="Search skills"
+        aria-label="Search skills"
+        value={query}
+        onChange={(event) => setQuery(event.currentTarget.value)}
+      />
+      {skills.length === 0 ? (
+        <Placeholder icon={Sparkles} header="No skills yet" />
+      ) : filtered.length === 0 ? (
+        <Hint>No skills match “{query}”.</Hint>
+      ) : (
+        <Group>
+          {filtered.map((skill) => (
+            <RowLink
+              key={skill.name}
+              className="row-skill"
+              before={<SkillIcon skill={skill} />}
+              label={
+                <>
+                  {skill.name}
+                  {skill.builtIn ? <Badge tone="accent">Built-in</Badge> : undefined}
+                </>
+              }
+              detail={skill.description}
+              chevron
+              {...routeLink({ tab: "skills", detail: skill.name })}
+            />
+          ))}
+        </Group>
+      )}
+      <Hint>
+        <SkillsFolderNote />
+      </Hint>
+    </Page>
   );
 }
 
@@ -206,13 +185,11 @@ export function SkillsFolderNote(): ReactElement {
 
 function SkillMissing({ name }: { readonly name: string }): ReactElement {
   return (
-    <div className="paneBody">
-      <Placeholder
-        icon={Sparkles}
-        header="Skill not found"
-        description={`“${name}” is not among the shared skills.`}
-      />
-    </div>
+    <Placeholder
+      icon={Sparkles}
+      header="Skill not found"
+      description={`“${name}” is not among the shared skills.`}
+    />
   );
 }
 
@@ -290,36 +267,32 @@ function SkillDetailMobile({ skill }: { readonly skill: SharedSkill }): ReactEle
   useEffect(() => {
     if (!directories.has(directoryPath)) load(directoryPath);
   }, [directories, directoryPath, load]);
-  useTelegramBackButton(
-    previewPath !== undefined
-      ? undefined
-      : () => {
-          if (directoryPath.length > 0) setDirectoryPath(parentDirectory(directoryPath));
-          else navigate(skillsRoute);
-        },
-  );
   const count = root?.value?.entries.length;
   const crumbParts = directoryPath.split("/").filter((part) => part.length > 0);
   return (
-    <Screen className="screen-subpage">
-      <SubpageHeader
-        back={{ label: "Skills", route: skillsRoute }}
+    <>
+      <Page
         title={skill.name}
         subtitle={skill.builtIn ? "Built into Wirebot" : "Yours"}
-      />
-      <div className="skillIntro">
-        <p className="skillIntro-description">{skill.description}</p>
-        <Segmented
-          aria-label="Skill content"
-          options={[
-            { value: "instructions", label: "Instructions" },
-            { value: "files", label: count === undefined ? "Files" : `Files · ${count}` },
-          ]}
-          value={tab}
-          onChange={setTab}
-        />
-      </div>
-      <ScreenBody className="stack">
+        back={skillsPage}
+        onBack={
+          directoryPath === "" ? undefined : () => setDirectoryPath(parentDirectory(directoryPath))
+        }
+        intro={
+          <div className="skillIntro">
+            <p className="skillIntro-description">{skill.description}</p>
+            <Segmented
+              aria-label="Skill content"
+              options={[
+                { value: "instructions", label: "Instructions" },
+                { value: "files", label: count === undefined ? "Files" : `Files · ${count}` },
+              ]}
+              value={tab}
+              onChange={setTab}
+            />
+          </div>
+        }
+      >
         {tab === "instructions" ? (
           <>
             <div className="card card-prose">
@@ -369,7 +342,7 @@ function SkillDetailMobile({ skill }: { readonly skill: SharedSkill }): ReactEle
             </Hint>
           </>
         )}
-      </ScreenBody>
+      </Page>
       {previewPath === undefined ? undefined : (
         <Sheet
           title={previewPath.split("/").at(-1) ?? previewPath}
@@ -384,7 +357,7 @@ function SkillDetailMobile({ skill }: { readonly skill: SharedSkill }): ReactEle
           <FilePreview file={preview} />
         </Sheet>
       )}
-    </Screen>
+    </>
   );
 }
 

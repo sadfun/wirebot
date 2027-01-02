@@ -617,38 +617,35 @@ export function Spinner({ size = "m", className, ...props }: SpinnerProps): Reac
   );
 }
 
-/** A centered loading or error state that fills the screen body. */
-export function LoadingState({
-  header,
-  description,
-  error,
-  onRetry,
-}: {
-  readonly header: string;
+export interface LoadingStateProps {
+  readonly loading: string;
   readonly description?: string;
-  readonly error?: unknown;
-  readonly onRetry?: () => void;
-}): ReactElement {
+  /** Why it did not come, if it did not, and what to say then. */
+  readonly error: unknown;
+  readonly failed: string;
+  readonly onRetry: () => void;
+}
+
+/** Something on its way, or that did not come, in the middle of the screen. */
+export function LoadingState(props: LoadingStateProps): ReactElement {
   return (
     <div className="loadingState">
-      {error !== undefined ? (
+      {props.error === undefined ? (
+        <Placeholder header={props.loading} description={props.description}>
+          <Spinner size="l" />
+        </Placeholder>
+      ) : (
         <Placeholder
           icon={CircleAlert}
           className="placeholder-error"
-          header={header}
-          description={messageOf(error)}
+          header={props.failed}
+          description={messageOf(props.error)}
           action={
-            onRetry === undefined ? undefined : (
-              <Button variant="secondary" onClick={onRetry}>
-                Try again
-              </Button>
-            )
+            <Button variant="secondary" onClick={props.onRetry}>
+              Try again
+            </Button>
           }
         />
-      ) : (
-        <Placeholder header={header} description={description}>
-          <Spinner size="l" />
-        </Placeholder>
       )}
     </div>
   );

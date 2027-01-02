@@ -1,6 +1,6 @@
 /**
- * Screen chrome: the phone tab bar and page headers, the desktop rail and
- * content header, and the breakpoint hook that chooses between them.
+ * The frame of every page: the phone's tab bar and large title, the desktop's
+ * rail and content header, and the breakpoint hook that chooses between them.
  */
 import {
   CalendarClock,
@@ -13,8 +13,16 @@ import {
 import { type ReactElement, type ReactNode, useSyncExternalStore } from "react";
 import { cn } from "./cn.js";
 import { WirebotLogo } from "./logo.js";
-import { navigate, type Route, routeLink, type SettingsPage, settingsPages } from "./route.js";
+import {
+  navigate,
+  type Route,
+  routeLink,
+  type SettingsPage,
+  settingsPages,
+  useRoute,
+} from "./route.js";
 import { useTelegramBackButton, webApp } from "./telegram.js";
+import { LoadingState, type LoadingStateProps } from "./ui.js";
 
 const desktopQuery = window.matchMedia("(min-width: 900px)");
 
@@ -36,28 +44,9 @@ export const tabItems = [
   { id: "usage", label: "Usage", icon: Gauge },
 ] as const;
 
-export function Screen({
-  className,
-  children,
-}: {
-  readonly className?: string;
-  readonly children: ReactNode;
-}): ReactElement {
-  return <div className={cn("screen", className)}>{children}</div>;
-}
-
-export function ScreenBody({
-  className,
-  children,
-}: {
-  readonly className?: string;
-  readonly children: ReactNode;
-}): ReactElement {
-  return <main className={cn("screenBody", className)}>{children}</main>;
-}
-
-/** The floating bar of the four tabs, on the phone tab roots. */
-export function TabBar({ route }: { readonly route: Route }): ReactElement {
+/** The floating bar of the four tabs, on a tab's own page on phones. */
+function TabBar(): ReactElement {
+  const route = useRoute();
   return (
     <nav className="tabBar" aria-label="Main navigation">
       {tabItems.map(({ id, label, icon: Icon }) => {
@@ -78,67 +67,86 @@ export function TabBar({ route }: { readonly route: Route }): ReactElement {
   );
 }
 
-interface PageTitleProps {
+interface PageProps {
   readonly title: string;
+  /** Below the title; phones only. */
   readonly subtitle?: ReactNode;
+  /** The page this one lies under. A tab's own page has none, and the tab bar instead. */
+  readonly back?: { readonly label: string; readonly route: Route };
+  /** What Telegram's back button does instead of going back at once. */
+  readonly onBack?: (() => void) | undefined;
+  /** Whether that button is away, while something is under way. */
+  readonly busy?: boolean;
+  /** What a desktop's header says instead of the page this one lies under, and the title. */
+  readonly crumbs?: readonly string[] | undefined;
+  /** At the right of a desktop's header, and of the title on a phone. */
   readonly action?: ReactNode;
+  /** Between the title and the body; phones only. */
+  readonly intro?: ReactNode;
+  /** The one action docked at the bottom; phones only. */
+  readonly bottomBar?: ReactNode;
+  readonly body?: "stack" | "form";
+  readonly wide?: boolean;
+  readonly children: ReactNode;
 }
 
-/** The large title at the top of a phone page. */
-export function PageTitle({ title, subtitle, action }: PageTitleProps): ReactElement {
+/** A page: under a header with breadcrumbs on a desktop, under its large title on a phone. */
+export function Page(props: PageProps): ReactElement {
+  const { title, back, action, bottomBar, body = "stack" } = props;
+  const desktop = useDesktop();
+  const goBack = props.onBack ?? (back === undefined ? undefined : () => navigate(back.route));
+  useTelegramBackButton(props.busy ? undefined : goBack);
+  if (desktop) {
+    return (
+      <>
+        <ContentHeader
+          crumbs={props.crumbs ?? (back === undefined ? [title] : [back.label, title])}
+        >
+          {action}
+        </ContentHeader>
+        <main className="paneBody">
+          <div className={cn("pageColumn", props.wide && "pageColumn-wide", body)}>
+            {props.children}
+          </div>
+        </main>
+      </>
+    );
+  }
   return (
-    <header className="pageTitle">
-      <div className="pageTitle-copy">
-        <h1>{title}</h1>
-        {subtitle === undefined ? undefined : <div className="pageTitle-subtitle">{subtitle}</div>}
-      </div>
-      {action === undefined ? undefined : <div className="pageTitle-action">{action}</div>}
-    </header>
-  );
-}
-
-interface SubpageHeaderProps extends PageTitleProps {
-  readonly back: { readonly label: string; readonly route: Route };
-}
-
-/** Registers the Telegram back button for a phone sub-page. */
-export function useSubpageBack(route: Route): void {
-  useTelegramBackButton(() => navigate(route));
-}
-
-/**
- * A phone sub-page header: the page's large title, under a back link where
- * Telegram's own back button is missing.
- */
-export function SubpageHeader({ back, ...title }: SubpageHeaderProps): ReactElement {
-  return (
-    <>
-      {webApp === undefined ? (
+    <div className={cn("screen", back !== undefined && "screen-subpage")}>
+      {back !== undefined && webApp === undefined ? (
         <a className="backLink" {...routeLink(back.route)}>
           <ChevronLeft aria-hidden="true" />
           {back.label}
         </a>
       ) : undefined}
-      <PageTitle {...title} />
-    </>
+      <header className="pageTitle">
+        <div className="pageTitle-copy">
+          <h1>{title}</h1>
+          {props.subtitle === undefined ? undefined : (
+            <div className="pageTitle-subtitle">{props.subtitle}</div>
+          )}
+        </div>
+        {action === undefined ? undefined : <div className="pageTitle-action">{action}</div>}
+      </header>
+      {props.intro}
+      <main className={cn("screenBody", body, bottomBar !== undefined && "screenBody-withBar")}>
+        {props.children}
+      </main>
+      {bottomBar === undefined ? undefined : <div className="bottomBar">{bottomBar}</div>}
+      {back === undefined ? <TabBar /> : undefined}
+    </div>
   );
 }
 
-interface BottomBarProps {
-  readonly status?: ReactNode;
-  readonly children: ReactNode;
-}
-
-/** The single action docked at the bottom of a phone sub-page. */
-export function BottomBar({ status, children }: BottomBarProps): ReactElement {
+/** A tab whose data is still on its way, or did not come. */
+export function LoadingTab(props: LoadingStateProps): ReactElement {
+  const loading = <LoadingState {...props} />;
+  if (useDesktop()) return loading;
   return (
-    <div className="bottomBar">
-      {status === undefined ? undefined : (
-        <div className="bottomBar-status" aria-live="polite">
-          {status}
-        </div>
-      )}
-      {children}
+    <div className="screen">
+      {loading}
+      <TabBar />
     </div>
   );
 }
@@ -230,7 +238,6 @@ export function ContentHeader({ crumbs, children }: ContentHeaderProps): ReactEl
     <header className="contentHeader">
       <div className="crumbs">
         {crumbs.map((crumb, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: breadcrumbs are positional.
           <span key={index} className="crumb">
             {index > 0 ? (
               <span className="crumb-separator" aria-hidden="true">

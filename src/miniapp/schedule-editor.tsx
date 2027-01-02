@@ -5,8 +5,8 @@ import type { ManagedSchedule } from "../automations/schedules.js";
 import { ApiError, call } from "./api.js";
 import { useAppData } from "./data.js";
 import { ConfirmDialog } from "./dialogs.js";
-import { BottomBar, ContentHeader, Screen, ScreenBody, SubpageHeader } from "./layout.js";
-import { navigate, type Route } from "./route.js";
+import { Page, useDesktop } from "./layout.js";
+import { navigate } from "./route.js";
 import {
   draftOf,
   newDraft,
@@ -18,19 +18,14 @@ import {
 } from "./schedule-draft.js";
 import { ScheduleFields } from "./schedule-fields.js";
 import { useAction } from "./shared.js";
-import {
-  confirmDiscardChanges,
-  notifyHaptic,
-  useTelegramBackButton,
-  useUnsavedChanges,
-} from "./telegram.js";
+import { confirmDiscardChanges, notifyHaptic, useUnsavedChanges } from "./telegram.js";
 import { Button, Failure, Notice } from "./ui.js";
 
-export const schedulesRoute: Route = { tab: "schedules" };
+/** The list, which the editor lies under. */
+export const schedulesPage = { label: "Schedules", route: { tab: "schedules" } } as const;
 
 interface ScheduleEditorProps {
   readonly schedule: ManagedSchedule | undefined;
-  readonly desktop: boolean;
   readonly onSaved: (schedule: ManagedSchedule, created: boolean) => void;
   readonly onDeleted: (schedule: ManagedSchedule) => void;
 }
@@ -50,6 +45,7 @@ function editOf(from: ManagedSchedule | undefined): Edit {
 export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
   const existing = props.schedule;
   const { schedules } = useAppData();
+  const desktop = useDesktop();
   // Until something is written here, the schedule is shown as it is now, also when it changes in a chat.
   const [edit, setEdit] = useState<Edit>();
   const { from, initial, draft } = edit ?? editOf(existing);
@@ -94,16 +90,14 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
   useUnsavedChanges(dirty);
 
   const cancel = (): void => {
-    if (saving) return;
     if (!dirty) {
-      navigate(schedulesRoute);
+      navigate(schedulesPage.route);
       return;
     }
     void confirmDiscardChanges("Discard this schedule draft?").then((confirmed) => {
-      if (confirmed) navigate(schedulesRoute, { force: true });
+      if (confirmed) navigate(schedulesPage.route, { force: true });
     });
   };
-  useTelegramBackButton(saving || deleting ? undefined : cancel);
 
   const change = (changes: Partial<ScheduleDraft>): void => {
     setProblem(undefined);
@@ -117,72 +111,67 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
     else notifyHaptic("warning");
   };
 
-  const deleteDialog =
-    deleting && existing !== undefined ? (
-      <DeleteDialog
-        schedule={existing}
-        onClose={() => setDeleting(false)}
-        onDeleted={props.onDeleted}
-      />
-    ) : undefined;
-  const fields = (
+  return (
     <>
-      {problem === undefined ? undefined : <Notice tone="error">{problem}</Notice>}
-      <Failure error={error} />
-      {existing === undefined || existing.reason === null ? undefined : (
-        <Notice tone="warning">
-          {existing.status === "paused" ? "Paused" : "Waiting"}: {existing.reason}
-        </Notice>
-      )}
-      <ScheduleFields
-        draft={draft}
-        schedule={existing}
-        desktop={props.desktop}
-        disabled={saving}
-        onChange={change}
-      />
-    </>
-  );
-
-  if (props.desktop) {
-    return (
-      <>
-        <ContentHeader
-          crumbs={
-            existing === undefined ? ["Schedules", "New schedule"] : ["Editing", existing.name]
-          }
-        >
-          {existing === undefined ? undefined : (
-            <Button variant="danger" size="s" disabled={saving} onClick={() => setDeleting(true)}>
-              Delete
-            </Button>
-          )}
+      <Page
+        title={existing === undefined ? "New schedule" : "Edit schedule"}
+        subtitle={existing?.kind === "heartbeat" ? "Heartbeat" : undefined}
+        crumbs={existing === undefined ? undefined : ["Editing", existing.name]}
+        back={schedulesPage}
+        onBack={cancel}
+        busy={saving || deleting}
+        action={
+          desktop ? (
+            <>
+              {existing === undefined ? undefined : (
+                <Button
+                  variant="danger"
+                  size="s"
+                  disabled={saving}
+                  onClick={() => setDeleting(true)}
+                >
+                  Delete
+                </Button>
+              )}
+              <Button
+                size="s"
+                loading={saving}
+                disabled={existing !== undefined && !dirty}
+                onClick={submit}
+              >
+                {existing === undefined ? "Create" : "Save"}
+              </Button>
+            </>
+          ) : undefined
+        }
+        bottomBar={
           <Button
-            size="s"
+            size="l"
+            stretched
             loading={saving}
             disabled={existing !== undefined && !dirty}
             onClick={submit}
           >
-            {existing === undefined ? "Create" : "Save"}
+            {existing === undefined ? "Create schedule" : "Save changes"}
           </Button>
-        </ContentHeader>
-        <main className="paneBody">
-          <div className="pageColumn form">{fields}</div>
-        </main>
-        {deleteDialog}
-      </>
-    );
-  }
-  return (
-    <Screen className="screen-subpage">
-      <SubpageHeader
-        back={{ label: "Schedules", route: schedulesRoute }}
-        title={existing === undefined ? "New schedule" : "Edit schedule"}
-        subtitle={existing?.kind === "heartbeat" ? "Heartbeat" : undefined}
-      />
-      <ScreenBody className="form screenBody-withBar">
-        {fields}
-        {existing === undefined ? undefined : (
+        }
+        body="form"
+      >
+        {problem === undefined ? undefined : <Notice tone="error">{problem}</Notice>}
+        <Failure error={error} />
+        {existing === undefined || existing.reason === null ? undefined : (
+          <Notice tone="warning">
+            {existing.status === "paused" ? "Paused" : "Waiting"}: {existing.reason}
+          </Notice>
+        )}
+        <ScheduleFields
+          draft={draft}
+          schedule={existing}
+          desktop={desktop}
+          disabled={saving}
+          onChange={change}
+        />
+        {existing === undefined || desktop ? undefined : (
           <Button
             variant="danger"
             size="l"
@@ -195,20 +184,15 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
             Delete schedule
           </Button>
         )}
-      </ScreenBody>
-      <BottomBar>
-        <Button
-          size="l"
-          stretched
-          loading={saving}
-          disabled={existing !== undefined && !dirty}
-          onClick={submit}
-        >
-          {existing === undefined ? "Create schedule" : "Save changes"}
-        </Button>
-      </BottomBar>
-      {deleteDialog}
-    </Screen>
+      </Page>
+      {deleting && existing !== undefined ? (
+        <DeleteDialog
+          schedule={existing}
+          onClose={() => setDeleting(false)}
+          onDeleted={props.onDeleted}
+        />
+      ) : undefined}
+    </>
   );
 }
 

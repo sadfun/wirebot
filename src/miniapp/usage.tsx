@@ -10,15 +10,13 @@ import { type ReactElement, useState } from "react";
 import { cn } from "./cn.js";
 import type { AgentUsage } from "./controller.js";
 import { useAppData } from "./data.js";
-import { ContentHeader, PageTitle, Screen, ScreenBody, TabBar, useDesktop } from "./layout.js";
-import { useRoute } from "./route.js";
+import { Page, useDesktop } from "./layout.js";
 import { isDefined, messageOf, usePolled } from "./shared.js";
 import { Avatar, Badge, Button, Hint, LoadingState, Placeholder } from "./ui.js";
 
 type Level = "healthy" | "medium" | "low";
 
 export function UsageTab(): ReactElement {
-  const route = useRoute();
   const desktop = useDesktop();
   const { usage } = useAppData();
   usePolled(usage);
@@ -31,74 +29,60 @@ export function UsageTab(): ReactElement {
     usage.at === undefined
       ? undefined
       : `Updated ${new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(usage.at)}`;
-  const refreshButton = (
-    <Button
-      variant="secondary"
-      size="s"
-      className="btn-icon"
-      aria-label="Refresh usage"
-      title="Refresh"
-      disabled={refreshing}
-      onClick={refresh}
-    >
-      <RotateCw className={cn(refreshing && "spin")} aria-hidden="true" />
-    </Button>
-  );
-  const body =
-    usage.value === undefined ? (
-      <LoadingState
-        header={usage.error === undefined ? "Checking usage" : "Usage unavailable"}
-        description="Asking each provider for its limits…"
-        error={usage.error}
-        onRetry={refresh}
-      />
-    ) : (
-      <>
-        {usage.value.length === 0 ? (
-          <Placeholder
-            icon={Gauge}
-            header="No providers"
-            description="Wirebot runs no providers."
-          />
-        ) : (
-          <div className="usageGrid">
-            {usage.value.map((agent) => (
-              <AgentCard key={agent.id} agent={agent} />
-            ))}
-          </div>
-        )}
-        {usage.error === undefined ? undefined : (
-          <Hint className="text-danger">{`Could not refresh: ${messageOf(usage.error)}`}</Hint>
-        )}
-        <Hint>As each provider reports it, checked every minute while this page is open.</Hint>
-      </>
-    );
-
-  if (desktop) {
-    return (
-      <>
-        <ContentHeader crumbs={["Usage"]}>
-          {checked === undefined ? undefined : (
-            <span className="contentHeader-status">{checked}</span>
-          )}
-          {refreshButton}
-        </ContentHeader>
-        <main className="paneBody">
-          <div className="pageColumn pageColumn-wide stack">{body}</div>
-        </main>
-      </>
-    );
-  }
   return (
-    <Screen>
-      <PageTitle
-        title="Usage"
-        subtitle={checked ?? "Each provider’s limits"}
-        action={refreshButton}
-      />
-      <ScreenBody className="stack">{body}</ScreenBody>
-      <TabBar route={route} />
-    </Screen>
+    <Page
+      title="Usage"
+      subtitle={checked ?? "Each provider’s limits"}
+      wide
+      action={
+        <>
+          {desktop && checked !== undefined ? (
+            <span className="contentHeader-status">{checked}</span>
+          ) : undefined}
+          <Button
+            variant="secondary"
+            size="s"
+            className="btn-icon"
+            aria-label="Refresh usage"
+            title="Refresh"
+            disabled={refreshing}
+            onClick={refresh}
+          >
+            <RotateCw className={cn(refreshing && "spin")} aria-hidden="true" />
+          </Button>
+        </>
+      }
+    >
+      {usage.value === undefined ? (
+        <LoadingState
+          loading="Checking usage"
+          description="Asking each provider for its limits…"
+          error={usage.error}
+          failed="Usage unavailable"
+          onRetry={refresh}
+        />
+      ) : (
+        <>
+          {usage.value.length === 0 ? (
+            <Placeholder
+              icon={Gauge}
+              header="No providers"
+              description="Wirebot runs no providers."
+            />
+          ) : (
+            <div className="usageGrid">
+              {usage.value.map((agent) => (
+                <AgentCard key={agent.id} agent={agent} />
+              ))}
+            </div>
+          )}
+          {usage.error === undefined ? undefined : (
+            <Hint className="text-danger">{`Could not refresh: ${messageOf(usage.error)}`}</Hint>
+          )}
+          <Hint>As each provider reports it, checked every minute while this page is open.</Hint>
+        </>
+      )}
+    </Page>
   );
 }
 

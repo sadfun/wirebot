@@ -10,29 +10,11 @@ import type { ManagedSchedule } from "../automations/schedules.js";
 import { call } from "./api.js";
 import { cn } from "./cn.js";
 import { useAppData } from "./data.js";
-import {
-  ListColHeader,
-  PageTitle,
-  Screen,
-  ScreenBody,
-  SplitView,
-  SubpageHeader,
-  TabBar,
-  useDesktop,
-} from "./layout.js";
+import { ListColHeader, LoadingTab, Page, SplitView, useDesktop } from "./layout.js";
 import { navigate, routeLink, useRoute } from "./route.js";
-import { ScheduleEditor, schedulesRoute } from "./schedule-editor.js";
+import { ScheduleEditor, schedulesPage } from "./schedule-editor.js";
 import { messageOf, useAction, usePolled } from "./shared.js";
-import {
-  ButtonLink,
-  Group,
-  Hint,
-  IconTile,
-  LoadingState,
-  Notice,
-  Placeholder,
-  Switch,
-} from "./ui.js";
+import { ButtonLink, Group, Hint, IconTile, Notice, Placeholder, Switch } from "./ui.js";
 
 interface PageNotice {
   readonly tone: "success" | "error";
@@ -77,7 +59,7 @@ export function SchedulesTab(): ReactElement {
       tone: "success",
       text: created ? `“${schedule.name}” scheduled.` : `“${schedule.name}” updated.`,
     });
-    navigate(desktop ? { tab: "schedules", detail: schedule.id } : schedulesRoute, {
+    navigate(desktop ? { tab: "schedules", detail: schedule.id } : schedulesPage.route, {
       replace: true,
       force: true,
     });
@@ -85,24 +67,18 @@ export function SchedulesTab(): ReactElement {
   const onDeleted = (schedule: ManagedSchedule): void => {
     update((current) => without(current, schedule));
     setNotice({ tone: "success", text: `“${schedule.name}” deleted.` });
-    navigate(schedulesRoute, { replace: true, force: true });
+    navigate(schedulesPage.route, { replace: true, force: true });
   };
 
   if (schedules === undefined) {
-    const loading = (
-      <LoadingState
-        header={error === undefined ? "Loading schedules" : "Couldn’t load schedules"}
+    return (
+      <LoadingTab
+        loading="Loading schedules"
         description="Reading your current scheduled runs…"
         error={error}
+        failed="Couldn’t load schedules"
         onRetry={() => void load()}
       />
-    );
-    if (desktop) return loading;
-    return (
-      <Screen>
-        {loading}
-        <TabBar route={route} />
-      </Screen>
     );
   }
 
@@ -165,18 +141,11 @@ export function SchedulesTab(): ReactElement {
         }
       >
         {detail === "new" ? (
-          <ScheduleEditor
-            key="new"
-            schedule={undefined}
-            desktop
-            onSaved={onSaved}
-            onDeleted={onDeleted}
-          />
+          <ScheduleEditor key="new" schedule={undefined} onSaved={onSaved} onDeleted={onDeleted} />
         ) : editing !== undefined ? (
           <ScheduleEditor
             key={editing.id}
             schedule={editing}
-            desktop
             onSaved={onSaved}
             onDeleted={onDeleted}
           />
@@ -211,7 +180,6 @@ export function SchedulesTab(): ReactElement {
       <ScheduleEditor
         key={editing?.id ?? "new"}
         schedule={editing}
-        desktop={false}
         onSaved={onSaved}
         onDeleted={onDeleted}
       />
@@ -219,52 +187,45 @@ export function SchedulesTab(): ReactElement {
   }
   if (detail !== undefined) {
     return (
-      <Screen className="screen-subpage">
-        <SubpageHeader back={{ label: "Schedules", route: schedulesRoute }} title="Schedule" />
-        <ScreenBody>
-          <Placeholder
-            icon={CalendarClock}
-            header="Schedule not found"
-            description="It may have been deleted."
-          />
-        </ScreenBody>
-      </Screen>
+      <Page title="Schedule" back={schedulesPage}>
+        <Placeholder
+          icon={CalendarClock}
+          header="Schedule not found"
+          description="It may have been deleted."
+        />
+      </Page>
     );
   }
   return (
-    <Screen>
-      <PageTitle title="Schedules" subtitle={summary} action={newLink} />
-      <ScreenBody className="stack">
-        {noticeLine}
-        {ordered.length === 0 ? (
-          <Placeholder
-            className="placeholder-page"
-            icon={CalendarClock}
-            header="Nothing scheduled yet"
-            description="Create a task and Wirebot will run it even when the chat is quiet."
-            action={createLink}
-          />
-        ) : (
-          <section className="section">
-            <Group>
-              {ordered.map((schedule) => (
-                <ScheduleItem
-                  key={schedule.id}
-                  schedule={schedule}
-                  selected={false}
-                  busy={toggling.doing?.id === schedule.id}
-                  onToggle={() => void toggling.run(schedule)}
-                />
-              ))}
-            </Group>
-            <Hint>
-              Tap a schedule to edit it. Switch it off to pause without losing the schedule.
-            </Hint>
-          </section>
-        )}
-      </ScreenBody>
-      <TabBar route={route} />
-    </Screen>
+    <Page title="Schedules" subtitle={summary} action={newLink}>
+      {noticeLine}
+      {ordered.length === 0 ? (
+        <Placeholder
+          className="placeholder-page"
+          icon={CalendarClock}
+          header="Nothing scheduled yet"
+          description="Create a task and Wirebot will run it even when the chat is quiet."
+          action={createLink}
+        />
+      ) : (
+        <section className="section">
+          <Group>
+            {ordered.map((schedule) => (
+              <ScheduleItem
+                key={schedule.id}
+                schedule={schedule}
+                selected={false}
+                busy={toggling.doing?.id === schedule.id}
+                onToggle={() => void toggling.run(schedule)}
+              />
+            ))}
+          </Group>
+          <Hint>
+            Tap a schedule to edit it. Switch it off to pause without losing the schedule.
+          </Hint>
+        </section>
+      )}
+    </Page>
   );
 }
 

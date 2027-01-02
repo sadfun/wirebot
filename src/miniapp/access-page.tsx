@@ -59,8 +59,9 @@ export function AccessPage(): ReactElement {
   if (view === undefined) {
     return (
       <LoadingState
-        header={error === undefined ? "Loading who is let in" : "Couldn’t load who is let in"}
+        loading="Loading who is let in"
         error={error}
+        failed="Couldn’t load who is let in"
         onRetry={() => void change(() => call("access"))}
       />
     );
