@@ -259,6 +259,11 @@ export interface Inbox {
    */
   take(chat: string, read: Read, options?: TakeOptions): Promise<void>;
   /**
+   * Whether a question in the chat may be answered with the person's next
+   * message there: that one is to the bot, mention or not.
+   */
+  awaits(chat: string, personId: string): boolean;
+  /**
    * Settles once the messages that came so far are with the core, or after a
    * few seconds. A connector waits for it as it stops, when it hears no more
    * and can still answer.

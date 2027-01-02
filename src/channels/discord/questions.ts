@@ -95,11 +95,6 @@ export class DiscordQuestions {
     });
   }
 
-  /** Whether the person's next message in the channel is an answer, so it needs no mention. */
-  public takesWriting(userId: string, channelId: string): boolean {
-    return this.#pending.takesWriting(userId, (asked) => asked.channelId === channelId);
-  }
-
   public owns(customId: string): boolean {
     return customId.startsWith(`${customIdPrefix}:`) || customId.startsWith(`${settingsPrefix}:`);
   }

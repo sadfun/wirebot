@@ -96,6 +96,10 @@ export class Bridge implements Inbox {
     await this.#arrivals.take(came, read, turn, isUrgent);
   }
 
+  public awaits(chat: string, personId: string): boolean {
+    return this.#options.questions.openIn(chat).some((open) => open.personId === personId);
+  }
+
   public async settled(): Promise<void> {
     this.#leavesAt ??= Date.now() + lastReadingMs;
     const left = Math.max(0, this.#leavesAt - Date.now());

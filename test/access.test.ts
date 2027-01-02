@@ -108,6 +108,7 @@ test("Telegram takes the owner, those let in, and everyone in a group that is le
         const message = await read();
         if (message !== undefined) received.push(message);
       },
+      awaits: () => false,
       settled: async () => undefined,
       suggest: async () => [],
     },
@@ -116,7 +117,7 @@ test("Telegram takes the owner, those let in, and everyone in a group that is le
     files: { api: {} as never, apiRoot: "", botToken: "", directory: "" },
     answering: {
       api: { sendMessage },
-      questions: { expects: () => false, press },
+      questions: { press },
     } as unknown as TelegramAnswering,
     logger,
   });

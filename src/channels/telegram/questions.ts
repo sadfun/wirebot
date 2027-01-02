@@ -20,7 +20,6 @@ import type { DraftTraffic } from "./draft-traffic.js";
 import { escapeMarkdown } from "./markdown.js";
 import { isPersonalChat, replyingTo, type TelegramPlace, telegramSendParameters } from "./place.js";
 import { answerHint, questionButtons, questionText, readPress } from "./question-text.js";
-import { telegramConversationKey } from "./references.js";
 
 /** Whom to ask, and where. */
 export interface AskedPerson {
@@ -72,15 +71,6 @@ export class TelegramQuestions {
     } finally {
       release();
     }
-  }
-
-  /** Whether a person's next message in a place is the answer to a question. */
-  public expects(userId: number, place: TelegramPlace): boolean {
-    const key = telegramConversationKey(place);
-    return this.#pending.takesWriting(
-      String(userId),
-      (posted) => telegramConversationKey(posted.place) === key,
-    );
   }
 
   /** A press on a button that is no command: on a question's, open or not any more. */

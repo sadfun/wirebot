@@ -51,14 +51,6 @@ export class SlackQuestions {
     }));
   }
 
-  /** Whether the person's next message in this thread answers a question, mention or not. */
-  public takesWriting(userId: string, { channel, threadTs }: SlackPlace): boolean {
-    return this.#open.takesWriting(
-      userId,
-      ({ place }) => place.channel === channel && place.threadTs === threadTs,
-    );
-  }
-
   public async press({ userId, place, message, value, ticked }: SlackPress): Promise<void> {
     const { token = "", press } = parsePress(value) ?? {};
     const question = await this.#open.pressed(token);

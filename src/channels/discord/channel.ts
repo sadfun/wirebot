@@ -263,7 +263,8 @@ export class DiscordChannel implements MessagingChannel {
   /** Whether the message is Wirebot's is known before the first await: the journal waits on it. */
   private async handleMessage(message: Message): Promise<void> {
     const botUserId = this.#botUserId;
-    if (this.#inbox === undefined || botUserId === undefined) {
+    const inbox = this.#inbox;
+    if (inbox === undefined || botUserId === undefined) {
       this.#dispatches.decided(message.id, false);
       return;
     }
@@ -273,7 +274,7 @@ export class DiscordChannel implements MessagingChannel {
     }
     // While a question may be answered in writing, what the person writes there is to the bot.
     const answers =
-      isFromPerson(message) && this.#questions.takesWriting(message.author.id, message.channelId);
+      isFromPerson(message) && inbox.awaits(discordChatKey(message.channelId), message.author.id);
     const taken = this.takes(message, botUserId, answers);
     this.#dispatches.decided(message.id, taken);
     if (!taken) return;
@@ -281,7 +282,7 @@ export class DiscordChannel implements MessagingChannel {
     const reading = readCommand(parseDiscordCommand(written), carriesMedia(message));
     // A message that opens a thread shares its id, and so its place in the queue, with the thread.
     const opensThread = message.inGuild() && !message.channel.isThread() && !answers;
-    await this.#inbox.take(
+    await inbox.take(
       discordChatKey(opensThread ? message.id : message.channelId),
       async () => await this.read(message, botUserId, answers, { ...reading, written }),
       { isUrgent: reading.urgent },

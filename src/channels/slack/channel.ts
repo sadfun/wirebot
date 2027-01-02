@@ -263,13 +263,13 @@ export class SlackChannel implements MessagingChannel {
     taken: () => void,
   ): Promise<void> {
     const userId = event.user;
-    if (userId === undefined) return;
-    const place = conversationOf(event);
-    const isForUs = (): boolean =>
-      isForBot(event, bot.userId, this.#questions.takesWriting(userId, place));
+    const inbox = this.#inbox;
+    if (userId === undefined || inbox === undefined) return;
+    const chat = conversationKey(conversationOf(event));
+    const isForUs = (): boolean => isForBot(event, bot.userId, inbox.awaits(chat, userId));
     if (!isForUs()) return;
-    await this.#inbox?.take(
-      conversationKey(place),
+    await inbox.take(
+      chat,
       // A message just before this one may have answered the question that made this one ours.
       async () => (isForUs() ? await this.read(event, userId, bot, taken) : undefined),
       { isUrgent: this.#inbound.reading(event, bot).urgent },

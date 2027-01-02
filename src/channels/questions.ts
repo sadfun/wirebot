@@ -88,19 +88,6 @@ export class PendingQuestions<TContext> {
     }
   }
 
-  /**
-   * Whether one of the person's open questions may be answered in writing where
-   * `here` says it stands: their next message there is to the bot, mention or not.
-   */
-  public takesWriting(userId: string, here: (context: TContext) => boolean): boolean {
-    return [...this.#open.values()].some(
-      (pending) =>
-        pending.userId === userId &&
-        pending.question.written !== undefined &&
-        here(pending.context),
-    );
-  }
-
   /** The question a token names; undefined once it is not open. */
   public get(token: string): OpenQuestion<TContext> | undefined {
     return this.#open.get(token);

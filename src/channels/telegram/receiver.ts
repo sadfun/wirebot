@@ -121,7 +121,7 @@ export class TelegramReceiver {
     // An answer does not wait for what is no answer.
     const isUrgent =
       message.media_group_id === undefined &&
-      (this.reading(message).urgent || this.#reception.answering.questions.expects(from.id, place));
+      (this.reading(message).urgent || this.answers({ place, from }));
     await this.bring({ place, from }, async () => await coming, isUrgent);
   }
 
@@ -244,13 +244,18 @@ export class TelegramReceiver {
    * answers a question the bot has asked its sender.
    */
   private isToBot(messages: AlbumMessages, { place, from }: Sent): boolean {
-    const { botUsername, answering } = this.#reception;
-    if (isPersonalChat(place) || answering.questions.expects(from.id, place)) return true;
+    const { botUsername } = this.#reception;
+    if (isPersonalChat(place) || this.answers({ place, from })) return true;
     return messages.some(
       (message) =>
         matchTelegramCommand(message, botUsername).kind === "command" ||
         callsBot(message, botUsername),
     );
+  }
+
+  /** Whether a question the bot asked them there is open to what they write. */
+  private answers({ place, from }: Pick<Sent, "place" | "from">): boolean {
+    return this.#reception.inbox.awaits(telegramConversationKey(place), String(from.id));
   }
 
   /**

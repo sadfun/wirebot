@@ -155,10 +155,13 @@ test("a message answers the question that stood there when it came, and none ask
   const pdf = slow("sent before it was asked");
   const taking = [bridge.take(chat, pdf.read)];
   const { answer } = await ask("U1");
+  // To the bot without a mention, which a connector asks before it takes a message.
+  expect(["U1", "U2"].map((person) => bridge.awaits(chat, person))).toEqual([true, false]);
   taking.push(bridge.take(chat, async () => message("somebody else's", "U2")));
   taking.push(bridge.take(chat, async () => message("the answer")));
   pdf.files.resolve();
   expect(await answer).toEqual({ written: "the answer" });
   await Promise.all(taking);
   expect(log).toEqual(["sent before it was asked", "somebody else's"]);
+  expect(bridge.awaits(chat, "U1")).toBe(false);
 });
