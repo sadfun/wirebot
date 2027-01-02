@@ -50,6 +50,16 @@ test("after a restart, a chat goes on with what was cut short before it hears of
   expect((await second.asked("")).text).toContain("dug");
 });
 
+test("whose message still waits as Wirebot stops is told to send it again", async () => {
+  const { first } = lives();
+  const opened = Promise.withResolvers<void>();
+  first.waits.opening = async () => await opened.promise;
+  const sent = first.say(chat, "ann", "hello");
+  await first.conversations.interruptScheduled();
+  opened.resolve();
+  await expect(sent).rejects.toThrow("Send this again once it runs.");
+});
+
 test("a run does what its schedule says by the time its session is open", async () => {
   const { first } = lives();
   const opened = Promise.withResolvers<void>();

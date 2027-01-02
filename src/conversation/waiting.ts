@@ -12,6 +12,8 @@ export const answerNote =
   "Your message waits until the question above is answered, or the work that asks it is stopped.";
 export const restartingNote = "Waiting for the providers to restart…";
 export const transcribingNote = "Transcribing…";
+/** Nothing of it had reached the agent as Wirebot stopped. */
+export const sendAgain = "Wirebot is stopping. Send this again once it runs.";
 
 export class WaitingNote {
   /** The message's, whose reply starts as the note. */

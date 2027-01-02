@@ -51,6 +51,7 @@ import {
   answerNote,
   queuedNote,
   restartingNote,
+  sendAgain,
   transcribingNote,
   WaitingNote,
 } from "./waiting.js";
@@ -379,13 +380,17 @@ export class Conversations {
         waitsBehind,
       );
       waiting.end();
-      await sent.taken;
+      // Cut short by a shutdown it goes on after, as the reply of the turn it is in says.
+      await sent.taken.catch((error: unknown) => {
+        if (!this.#stopping) throw error;
+      });
     } catch (error) {
       const isStopped = work.signal.aborted;
       // Told to wait by a line in the chat, it has no note to end.
       if (isTold && isStopped) waiting.show();
       waiting.end(isStopped ? "Stopped." : "");
-      if (!isStopped) throw error;
+      if (isStopped) return;
+      throw this.#stopping ? new BridgeError(sendAgain, "STOPPED", { cause: error }) : error;
     } finally {
       work.done();
     }
