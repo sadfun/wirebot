@@ -121,6 +121,34 @@ test("a chat hears that a run no longer goes on with what a task of its brought"
   ]);
 });
 
+test("runs that a restart cut short go on before new ones, and three are at work at once", async () => {
+  const { first, again } = lives();
+  const due = async (at: typeof first, ...names: readonly string[]) => {
+    for (const name of names) {
+      at.schedules.create({ ...soon(), name, prompt: name }, { owner: ann, conversation });
+    }
+    await Bun.sleep(50);
+  };
+  await due(first, "Ants", "Bees", "Cats");
+  first.start();
+  for (const name of ["Ants", "Bees", "Cats"]) await first.asked(name);
+  const second = again();
+  await due(second, "Dogs", "Eels");
+  second.start();
+  const working = () => second.storage.all("select 1 from turns where state = 'working'").length;
+  for (const [at, name] of ["Ants", "Bees", "Cats", "Dogs", "Eels"].entries()) {
+    const expected = Math.min(5 - at, 3);
+    await until(() => {
+      second.look();
+      return working() === expected;
+    });
+    await Bun.sleep(10);
+    expect(working()).toBe(expected);
+    (await second.asked(name)).answer("done");
+    await until(() => second.said.length === at + 1);
+  }
+});
+
 test("a task that two people wrote to ends, and is told to who wrote last", async () => {
   const { first } = lives();
   const live = (key: string) => until(() => first.conversations.live(key));

@@ -15,7 +15,6 @@ import type { AutomationStore, DueAutomation } from "./store.js";
 import type { AutomationDefinition, AutomationRun } from "./types.js";
 
 const pollIntervalMs = 30_000;
-const maximumAtOnce = 3;
 const notAllowed = "The person it runs for is not let in to its chat any more.";
 
 export interface ScheduledRunsEngineOptions {
@@ -51,7 +50,8 @@ export class ScheduledRunsEngine {
     }
     this.#connected.add(connector);
     this.#timer ??= setInterval(() => this.startDue(), pollIntervalMs).unref();
-    this.startDue();
+    // In a moment: runs that a restart cut short take their places first.
+    setImmediate(() => this.startDue());
   }
 
   public async stop(): Promise<void> {
@@ -90,7 +90,6 @@ export class ScheduledRunsEngine {
       store.pause(automation, notAllowed);
       return;
     }
-    if (store.atWork.size >= maximumAtOnce) return;
     // A heartbeat continues one of the chat's sessions; a cron run has a session and a lane of its own.
     const ownLane = automation.threadId === null ? `schedule:${id}` : undefined;
     const lane = conversations.takeForRun(automation.conversation.id, ownLane);

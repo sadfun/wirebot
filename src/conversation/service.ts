@@ -27,7 +27,7 @@ import {
 import { isCommandName } from "../core/commands.js";
 import type { ConversationStore } from "../core/conversation-store.js";
 import type { WirebotSettings } from "../core/settings-store.js";
-import { KeyedSerialQueue, sleep, withTimeout } from "../shared/async.js";
+import { KeyedSerialQueue, Places, sleep, withTimeout } from "../shared/async.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import type { Atomic } from "../storage/database.js";
@@ -239,6 +239,8 @@ export interface ConversationsOptions {
   readonly logger: Logger;
 }
 
+/** How many scheduled runs work at once. */
+const runsAtOnce = 3;
 /** A heartbeat waits this long after the last words in its chat. */
 const quietPeriodMs = 30_000;
 /** How long a chat that starts over waits for the word of the work it stopped, to leave it behind too. */
@@ -264,6 +266,8 @@ export class Conversations {
   readonly #lanes = new KeyedSerialQueue();
   /** What is on its way to each chat's agents, in the order it came, which a stop ends while there is nothing to cancel yet. */
   readonly #sideWork = new Map<string, Set<SideWork>>();
+  /** What a scheduled run takes to work, also one that goes on after a restart. */
+  public readonly runPlaces = new Places(runsAtOnce);
   /** Chats whose new session is being opened. */
   readonly #startingOver = new Set<string>();
   /** A restart under way; new messages and scheduled runs wait for it. */
@@ -595,17 +599,23 @@ export class Conversations {
   /**
    * Take the lane of a scheduled run that may start, to the end of the run: the
    * chat's, or `ownLane` for one apart, beside which the chat goes on. A restart
-   * waits for either, as for any lane. Undefined while the run has to wait.
+   * waits for either, as for any lane. Undefined while the run has to wait, be it
+   * for one of the others to end.
    */
   public takeForRun(conversationKey: string, ownLane?: string): RunLease | undefined {
     if (this.holdsUpRun(conversationKey, ownLane !== undefined) !== undefined) return undefined;
     const lease = this.#lanes.tryAcquire(ownLane ?? conversationKey);
     if (lease === undefined) return undefined;
+    if (!this.runPlaces.tryTake()) {
+      lease.release();
+      return undefined;
+    }
     const work = this.sideWork(conversationKey);
     return {
       signal: work.signal,
       release: () => {
         work.done();
+        this.runPlaces.release();
         lease.release();
       },
     };

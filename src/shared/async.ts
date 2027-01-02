@@ -87,6 +87,38 @@ export class KeyedSerialQueue {
   }
 }
 
+/** Room for so many at once. */
+export class Places {
+  #free: number;
+  #freed = Promise.withResolvers<void>();
+
+  public constructor(count: number) {
+    this.#free = count;
+  }
+
+  /** Take a place if there is one. */
+  public tryTake(): boolean {
+    if (this.#free === 0) return false;
+    this.#free -= 1;
+    return true;
+  }
+
+  /** Take a place once there is one; false when the signal is aborted before. */
+  public async take(signal: AbortSignal): Promise<boolean> {
+    while (!signal.aborted) {
+      if (this.tryTake()) return true;
+      await Promise.race([this.#freed.promise, aborted(signal)]);
+    }
+    return false;
+  }
+
+  public release(): void {
+    this.#free += 1;
+    this.#freed.resolve();
+    this.#freed = Promise.withResolvers();
+  }
+}
+
 /** Ask for something at most once in `ms`, and in between answer as it was; what failed is asked again. */
 export function kept<T>(ms: number, ask: () => Promise<T>): () => Promise<T> {
   let last: { readonly until: number; readonly answer: Promise<T> } | undefined;

@@ -113,8 +113,7 @@ export class Delegations {
   public start(connector: string): void {
     for (const turn of this.#options.turns.cutShort) {
       if (turn.connector !== connector) continue;
-      const going = this.inOrder(turn, async (isAllowed) => await this.goOn(turn, isAllowed));
-      if (turn.run !== undefined) this.#options.runMessages.goesOn(turn.key, going);
+      this.inOrder(turn, async (isAllowed) => await this.goOn(turn, isAllowed));
     }
     for (const task of this.#tasks.untold()) {
       if (task.from.connector === connector) this.tellAfterRestart(task);
@@ -124,25 +123,28 @@ export class Delegations {
   /**
    * What a restart left in a chat goes on in the order it came, and the chat
    * hears of its tasks after that, however long the messenger takes to say
-   * whether one's owner is let in.
+   * whether one's owner is let in. So does each scheduled run, once its own work
+   * is done, and no chat waits for a run.
    */
-  private async inOrder(
-    { chat, owner }: Pick<Address, "chat" | "owner">,
+  private inOrder(
+    { chat, owner, run }: Pick<Address, "chat" | "owner" | "run">,
     goOn: (isAllowed: boolean) => Promise<void>,
-  ): Promise<void> {
-    await this.inBackground(async () => {
+  ): void {
+    this.inBackground(async () => {
       // In an object: the next would wait for the whole of it otherwise, not for its place in the chat.
-      const { going } = await this.#afterRestart.run(chat, async () => {
+      const { going } = await this.#afterRestart.run(run?.id ?? chat, async () => {
         const isAllowed = await this.#options.mayGoOn(owner, this.#tasks.personChat(chat));
-        return { going: goOn(isAllowed) };
+        const going = goOn(isAllowed);
+        if (run !== undefined) await going;
+        return { going };
       });
       await going;
     });
   }
 
   /** Begun once what is being written is kept. */
-  private async inBackground(work: () => Promise<void>): Promise<void> {
-    await Promise.resolve()
+  private inBackground(work: () => Promise<void>): void {
+    void Promise.resolve()
       .then(work)
       .catch((error: unknown) => {
         this.#options.logger.error("Could not see to a task or a turn", error);
@@ -165,13 +167,12 @@ export class Delegations {
       await this.leave(turn, isAllowed);
       return;
     }
-    const isTaken = turns.take(turn);
     if (run !== undefined) {
       await this.goOnRun(turn, run);
       return;
     }
     // Stopped while that was asked.
-    if (!isTaken) return;
+    if (!turns.take(turn)) return;
     const said: Incoming = { role: "wirebot", text: goOnText(turn) };
     const task = this.taskOf(turn);
     if (task !== undefined) {
@@ -210,20 +211,27 @@ export class Delegations {
 
   /** A scheduled run's turn goes on in its session, also where the person has gone on there since, and ends as any of a run's. */
   private async goOnRun(turn: WaitingTurn, run: RunSession): Promise<void> {
-    const { conversations, runMessages } = this.#options;
+    const { conversations, runMessages, turns } = this.#options;
     const { chat, connector, owner, key } = turn;
     await this.giving(chat, async (signal) => {
       const going = async (): Promise<RunAnswer> => {
-        const { answer } = await conversations.tellRun(run, {
-          chat: { conversationKey: chat, connector },
-          said: { role: "wirebot", text: goOnText(turn) },
-          invocation: { owner, run, turn: key },
-          signal,
-          goesOn: turn,
-        });
-        // Also one that was stopped before it went on.
-        if (answer === undefined) throw runStopped();
-        return answer;
+        // Stopped while its owner was asked for, or while it waits for a place.
+        const isTaken = turns.take(turn) && (await conversations.runPlaces.take(signal));
+        if (!isTaken) throw runStopped();
+        try {
+          const { answer } = await conversations.tellRun(run, {
+            chat: { conversationKey: chat, connector },
+            said: { role: "wirebot", text: goOnText(turn) },
+            invocation: { owner, run, turn: key },
+            signal,
+            goesOn: turn,
+          });
+          // Also one that was stopped before it went on.
+          if (answer === undefined) throw runStopped();
+          return answer;
+        } finally {
+          conversations.runPlaces.release();
+        }
       };
       await runMessages.finish({ run, chat, connector }, key, signal, going());
     });
@@ -232,7 +240,7 @@ export class Delegations {
   /** Its giver goes on with it only while its owner may use Wirebot; a later start looks again. */
   private tellAfterRestart(task: Task): void {
     const { logger } = this.#options;
-    void this.inOrder(task.from, async (isAllowed) => {
+    this.inOrder(task.from, async (isAllowed) => {
       if (isAllowed) await this.report(task);
       else logger.warn("Left a task alone: its owner is not allowed any more", { task: task.id });
     });
@@ -349,7 +357,7 @@ export class Delegations {
       this.#tasks.change(task.id, resumed);
       return conversations.waiting(requestOf(resumed), said, this.invocationOf(resumed));
     });
-    void this.inBackground(async () => await this.send(resumed, said, turn));
+    this.inBackground(async () => await this.send(resumed, said, turn));
     return this.told(resumed);
   }
 
@@ -402,7 +410,7 @@ export class Delegations {
       this.letGo(chat, forGood);
     });
     // Not waited for: whoever is told of it may be busy.
-    if (isWorking) void this.inBackground(async () => await this.report(own));
+    if (isWorking) this.inBackground(async () => await this.report(own));
     return isWorking || stopped;
   }
 
@@ -476,7 +484,7 @@ export class Delegations {
     if (end.state === "done" && this.goesOn(task)) return;
     this.end(task, end, last.at);
     const { runsOn } = session;
-    void this.inBackground(async () => await this.report(task, runsOn));
+    this.inBackground(async () => await this.report(task, runsOn));
   }
 
   private async failed(task: Task, reason: string): Promise<void> {
