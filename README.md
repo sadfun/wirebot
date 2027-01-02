@@ -77,6 +77,8 @@ TELEGRAM_OWNER_ID=123456789
 
 `TELEGRAM_OWNER_ID` is your own numeric user ID. The bot answers you alone, until you [let others in](#who-may-use-it).
 
+Until 0.7.0 is released, `latest` is 0.6.1, which does not start without the owner's ID in `TELEGRAM_ALLOWED_USER_IDS`, `SLACK_ALLOWED_USER_IDS` or `DISCORD_ALLOWED_USER_IDS` too.
+
 For Slack instead, or as well, follow the [Slack connector setup](docs/slack.md) and set `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, and `SLACK_OWNER_ID`. For Discord, follow the [Discord connector setup](docs/discord.md) and set `DISCORD_BOT_TOKEN` and `DISCORD_OWNER_ID`.
 
 Then:
