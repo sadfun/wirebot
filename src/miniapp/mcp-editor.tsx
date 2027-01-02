@@ -34,11 +34,16 @@ const kinds: readonly { readonly value: Kind; readonly label: string }[] = [
   { value: "stdio", label: "Command" },
 ];
 
-/** The draft's fields each kind shows; an issue about another one is shown apart. */
-const fieldsOf: Readonly<Record<Kind, readonly (keyof Draft)[]>> = {
-  http: ["type", "name", "url", "headers"],
-  stdio: ["type", "name", "command", "args", "env"],
-};
+/** An issue about one of these shows beside it, and so not while the other kind is chosen; any other is shown apart. */
+const fields: readonly (keyof Draft)[] = [
+  "type",
+  "name",
+  "url",
+  "headers",
+  "command",
+  "args",
+  "env",
+];
 
 interface Issues {
   readonly byField: Readonly<Partial<Record<keyof Draft, string>>>;
@@ -61,7 +66,7 @@ export function McpServerEditor(props: McpServerEditorProps): ReactElement {
   const [draft, setDraft] = useState(initial);
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
   useUnsavedChanges(dirty);
-  const issues = issuesOf(props.error, props.index, draft.type);
+  const issues = issuesOf(props.error, props.index);
 
   const close = (): void => {
     if (!props.busy) void discardDraft(dirty, props.onClose);
@@ -245,7 +250,7 @@ function parsePairs(text: string, separator: string): NameValue[] {
  * Sorts the server's issues by the field they name. The whole list was saved,
  * so their paths are `["mcpServers", index, field, line, …]`.
  */
-function issuesOf(error: unknown, index: number, kind: Kind): Issues {
+function issuesOf(error: unknown, index: number): Issues {
   if (error === undefined) return { byField: {}, general: [] };
   if (!(error instanceof ApiError) || error.issues.length === 0) {
     return { byField: {}, general: [messageOf(error)] };
@@ -254,8 +259,7 @@ function issuesOf(error: unknown, index: number, kind: Kind): Issues {
   const general: string[] = [];
   for (const issue of error.issues) {
     const [, server, field, line] = issue.path;
-    const shown =
-      server === index ? fieldsOf[kind].find((candidate) => candidate === field) : undefined;
+    const shown = server === index ? fields.find((candidate) => candidate === field) : undefined;
     if (shown === undefined) general.push(issue.message);
     // One issue per field at a time; the next save reports any other.
     else

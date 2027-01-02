@@ -1,5 +1,5 @@
 /** The Telegram connector: the bot's connection, and what the core asks of it. */
-import { Bot } from "grammy";
+import { Bot, GrammyError } from "grammy";
 import type { InlineKeyboardMarkup, Update } from "grammy/types";
 import type { TelegramConfig } from "../../config/env.js";
 import type { Access } from "../../core/access.js";
@@ -194,11 +194,19 @@ export class TelegramChannel implements MessagingChannel {
     const { api } = this.#bot;
     const { signal } = this.#stopped;
     for (let offset = 0; ; ) {
-      const ask = async (): Promise<Update[]> =>
-        await api.getUpdates(
-          { offset, timeout: pollSeconds, allowed_updates: allowedUpdates },
-          signal as Parameters<typeof api.getUpdates>[1],
-        );
+      const ask = async (): Promise<Update[]> => {
+        try {
+          return await api.getUpdates(
+            { offset, timeout: pollSeconds, allowed_updates: allowedUpdates },
+            signal as Parameters<typeof api.getUpdates>[1],
+          );
+        } catch (error) {
+          // Telegram itself says no more than "Unauthorized".
+          if (!(error instanceof GrammyError) || error.error_code !== 401) throw error;
+          const why = "it was revoked in BotFather, or the bot was logged out with logOut";
+          throw new Error(`Telegram refused the bot's token: ${why}`, { cause: error });
+        }
+      };
       // Another reader of the updates, a webhook or a refused token may go as it came: none ends Wirebot.
       for (const update of await untilAnswered(ask, () => false, signal, this.#logger)) {
         offset = update.update_id + 1;

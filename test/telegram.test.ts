@@ -1,8 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { type Api, HttpError } from "grammy";
 import type { Update } from "grammy/types";
+import type { ChannelParts } from "../src/channels/parts.js";
+import { TelegramChannel } from "../src/channels/telegram/channel.js";
 import { TelegramPoster } from "../src/channels/telegram/poster.js";
 import { TelegramReceiver } from "../src/channels/telegram/receiver.js";
+import type { TelegramConfig } from "../src/config/env.js";
 import type { Access } from "../src/core/access.js";
 import type { Inbox } from "../src/core/channel.js";
 import { Logger } from "../src/shared/logger.js";
@@ -26,6 +29,73 @@ describe("posting in Telegram", () => {
 });
 
 describe("what Telegram brings", () => {
+  it("is heard once each, whatever cuts a poll short, and a stop waits for no poll", async () => {
+    const refusal = (error_code: number, description: string) => () =>
+      Response.json({ ok: false, error_code, description }, { status: error_code });
+    const bring = (update_id: number) => () =>
+      Response.json({ ok: true, result: [{ update_id, edited_message: { message_id: 1 } }] });
+    const polls = [
+      bring(1),
+      refusal(409, "Conflict: terminated by other getUpdates request"),
+      bring(2),
+      refusal(502, "Bad Gateway"),
+      refusal(401, "Unauthorized"),
+      bring(3),
+    ];
+    const offsets: unknown[] = [];
+    const held = Promise.withResolvers<void>();
+    const telegram = Bun.serve({
+      port: 0,
+      async fetch(request) {
+        if (request.url.endsWith("/getMe")) {
+          return Response.json({ ok: true, result: { id: 9, username: "bot" } });
+        }
+        if (!request.url.endsWith("/getUpdates")) return Response.json({ ok: true, result: true });
+        offsets.push(((await request.json()) as { offset: number }).offset);
+        const answer = polls.shift();
+        if (answer !== undefined) return answer();
+        held.resolve();
+        return await new Promise<Response>(() => undefined);
+      },
+    });
+    const heard: number[] = [];
+    const warned: string[] = [];
+    const journal = {
+      hold: ({ update_id }: Update) => {
+        heard.push(update_id);
+        return () => undefined;
+      },
+      settled: async () => undefined,
+    };
+    const parts = {
+      access: {},
+      journal,
+      logger: {
+        info: () => undefined,
+        warn: (_message: string, { error }: { error: Error }) => void warned.push(error.message),
+      },
+    } as unknown as ChannelParts;
+    const config = { botToken: "9:x", apiBase: telegram.url.origin } as TelegramConfig;
+    const channel = new TelegramChannel(config, parts);
+    try {
+      await channel.start(
+        { settled: async () => undefined } as unknown as Inbox,
+        new AbortController().signal,
+      );
+      await held.promise;
+      await channel.stop();
+    } finally {
+      await telegram.stop(true);
+    }
+    expect(heard).toEqual([1, 2, 3]);
+    expect(offsets).toEqual([0, 2, 2, 3, 3, 3, 4]);
+    expect(warned).toEqual([
+      expect.stringContaining("terminated by other getUpdates request"),
+      expect.stringContaining("Bad Gateway"),
+      expect.stringContaining("revoked in BotFather"),
+    ]);
+  });
+
   it("keeps a group's album before a stop that comes while only its first item is there", async () => {
     const came: string[] = [];
     const taken: string[] = [];

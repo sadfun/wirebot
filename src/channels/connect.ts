@@ -1,7 +1,8 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Logger } from "../shared/logger.js";
 
-const firstPauseMs = 1_000;
+/** Most troubles pass in a moment. */
+const firstPauseMs = 250;
 const longestPauseMs = 60_000;
 /** One held for longer than a client's own tries take was heard: what broke it is new trouble, not more of the last. */
 const heldMs = 15_000;
@@ -26,7 +27,7 @@ export async function untilAnswered<T>(
       ending.throwIfAborted();
       if (isRefusal(error)) throw error;
       if (performance.now() - asked > heldMs) pauseMs = firstPauseMs;
-      logger.warn("The messenger does not answer; it is asked again after a pause", {
+      logger.warn("The messenger gave an error or no answer; it is asked again after a pause", {
         error,
         pauseMs,
       });
