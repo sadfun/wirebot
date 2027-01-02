@@ -5,21 +5,22 @@
 import { formatBytes } from "../../shared/text.js";
 import { oneLine, type SlackDirectory } from "./directory.js";
 import { mrkdwnToPlainText } from "./format.js";
-import {
-  mentionedIn,
-  replaceMentions,
-  type SlackAttachment,
-  type SlackFile,
-  type SlackMessage,
-} from "./message.js";
+import type { SlackAttachment, SlackFile, SlackMessage } from "./message.js";
+
+/** A person or a channel in a text. Slack often leaves the channel's name out: `<#C0123|>`. */
+const named = /<([@#])([A-Z0-9]+)(?:\|([^>]*))?>/gu;
 
 export async function plainWords(text: string, directory: SlackDirectory): Promise<string> {
+  const nameIn = async ([, sign, id = "", label = ""]: readonly string[]): Promise<string> => {
+    if (sign === "@") return `@${await directory.personName(id)}`;
+    return label === "" ? ((await directory.channelName(id)) ?? `#${id}`) : `#${label}`;
+  };
   const names = new Map(
     await Promise.all(
-      mentionedIn(text).map(async (id) => [id, await directory.personName(id)] as const),
+      [...text.matchAll(named)].map(async (match) => [match[0], await nameIn(match)] as const),
     ),
   );
-  return mrkdwnToPlainText(replaceMentions(text, (id) => `@${names.get(id) ?? id}`)).trim();
+  return mrkdwnToPlainText(text.replaceAll(named, (tag) => names.get(tag) ?? tag)).trim();
 }
 
 /** Messages forwarded with this one and an app's cards under it; not the previews of its links. */

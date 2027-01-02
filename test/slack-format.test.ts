@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { plainWords } from "../src/channels/slack/content.js";
+import type { SlackDirectory } from "../src/channels/slack/directory.js";
 import { escapeForMarkdownBlock, markdownToMrkdwn } from "../src/channels/slack/format.js";
 
 describe("an agent's Markdown in Slack", () => {
@@ -21,5 +23,20 @@ describe("an agent's Markdown in Slack", () => {
     expect(
       escapeForMarkdownBlock("<!channel> `a < b`\n```\na < b\n> ```\na < b\n```\n<!here>"),
     ).toBe("&lt;!channel> `a < b`\n```\na < b\n> ```\na < b\n```\n&lt;!here>");
+  });
+});
+
+describe("what a person writes in Slack", () => {
+  const directory = {
+    personName: async (id: string) => (id === "U1" ? "Ann" : id),
+    channelName: async (id: string) => (id === "C1" ? "#general" : undefined),
+  } as unknown as SlackDirectory;
+
+  test.each([
+    ["<@U1> and <@U2|bob>", "@Ann and @U2"],
+    ["<#C1|news>, <#C1|>, <#C1> and <#C2|>", "#news, #general, #general and #C2"],
+    ["<https://a.example|a &amp; b> <!here> &lt;3", "a & b (https://a.example) @here <3"],
+  ])("reads %j as %j", async (text, words) => {
+    expect(await plainWords(text, directory)).toBe(words);
   });
 });

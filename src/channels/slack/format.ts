@@ -136,7 +136,8 @@ export function escapeSlackEntities(text: string): string {
 
 /**
  * Decode the mrkdwn markup of an incoming Slack message into plain text for
- * the agent: entity escapes are reversed and `<...>` references become readable.
+ * the agent: entity escapes are reversed and links and calls become readable.
+ * The people and channels in it have their names already.
  */
 export function mrkdwnToPlainText(text: string): string {
   let result = text;
@@ -145,8 +146,6 @@ export function mrkdwnToPlainText(text: string): string {
     (_match, url: string, label: string) => (label.length === 0 ? url : `${label} (${url})`),
   );
   result = result.replaceAll(/<(https?:\/\/[^|>]+)>/gu, "$1");
-  result = result.replaceAll(/<#[A-Z0-9]+\|([^>]*)>/gu, "#$1");
-  result = result.replaceAll(/<@([A-Z0-9]+)>/gu, "@$1");
   result = result.replaceAll(
     /<!([a-z]+)(?:\|([^>]*))?>/gu,
     (_match, name: string, label?: string) =>
