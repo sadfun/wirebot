@@ -12,7 +12,7 @@ import type {
   ContentBlock,
   IdleStateUpdate,
   SessionUpdate,
-  ToolCallContent,
+  ToolCallUpdate,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { known } from "../acp/known.js";
 import type { OutboundStream, ProgressPlanStep, ProgressSnapshot } from "../core/channel.js";
@@ -78,7 +78,6 @@ export class ReplyView {
   /** As much of the reply as the stream was given. */
   #streamed = "";
   readonly #thoughts = new Map<string, string>();
-  readonly #tools = new Map<string, string>();
   /** Images by the message or tool call that holds them, replaced with it. */
   readonly #images = new Map<string, readonly ImageBlock[]>();
   #commentary = "";
@@ -139,8 +138,7 @@ export class ReplyView {
         }
         return;
       case "tool_call_update":
-        this.toolCall(event.toolCallId, event.title, event.content);
-        this.#work.apply(update);
+        this.toolCall(event);
         return;
       case "plan_update":
         this.setPlan(planSteps(event.plan));
@@ -297,11 +295,8 @@ export class ReplyView {
   }
 
   /** A tool call ends the reply so far: what came before it was commentary. */
-  private toolCall(
-    id: string,
-    title: string | null | undefined,
-    content: ToolCallContent[] | null | undefined,
-  ): void {
+  private toolCall(update: ToolCallUpdate): void {
+    const { toolCallId: id, content } = update;
     if (content != null) {
       this.#images.set(
         `tool:${id}`,
@@ -312,15 +307,14 @@ export class ReplyView {
         }),
       );
     }
-    if (!this.#tools.has(id) && this.#answer.size > 0) {
+    if (!this.#work.tools.has(id) && this.#answer.size > 0) {
       this.#lastWords = this.lastText();
       this.#commentary = previewText(this.answerText());
       this.#work.said(this.#commentary);
       this.#answer.clear();
       this.streamAnswer();
     }
-    if (title != null && title.length > 0) this.#tools.set(id, title);
-    else if (!this.#tools.has(id)) this.#tools.set(id, "Working");
+    this.#work.apply({ sessionUpdate: "tool_call_update", ...update });
     this.publish();
   }
 
@@ -369,7 +363,7 @@ export class ReplyView {
     const progress: ProgressSnapshot = {
       ...(summary === undefined ? {} : { summary }),
       ...(this.#commentary.length === 0 ? {} : { message: this.#commentary }),
-      actions: [...this.#tools.values()].map((label) => ({ label })),
+      actions: [...this.#work.tools.values()].map(({ title }) => ({ label: title || "Working" })),
       plan: this.#plan,
     };
     this.#stream.setProgress(progress);
