@@ -16,7 +16,7 @@ import {
 } from "react";
 import type { SharedSkill } from "../agents/shared.js";
 import type { ManagedSchedule } from "../automations/schedules.js";
-import { requestSchedules, requestSettings, requestSkills, requestUsage } from "./api.js";
+import { call } from "./api.js";
 import type { AgentUsage, SettingsView } from "./controller.js";
 import { type AsyncState, messageOf, useAsync } from "./shared.js";
 
@@ -68,9 +68,9 @@ export function AppDataProvider(props: AppDataProviderProps): ReactElement {
   const [settingsAttempt, setSettingsAttempt] = useState(0);
   const [skillsAttempt, setSkillsAttempt] = useState(0);
   const [schedulesAttempt, setSchedulesAttempt] = useState(0);
-  const settingsLoad = useAsync(requestSettings, [settingsAttempt]);
-  const skillsLoad = useAsync(requestSkills, [skillsAttempt]);
-  const schedulesLoad = useAsync(requestSchedules, [schedulesAttempt]);
+  const settingsLoad = useAsync(() => call("settings"), [settingsAttempt]);
+  const skillsLoad = useAsync(() => call("skills"), [skillsAttempt]);
+  const schedulesLoad = useAsync(() => call("schedules"), [schedulesAttempt]);
   // Local edits win over the load they were based on; a reload replaces them.
   const [settingsOverride, setSettingsOverride] = useState<Override<SettingsView>>();
   const [schedulesOverride, setSchedulesOverride] =
@@ -171,7 +171,7 @@ function useUsage(): UsageState {
   const refresh = useCallback(async (showRefreshing = true): Promise<void> => {
     if (showRefreshing) setRefreshing(true);
     try {
-      const value = await requestUsage();
+      const value = await call("usage");
       setState({ value, checkedAt: new Date() });
     } catch (error) {
       setState((previous) => ({ ...previous, error: messageOf(error) }));

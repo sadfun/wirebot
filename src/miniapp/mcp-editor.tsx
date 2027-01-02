@@ -255,22 +255,20 @@ function parsePairs(text: string, separator: string): NameValue[] {
 }
 
 /**
- * Sorts the server's issues by the field they name. Paths read
- * `mcpServers.<index>.<field>[.<line>…]`, as the whole list was saved.
+ * Sorts the server's issues by the field they name. The whole list was saved,
+ * so their paths are `["mcpServers", index, field, line, …]`.
  */
 function issuesOf(error: unknown, index: number, kind: Kind): Issues {
   if (error === undefined) return { byField: {}, general: [] };
-  if (!(error instanceof ApiError) || error.issues === undefined || error.issues.length === 0) {
+  if (!(error instanceof ApiError) || error.issues.length === 0) {
     return { byField: {}, general: [messageOf(error)] };
   }
-  const prefix = `mcpServers.${index}.`;
   const byField: Partial<Record<keyof Draft, string>> = {};
   const general: string[] = [];
   for (const issue of error.issues) {
-    const [field, line] = issue.path.startsWith(prefix)
-      ? issue.path.slice(prefix.length).split(".")
-      : [];
-    const shown = fieldsOf[kind].find((candidate) => candidate === field);
+    const [, server, field, line] = issue.path;
+    const shown =
+      server === index ? fieldsOf[kind].find((candidate) => candidate === field) : undefined;
     if (shown === undefined) general.push(issue.message);
     // One issue per field at a time; the next save reports any other.
     else

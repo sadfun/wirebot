@@ -10,7 +10,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { SharedSkill } from "../agents/shared.js";
 import type { SkillDirectory, SkillDirectoryEntry, SkillFile } from "../agents/skill-browser.js";
-import { requestSkillResource } from "./api.js";
+import { call } from "./api.js";
 import { cn } from "./cn.js";
 import { useAppData } from "./data.js";
 import { Sheet } from "./dialogs.js";
@@ -239,7 +239,7 @@ function useDirectoryCache(skill: string): {
   const load = useCallback(
     (path: string): void => {
       setDirectories((current) => (current.has(path) ? current : new Map(current).set(path, {})));
-      void requestSkillResource(skill, path)
+      void call("skillResource", { skill, path })
         .then((resource) => {
           if (resource.type !== "directory") throw new Error("This path is not a directory.");
           if (skillRef.current !== skill) return;
@@ -258,7 +258,7 @@ function useDirectoryCache(skill: string): {
 
 function useSkillDocument(skill: string): AsyncState<SkillFile> {
   return useAsync(async (): Promise<SkillFile> => {
-    const resource = await requestSkillResource(skill, "SKILL.md");
+    const resource = await call("skillResource", { skill, path: "SKILL.md" });
     if (resource.type !== "file" || resource.encoding !== "utf8") {
       throw new Error("SKILL.md is not a readable text file.");
     }
@@ -271,7 +271,7 @@ function useSkillFile(skill: string, path: string | undefined): AsyncState<Skill
     path === undefined
       ? undefined
       : async (): Promise<SkillFile> => {
-          const resource = await requestSkillResource(skill, path);
+          const resource = await call("skillResource", { skill, path });
           if (resource.type !== "file") throw new Error("This path is not a file.");
           return resource;
         },

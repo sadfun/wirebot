@@ -11,7 +11,7 @@ import { Check, ChevronDown } from "lucide-react";
 import { type ReactElement, useState } from "react";
 import type { SettingField } from "../agents/settings.js";
 import { commandText } from "../core/command-text.js";
-import { requestFieldUpdate } from "./api.js";
+import { call } from "./api.js";
 import { cn } from "./cn.js";
 import type { SettingsView } from "./controller.js";
 import { useAppData } from "./data.js";
@@ -45,7 +45,7 @@ export function NewChatDefaults({ settings }: { readonly settings: SettingsView 
     setSaving({ key: field.key, choice });
     setErrors(({ [field.key]: _previous, ...others }) => others);
     try {
-      data.setSettings(await requestFieldUpdate(field.key, choice));
+      data.setSettings(await call("setField", { key: field.key, value: choice }));
       notifyHaptic("success");
     } catch (error) {
       setErrors((current) => ({ ...current, [field.key]: messageOf(error) }));

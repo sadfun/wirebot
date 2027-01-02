@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { type ReactElement, type ReactNode, useState } from "react";
 import { AccessPage } from "./access-page.js";
-import { requestSettingsUpdate } from "./api.js";
+import { call } from "./api.js";
 import type { SettingsView } from "./controller.js";
 import { useAppData } from "./data.js";
 import {
@@ -288,7 +288,7 @@ function RemoteContextToggle({ icon }: { readonly icon?: boolean }): ReactElemen
     setPending(next);
     setError(undefined);
     try {
-      data.setSettings(await requestSettingsUpdate({ remoteClientContext: next }));
+      data.setSettings(await call("updateSettings", { remoteClientContext: next }));
       notifyHaptic("success");
     } catch (changeError) {
       setError(messageOf(changeError));

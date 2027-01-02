@@ -7,7 +7,7 @@
 import { Globe, Plus, SquareTerminal } from "lucide-react";
 import { type ReactElement, useState } from "react";
 import type { McpServerSetting } from "../core/settings-store.js";
-import { requestSettingsUpdate } from "./api.js";
+import { call } from "./api.js";
 import { useAppData } from "./data.js";
 import { ConfirmDialog } from "./dialogs.js";
 import { McpServerEditor } from "./mcp-editor.js";
@@ -36,11 +36,11 @@ export function McpServers({
     setError(undefined);
   };
   /** Saves the whole list; the open editor or dialog closes once the server takes it. */
-  const save = async (next: readonly McpServerSetting[], done: string): Promise<void> => {
+  const save = async (next: McpServerSetting[], done: string): Promise<void> => {
     setBusy(true);
     setError(undefined);
     try {
-      data.setSettings(await requestSettingsUpdate({ mcpServers: next }));
+      data.setSettings(await call("updateSettings", { mcpServers: next }));
       notifyHaptic("success");
       setNotice(done);
       setOpen(undefined);

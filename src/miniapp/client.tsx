@@ -18,7 +18,7 @@ if (loginToken === null && launch.has("tgWebAppData")) {
 }
 // These modules read Telegram's SDK at import time.
 const { SettingsApp, SignIn } = await import("./app.js");
-const { ApiError, exchangeLogin, logoutBrowser, requestSession } = await import("./api.js");
+const { ApiError, call, signIn, signOut: endSession } = await import("./api.js");
 const { paintTelegramChrome, webApp } = await import("./telegram.js");
 const element = document.getElementById("root");
 if (element === null) throw new Error("Wirebot root element is missing");
@@ -66,7 +66,7 @@ const showSignIn = (error?: string): void => {
 };
 
 async function signOut(): Promise<void> {
-  await logoutBrowser();
+  await endSession();
   showSignIn();
 }
 
@@ -89,8 +89,8 @@ if (webApp !== undefined) {
     </div>,
   );
   try {
-    if (loginToken !== null) await exchangeLogin(loginToken);
-    showApp((await requestSession()).provider);
+    if (loginToken !== null) await signIn(loginToken);
+    showApp((await call("session")).provider);
   } catch (error) {
     const signedOut = loginToken === null && error instanceof ApiError && error.status === 401;
     showSignIn(signedOut ? undefined : error instanceof Error ? error.message : "Sign-in failed.");

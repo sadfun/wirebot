@@ -2,7 +2,7 @@
 import { Trash2 } from "lucide-react";
 import { type ReactElement, useCallback, useState } from "react";
 import type { ManagedSchedule } from "../automations/schedules.js";
-import { requestCreateSchedule, requestDeleteSchedule, requestUpdateSchedule } from "./api.js";
+import { call } from "./api.js";
 import { ConfirmDialog } from "./dialogs.js";
 import { BottomBar, ContentHeader, Screen, ScreenBody, SubpageHeader } from "./layout.js";
 import { navigate, type Route } from "./route.js";
@@ -83,8 +83,9 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
       };
       const schedule =
         existing === undefined
-          ? await requestCreateSchedule({ ...values, idempotency_key: attempt })
-          : await requestUpdateSchedule(existing.id, {
+          ? await call("createSchedule", { ...values, idempotency_key: attempt })
+          : await call("updateSchedule", {
+              id: existing.id,
               ...values,
               expected_revision: existing.revision,
             });
@@ -210,7 +211,7 @@ function DeleteDialog({ schedule, onClose, onDeleted }: DeleteDialogProps): Reac
     setBusy(true);
     setError(undefined);
     try {
-      await requestDeleteSchedule(schedule.id);
+      await call("deleteSchedule", { id: schedule.id });
       notifyHaptic("success");
       onClose();
       onDeleted(schedule);

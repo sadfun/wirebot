@@ -7,7 +7,7 @@
 import { RotateCw } from "lucide-react";
 import { type ReactElement, useState } from "react";
 import { commandText } from "../core/command-text.js";
-import { requestRestartAgents } from "./api.js";
+import { call } from "./api.js";
 import type { AgentView } from "./controller.js";
 import { useAppData } from "./data.js";
 import { ConfirmDialog } from "./dialogs.js";
@@ -78,7 +78,7 @@ function RestartAgents(): ReactElement {
   const run = async (): Promise<void> => {
     setRestart({ state: "restarting" });
     try {
-      await requestRestartAgents();
+      await call("restartAgents");
       setRestart({ state: "done" });
       notifyHaptic("success");
     } catch (error) {

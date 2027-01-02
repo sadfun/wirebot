@@ -3,19 +3,15 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ZodError, z } from "zod";
-import { webCreateSchema, webUpdateSchema } from "../automations/operations.js";
-import type { Schedules } from "../automations/schedules.js";
 import type { TelegramPlace } from "../channels/telegram/place.js";
 import {
   telegramConversationKey,
   telegramDeliveryTarget,
 } from "../channels/telegram/references.js";
 import { BridgeError } from "../shared/errors.js";
-import type { Logger } from "../shared/logger.js";
-import type { AccessController } from "./access.js";
 import { validateTelegramInitData } from "./auth.js";
 import { type AppPrincipal, type BrowserAuth, sessionLifetimeMs } from "./browser-auth.js";
-import type { MiniAppController } from "./controller.js";
+import { type WebCallsOptions, webCalls } from "./calls.js";
 
 const MAX_REQUEST_BYTES = 128 * 1_024;
 const MAX_AUTH_AGE_SECONDS = 60 * 60;
@@ -54,21 +50,21 @@ function staticAssetFor(pathname: string): StaticAsset | undefined {
   return staticAssets.get(pathname) ?? (appRoutePattern.test(pathname) ? htmlAsset : undefined);
 }
 
-export interface MiniAppServerOptions {
+export interface MiniAppServerOptions extends WebCallsOptions {
   readonly host: string;
   readonly port: number;
   readonly browserAuth: BrowserAuth;
   /** The bot whose button opens the Mini App. */
   readonly telegramBotToken: string | undefined;
-  readonly controller: MiniAppController;
-  readonly access: AccessController;
-  readonly schedules: Pick<Schedules, "list" | "create" | "update" | "delete">;
-  readonly logger: Logger;
   readonly assetDirectory?: string;
 }
 
+/** A call as the server makes it: what came is not checked yet, which each call does itself. */
+type Call = (person: AppPrincipal, input: unknown) => unknown;
+
 export class MiniAppServer {
   private readonly options: MiniAppServerOptions;
+  readonly #calls: ReadonlyMap<string, Call>;
   readonly #server: Server;
   readonly #assetDirectory: string;
   readonly #assetCache = new Map<string, Buffer>();
@@ -76,6 +72,7 @@ export class MiniAppServer {
 
   public constructor(options: MiniAppServerOptions) {
     this.options = options;
+    this.#calls = new Map(Object.entries(webCalls(options)) as [string, Call][]);
     this.#assetDirectory =
       options.assetDirectory ??
       fileURLToPath(new URL("../../dist/miniapp/public", import.meta.url));
@@ -169,7 +166,7 @@ export class MiniAppServer {
       return;
     }
 
-    if (url.pathname === "/api/auth/exchange") {
+    if (url.pathname === "/api/login") {
       this.requireBrowserRequest(request);
       if (request.method !== "POST") {
         this.methodNotAllowed(response, "POST");
@@ -185,7 +182,7 @@ export class MiniAppServer {
       return;
     }
 
-    if (url.pathname === "/api/auth/logout") {
+    if (url.pathname === "/api/logout") {
       this.requireBrowserRequest(request);
       if (request.method !== "POST") {
         this.methodNotAllowed(response, "POST");
@@ -197,167 +194,18 @@ export class MiniAppServer {
       return;
     }
 
-    const scope = await this.authenticate(request);
-
-    if (url.pathname === "/api/auth/session") {
-      if (request.method !== "GET") {
-        this.methodNotAllowed(response, "GET");
-        return;
-      }
-      this.sendJson(response, 200, { provider: scope.owner.provider });
+    const person = await this.authenticate(request);
+    // After the sign-in, so that nobody else learns which calls there are.
+    const call = this.#calls.get(url.pathname.slice("/api/".length));
+    if (call === undefined) {
+      this.sendError(response, 404, "Not found");
       return;
     }
-
-    const controller = this.options.controller;
-
-    if (url.pathname === "/api/settings") {
-      if (request.method === "GET") {
-        this.sendJson(response, 200, await controller.view());
-        return;
-      }
-      if (request.method === "PUT") {
-        this.sendJson(response, 200, await controller.updateWirebot(await this.readJson(request)));
-        return;
-      }
-      this.methodNotAllowed(response, "GET, PUT");
-      return;
-    }
-
-    if (url.pathname === "/api/settings/field") {
-      if (request.method === "PUT") {
-        this.sendJson(response, 200, await controller.setField(await this.readJson(request)));
-        return;
-      }
-      this.methodNotAllowed(response, "PUT");
-      return;
-    }
-
-    if (url.pathname === "/api/skills") {
-      if (request.method === "GET") {
-        this.sendJson(response, 200, { skills: await controller.skills() });
-        return;
-      }
-      this.methodNotAllowed(response, "GET");
-      return;
-    }
-
-    if (url.pathname === "/api/skills/resource") {
-      if (request.method === "GET") {
-        const skill = url.searchParams.get("skill");
-        if (skill === null || skill.length === 0) {
-          throw new BridgeError("A skill name is required.", "INVALID");
-        }
-        const path = url.searchParams.get("path") ?? "";
-        this.sendJson(response, 200, await controller.skillResource(skill, path));
-        return;
-      }
-      this.methodNotAllowed(response, "GET");
-      return;
-    }
-
-    if (url.pathname === "/api/usage") {
-      if (request.method === "GET") {
-        this.sendJson(response, 200, { agents: await controller.usage() });
-        return;
-      }
-      this.methodNotAllowed(response, "GET");
-      return;
-    }
-
-    if (url.pathname === "/api/schedules" || url.pathname.startsWith("/api/schedules/")) {
-      await this.handleSchedules(request, response, scope, url.pathname);
-      return;
-    }
-
-    if (url.pathname === "/api/access") {
-      const { access } = this.options;
-      if (request.method === "POST") access.letIn(await this.readJson(request));
-      else if (request.method === "DELETE") access.shutOut(await this.readJson(request));
-      else if (request.method !== "GET") {
-        this.methodNotAllowed(response, "GET, POST, DELETE");
-        return;
-      }
-      this.sendJson(response, 200, await access.view());
-      return;
-    }
-
-    if (url.pathname === "/api/access/ask") {
-      if (request.method === "POST") {
-        const ask = await this.options.access.ask(await this.readJson(request));
-        this.sendJson(response, 200, { request: ask });
-        return;
-      }
+    if (request.method !== "POST") {
       this.methodNotAllowed(response, "POST");
       return;
     }
-
-    if (url.pathname === "/api/access/search") {
-      if (request.method === "GET") {
-        const messenger = url.searchParams.get("messenger") ?? "";
-        const words = url.searchParams.get("words") ?? "";
-        const found = await this.options.access.search(messenger, words.slice(0, 200));
-        this.sendJson(response, 200, { found });
-        return;
-      }
-      this.methodNotAllowed(response, "GET");
-      return;
-    }
-
-    if (url.pathname === "/api/agents/restart") {
-      if (request.method === "POST") {
-        // Agents restart once their running turns finish, which can outlast a request.
-        void controller.restartAgents().catch((error: unknown) => {
-          this.options.logger.error("Restarting the providers failed", error);
-        });
-        this.sendJson(response, 202, { restarting: true });
-        return;
-      }
-      this.methodNotAllowed(response, "POST");
-      return;
-    }
-
-    this.sendError(response, 404, "Not found");
-  }
-
-  /** The schedules of every chat; one made here speaks in the person's own chat with the bot. */
-  private async handleSchedules(
-    request: IncomingMessage,
-    response: ServerResponse,
-    scope: AppPrincipal,
-    pathname: string,
-  ): Promise<void> {
-    const { schedules } = this.options;
-    if (pathname === "/api/schedules") {
-      if (request.method === "GET") {
-        this.sendJson(response, 200, { schedules: schedules.list() });
-        return;
-      }
-      if (request.method === "POST") {
-        const { idempotency_key: attempt, ...input } = webCreateSchema.parse(
-          await this.readJson(request),
-        );
-        this.sendJson(response, 201, { schedule: schedules.create(input, scope, attempt) });
-        return;
-      }
-      this.methodNotAllowed(response, "GET, POST");
-      return;
-    }
-
-    const id = scheduleIdFromPath(pathname);
-    if (request.method === "PATCH") {
-      const { expected_revision: revision, ...changes } = webUpdateSchema.parse(
-        await this.readJson(request),
-      );
-      const schedule = schedules.update(id, changes, revision);
-      this.sendJson(response, 200, { schedule });
-      return;
-    }
-    if (request.method === "DELETE") {
-      schedules.delete(id);
-      this.sendJson(response, 200, { deleted: true, id });
-      return;
-    }
-    this.methodNotAllowed(response, "PATCH, DELETE");
+    this.sendJson(response, 200, (await call(person, await this.readJson(request))) ?? null);
   }
 
   private async authenticate(request: IncomingMessage): Promise<AppPrincipal> {
@@ -480,7 +328,10 @@ export class MiniAppServer {
 
   private handleError(response: ServerResponse, error: unknown): void {
     if (error instanceof ZodError) {
-      const issues = normalizeZodIssues(error);
+      const issues: ValidationIssue[] = error.issues.map(({ path, message }) => ({
+        path,
+        message,
+      }));
       this.sendJson(response, 400, { error: "Invalid request", issues });
       return;
     }
@@ -509,29 +360,8 @@ function telegramScheduleScope(userId: number): AppPrincipal {
   };
 }
 
-function scheduleIdFromPath(pathname: string): string {
-  const encoded = pathname.slice("/api/schedules/".length);
-  if (encoded.length === 0 || encoded.includes("/")) {
-    throw new BridgeError("Schedule not found", "NOT_FOUND");
-  }
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(encoded);
-  } catch {
-    throw new BridgeError("Invalid schedule ID", "INVALID");
-  }
-  return z.string().trim().min(1).max(256).parse(decoded);
-}
-
 /** A rejected field, as the Mini App shows it beside the field. */
 export interface ValidationIssue {
-  readonly path: string;
+  readonly path: readonly PropertyKey[];
   readonly message: string;
-}
-
-function normalizeZodIssues(error: ZodError): ValidationIssue[] {
-  return error.issues.map((issue) => ({
-    path: issue.path.map((segment) => String(segment)).join("."),
-    message: issue.message,
-  }));
 }

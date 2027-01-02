@@ -8,7 +8,6 @@ import type {
   AuthStatusResponse,
   QuotaPool,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
-import { z } from "zod";
 import type { Agents } from "../agents/registry.js";
 import type { AgentSettings, SettingField } from "../agents/settings.js";
 import { type SharedSkill, sharedSkills } from "../agents/shared.js";
@@ -43,16 +42,11 @@ export interface AgentUsage {
   readonly error?: string;
 }
 
-const fieldUpdateSchema = z.strictObject({
-  key: z.string().min(1).max(200),
-  value: z.string().min(1).max(200).nullable(),
-});
-
 /** The parts of Wirebot's settings the Mini App edits directly. */
-const wirebotUpdateSchema = z.strictObject({
-  remoteClientContext: z.boolean().optional(),
-  mcpServers: z.array(z.unknown()).optional(),
-});
+interface WirebotUpdate {
+  readonly remoteClientContext?: boolean | undefined;
+  readonly mcpServers?: readonly McpServerSetting[] | undefined;
+}
 
 export class MiniAppController {
   readonly #agents: Agents;
@@ -93,14 +87,18 @@ export class MiniAppController {
     };
   }
 
-  public async setField(input: unknown): Promise<SettingsView> {
-    const { key, value } = fieldUpdateSchema.parse(input);
+  public async setField({
+    key,
+    value,
+  }: {
+    readonly key: string;
+    readonly value: string | null;
+  }): Promise<SettingsView> {
     await this.#settings.set(key, value ?? undefined);
     return await this.view();
   }
 
-  public async updateWirebot(input: unknown): Promise<SettingsView> {
-    const update = wirebotUpdateSchema.parse(input);
+  public async updateWirebot(update: WirebotUpdate): Promise<SettingsView> {
     this.#store.update((current) => ({ ...current, ...update }));
     // Open chats take up MCP servers that changed, those at work once they are done.
     this.#sessions.refresh();

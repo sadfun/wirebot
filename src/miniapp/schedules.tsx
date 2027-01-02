@@ -7,7 +7,7 @@ import { CalendarClock, Clock, HeartPulse, Hourglass, MessageSquare, Plus } from
 import { type ReactElement, useState } from "react";
 import { chatWords, inOrder } from "../automations/listing.js";
 import type { ManagedSchedule } from "../automations/schedules.js";
-import { requestUpdateSchedule } from "./api.js";
+import { call } from "./api.js";
 import { cn } from "./cn.js";
 import { useAppData } from "./data.js";
 import {
@@ -54,7 +54,8 @@ export function SchedulesTab(): ReactElement {
     const status = schedule.status === "active" ? "paused" : "active";
     setBusyId(schedule.id);
     try {
-      const updated = await requestUpdateSchedule(schedule.id, {
+      const updated = await call("updateSchedule", {
+        id: schedule.id,
         expected_revision: schedule.revision,
         status,
       });
