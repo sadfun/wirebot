@@ -20,7 +20,7 @@ class RecordingDraftStream extends DraftReplyStream {
   readonly #limit: number;
 
   public constructor(limit = 100) {
-    super(new Logger("error"), "Test", 1_500);
+    super(new Logger("error"), "Test", 1_500, (error) => String(error).includes("away"));
     this.#limit = limit;
   }
 
@@ -93,18 +93,23 @@ describe("DraftReplyStream", () => {
     expect(stream.updates).toEqual([]);
   });
 
-  it("shows the next progress when the first could not be posted", async () => {
-    const stream = new RecordingDraftStream();
-    stream.initialPost = Promise.reject(new Error("no answer"));
+  it("shows the next progress when the first surely was not posted, and none when it may have been", async () => {
+    for (const [failure, shown] of [
+      ["away", ["▌ Reading"]],
+      ["no answer", []],
+    ] as const) {
+      const stream = new RecordingDraftStream();
+      stream.initialPost = Promise.reject(new Error(failure));
 
-    stream.show(thinking);
-    await Bun.sleep(1);
-    stream.initialPost = Promise.resolve("message-2");
-    stream.show({ ...thinking, summary: "Reading" });
-    await stream.complete("Finished");
+      stream.show(thinking);
+      await Bun.sleep(1);
+      stream.initialPost = Promise.resolve("message-2");
+      stream.show({ ...thinking, summary: "Reading" });
+      await stream.complete("Finished");
 
-    expect(stream.posts).toEqual(["▌ Thinking…", "▌ Reading", "Finished"]);
-    expect(stream.deletions).toEqual(["message-2"]);
+      expect(stream.posts).toEqual(["▌ Thinking…", ...shown, "Finished"]);
+      expect(stream.deletions).toEqual(shown.map(() => "message-2"));
+    }
   });
 
   it("deletes progress when a turn ends without an answer", async () => {

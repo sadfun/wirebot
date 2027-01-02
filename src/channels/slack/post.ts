@@ -14,9 +14,9 @@ import type {
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { encodeCommandAction } from "../command-actions.js";
-import { answerPauses, patiently } from "../patience.js";
+import { Patience } from "../patience.js";
 import { postReply } from "../post-reply.js";
-import { isFormRefused, isRefusal, type SlackApi, type SlackBody, type SlackPlace } from "./api.js";
+import { isAway, isFormRefused, type SlackApi, type SlackBody, type SlackPlace } from "./api.js";
 import { buttonRow, label, section } from "./blocks.js";
 import {
   escapeForMarkdownBlock,
@@ -45,7 +45,7 @@ export class SlackPoster {
   readonly #api: SlackApi;
   readonly #place: SlackPlace;
   readonly #logger: Logger;
-  readonly #pauses = answerPauses();
+  readonly #patience = new Patience();
 
   public constructor(api: SlackApi, place: SlackPlace, logger: Logger) {
     this.#api = api;
@@ -144,11 +144,8 @@ export class SlackPoster {
   }
 
   private async postBody(body: SlackBody): Promise<Posted> {
-    const ts = await patiently(
-      async () => await this.#api.postMessage(this.#place, body),
-      (error) => !isRefusal(error),
-      this.#pauses,
-    );
+    const post = async (): Promise<string> => await this.#api.postMessage(this.#place, body);
+    const ts = await this.#patience.do(post, isAway);
     return { ts, body };
   }
 }
