@@ -124,10 +124,12 @@ export function Avatar({
   id,
   name,
   size,
+  className,
 }: {
   readonly id: string;
   readonly name: string;
   readonly size?: "m" | "l";
+  readonly className?: string;
 }): ReactElement {
   const Mark = providerMarks[id];
   if (Mark !== undefined) {
@@ -141,7 +143,10 @@ export function Avatar({
   for (const character of id) sum += character.charCodeAt(0);
   const tone = avatarTones[sum % avatarTones.length] ?? "blue";
   return (
-    <span className={cn("avatar", `tone-${tone}`, size === "l" && "avatar-l")} aria-hidden="true">
+    <span
+      className={cn("avatar", `tone-${tone}`, size === "l" && "avatar-l", className)}
+      aria-hidden="true"
+    >
       {monogram(name)}
     </span>
   );

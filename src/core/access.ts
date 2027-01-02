@@ -35,6 +35,8 @@ export interface Directory {
   search(words: string): Promise<readonly Known[]>;
   /** How they are known now; undefined when the messenger does not show them to the bot. */
   lookUp(subject: Subject): Promise<Known | undefined>;
+  /** Prepare the messenger's own window for the owner to choose in; resolves with what opens it. */
+  askOwner?(kind: RuleKind): Promise<string>;
 }
 
 /** One messenger's rules, as its connector asks about them. */
@@ -42,6 +44,8 @@ export interface Admission {
   readonly owner: string | undefined;
   has(kind: RuleKind, id: string): boolean;
   met(known: Known): void;
+  /** Let in whom the owner chose in the messenger itself. */
+  letIn(known: Known): void;
 }
 
 const metLimit = 500;
@@ -112,6 +116,7 @@ export class Access {
       owner: this.ownerOf(messenger),
       has: (kind, id) => this.has(messenger, { kind, id }),
       met: (known) => this.note(messenger, known),
+      letIn: (known) => this.letIn(messenger, known),
     };
   }
 

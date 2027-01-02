@@ -7,7 +7,7 @@ import type { SharedSkill } from "../agents/shared.js";
 import type { SkillResource } from "../agents/skill-browser.js";
 import type { WebCreate, WebUpdate } from "../automations/operations.js";
 import type { ManagedSchedule } from "../automations/schedules.js";
-import type { Known } from "../core/access.js";
+import type { Known, RuleKind } from "../core/access.js";
 import type { McpServerSetting } from "../core/settings-store.js";
 import type { AccessView } from "./access.js";
 import type { AgentUsage, SettingsView } from "./controller.js";
@@ -111,6 +111,12 @@ export async function changeAccess(
 ): Promise<AccessView> {
   const init = { method, ...jsonBody({ messenger, kind, id, name }) };
   return (await requestJson("/api/access", init)) as AccessView;
+}
+
+/** What opens the messenger's own window to choose in. */
+export async function requestAccessAsk(messenger: string, kind: RuleKind): Promise<string> {
+  const init = { method: "POST", ...jsonBody({ messenger, kind }) };
+  return ((await requestJson("/api/access/ask", init)) as { readonly request: string }).request;
 }
 
 export async function requestAccessSearch(

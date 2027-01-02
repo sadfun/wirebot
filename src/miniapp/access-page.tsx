@@ -1,13 +1,15 @@
-/** The Access page: each messenger's owner, whom they let in, and a search for whom to let in besides. */
+/** The Access page: each messenger's owner, whom they let in, and a field to let in more. */
 import { Building2, Hash, MessagesSquare, Server, UserPlus, X } from "lucide-react";
-import { type ReactElement, useEffect, useState } from "react";
-import type { Known, RuleKind } from "../core/access.js";
+import { type KeyboardEvent, type ReactElement, useEffect, useRef, useState } from "react";
+import { isSame, type Known, type RuleKind } from "../core/access.js";
+import { sleep } from "../shared/async.js";
 import { capitalize } from "../shared/text.js";
 import type { AccessView, MessengerAccess } from "./access.js";
-import { changeAccess, requestAccess, requestAccessSearch } from "./api.js";
+import { changeAccess, requestAccess, requestAccessAsk, requestAccessSearch } from "./api.js";
 import { ConfirmDialog } from "./dialogs.js";
+import { useDesktop } from "./layout.js";
 import { messageOf, useAsync } from "./shared.js";
-import { notifyHaptic } from "./telegram.js";
+import { askInTelegram, canAskInTelegram, notifyHaptic } from "./telegram.js";
 import {
   Avatar,
   Badge,
@@ -24,13 +26,15 @@ import {
   Spinner,
 } from "./ui.js";
 
-const kindNames: Readonly<Record<RuleKind, string>> = {
-  person: "people",
-  chat: "groups",
-  channel: "channels",
-  server: "servers",
-  workspace: "the workspace",
+/** What each kind is called, and whom letting one in lets in. */
+const kindWords: Readonly<Record<RuleKind, { readonly name: string; readonly effect: string }>> = {
+  person: { name: "people", effect: "Wherever they write to the bot" },
+  chat: { name: "groups", effect: "Everyone in the group" },
+  channel: { name: "channels", effect: "Everyone in the channel, guests too" },
+  server: { name: "servers", effect: "Everyone on the server, in all its channels" },
+  workspace: { name: "the workspace", effect: "Every full member, in channels and direct chats" },
 };
+const isWide = ({ kind }: Known): boolean => kind === "server" || kind === "workspace";
 const searchHints: Readonly<Record<string, string>> = {
   telegram: "Search people and groups the bot has seen, or enter a user ID.",
   discord: "Enter the start of a name on a shared server, or a user ID.",
@@ -92,21 +96,25 @@ interface MessengerSectionProps {
 }
 
 function MessengerSection({ access, busy, change }: MessengerSectionProps): ReactElement {
-  const { messenger, owner, rules } = access;
-  const [adding, setAdding] = useState(false);
+  const { messenger, owner, kinds, rules } = access;
+  /** Taken off the list here; they stay in sight, to be put back, until the page is left. */
+  const [taken, setTaken] = useState<readonly Known[]>([]);
+  const out = taken.filter((known) => !rules.some((rule) => isSame(rule, known)));
+  const shown = [...rules, ...out.map((known) => ({ ...known, fixed: false }))].toSorted(
+    (left, right) =>
+      kinds.indexOf(left.kind) - kinds.indexOf(right.kind) || left.name.localeCompare(right.name),
+  );
+  const takeOut = (rule: Known): void => {
+    setTaken([...out, rule]);
+    void change(() => changeAccess("DELETE", messenger, rule));
+  };
   return (
     <section className="section">
-      <SectionLabel
-        action={
-          <Button variant="plain" size="s" onClick={() => setAdding(!adding)}>
-            {adding ? undefined : <UserPlus aria-hidden="true" />}
-            {adding ? "Done" : "Let in"}
-          </Button>
-        }
-      >
-        {capitalize(messenger)}
-      </SectionLabel>
-      {adding ? <LetIn access={access} busy={busy} change={change} /> : undefined}
+      <SectionLabel>{capitalize(messenger)}</SectionLabel>
+      <Finder access={access} busy={busy} change={change} />
+      {canAskInTelegram && messenger === "telegram" ? (
+        <TelegramWindow access={access} busy={busy} change={change} />
+      ) : undefined}
       <Group>
         {owner === undefined ? (
           <Row
@@ -121,36 +129,56 @@ function MessengerSection({ access, busy, change }: MessengerSectionProps): Reac
             after={<Badge tone="accent">Owner</Badge>}
           />
         )}
-        {rules.map(({ fixed, ...rule }) => (
-          <Row
-            key={`${rule.kind} ${rule.id}`}
-            before={<Face known={rule} />}
-            label={rule.name}
-            detail={rule.detail}
-            after={
-              fixed ? (
-                <Badge>Set in .env</Badge>
-              ) : (
-                <Button
-                  variant="plain"
-                  size="s"
-                  aria-label={`Remove ${rule.name}`}
-                  disabled={busy}
-                  onClick={() => void change(() => changeAccess("DELETE", messenger, rule))}
-                >
-                  <X aria-hidden="true" />
-                </Button>
-              )
-            }
-          />
-        ))}
+        {shown.map(({ fixed, ...rule }) => {
+          const isOut = out.some((known) => isSame(rule, known));
+          const effect = rule.kind === "person" ? undefined : kindWords[rule.kind].effect;
+          const facts = [rule.detail, effect].filter(Boolean).join(" · ") || undefined;
+          return (
+            <Row
+              key={`${rule.kind} ${rule.id}`}
+              tone={isOut ? "muted" : undefined}
+              before={<Face known={rule} />}
+              label={rule.name}
+              detail={isOut ? "Not let in any more" : facts}
+              after={
+                fixed ? (
+                  <Badge>Set in .env</Badge>
+                ) : isOut ? (
+                  <Button
+                    variant="secondary"
+                    size="s"
+                    aria-label={`Let ${rule.name} in again`}
+                    disabled={busy}
+                    onClick={() => void change(() => changeAccess("POST", messenger, rule))}
+                  >
+                    Undo
+                  </Button>
+                ) : (
+                  <Button
+                    variant="plain"
+                    size="s"
+                    aria-label={`Remove ${rule.name}`}
+                    disabled={busy}
+                    onClick={() => takeOut(rule)}
+                  >
+                    <X aria-hidden="true" />
+                  </Button>
+                )
+              }
+            />
+          );
+        })}
       </Group>
     </section>
   );
 }
 
-function LetIn({ access, busy, change }: MessengerSectionProps): ReactElement {
+/** The field that finds whom to let in: they come up below it, by kind, the likely ones before any typing. */
+function Finder({ access, busy, change }: MessengerSectionProps): ReactElement {
   const { messenger, kinds, rules } = access;
+  const desktop = useDesktop();
+  const finder = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
   const [words, setWords] = useState("");
   const [query, setQuery] = useState("");
   const [wide, setWide] = useState<Known>();
@@ -158,54 +186,111 @@ function LetIn({ access, busy, change }: MessengerSectionProps): ReactElement {
     const timer = window.setTimeout(() => setQuery(words), words === "" ? 0 : 250);
     return () => window.clearTimeout(timer);
   }, [words]);
+  useEffect(() => {
+    // A phone's keyboard takes half of the screen: what is found needs the rest.
+    if (open && !desktop) finder.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [open, desktop]);
   // Only show results for the current text and list, including while a new search is pending.
   const { value, error } = useAsync(
-    async () => ({ query, rules, rows: await requestAccessSearch(messenger, query) }),
-    [messenger, query, rules],
+    open
+      ? async () => ({ query, rules, rows: await requestAccessSearch(messenger, query) })
+      : undefined,
+    [open, messenger, query, rules],
   );
   const found = value?.query === words && value.rules === rules ? value.rows : undefined;
   const letIn = async (known: Known): Promise<void> => {
     await change(() => changeAccess("POST", messenger, known));
     setWide(undefined);
   };
+  const pick = (known: Known): void => {
+    setOpen(false);
+    setWords("");
+    if (isWide(known)) setWide(known);
+    else void letIn(known);
+  };
+  /** Arrows go through the field and what it found; Enter in the field takes the likeliest. */
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    const stops = [...event.currentTarget.querySelectorAll<HTMLElement>("input, button")];
+    const at = stops.indexOf(event.target as HTMLElement);
+    if (event.key === "Escape") setOpen(false);
+    else if (event.key === "ArrowDown") stops[at + 1]?.focus();
+    else if (event.key === "ArrowUp") stops[at - 1]?.focus();
+    else if (event.key !== "Enter" || at !== 0 || event.nativeEvent.isComposing) return;
+    else if (words !== "") stops[1]?.click();
+    event.preventDefault();
+  };
   const sought = new Intl.ListFormat("en", { type: "disjunction" }).format(
-    kinds.map((kind) => kindNames[kind]),
+    kinds.map((kind) => kindWords[kind].name),
   );
   return (
     <>
-      <SearchField
-        autoFocus
-        aria-label={`Search ${sought}`}
-        placeholder={`Search ${sought}`}
-        value={words}
-        onChange={(event) => setWords(event.target.value)}
-      />
-      {error !== undefined && words === query ? (
-        <Notice tone="error">{error}</Notice>
-      ) : found === undefined ? (
-        <Spinner />
-      ) : found.length === 0 ? undefined : (
-        <Group>
-          {found.map((known) => (
-            <RowButton
-              key={`${known.kind} ${known.id}`}
-              before={<Face known={known} />}
-              label={known.name}
-              detail={known.detail}
-              after={<UserPlus className="row-chevron" aria-hidden="true" />}
-              disabled={busy}
-              onClick={() => {
-                if (known.kind === "server" || known.kind === "workspace") setWide(known);
-                else void letIn(known);
-              }}
-            />
-          ))}
-        </Group>
-      )}
-      <Hint>
-        {found?.length === 0 && error === undefined ? "Nobody else is found. " : undefined}
-        {searchHints[messenger]}
-      </Hint>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: its field and buttons take the keys. */}
+      <div
+        ref={finder}
+        className="finder"
+        onKeyDown={onKeyDown}
+        onBlur={({ currentTarget, relatedTarget }) => {
+          if (!currentTarget.contains(relatedTarget)) setOpen(false);
+        }}
+      >
+        <SearchField
+          aria-label={`Let in ${sought} from ${capitalize(messenger)}`}
+          placeholder={`Let in ${sought}`}
+          value={words}
+          onClick={() => setOpen(true)}
+          onFocus={() => setOpen(true)}
+          onChange={(event) => {
+            setWords(event.target.value);
+            setOpen(true);
+          }}
+        />
+        {open ? (
+          // The field keeps the focus, and with it the keyboard of a phone.
+          // biome-ignore lint/a11y/noStaticElementInteractions: only its buttons are pressed.
+          <div className="finder-popup" onMouseDown={(event) => event.preventDefault()}>
+            {found === undefined || found.length === 0 ? (
+              <div className="finder-status" role="status">
+                {error !== undefined && words === query ? (
+                  <span className="text-danger">{error}</span>
+                ) : found === undefined ? (
+                  <Spinner />
+                ) : (
+                  `Nobody else is found. ${searchHints[messenger] ?? ""}`
+                )}
+              </div>
+            ) : (
+              kinds
+                .filter((kind) => found.some((known) => known.kind === kind))
+                .map((kind) => (
+                  <fieldset key={kind}>
+                    <legend className="finder-kind">
+                      <strong>{capitalize(kindWords[kind].name)}</strong> {kindWords[kind].effect}
+                    </legend>
+                    {found
+                      .filter((known) => known.kind === kind)
+                      .map((known) => (
+                        <RowButton
+                          key={known.id}
+                          before={<Face known={known} />}
+                          label={known.name}
+                          detail={known.detail}
+                          after={
+                            isWide(known) ? (
+                              <Badge tone="warning">Everyone</Badge>
+                            ) : (
+                              <UserPlus className="row-chevron" aria-hidden="true" />
+                            )
+                          }
+                          disabled={busy}
+                          onClick={() => pick(known)}
+                        />
+                      ))}
+                  </fieldset>
+                ))
+            )}
+          </div>
+        ) : undefined}
+      </div>
       {wide === undefined ? undefined : (
         <ConfirmDialog
           title={`Let in everyone in ${wide.name}?`}
@@ -222,14 +307,56 @@ function LetIn({ access, busy, change }: MessengerSectionProps): ReactElement {
   );
 }
 
+/** Telegram tells the bot, and not this page, whom the owner chose: how many times to look, a second apart. */
+const looksForChosen = 8;
+
+/** Telegram's own window with the owner's people and groups, which no bot can search. */
+function TelegramWindow({ access, busy, change }: MessengerSectionProps): ReactElement {
+  const { messenger, rules } = access;
+  const choose = async (kind: RuleKind): Promise<AccessView> => {
+    const isChosen = await askInTelegram(await requestAccessAsk(messenger, kind));
+    for (let looks = 1; isChosen && looks <= looksForChosen; looks += 1) {
+      await sleep(1_000);
+      const view = await requestAccess();
+      const now = view.messengers.find((other) => other.messenger === messenger)?.rules ?? [];
+      if (now.some((rule) => !rules.some((known) => isSame(rule, known)))) return view;
+    }
+    if (isChosen) throw new Error("Nobody was added. Whom you chose may be let in already.");
+    return await requestAccess();
+  };
+  return (
+    <div className="finder-window">
+      <Button
+        variant="secondary"
+        size="s"
+        disabled={busy}
+        onClick={() => void change(async () => await choose("person"))}
+      >
+        <UserPlus aria-hidden="true" />
+        Choose people…
+      </Button>
+      <Button
+        variant="secondary"
+        size="s"
+        disabled={busy}
+        onClick={() => void change(async () => await choose("chat"))}
+      >
+        <MessagesSquare aria-hidden="true" />
+        Choose a group…
+      </Button>
+    </div>
+  );
+}
+
 const placeIcons = { chat: MessagesSquare, channel: Hash, server: Server, workspace: Building2 };
 
 /** Someone's picture; without one a person's letters, or the sign of what a place is. */
 function Face({ known: { kind, id, name, picture } }: { readonly known: Known }): ReactElement {
   const [lost, setLost] = useState<string>();
   if (picture !== undefined && picture !== lost) {
-    return <img className="avatar" src={picture} alt="" onError={() => setLost(picture)} />;
+    const shape = kind === "person" ? "avatar avatar-person" : "avatar";
+    return <img className={shape} src={picture} alt="" onError={() => setLost(picture)} />;
   }
-  if (kind === "person") return <Avatar id={id} name={name} />;
+  if (kind === "person") return <Avatar id={id} name={name} className="avatar-person" />;
   return <IconTile icon={placeIcons[kind]} tone="gray" className="avatar" />;
 }
