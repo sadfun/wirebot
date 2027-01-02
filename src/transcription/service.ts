@@ -3,13 +3,14 @@
  * in with. Wirebot reads Codex's stored sign-in; when it has expired, asking
  * Codex to sign in again refreshes it without asking the user anything.
  */
+import { type ExecFileException, execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { z } from "zod";
 import type { AcpAgent } from "../acp/agent.js";
+import { externalProcessEnvironment } from "../shared/environment.js";
 import { BridgeError } from "../shared/errors.js";
-import { jwtPayload } from "../shared/text.js";
-import type { TranscriptionTransport } from "./transport.js";
 
 const authSchema = z.object({
   auth_mode: z.literal("chatgpt"),
@@ -18,19 +19,17 @@ const authSchema = z.object({
     account_id: z.string().min(1),
   }),
 });
+type Tokens = z.infer<typeof authSchema>["tokens"];
 
-const responseSchema = z
-  .object({
-    text: z.string(),
-  })
-  .loose();
+const responseSchema = z.object({ text: z.string() });
 
+const responseLimit = 1_024 * 1_024;
+const requestTimeoutMs = 90_000;
 const refreshTimeoutMs = 60_000;
-
-export interface ChatGptCredentials {
-  readonly accessToken: string;
-  readonly accountId: string;
-}
+/** Resolved from PATH; the container image installs the pinned build there (see Dockerfile). */
+const curlImpersonate = "curl-impersonate";
+/** Browser fingerprint supported by the pinned curl-impersonate build. */
+const impersonated = "chrome146";
 
 export interface VoiceTranscriber {
   transcribe(path: string): Promise<string>;
@@ -38,39 +37,33 @@ export interface VoiceTranscriber {
 
 export class ChatGptVoiceTranscriber implements VoiceTranscriber {
   readonly #authPath: string;
-  readonly #transport: TranscriptionTransport;
   readonly #codex: AcpAgent;
-  #refreshPromise: Promise<void> | undefined;
+  #refreshing: Promise<void> | undefined;
 
-  public constructor(codex: AcpAgent, codexHome: string, transport: TranscriptionTransport) {
+  public constructor(codex: AcpAgent, codexHome: string) {
     this.#codex = codex;
     this.#authPath = join(codexHome, "auth.json");
-    this.#transport = transport;
   }
 
   public async transcribe(path: string): Promise<string> {
-    let credentials = await this.readCredentials();
-    if (expiresSoon(credentials.accessToken)) {
-      await this.refresh();
-      credentials = await this.readCredentials();
+    let { status, body } = await upload(path, await this.tokens());
+    if (status === "401") {
+      this.#refreshing ??= this.refresh().finally(() => {
+        this.#refreshing = undefined;
+      });
+      await this.#refreshing;
+      ({ status, body } = await upload(path, await this.tokens()));
     }
-
-    let response = await this.#transport.transcribe({ path, ...credentials });
-    if (response.status === 401) {
-      await this.refresh();
-      credentials = await this.readCredentials();
-      response = await this.#transport.transcribe({ path, ...credentials });
-    }
-    if (response.status !== 200) {
+    if (status !== "200") {
       throw new BridgeError(
-        `Voice transcription failed with HTTP ${response.status}`,
+        `Voice transcription failed with HTTP ${status}`,
         "TRANSCRIPTION_HTTP_ERROR",
       );
     }
 
-    let parsed: z.infer<typeof responseSchema>;
+    let transcript: string;
     try {
-      parsed = responseSchema.parse(JSON.parse(response.body));
+      transcript = responseSchema.parse(JSON.parse(body)).text.trim();
     } catch (error) {
       throw new BridgeError(
         "Voice transcription returned an invalid response",
@@ -78,17 +71,15 @@ export class ChatGptVoiceTranscriber implements VoiceTranscriber {
         { cause: error },
       );
     }
-    const transcript = parsed.text.trim();
     if (transcript.length === 0) {
       throw new BridgeError("No speech was detected in the voice message", "TRANSCRIPTION_EMPTY");
     }
     return transcript;
   }
 
-  private async readCredentials(): Promise<ChatGptCredentials> {
-    let auth: z.infer<typeof authSchema>;
+  private async tokens(): Promise<Tokens> {
     try {
-      auth = authSchema.parse(JSON.parse(await readFile(this.#authPath, "utf8")));
+      return authSchema.parse(JSON.parse(await readFile(this.#authPath, "utf8"))).tokens;
     } catch (error) {
       throw new BridgeError(
         "Voice transcription needs Codex signed in with a ChatGPT subscription (/login codex)",
@@ -96,26 +87,13 @@ export class ChatGptVoiceTranscriber implements VoiceTranscriber {
         { cause: error },
       );
     }
-    return {
-      accessToken: auth.tokens.access_token,
-      accountId: auth.tokens.account_id,
-    };
-  }
-
-  private async refresh(): Promise<void> {
-    if (this.#refreshPromise !== undefined) return await this.#refreshPromise;
-    const refresh = this.refreshSignIn().finally(() => {
-      if (this.#refreshPromise === refresh) this.#refreshPromise = undefined;
-    });
-    this.#refreshPromise = refresh;
-    await refresh;
   }
 
   /**
    * Codex's device-code sign-in refreshes a sign-in that still works and
    * returns; one that does not would ask the user, which is declined here.
    */
-  private async refreshSignIn(): Promise<void> {
+  private async refresh(): Promise<void> {
     const context = await this.#codex.context();
     await this.#codex.withRequestElicitations(
       async () => ({ action: "decline" }),
@@ -130,9 +108,64 @@ export class ChatGptVoiceTranscriber implements VoiceTranscriber {
   }
 }
 
-function expiresSoon(accessToken: string, now = Date.now()): boolean {
-  // Opaque future token formats parse as undefined and still get a native
-  // refresh-and-retry on 401.
-  const decoded = z.object({ exp: z.number() }).safeParse(jwtPayload(accessToken));
-  return decoded.success && decoded.data.exp * 1_000 <= now + 2 * 60_000;
+/** Send a voice message to ChatGPT's own transcription, as a browser would: it refuses what is none. */
+async function upload(
+  path: string,
+  { access_token: token, account_id: account }: Tokens,
+): Promise<{ readonly status: string; readonly body: string }> {
+  const headers = [
+    `Authorization: Bearer ${token}`,
+    `ChatGPT-Account-Id: ${account}`,
+    "originator: Wirebot",
+    "accept: application/json",
+  ];
+  const config = headers.map((header) => `header = ${quoted(header)}\n`).join("");
+  const running = promisify(execFile)(
+    curlImpersonate,
+    [
+      // First of all, or curl reads settings from the home too, where agents write.
+      "--disable",
+      ...["--impersonate", impersonated],
+      ...["--compressed", "--silent", "--show-error"],
+      ...["--connect-timeout", "15"],
+      ...["--max-time", String(requestTimeoutMs / 1_000)],
+      ...["--form", `file=@${quoted(path)};type=audio/ogg;filename=voice.ogg`],
+      ...["--write-out", "\n%{http_code}"],
+      // The tokens come over stdin: arguments are open to every process.
+      ...["--config", "-"],
+      "https://chatgpt.com/backend-api/transcribe",
+    ],
+    {
+      env: externalProcessEnvironment(),
+      timeout: requestTimeoutMs + 1_000,
+      killSignal: "SIGKILL",
+      maxBuffer: responseLimit,
+    },
+  );
+  // Written to one that could not start, it fails as that does.
+  running.child.stdin?.on("error", () => undefined);
+  running.child.stdin?.end(config);
+  try {
+    const { stdout } = await running;
+    const end = stdout.lastIndexOf("\n");
+    return { status: stdout.slice(end + 1), body: stdout.slice(0, end) };
+  } catch (error) {
+    const { code, signal, stderr = "" } = error as ExecFileException;
+    if (code === "ENOENT") {
+      throw new BridgeError(
+        "This deployment has no curl-impersonate transcription transport",
+        "TRANSCRIPTION_UNAVAILABLE",
+      );
+    }
+    throw new BridgeError(
+      `Voice transcription transport exited with ${signal ?? code}: ${stderr.trim().slice(0, 500)}`,
+      "TRANSCRIPTION_TRANSPORT_FAILED",
+    );
+  }
+}
+
+/** Curl reads a quoted value of its configuration and of a form alike. */
+function quoted(value: string): string {
+  if (/[\r\n]/u.test(value)) throw new BridgeError("Invalid value for curl", "INVALID_CURL_VALUE");
+  return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 }

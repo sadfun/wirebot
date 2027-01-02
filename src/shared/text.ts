@@ -40,13 +40,3 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1_024 * 1_024) return `${Math.round(bytes / 1_024)} KB`;
   return `${Math.round((bytes / (1_024 * 1_024)) * 10) / 10} MB`;
 }
-
-/** Decoded (unverified) JWT payload claims, or undefined for malformed tokens. */
-export function jwtPayload(token: string): unknown {
-  try {
-    const payload = token.split(".")[1];
-    return payload === undefined ? undefined : decodeBase64UrlJson(payload);
-  } catch {
-    return undefined;
-  }
-}

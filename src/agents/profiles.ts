@@ -10,7 +10,6 @@ import { join } from "node:path";
 import type { AcpAgent } from "../acp/agent.js";
 import { atomicWriteFile, readFileIfExists, seedFile } from "../shared/fs.js";
 import { ChatGptVoiceTranscriber, type VoiceTranscriber } from "../transcription/service.js";
-import { CurlImpersonateTransport } from "../transcription/transport.js";
 
 /** Of a mode that lets a session do anything. */
 export const fullAccess = 4;
@@ -79,8 +78,7 @@ const codex: AgentProfile = {
     await ensureCodexConfig(join(home, "config.toml"), container);
   },
   // Codex's ChatGPT sign-in also pays for ChatGPT's own transcription.
-  transcriber: (agent, home) =>
-    new ChatGptVoiceTranscriber(agent, home, new CurlImpersonateTransport()),
+  transcriber: (agent, home) => new ChatGptVoiceTranscriber(agent, home),
 };
 
 const claude: AgentProfile = {
