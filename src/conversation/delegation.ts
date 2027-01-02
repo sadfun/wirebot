@@ -106,11 +106,11 @@ export class Delegations {
   public constructor(options: DelegationsOptions) {
     this.#options = options;
     this.#tasks = options.tasks;
-    options.sessions.onReply((session, reply, invocation) => {
+    options.sessions.onReply = (session, reply, invocation) => {
       void this.replied(session, reply, invocation).catch((error: unknown) => {
         options.logger.error("Could not take in how a task ended", error);
       });
-    });
+    };
     this.#before = this.#tasks.unsettled();
   }
 

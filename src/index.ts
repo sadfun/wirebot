@@ -198,7 +198,6 @@ export async function startWirebot(
       settings: agentSettings,
       store: settings,
       conversations,
-      sessions,
     });
 
     const runMessages = new RunMessages({

@@ -275,14 +275,14 @@ export class Conversations {
     this.#settings = options.settings;
     this.#transcriber = options.transcriber;
     this.#logger = options.logger;
-    options.sessions.whileKept((session, reply, invocation) => {
+    options.sessions.whileKept = (session, reply, invocation) => {
       // A run's turn ends once its answer is posted, which is for whoever posts it to say.
       const isChats = this.isCurrent(session.origin.conversationKey, session.ref);
       if (session.busy || !isChats || invocation.run !== undefined) return;
       // Cut short by the shutdown, be it after this reply, it goes on after.
       const isWhole = reply.ended === undefined && !session.cutShort;
       if (!this.#stopping || isWhole) this.over(session, invocation);
-    });
+    };
   }
 
   /** Whether any agent is working, or a message or a scheduled run is on its way to one. */
@@ -334,12 +334,11 @@ export class Conversations {
       return;
     }
     const waiting = new WaitingNote(message.invocation);
-    const ref = this.current(key);
     const startsOver = this.#startingOver.has(key);
     if (this.#restart !== undefined) waiting.show(restartingNote);
     else if (this.#lanes.isBusy(key) && !startsOver) waiting.show(queuedNote);
-    // A session that has to open first takes seconds: the reply shows meanwhile.
-    else if (startsOver || ref === undefined || !this.#sessions.has(ref)) waiting.show();
+    // A session that has to open first, or anew on other settings, takes seconds: the reply shows meanwhile.
+    else if (startsOver || this.live(key)?.busy !== true) waiting.show();
     const all = [...(this.#sideWork.get(key) ?? [])];
     const work = all.find((one) => one === message.arrival) ?? this.sideWork(key);
     // Voice is turned into words while the chat's session opens.
@@ -744,7 +743,8 @@ export class Conversations {
         const session = await this.#sessions.resume(ref, request);
         const prompt = await this.promptOf(session, said);
         if (signal.aborted || this.#stopping) return { told: { taken: false } };
-        if (session.busy) return { behind: session };
+        // Let go meanwhile, as when the person moves the chat to it: once more.
+        if (session.busy || !this.#sessions.keeps(session)) return { behind: session };
         const sent = await this.dispatch(session, { ...prompt, ...onRecord }, invocation);
         const taken = await sent.taken;
         const reply = await sent.view?.result;
@@ -961,7 +961,7 @@ export class Conversations {
           const session = await this.chatSession(request);
           const prompt = await compose(session);
           // Let go meanwhile: once more, with the session as it then is.
-          if (!(await this.#sessions.ready(session))) continue;
+          if (!this.#sessions.keeps(session)) continue;
           // Nothing is awaited from here to the sending: the agent may start work of its own at any time.
           work.signal.throwIfAborted();
           if (!joins(session, invocation)) return { behind: session };
