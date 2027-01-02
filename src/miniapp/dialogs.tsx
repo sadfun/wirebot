@@ -16,7 +16,7 @@ import {
 } from "react";
 import { cn } from "./cn.js";
 import { messageOf } from "./shared.js";
-import { discardDraft, useTelegramBackButton, useUnsavedChanges } from "./telegram.js";
+import { discardDraft, useLayer, useUnsavedChanges } from "./telegram.js";
 import { Button } from "./ui.js";
 
 /**
@@ -25,14 +25,12 @@ import { Button } from "./ui.js";
  * flight, the overlay stays.
  */
 function useModalChrome(onClose: (() => void) | undefined): void {
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  useTelegramBackButton(onClose);
+  const close = useLayer(onClose);
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") onCloseRef.current?.();
+      if (event.key === "Escape") close();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {

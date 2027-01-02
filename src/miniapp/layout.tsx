@@ -13,7 +13,7 @@ import {
 import { type ReactElement, type ReactNode, useSyncExternalStore } from "react";
 import { cn } from "./cn.js";
 import { type AppTab, navigate, type Route, routeLink, tabs, useRoute } from "./route.js";
-import { useTelegramBackButton, webApp } from "./telegram.js";
+import { useLayer, webApp } from "./telegram.js";
 import { LoadingState, type LoadingStateProps } from "./ui.js";
 
 const desktopQuery = window.matchMedia("(min-width: 900px)");
@@ -87,7 +87,7 @@ export function Page(props: PageProps): ReactElement {
   const { title, back, action, bottomBar, body = "sections" } = props;
   const desktop = useDesktop();
   const goBack = props.onBack ?? (back === undefined ? undefined : () => navigate(back.route));
-  useTelegramBackButton(props.busy ? undefined : goBack);
+  useLayer(props.busy ? undefined : goBack);
   if (desktop) {
     return (
       <>
