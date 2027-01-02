@@ -367,8 +367,8 @@ ensure_docker() {
 # listed KEY: whether no owner is named, and an .env of before 0.7 lists whom the bot lets in. Wirebot takes one of
 # them for the owner (accessOf in src/config/env.ts). Slack's whole workspace, *, names nobody.
 listed() {
-  eval "[ -z \"\$$1_OWNER_ID\" ]" && grep -Eqs "^$1_ALLOWED_USER_IDS=." .env &&
-    grep -Eqs "^$1_(ADMIN_USER_IDS=.|ALLOWED_USER_IDS=[^*]+$)" .env
+  eval "[ -z \"\$$1_OWNER_ID\" ]" && grep -Eqs "^$1_ALLOWED_USER_IDS *=." .env &&
+    grep -Eqs "^$1_(ADMIN_USER_IDS *=.|ALLOWED_USER_IDS *=[^*]+$)" .env
 }
 
 load_env() {
