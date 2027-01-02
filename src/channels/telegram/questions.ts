@@ -9,12 +9,7 @@ import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { truncate } from "../../shared/text.js";
 import { DraftThrottle } from "../draft-throttle.js";
-import {
-  closedQuestionText,
-  notYourQuestionText,
-  type OpenQuestion,
-  PendingQuestions,
-} from "../questions.js";
+import { closedQuestionText, notYourQuestionText, PendingQuestions } from "../questions.js";
 import { plainTextLimit } from "./classic.js";
 import type { DraftTraffic } from "./draft-traffic.js";
 import { escapeMarkdown } from "./markdown.js";
@@ -88,25 +83,12 @@ export class TelegramQuestions {
     }
     // Telegram's app turns the button's wheel until the press is acknowledged.
     void this.tell(query);
-    if (press.press === "skip") await this.#pending.skip(press.token);
-    else if (press.press === "done") await this.#pending.answer(press.token);
-    else await this.pick(open, press.press);
+    if (await this.#pending.press(open, press.press)) open.context.buttons.schedule();
   }
 
   /** Close every question, as the connector stops. */
   public async closeAll(): Promise<void> {
     await this.#pending.closeAll();
-  }
-
-  private async pick(open: OpenQuestion<PostedQuestion>, index: number): Promise<void> {
-    const option = open.question.options[index];
-    if (option === undefined) return;
-    if (open.question.multiple !== true) {
-      await this.#pending.answer(open.token, [option.id]);
-      return;
-    }
-    this.#pending.toggle(open.token, option.id);
-    open.context.buttons.schedule();
   }
 
   private async post(

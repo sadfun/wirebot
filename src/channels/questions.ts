@@ -5,7 +5,7 @@
  * the prompt with its own buttons (`post`) and takes them away again
  * (`close`); `context` is whatever it needs to find the prompt by then.
  */
-import { type Question, WrittenAnswer } from "../core/channel.js";
+import { type ChoiceOption, type Question, WrittenAnswer } from "../core/channel.js";
 import { withTimeout } from "../shared/async.js";
 import { truncate } from "../shared/text.js";
 
@@ -15,14 +15,29 @@ export interface OpenQuestion<TContext> {
   /** Who may answer. */
   readonly userId: string;
   readonly question: Question;
-  /** Of a question with several answers, the options picked so far. */
-  readonly picked: ReadonlySet<string>;
+  /** Of a question with several answers, the indexes of the options picked so far. */
+  readonly picked: Set<number>;
   readonly context: TContext;
 }
 
 interface Pending<TContext> extends OpenQuestion<TContext> {
-  readonly picked: Set<string>;
   readonly result: PromiseWithResolvers<readonly string[] | undefined>;
+}
+
+/** What a press does: pick the option at an index, send those picked, or pass on the question. */
+export type Press = number | "done" | "skip";
+
+/** What a question's button carries: short enough for any messenger. */
+export function pressValue(token: string, press: Press): string {
+  return `${token}:${press}`;
+}
+
+export function readPressValue(
+  value: string,
+): Readonly<{ token: string; press: Press }> | undefined {
+  const [, token, press] = /^([0-9a-f]{16}):(\d+|done|skip)$/u.exec(value) ?? [];
+  if (token === undefined || press === undefined) return undefined;
+  return { token, press: press === "done" || press === "skip" ? press : Number(press) };
 }
 
 /** Show under a prompt, now without its buttons, what became of the question. */
@@ -99,31 +114,31 @@ export class PendingQuestions<TContext> {
     return this.get(token);
   }
 
-  /** Pick an option of a question with several, or drop it again; the question as it then is. */
-  public toggle(token: string, optionId: string): OpenQuestion<TContext> | undefined {
-    const pending = this.#open.get(token);
-    if (pending === undefined) return undefined;
-    if (!pending.picked.delete(optionId)) pending.picked.add(optionId);
-    return pending;
-  }
-
-  /** Answer with the options named, or with those picked so far. */
-  public async answer(token: string, optionIds?: readonly string[]): Promise<void> {
-    const pending = this.#open.get(token);
-    if (pending === undefined) return;
-    const { options } = pending.question;
-    const wanted = new Set(optionIds ?? pending.picked);
-    const chosen = options.filter((option) => wanted.has(option.id));
-    await this.settle(
-      token,
-      chosen.map((option) => option.id),
-      chosen.length === 0 ? "None of these." : answered(chosen.map((option) => option.label)),
-    );
-  }
-
-  /** The person passed on it. */
-  public async skip(token: string): Promise<void> {
-    await this.settle(token, undefined, "Skipped.");
+  /**
+   * Do what was pressed. Of a question with several answers, a press on an
+   * option picks it, or drops it again: true then, as its buttons have changed.
+   */
+  public async press(open: OpenQuestion<TContext>, press: Press): Promise<boolean> {
+    const { token, question, picked } = open;
+    if (press === "skip") {
+      await this.settle(token, undefined, "Skipped.");
+      return false;
+    }
+    if (press === "done") {
+      await this.answer(
+        token,
+        question.options.filter((_option, index) => picked.has(index)),
+      );
+      return false;
+    }
+    const option = question.options[press];
+    if (option === undefined) return false;
+    if (question.multiple === true) {
+      if (!picked.delete(press)) picked.add(press);
+      return true;
+    }
+    await this.answer(token, [option]);
+    return false;
   }
 
   /** Close every question, as the connector stops: an answer still counts, as a message. */
@@ -134,6 +149,14 @@ export class PendingQuestions<TContext> {
     );
     // One left with its buttons closes when it is pressed.
     await withTimeout(Promise.all(closing), closingTimeoutMs, "Too slow.").catch(() => undefined);
+  }
+
+  private async answer(token: string, chosen: readonly ChoiceOption[]): Promise<void> {
+    await this.settle(
+      token,
+      chosen.map(({ id }) => id),
+      chosen.length === 0 ? "None of these." : answered(chosen.map(({ label }) => label)),
+    );
   }
 
   private async settle(

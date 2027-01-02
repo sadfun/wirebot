@@ -11,11 +11,12 @@ import {
   notYourQuestionText,
   type OpenQuestion,
   PendingQuestions,
+  readPressValue,
 } from "../questions.js";
 import { isFormRefused, type SlackApi, type SlackBody, type SlackPlace } from "./api.js";
 import type { SlackPress } from "./interaction.js";
 import { isDirectChat } from "./message.js";
-import { closedMessage, closedQuestion, openQuestion, parsePress } from "./question-blocks.js";
+import { closedMessage, closedQuestion, openQuestion } from "./question-blocks.js";
 
 /** Where a question stands. */
 interface PostedQuestion {
@@ -52,7 +53,7 @@ export class SlackQuestions {
   }
 
   public async press({ userId, place, message, value, ticked }: SlackPress): Promise<void> {
-    const { token = "", press } = parsePress(value) ?? {};
+    const { token = "", press } = readPressValue(value) ?? {};
     const question = await this.#open.pressed(token);
     if (press === undefined || question === undefined) {
       const body = this.#closed.get(token) ?? closedMessage(message, closedQuestionText);
@@ -63,18 +64,12 @@ export class SlackQuestions {
       await this.#api.postEphemeral(place, userId, { text: notYourQuestionText });
       return;
     }
-    if (press === "skip") return await this.#open.skip(token);
-    const picked =
-      press === "done"
-        ? ticked.flatMap((option) => {
-            const own = parsePress(option);
-            return own?.token === token ? [own.press] : [];
-          })
-        : [press];
-    const ids = question.question.options
-      .filter((_option, index) => picked.includes(index))
-      .map((option) => option.id);
-    await this.#open.answer(token, ids);
+    // The message holds what was ticked, and Slack sends all of it with a press of Done.
+    for (const option of ticked) {
+      const own = readPressValue(option);
+      if (own?.token === token && typeof own.press === "number") question.picked.add(own.press);
+    }
+    await this.#open.press(question, press);
   }
 
   public async closeAll(): Promise<void> {

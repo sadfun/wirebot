@@ -4,7 +4,7 @@
  * menu. A question with several answers has boxes to tick, and Done.
  */
 import type { Question } from "../../core/channel.js";
-import { doneLabel, skipLabel, writtenHint } from "../questions.js";
+import { doneLabel, type Press, pressValue, skipLabel, writtenHint } from "../questions.js";
 import type { SlackBody } from "./api.js";
 import {
   contextLine,
@@ -17,9 +17,6 @@ import {
 } from "./blocks.js";
 import { escapeSlackEntities, markdownToMrkdwn, mrkdwnParts } from "./format.js";
 import { cutToBytes, labelLimit, sectionByteLimit, splitToBytes, textByteLimit } from "./limits.js";
-
-/** What a press answers: an option by its index, those ticked, or nothing. */
-type Press = number | "done" | "skip";
 
 const actionPrefix = "wirebot_answer";
 /** The settings that older versions drew in a chat, of which buttons may still stand there. */
@@ -35,12 +32,6 @@ const mostInMenu = 100;
 
 export function isQuestionAction(actionId: string): boolean {
   return actionId.startsWith(actionPrefix) || actionId.startsWith(settingsPrefix);
-}
-
-export function parsePress(value: string): Readonly<{ token: string; press: Press }> | undefined {
-  const [, token, press] = /^([0-9a-f]{16}):(done|skip|\d+)$/u.exec(value) ?? [];
-  if (token === undefined || press === undefined) return undefined;
-  return { token, press: press === "done" || press === "skip" ? press : Number(press) };
 }
 
 /**
@@ -59,7 +50,7 @@ export function openQuestion(
     type: "button",
     text: label(text),
     action_id: `${actionPrefix}_${press}`,
-    value: `${token}:${press}`,
+    value: pressValue(token, press),
     ...visibility,
   });
   const buttons = [
@@ -156,7 +147,7 @@ function lists(
     ({ label: name, description = "" }, index): SlackOption => ({
       text: label(numbered ? `${index + 1}. ${name}` : name),
       ...(numbered || description.trim().length === 0 ? {} : { description: label(description) }),
-      value: `${token}:${index}`,
+      value: pressValue(token, index),
     }),
   );
   const pages = Array.from({ length: Math.ceil(options.length / mostInMenu) }, (_, page) =>
