@@ -60,12 +60,9 @@ type Lease = Readonly<{ release: () => void }>;
 
 /** Work Wirebot starts for a chat, or a message on its way there: a stop ends it before it reaches the agent. */
 interface SideWork extends Arrival {
-  abort(reason?: BridgeError): void;
-  /**
-   * `arriving`, while a connector reads the message; `queued`, while it waits
-   * for someone else's work to end, which a stop of that work lets it do.
-   */
-  state: "arriving" | "going" | "queued";
+  abort(): void;
+  /** It waits for someone else's work to end, which a stop of that work lets it do. */
+  queued: boolean;
 }
 
 export interface ChatMessage {
@@ -162,16 +159,6 @@ export function chatBusy(): BridgeError {
   return new BridgeError(
     "Something still runs in this chat. Wait until it ends, or stop it, and try again.",
   );
-}
-
-/** Why the shutdown ends what is on its way. */
-const shutdown = new BridgeError("Wirebot is stopping.", "STOPPED");
-/** The signals of work that a person stopped, some of it after the shutdown had ended it. */
-const stopped = new WeakSet<AbortSignal>();
-
-/** Whether the shutdown alone ended the work with this signal, which then goes on after it. */
-export function endedByShutdown(signal: AbortSignal): boolean {
-  return signal.reason === shutdown && !stopped.has(signal);
 }
 
 /** What a turn for the owner is known by among those under way. */
@@ -281,7 +268,6 @@ export class Conversations {
   readonly #startingOver = new Set<string>();
   /** A restart under way; new messages and scheduled runs wait for it. */
   #restart: Promise<void> | undefined;
-  /** Shutting down: no scheduled run starts. */
   #stopping = false;
 
   public constructor(options: ConversationsOptions) {
@@ -315,6 +301,11 @@ export class Conversations {
       this.#lanes.size > 0 ||
       this.#sessions.all().some((session) => session.busy && !session.waitsForPerson)
     );
+  }
+
+  /** Whether Wirebot is shutting down: what ends now was cut short, and goes on after it. */
+  public get isStopping(): boolean {
+    return this.#stopping;
   }
 
   public defaultAgent(): string {
@@ -354,7 +345,8 @@ export class Conversations {
     else if (this.#lanes.isBusy(key) && !startsOver) waiting.show(queuedNote);
     // A session that has to open first takes seconds: the reply shows meanwhile.
     else if (startsOver || ref === undefined || !this.#sessions.has(ref)) waiting.show();
-    const work = this.going(key, message.arrival);
+    const all = [...(this.#sideWork.get(key) ?? [])];
+    const work = all.find((one) => one === message.arrival) ?? this.sideWork(key);
     // Voice is turned into words while the chat's session opens.
     const transcribing = this.transcribed(message, waiting);
     transcribing.catch(() => undefined);
@@ -413,7 +405,7 @@ export class Conversations {
    * background work, as Codex does any command it has begun to poll.
    */
   public async stop(conversationKey: string, by?: Arrival): Promise<boolean> {
-    const onItsWay = this.abort(conversationKey, by, ({ state }) => state !== "queued");
+    const onItsWay = this.abort(conversationKey, by, ({ queued }) => !queued);
     const stopping = this.cancel(conversationKey);
     // Its place in the lane is taken at once: whatever comes next finds them closed.
     void this.#lanes.run(conversationKey, async () => await this.closeStopped(conversationKey));
@@ -666,19 +658,11 @@ export class Conversations {
     }
   }
 
-  /**
-   * Stop every scheduled run and what is on its way to an agent, and keep new
-   * runs from starting, for shutdown. A message still being read stays: once
-   * it is, its person is told that Wirebot stops.
-   */
+  /** Cut every scheduled run short, and keep new ones from starting, for shutdown. */
   public async interruptScheduled(): Promise<void> {
     this.#stopping = true;
-    await Promise.all(
-      [...this.#sideWork.keys()].map(async (key) => {
-        this.abort(key, undefined, ({ state }) => state === "going", shutdown);
-        await this.cancelSessions(key);
-      }),
-    );
+    const runs = this.#sessions.all().filter(({ invocation }) => invocation.run !== undefined);
+    await Promise.all(runs.map(async (session) => await session.cancel()));
   }
 
   /**
@@ -786,7 +770,7 @@ export class Conversations {
       const { told, behind } = await this.#lanes.run(lane, async () => {
         const session = await this.#sessions.resume(ref, request);
         const prompt = await this.promptOf(session, said);
-        if (signal.aborted) return { told: { taken: false } };
+        if (signal.aborted || this.#stopping) return { told: { taken: false } };
         if (session.busy) return { behind: session };
         const sent = await this.dispatch(session, { ...prompt, ...onRecord }, invocation);
         const taken = await sent.taken;
@@ -838,7 +822,8 @@ export class Conversations {
     const { goesOn, invocation } = turn;
     // The agent may have started work of its own, which would take the prompt in and answer someone else.
     if (session.busy) throw new BridgeError("The session was busy.");
-    const sent = turn.signal.aborted
+    const isOver = turn.signal.aborted || this.#stopping;
+    const sent = isOver
       ? undefined
       : await this.dispatch(session, { ...prompt, kept, goesOn }, invocation);
     if (sent?.view === undefined) {
@@ -905,35 +890,15 @@ export class Conversations {
     return this.#store.session(conversationKey, ref.agent)?.sessionId === ref.sessionId;
   }
 
-  /** A message has come to the chat, and takes its connector a while to read. */
-  public arriving(conversationKey: string): Arrival {
-    return this.track(conversationKey, "arriving");
-  }
-
   /** Track what a stop of the chat must end before it reaches an agent, until `done`. */
   public sideWork(conversationKey: string): SideWork {
-    return this.track(conversationKey, "going");
-  }
-
-  /** The same for a message, which may have been on its way since it came. */
-  private going(conversationKey: string, arrival: Arrival | undefined): SideWork {
-    const work = [...(this.#sideWork.get(conversationKey) ?? [])].find((one) => one === arrival);
-    if (work === undefined) return this.sideWork(conversationKey);
-    work.state = "going";
-    return work;
-  }
-
-  private track(conversationKey: string, state: SideWork["state"]): SideWork {
     const controller = new AbortController();
     const all = this.#sideWork.get(conversationKey) ?? new Set();
     this.#sideWork.set(conversationKey, all);
     const work: SideWork = {
       signal: controller.signal,
-      state,
-      abort: (reason) => {
-        if (reason !== shutdown) stopped.add(controller.signal);
-        controller.abort(reason);
-      },
+      queued: false,
+      abort: () => controller.abort(),
       done: () => {
         all.delete(work);
         if (all.size === 0 && this.#sideWork.get(conversationKey) === all) {
@@ -953,14 +918,13 @@ export class Conversations {
     conversationKey: string,
     by?: Arrival,
     ends: (work: SideWork) => boolean = () => true,
-    reason?: BridgeError,
   ): boolean {
     const ended: SideWork[] = [];
     for (const work of this.#sideWork.get(conversationKey) ?? []) {
       if (work === by) break;
       if (ends(work)) ended.push(work);
     }
-    for (const work of ended) work.abort(reason);
+    for (const work of ended) work.abort();
     return ended.length > 0;
   }
 
@@ -1033,9 +997,9 @@ export class Conversations {
       });
       if (sent !== undefined) return sent;
       queued?.(behind);
-      work.state = "queued";
+      work.queued = true;
       await behind.idle();
-      work.state = "going";
+      work.queued = false;
     }
   }
 

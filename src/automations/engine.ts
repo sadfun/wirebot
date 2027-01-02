@@ -4,12 +4,7 @@
  * answer, or its failure, in the schedule's chat.
  */
 import { join } from "node:path";
-import {
-  type Conversations,
-  endedByShutdown,
-  type RunAnswer,
-  runStopped,
-} from "../conversation/service.js";
+import { type Conversations, type RunAnswer, runStopped } from "../conversation/service.js";
 import { parseSessionKey, sessionKey } from "../conversation/session.js";
 import { goOnText, restartLimit, type Turns, type WaitingTurn } from "../conversation/turns.js";
 import type { ProviderReference } from "../core/channel.js";
@@ -68,7 +63,6 @@ export class ScheduledRunsEngine {
   /** The messengers that are up: a schedule waits for the one it is in. */
   readonly #connected = new Set<string>();
   #timer: NodeJS.Timeout | undefined;
-  #stopping = false;
 
   public constructor(options: ScheduledRunsEngineOptions) {
     this.#storage = options.storage;
@@ -121,7 +115,6 @@ export class ScheduledRunsEngine {
   }
 
   public async stop(): Promise<void> {
-    this.#stopping = true;
     clearInterval(this.#timer);
     await this.#conversations.interruptScheduled();
     await Promise.all(this.#inFlight.values());
@@ -183,7 +176,7 @@ export class ScheduledRunsEngine {
 
   /** Set a schedule's run going, unless one is. */
   private setGoing(id: string, work: () => Promise<void>): void {
-    if (this.#stopping || this.#inFlight.has(id)) return;
+    if (this.#conversations.isStopping || this.#inFlight.has(id)) return;
     const going = work()
       .catch((error: unknown) => {
         this.#logger.error("Could not start a scheduled run that is due", error);
@@ -257,7 +250,7 @@ export class ScheduledRunsEngine {
       const kept = await this.#messages.answer(place, answer, signal);
       this.record(run, { status: "succeeded" }, turn, kept);
     } catch (error) {
-      if (endedByShutdown(signal)) return;
+      if (this.#conversations.isStopping && !signal.aborted) return;
       const reason = await this.#messages.failed(place, error, signal);
       this.record(run, { status: "failed", error: reason }, turn);
     }

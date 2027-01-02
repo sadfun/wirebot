@@ -30,7 +30,7 @@ function setup(provider: string, command: string, isOwner = true, isPrivate = tr
   } as unknown as AcpAgent;
   const agents = { list: () => [agent], get: () => agent } as unknown as Agents;
   const conversations = {
-    arriving: () => ({ signal: new AbortController().signal, done: () => undefined }),
+    sideWork: () => ({ signal: new AbortController().signal, done: () => undefined }),
     agentOf: () => "claude",
     isReadOnly: () => false,
     modelChoice: async () => ({ agentName: "Claude", model: "Opus" }),

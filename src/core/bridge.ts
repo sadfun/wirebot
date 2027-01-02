@@ -71,7 +71,7 @@ export class Bridge implements Inbox {
   }
 
   public arriving(chat: string): Arrival {
-    return this.#options.conversations.arriving(chat);
+    return this.#options.conversations.sideWork(chat);
   }
 
   public async received(message: InboundMessage): Promise<void> {

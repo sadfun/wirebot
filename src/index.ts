@@ -281,9 +281,9 @@ export async function startWirebot(
       browserAuth,
       logger: logger.child({ component: "bridge" }),
     });
-    // Schedules and tasks are stopped first, so that what a stop cuts short goes on after it.
+    // Schedules are stopped first, so that what a stop cuts short goes on after it.
     resources.push(miniApp, ...(tunnel === undefined ? [] : [tunnel]), ...channels);
-    resources.push(scheduledRuns, delegations);
+    resources.push(scheduledRuns);
 
     await miniApp.start();
     if (tunnel !== undefined) await unlessAborted(ending, tunnel.start());
