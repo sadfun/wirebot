@@ -17,6 +17,7 @@ import { type OpenedChat, type ProviderReference, sameReference } from "../core/
 import type { Chats } from "../core/chats.js";
 import { commandText } from "../core/command-text.js";
 import type { Asking, Questions } from "../core/questions.js";
+import { KeyedSerialQueue } from "../shared/async.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { compactTruncate } from "../shared/text.js";
@@ -105,11 +106,22 @@ export class Delegations {
   /**
    * Go on after a restart in a messenger's chats: with the turns it cut short,
    * a chat's or a task's, and with telling whoever handed them over of the
-   * tasks that had ended.
+   * tasks that had ended. The turns of a chat go on in the order they came,
+   * however long the messenger takes to say whether one's owner is let in.
    */
   public start(connector: string): void {
-    for (const turn of this.#options.turns.cutShort) {
-      if (turn.connector === connector) this.inBackground(async () => await this.goOn(turn));
+    const { turns, mayGoOn } = this.#options;
+    const chats = new KeyedSerialQueue();
+    for (const turn of turns.cutShort) {
+      if (turn.connector !== connector) continue;
+      this.inBackground(async () => {
+        // In an object: the next would wait for the whole of it otherwise, not for its place in the chat.
+        const { going } = await chats.run(turn.chat, async () => {
+          const isAllowed = await mayGoOn(turn.owner, this.#tasks.personChat(turn.chat));
+          return { going: this.goOn(turn, isAllowed) };
+        });
+        await going;
+      });
     }
     for (const task of this.#tasks.untold()) {
       if (task.from.connector !== connector) continue;
@@ -134,11 +146,9 @@ export class Delegations {
   }
 
   /** Send a turn that the restart cut short on, in the session it was in, while its owner may use Wirebot. */
-  private async goOn(turn: WaitingTurn): Promise<void> {
-    const { conversations, turns, mayGoOn, chats, logger } = this.#options;
+  private async goOn(turn: WaitingTurn, isAllowed: boolean): Promise<void> {
+    const { conversations, turns, chats, logger } = this.#options;
     const { chat, connector, owner, run, message } = turn;
-    const personChat = this.#tasks.personChat(chat);
-    const isAllowed = await mayGoOn(owner, personChat);
     if (!isAllowed || turn.restarts >= restartLimit) {
       logger.warn("Left a turn alone that a restart cut short", { chat, isAllowed });
       await this.leave(turn, isAllowed);
@@ -175,7 +185,7 @@ export class Delegations {
       if (this.isStopping) return;
       turns.giveUp(turn);
       if (error instanceof BridgeError && error.code === "REPORTED") return;
-      const responder = chats.responder(personChat, owner);
+      const responder = chats.responder(this.#tasks.personChat(chat), owner);
       await responder.sendText(`Wirebot restarted and could not go on: ${errorMessage(error)}`);
     }
   }
