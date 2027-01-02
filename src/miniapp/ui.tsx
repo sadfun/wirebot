@@ -317,6 +317,41 @@ export function Field(props: FieldProps): ReactElement {
   );
 }
 
+interface TextFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "onChange"> {
+  readonly id: string;
+  readonly label: string;
+  readonly hint?: string;
+  readonly issue?: string | undefined;
+  /** What a number counts, behind it: "hours". */
+  readonly unit?: string;
+  readonly onValueChange: (value: string) => void;
+}
+
+/** One line to write in, also for a number, a day or a time, under its label. */
+export function TextField(props: TextFieldProps): ReactElement {
+  const { label, hint, issue, unit, onValueChange, ...input } = props;
+  const control = (
+    <input
+      {...input}
+      className="control"
+      aria-invalid={issue !== undefined || undefined}
+      onChange={(event) => onValueChange(event.currentTarget.value)}
+    />
+  );
+  return (
+    <Field label={label} htmlFor={input.id} hint={hint} issue={issue}>
+      {unit === undefined ? (
+        control
+      ) : (
+        <div className="measured">
+          {control}
+          <span>{unit}</span>
+        </div>
+      )}
+    </Field>
+  );
+}
+
 export interface ChoiceOption<Value extends string> {
   readonly value: Value;
   readonly label: string;

@@ -1220,17 +1220,18 @@ input:is([type="date"], [type="time"]) {
   background: var(--surface);
 }
 
-.intervalControl {
+/* A number, and what it counts. */
+.measured {
   display: flex;
   align-items: center;
   gap: 12px;
 }
 
-.intervalControl .control {
+.measured .control {
   width: 100px;
 }
 
-.intervalControl-unit {
+.measured span {
   font-size: 15px;
   color: var(--text-2);
 }

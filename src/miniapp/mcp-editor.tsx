@@ -12,7 +12,7 @@ import { ApiError } from "./api.js";
 import { ExpandableTextarea, Sheet } from "./dialogs.js";
 import { messageOf } from "./shared.js";
 import { discardDraft, useUnsavedChanges } from "./telegram.js";
-import { Button, Field, Notice, Segmented } from "./ui.js";
+import { Button, Field, Notice, Segmented, TextField } from "./ui.js";
 
 type Kind = McpServerSetting["type"];
 type NameValue = { name: string; value: string };
@@ -67,22 +67,22 @@ export function McpServerEditor(props: McpServerEditorProps): ReactElement {
     if (!props.busy) void discardDraft(dirty, props.onClose);
   };
   const update = (patch: Partial<Draft>): void => setDraft((current) => ({ ...current, ...patch }));
+  const textOf = (key: DraftText) => ({
+    id: `mcp-${key}`,
+    autoComplete: "off",
+    autoCapitalize: "none",
+    spellCheck: false,
+    disabled: props.busy,
+    value: draft[key],
+    onValueChange: (value: string): void => update({ [key]: value }),
+  });
   const text = (key: DraftText, label: string, hint: string, placeholder: string): ReactElement => (
-    <Field label={label} htmlFor={`mcp-${key}`} hint={hint} issue={issues.byField[key]}>
-      <input
-        id={`mcp-${key}`}
-        className="control"
-        aria-invalid={issues.byField[key] !== undefined}
-        type={key === "url" ? "url" : "text"}
-        autoComplete="off"
-        autoCapitalize="none"
-        spellCheck={false}
-        placeholder={placeholder}
-        disabled={props.busy}
-        value={draft[key]}
-        onChange={(event) => update({ [key]: event.currentTarget.value })}
-      />
-    </Field>
+    <TextField
+      {...textOf(key)}
+      type={key === "url" ? "url" : "text"}
+      issue={issues.byField[key]}
+      {...{ label, hint, placeholder }}
+    />
   );
   const lines = (
     key: DraftText,
@@ -92,18 +92,11 @@ export function McpServerEditor(props: McpServerEditorProps): ReactElement {
   ): ReactElement => (
     <Field label={label} htmlFor={`mcp-${key}`} hint={hint} issue={issues.byField[key]}>
       <ExpandableTextarea
-        id={`mcp-${key}`}
-        label={label}
+        {...textOf(key)}
         className="control-mono"
-        aria-invalid={issues.byField[key] !== undefined}
+        aria-invalid={issues.byField[key] !== undefined || undefined}
         rows={3}
-        autoComplete="off"
-        autoCapitalize="none"
-        spellCheck={false}
-        placeholder={placeholder}
-        disabled={props.busy}
-        value={draft[key]}
-        onValueChange={(value) => update({ [key]: value })}
+        {...{ label, placeholder }}
       />
     </Field>
   );
