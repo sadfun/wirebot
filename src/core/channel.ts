@@ -265,8 +265,7 @@ export interface Inbox {
   awaits(chat: string, personId: string): boolean;
   /**
    * Settles once the messages that came so far are with the core, or after a
-   * few seconds. A connector waits for it as it stops, when it hears no more
-   * and can still answer.
+   * few seconds. A connector waits for it as it stops.
    */
   settled(): Promise<void>;
   /**
@@ -334,5 +333,10 @@ export interface MessagingChannel {
     owner: ProviderReference,
     title: string,
   ): Promise<OpenedChat | undefined>;
+  /**
+   * Wait until what came is with the core. The agents stop after it, and what
+   * they were at is told so in its chat: a connector can write there until the
+   * process ends.
+   */
   stop(): Promise<void>;
 }
