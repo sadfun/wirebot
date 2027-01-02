@@ -22,6 +22,8 @@ export interface RunOfSchedule {
 
 export class AutomationStore {
   readonly #database: Database;
+  /** The schedules whose run is being worked, by their ids: also one whose session still opens, which is not on record yet. */
+  public readonly atWork = new Set<string>();
 
   public constructor(database: Database) {
     this.#database = database;
@@ -59,6 +61,7 @@ export class AutomationStore {
 
   /** Whether a run of the schedule is under way. */
   public isRunning(id: string): boolean {
+    if (this.atWork.has(id)) return true;
     const running = "select 1 from runs where schedule = $id and status = 'running'";
     return this.#database.get(running, { id }) !== undefined;
   }

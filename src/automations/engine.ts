@@ -33,8 +33,6 @@ export class ScheduledRunsEngine {
   readonly #options: ScheduledRunsEngineOptions;
   /** What is being done about the schedules that are due, by their ids: one thing at a time for each. */
   readonly #inFlight = new Map<string, Promise<void>>();
-  /** How many of their runs work. */
-  #working = 0;
   /** The messengers that are up: a schedule waits for the one it is in. */
   readonly #connected = new Set<string>();
   #timer: NodeJS.Timeout | undefined;
@@ -91,16 +89,16 @@ export class ScheduledRunsEngine {
       store.pause(automation, notAllowed);
       return;
     }
-    if (this.#working >= maximumAtOnce) return;
+    if (store.atWork.size >= maximumAtOnce) return;
     // A heartbeat continues one of the chat's sessions; a cron run has a session and a lane of its own.
     const ownLane = automation.threadId === null ? `schedule:${id}` : undefined;
     const lane = conversations.takeForRun(automation.conversation.id, ownLane);
     if (lane === undefined) return;
-    this.#working += 1;
+    store.atWork.add(id);
     try {
       await this.work(automation, lane.signal);
     } finally {
-      this.#working -= 1;
+      store.atWork.delete(id);
       lane.release();
     }
   }
