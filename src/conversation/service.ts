@@ -18,12 +18,7 @@ import {
   valueName,
 } from "../acp/options.js";
 import type { Agents } from "../agents/registry.js";
-import {
-  type Arrival,
-  type InboundAttachment,
-  type ProviderReference,
-  sameReference,
-} from "../core/channel.js";
+import { type Arrival, type InboundAttachment, sameReference } from "../core/channel.js";
 import { isCommandName } from "../core/commands.js";
 import type { ConversationStore } from "../core/conversation-store.js";
 import type { WirebotSettings } from "../core/settings-store.js";
@@ -166,25 +161,16 @@ export function chatBusy(): BridgeError {
   );
 }
 
-/** What a turn for the owner is known by among those under way. */
-function turnKey(
-  owner: ProviderReference,
-  chat: string,
-  agent: string,
-  { turn, run }: Invocation,
-): string {
-  return turn ?? run?.id ?? turnOf(owner, chat, agent);
-}
-
 /** The turn that work with an agent in a chat is; undefined for a guest's, which is for nobody Wirebot could write to later. */
 function turnIn(
   { conversationKey: chat, connector }: ChatRequest,
   agent: string,
   invocation: Invocation,
 ): NewTurn | undefined {
-  const { owner, deliveryTarget: target } = invocation;
+  const { owner, deliveryTarget: target, run, turn } = invocation;
   if (owner === undefined || target === undefined) return undefined;
-  return { key: turnKey(owner, chat, agent, invocation), agent, chat, connector, owner, target };
+  const key = turn ?? run?.id ?? turnOf(owner, chat, agent);
+  return { key, agent, chat, connector, owner, target };
 }
 
 /** A session's for a scheduled run: nobody can be asked in one of its own. */
@@ -568,7 +554,7 @@ export class Conversations {
       own ? this.#lanes.tryAcquire(key) : this.tryIdle(key),
       async (): Promise<ModelChange> => {
         const known = this.#store.session(key, agentId);
-        const kept = known === undefined ? undefined : await this.opened(request, known);
+        const kept = await this.opened(request, known);
         const session =
           kept ??
           (await this.#sessions.create(agentId, {
@@ -595,8 +581,7 @@ export class Conversations {
     if (agentId === left?.agent) return;
     const works = this.#sessions.of(key).some((session) => session.busy || session.runsOn);
     await this.holding(works ? undefined : this.tryIdle(key), async () => {
-      const known = this.#store.session(key, agentId);
-      const kept = known === undefined ? undefined : await this.opened(request, known);
+      const kept = await this.opened(request, this.#store.session(key, agentId));
       const starting = left === undefined ? {} : this.#sessions.optionsOf(left);
       const session = kept ?? (await this.#sessions.create(agentId, { ...request, starting }));
       if (kept !== undefined && left !== undefined) await this.#sessions.takeOptions(kept, left);
@@ -843,20 +828,17 @@ export class Conversations {
     await this.#agents.restart();
   }
 
-  /** Stop what the chat's sessions do, for someone: from now on none of it goes on after a restart. */
+  /**
+   * Stop what the chat's sessions do, and withdraw what they ask, for someone:
+   * from now on none of it goes on after a restart. False when there was nothing.
+   */
   private async cancel(conversationKey: string): Promise<boolean> {
+    const sessions = this.#sessions.of(conversationKey);
     const stopped = await Promise.all([
       // The agents hear of it first, whatever becomes of the record.
-      this.cancelSessions(conversationKey),
+      ...sessions.map(async (session) => await session.cancel()),
       (async () => this.#turns.endIn(conversationKey))(),
     ]);
-    return stopped.includes(true);
-  }
-
-  /** Stop what the chat's sessions do, and withdraw what they ask; false when there was nothing. */
-  private async cancelSessions(conversationKey: string): Promise<boolean> {
-    const sessions = this.#sessions.of(conversationKey);
-    const stopped = await Promise.all(sessions.map(async (session) => await session.cancel()));
     return stopped.includes(true);
   }
 
@@ -1085,9 +1067,8 @@ export class Conversations {
 
   /** A session's turn has ended: nothing of it is left to go on with. False when it had ended already. */
   private over({ origin, ref }: LiveSession, invocation: Invocation): boolean {
-    const { owner } = invocation;
-    if (owner === undefined) return false;
-    return this.#turns.end(turnKey(owner, origin.conversationKey, ref.agent, invocation));
+    const turn = turnIn(origin, ref.agent, invocation);
+    return turn !== undefined && this.#turns.end(turn.key);
   }
 
   /** The agent has what it was told with a message. */
@@ -1194,7 +1175,7 @@ export class Conversations {
   /** The chat's session, open. One its agent lost is started again as it was, and given the chat's history. */
   private async chatSession(request: ChatRequest): Promise<LiveSession> {
     const ref = this.current(request.conversationKey);
-    const session = ref === undefined ? undefined : await this.opened(request, ref);
+    const session = await this.opened(request, ref);
     if (session !== undefined) return session;
     const created = await this.#sessions.create(ref?.agent ?? this.defaultAgent(), {
       ...request,
@@ -1227,8 +1208,12 @@ export class Conversations {
     );
   }
 
-  /** A session of the chat's, open; undefined when its agent no longer has it. */
-  private async opened(request: ChatRequest, ref: SessionRef): Promise<LiveSession | undefined> {
+  /** A session of the chat's, open; undefined when there is none, or its agent no longer has it. */
+  private async opened(
+    request: ChatRequest,
+    ref: SessionRef | undefined,
+  ): Promise<LiveSession | undefined> {
+    if (ref === undefined) return undefined;
     try {
       return await this.#sessions.resume(ref, request);
     } catch (error) {
