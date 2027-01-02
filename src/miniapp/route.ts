@@ -7,7 +7,9 @@ import type { MouseEvent } from "react";
 import { useSyncExternalStore } from "react";
 import { navigateWithUnsavedGuard } from "./telegram.js";
 
-export type AppTab = "settings" | "skills" | "schedules" | "usage";
+/** The tabs, in the order the bars show them. */
+export const tabs = ["settings", "skills", "schedules", "usage"] as const;
+export type AppTab = (typeof tabs)[number];
 /** Settings pages, in rail order; each is also a deep link (`/app/settings/<page>`). */
 export const settingsPages = ["new-chats", "access", "providers", "mcp", "remote"] as const;
 export type SettingsPage = (typeof settingsPages)[number];
@@ -17,8 +19,6 @@ export interface Route {
   /** A Settings page, a skill name, or a schedule id (`new` for the editor). */
   readonly detail?: string | undefined;
 }
-
-const tabs: readonly AppTab[] = ["settings", "skills", "schedules", "usage"];
 
 export function isSettingsPage(value: string | undefined): value is SettingsPage {
   return (settingsPages as readonly string[]).includes(value ?? "");

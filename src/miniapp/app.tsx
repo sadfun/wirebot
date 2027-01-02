@@ -1,11 +1,12 @@
 /** The signed-in application shell shared by the browser app and the Mini App. */
 import type { ReactElement } from "react";
 import { AppDataProvider, useAppData } from "./data.js";
-import { Rail, useDesktop } from "./layout.js";
+import { useDesktop } from "./layout.js";
 import { WirebotLogo } from "./logo.js";
+import { Rail } from "./rail.js";
 import { useRoute } from "./route.js";
 import { SchedulesTab } from "./schedules.js";
-import { SettingsTab, settingsRailPages } from "./settings.js";
+import { SettingsTab } from "./settings.js";
 import { SkillsTab } from "./skills.js";
 import { Failure } from "./ui.js";
 import { UsageTab } from "./usage.js";
@@ -27,7 +28,7 @@ export function SettingsApp({
 function Shell(): ReactElement {
   const route = useRoute();
   const desktop = useDesktop();
-  const data = useAppData();
+  const { signOut } = useAppData();
   const content =
     route.tab === "settings" ? (
       <SettingsTab />
@@ -39,28 +40,13 @@ function Shell(): ReactElement {
       <UsageTab />
     );
   if (!desktop) return content;
-  const settings = data.settings.value;
-  const skills = data.skills.value;
-  const activeSchedules = data.schedules.value?.filter(
-    (schedule) => schedule.status === "active",
-  ).length;
   return (
     <div className="desk">
-      <Rail
-        route={route}
-        settingsPages={settings === undefined ? [] : settingsRailPages(settings)}
-        meta={{
-          skills: skills === undefined ? undefined : String(skills.length),
-          schedules: activeSchedules === undefined ? undefined : `${activeSchedules} active`,
-        }}
-        version={settings?.wirebotVersion}
-        signOutBusy={data.signOut.busy}
-        onSignOut={() => void data.signOut.run()}
-      />
+      <Rail />
       <div className="stack deskContent">
-        {data.signOut.error === undefined ? undefined : (
+        {signOut.error === undefined ? undefined : (
           <div className="deskNotice">
-            <Failure error={data.signOut.error} />
+            <Failure error={signOut.error} />
           </div>
         )}
         {content}

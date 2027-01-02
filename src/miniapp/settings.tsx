@@ -18,7 +18,7 @@ import { AccessPage } from "./access-page.js";
 import { call } from "./api.js";
 import type { SettingsView } from "./controller.js";
 import { useAppData } from "./data.js";
-import { LoadingTab, Page, type RailSettingsPage, useDesktop } from "./layout.js";
+import { LoadingTab, Page, useDesktop } from "./layout.js";
 import { WirebotLogo } from "./logo.js";
 import { McpServers } from "./mcp-servers.js";
 import { NewChatDefaults } from "./new-chats.js";
@@ -73,8 +73,14 @@ export function SettingsTab(): ReactElement {
   );
 }
 
-/** Labels and current values for the desktop rail and the phone home list. */
-export function settingsRailPages(settings: SettingsView): readonly RailSettingsPage[] {
+interface SettingsPageValue {
+  readonly page: SettingsPage;
+  readonly label: string;
+  readonly value: string;
+}
+
+/** The pages with their current values, for the desktop's rail and the phone's home. */
+export function settingsPageValues(settings: SettingsView): readonly SettingsPageValue[] {
   const values: Readonly<Record<SettingsPage, string>> = {
     "new-chats": settings.fields.find((field) => field.agent === undefined)?.value ?? "None",
     access: "",
@@ -103,7 +109,7 @@ function countLabel(count: number, noun: string): string {
 function SettingsHome({ settings }: { readonly settings: SettingsView }): ReactElement {
   const { signOut } = useAppData();
   // The remote toggle sits on the home itself; a page for one switch is a needless tap.
-  const rows = settingsRailPages(settings).filter((entry) => entry.page !== "remote");
+  const rows = settingsPageValues(settings).filter((entry) => entry.page !== "remote");
   return (
     <Page title="Settings">
       <Section>

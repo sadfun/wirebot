@@ -1,26 +1,18 @@
 /**
  * The frame of every page: the phone's tab bar and large title, the desktop's
- * rail and content header, and the breakpoint hook that chooses between them.
+ * content header, and the breakpoint hook that chooses between them.
  */
 import {
   CalendarClock,
   ChevronLeft,
   Gauge,
-  LogOut,
+  type LucideIcon,
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
 import { type ReactElement, type ReactNode, useSyncExternalStore } from "react";
 import { cn } from "./cn.js";
-import { WirebotLogo } from "./logo.js";
-import {
-  navigate,
-  type Route,
-  routeLink,
-  type SettingsPage,
-  settingsPages,
-  useRoute,
-} from "./route.js";
+import { type AppTab, navigate, type Route, routeLink, tabs, useRoute } from "./route.js";
 import { useTelegramBackButton, webApp } from "./telegram.js";
 import { LoadingState, type LoadingStateProps } from "./ui.js";
 
@@ -37,26 +29,26 @@ export function useDesktop(): boolean {
   return wide && webApp === undefined;
 }
 
-const tabItems = [
-  { id: "settings", label: "Settings", icon: SlidersHorizontal },
-  { id: "skills", label: "Skills", icon: Sparkles },
-  { id: "schedules", label: "Schedules", icon: CalendarClock },
-  { id: "usage", label: "Usage", icon: Gauge },
-] as const;
+export const tabLooks: Readonly<Record<AppTab, readonly [label: string, icon: LucideIcon]>> = {
+  settings: ["Settings", SlidersHorizontal],
+  skills: ["Skills", Sparkles],
+  schedules: ["Schedules", CalendarClock],
+  usage: ["Usage", Gauge],
+};
 
 /** The floating bar of the four tabs, on a tab's own page on phones. */
 function TabBar(): ReactElement {
   const route = useRoute();
   return (
     <nav className="tabBar" aria-label="Main navigation">
-      {tabItems.map(({ id, label, icon: Icon }) => {
-        const selected = route.tab === id;
+      {tabs.map((tab) => {
+        const [label, Icon] = tabLooks[tab];
         return (
           <a
-            key={id}
+            key={tab}
             className="stack tabBar-item"
-            aria-current={selected ? "page" : undefined}
-            {...routeLink({ tab: id })}
+            aria-current={route.tab === tab ? "page" : undefined}
+            {...routeLink({ tab })}
           >
             <Icon aria-hidden="true" />
             <span>{label}</span>
@@ -150,82 +142,6 @@ export function LoadingTab(props: LoadingStateProps): ReactElement {
       {loading}
       <TabBar />
     </div>
-  );
-}
-
-export interface RailSettingsPage {
-  readonly page: SettingsPage;
-  readonly label: string;
-  readonly value: string;
-}
-
-interface RailProps {
-  readonly route: Route;
-  readonly settingsPages: readonly RailSettingsPage[];
-  readonly meta: Readonly<Partial<Record<(typeof tabItems)[number]["id"], string | undefined>>>;
-  readonly version: string | undefined;
-  readonly signOutBusy: boolean;
-  readonly onSignOut: () => void;
-}
-
-/** The desktop left rail: tabs, Settings pages with their values, and a footer. */
-export function Rail(props: RailProps): ReactElement {
-  const activePage =
-    props.route.tab === "settings" ? (props.route.detail ?? settingsPages[0]) : undefined;
-  return (
-    <aside className="stack rail">
-      <div className="rail-brand">
-        <WirebotLogo />
-      </div>
-      <nav className="stack rail-nav" aria-label="Main navigation">
-        {tabItems.map(({ id, label, icon: Icon }) => {
-          const selected = props.route.tab === id;
-          const meta = props.meta[id];
-          return (
-            <div key={id}>
-              <a
-                className="rail-item"
-                aria-current={selected ? "page" : undefined}
-                {...routeLink({ tab: id })}
-              >
-                <Icon aria-hidden="true" />
-                <span className="rail-label">{label}</span>
-                {meta === undefined ? undefined : <span className="rail-meta">{meta}</span>}
-              </a>
-              {id === "settings" && selected ? (
-                <div className="stack rail-pages">
-                  {props.settingsPages.map((entry) => (
-                    <a
-                      key={entry.page}
-                      className="spread rail-page"
-                      aria-current={activePage === entry.page ? "page" : undefined}
-                      {...routeLink({ tab: "settings", detail: entry.page })}
-                    >
-                      <span className="rail-pageLabel">{entry.label}</span>
-                      <span className="oneLine rail-pageValue">{entry.value}</span>
-                    </a>
-                  ))}
-                </div>
-              ) : undefined}
-            </div>
-          );
-        })}
-      </nav>
-      <div className="spread rail-footer">
-        <span className="rail-version">
-          {props.version === undefined ? "Wirebot" : `Wirebot ${props.version}`}
-        </span>
-        <button
-          type="button"
-          className="rail-signOut"
-          disabled={props.signOutBusy}
-          onClick={props.onSignOut}
-        >
-          <LogOut aria-hidden="true" />
-          Sign out
-        </button>
-      </div>
-    </aside>
   );
 }
 
