@@ -24,6 +24,8 @@ export interface Asking extends Pick<MessageResponder, "sendText"> {
 
 /** A question that takes a message for its answer. */
 export interface OpenQuestion {
+  /** Whose message it takes, by their id. */
+  readonly personId: string;
   /** As `Question.written`. */
   readonly takes: "answer" | "instead";
   /**
@@ -35,7 +37,7 @@ export interface OpenQuestion {
 }
 
 export class Questions {
-  /** By chat and person, in the order asked. */
+  /** By chat, in the order asked. */
   readonly #open = new Map<string, OpenQuestion[]>();
 
   /** The person a chat's agent asks. One the chat cannot tell from others, a guest, answers with buttons alone. */
@@ -52,19 +54,20 @@ export class Questions {
           const picked = await responder.ask(withButtons, signal);
           return picked === undefined ? undefined : { picked };
         }
-        return await this.ask(responder, keyOf(chat, person), question, question.written, signal);
+        return await this.ask(responder, chat, person.id, question, question.written, signal);
       },
     };
   }
 
-  /** The question a message from the person in the chat answers: the one asked last. */
-  public waiting(chat: string, person: ProviderReference): OpenQuestion | undefined {
-    return this.#open.get(keyOf(chat, person))?.at(-1);
+  /** The questions open in a chat now, the one asked last at the end. */
+  public openIn(chat: string): readonly OpenQuestion[] {
+    return this.#open.get(chat) ?? [];
   }
 
   private async ask(
     responder: MessageResponder,
-    key: string,
+    chat: string,
+    personId: string,
     question: Question,
     takes: OpenQuestion["takes"],
     signal: AbortSignal,
@@ -72,9 +75,10 @@ export class Questions {
     const closing = new AbortController();
     let written: Promise<Answer> | undefined;
     const open: OpenQuestion = {
+      personId,
       takes,
       answer: ({ text }, words = () => Promise.resolve(text)) => {
-        if (!this.close(key, open) || signal.aborted) return false;
+        if (!this.close(chat, open) || signal.aborted) return false;
         written = words().then((said) => ({ written: said }));
         written.catch(() => undefined);
         closing.abort(new WrittenAnswer(question.secret === true ? "(a secret)" : text));
@@ -82,7 +86,7 @@ export class Questions {
       },
     };
     const shown = (): void => {
-      if (!signal.aborted) this.#open.set(key, [...(this.#open.get(key) ?? []), open]);
+      if (!signal.aborted) this.#open.set(chat, [...this.openIn(chat), open]);
     };
     try {
       const picked = await responder.ask(
@@ -92,20 +96,16 @@ export class Questions {
       if (written !== undefined) return await written;
       return picked === undefined ? undefined : { picked };
     } finally {
-      this.close(key, open);
+      this.close(chat, open);
     }
   }
 
   /** Whether the question was still open. */
-  private close(key: string, question: OpenQuestion): boolean {
-    const open = this.#open.get(key) ?? [];
+  private close(chat: string, question: OpenQuestion): boolean {
+    const open = this.openIn(chat);
     const others = open.filter((other) => other !== question);
-    if (others.length === 0) this.#open.delete(key);
-    else this.#open.set(key, others);
+    if (others.length === 0) this.#open.delete(chat);
+    else this.#open.set(chat, others);
     return others.length < open.length;
   }
-}
-
-function keyOf(chat: string, person: ProviderReference): string {
-  return `${chat}\0${person.provider}\0${person.id}`;
 }

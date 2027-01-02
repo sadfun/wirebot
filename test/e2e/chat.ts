@@ -186,7 +186,8 @@ export class Chat {
   ): { readonly exchange: Exchange; readonly done: Promise<void> } {
     const exchange = emptyExchange();
     const streams: Promise<void>[] = [];
-    const handled = this.#inbox().received(this.message(text, attachments, exchange, streams));
+    const message = this.message(text, attachments, exchange, streams);
+    const handled = this.#inbox().take(this.#key, async () => message);
     const done = handled.then(async () => {
       while (streams.length > 0 || this.#busy()) {
         await Promise.all(streams.splice(0));

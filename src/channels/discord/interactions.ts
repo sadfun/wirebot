@@ -11,7 +11,7 @@ import {
   MessageFlags,
   type RepliableInteraction,
 } from "discord.js";
-import type { InboundCommand, InboundMessage, Inbox } from "../../core/channel.js";
+import type { InboundCommand, Inbox, Read } from "../../core/channel.js";
 import { agentCommandName, isConversationCommand, notLetInText } from "../../core/commands.js";
 import { withTimeout } from "../../shared/async.js";
 import { errorMessage } from "../../shared/errors.js";
@@ -33,15 +33,8 @@ export interface InteractionHost {
   letsIn(userId: string, place: DiscordPlace): boolean;
   isOwner(userId: string): boolean;
   responder(chat: ReplyChat, personName: string): DiscordResponder;
-  /**
-   * Give the core a command in its turn among the chat's messages; resolves
-   * once it is done. The turn is taken now, and `read` in it.
-   */
-  receive(
-    channelId: string,
-    command: InboundCommand,
-    read: () => Promise<InboundMessage>,
-  ): Promise<void>;
+  /** Bring the core a command, as `Inbox.take` does. */
+  take(channelId: string, command: InboundCommand, read: Read): Promise<void>;
   suggest: Inbox["suggest"];
 }
 
@@ -194,7 +187,7 @@ export class DiscordInteractions {
     const { channelId, user } = interaction;
     // It may fail before the command's turn, which is where the failure counts.
     chat.catch(() => undefined);
-    await this.#host.receive(channelId, command, async () => ({
+    await this.#host.take(channelId, command, async () => ({
       responder: this.#host.responder(await chat, personName(interaction)),
       address: this.address(interaction, channelId),
       sender: { id: user.id, displayName: personName(interaction) },

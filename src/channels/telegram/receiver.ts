@@ -11,13 +11,12 @@ import type {
   InboundCommand,
   InboundMessage,
   Inbox,
+  Read,
 } from "../../core/channel.js";
-import { type CommandReading, notLetInText, readCommand } from "../../core/commands.js";
-import { withTimeout } from "../../shared/async.js";
+import { type CommandReading, notLetInText, readCommand, takesBack } from "../../core/commands.js";
 import { trimOldest } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
-import { ArrivalQueue } from "../arrivals.js";
 import { decodeCommandAction } from "../command-actions.js";
 import { AlbumCollector, type AlbumMessages } from "./albums.js";
 import { matchTelegramCommand } from "./command.js";
@@ -31,8 +30,6 @@ import { readPress } from "./question-text.js";
 import { telegramConversationKey, telegramDeliveryTarget } from "./references.js";
 import { type TelegramAnswering, TelegramResponder } from "./responder.js";
 
-/** As the bot stops, the messages sent just before get this long to reach the core. */
-const handoverTimeoutMs = 5_000;
 const rememberedRefusals = 500;
 
 interface TelegramReception {
@@ -64,15 +61,12 @@ export class TelegramReceiver {
   readonly #reception: TelegramReception;
   readonly #logger: Logger;
   readonly #albums = new AlbumCollector();
-  /** A person's messages in a chat, in order: what follows an album or a file waits for it. */
-  readonly #arrivals: ArrivalQueue;
   /** Whom it told that they are not let in, by their ids. */
   readonly #refused = new Set<string>();
 
   public constructor(reception: TelegramReception) {
     this.#reception = reception;
     this.#logger = reception.logger;
-    this.#arrivals = new ArrivalQueue(async (message) => await reception.inbox.received(message));
   }
 
   /** Take an update; `taken` is called once it is known to be Wirebot's own, for the journal. */
@@ -106,7 +100,7 @@ export class TelegramReceiver {
     }
     const { isFirst, whole } = this.#albums.join(albumId, message);
     // Of a group's album, only the item with the caption tells whom it is to.
-    const read = async (): Promise<InboundMessage | undefined> => {
+    const read: Read = async () => {
       const messages = await whole;
       if (!this.isToBot(messages, sent)) return undefined;
       taken();
@@ -120,20 +114,25 @@ export class TelegramReceiver {
   private async arrive(
     message: Message,
     { place, from }: Sent,
-    coming: Promise<InboundMessage | undefined>,
+    coming: ReturnType<Read>,
   ): Promise<void> {
-    this.#logger.debug("Accepted Telegram message", idsOf(message));
     // Its turn hears of a failure; until then it is nobody's.
     coming.catch(() => undefined);
-    const chat = telegramConversationKey(place);
-    const sender = `${chat}:${from.id}`;
-    const arrival = this.#reception.inbox.arriving(chat);
-    // A stop or a new session does not wait for the messages it takes back, nor an answer for what is no answer.
+    // An answer does not wait for what is no answer.
     const isUrgent =
       message.media_group_id === undefined &&
       (this.reading(message).urgent || this.#reception.answering.questions.expects(from.id, place));
-    if (isUrgent) await this.#arrivals.takeNow(sender, arrival, async () => await coming);
-    else await this.#arrivals.take(sender, arrival, async () => await coming);
+    await this.bring({ place, from }, async () => await coming, isUrgent);
+  }
+
+  /** Take it in its sender's turn: in a group nobody waits for another's file. */
+  private async bring(
+    { place, from }: { readonly place: TelegramPlace; readonly from: PersonNamed },
+    read: Read,
+    isUrgent: boolean,
+  ): Promise<void> {
+    const chat = telegramConversationKey(place);
+    await this.#reception.inbox.take(chat, read, { isUrgent, turn: `${chat}:${from.id}` });
   }
 
   /** Take a message of a chat the bot is not in, from a person who called it there. */
@@ -147,31 +146,34 @@ export class TelegramReceiver {
     if (from === undefined || queryId === undefined || !this.letsIn(from, undefined)) return;
     if (matchTelegramCommand(message, botUsername).kind === "otherBot") return;
     taken();
-    const place: TelegramPlace = { chatId: message.chat.id, destination: { kind: "chat" } };
-    const content = await this.contentOf([message], references);
-    // A bare mention calls the bot to what it replies to or comes with, and is kept for it.
-    // Telegram usernames are [A-Za-z0-9_], so no regex escaping is needed.
-    const text = content.text.replaceAll(new RegExp(`@${botUsername}\\b`, "giu"), "").trim();
-    const isEmpty = text.length === 0 && content.context === undefined;
-    if (isEmpty && content.attachments.length === 0) return;
-    await inbox.received({
-      ...content,
-      // A guest's message goes to the agent as written: Wirebot's commands act on a chat, and a guest has none.
-      text: text.length > 0 ? text : content.text,
-      // Not the guest query's id: Wirebot answers the call, and it takes one answer.
-      context: {
-        ...content.context,
-        ...telegramIds(place, from.id, message.message_id),
-      },
-      address: {
-        channel: "telegram",
-        key: `telegram:guest:${queryId}`,
-        isPrivate: message.chat.type === "private",
-        isGuest: true,
-      },
-      sender: { id: String(from.id), displayName: personName(from) },
-      isOwner: this.isOwner(from),
-      responder: new TelegramGuestResponder(answering.api, queryId, this.#logger),
+    const key = `telegram:guest:${queryId}`;
+    await inbox.take(key, async () => {
+      const place: TelegramPlace = { chatId: message.chat.id, destination: { kind: "chat" } };
+      const content = await this.contentOf([message], references);
+      // A bare mention calls the bot to what it replies to or comes with, and is kept for it.
+      // Telegram usernames are [A-Za-z0-9_], so no regex escaping is needed.
+      const text = content.text.replaceAll(new RegExp(`@${botUsername}\\b`, "giu"), "").trim();
+      const isEmpty = text.length === 0 && content.context === undefined;
+      if (isEmpty && content.attachments.length === 0) return undefined;
+      return {
+        ...content,
+        // A guest's message goes to the agent as written: Wirebot's commands act on a chat, and a guest has none.
+        text: text.length > 0 ? text : content.text,
+        // Not the guest query's id: Wirebot answers the call, and it takes one answer.
+        context: {
+          ...content.context,
+          ...telegramIds(place, from.id, message.message_id),
+        },
+        address: {
+          channel: "telegram",
+          key,
+          isPrivate: message.chat.type === "private",
+          isGuest: true,
+        },
+        sender: { id: String(from.id), displayName: personName(from) },
+        isOwner: this.isOwner(from),
+        responder: new TelegramGuestResponder(answering.api, queryId, this.#logger),
+      };
     });
   }
 
@@ -232,18 +234,7 @@ export class TelegramReceiver {
   ): Promise<void> {
     const text = `/${command.name} ${command.args}`.trim();
     const said: Said = { text, command, attachments: [] };
-    await this.#reception.inbox.received(this.inbound(said, address, sent));
-  }
-
-  /** Wait for what is still on its way to the core, as the connector stops. */
-  public async finish(): Promise<void> {
-    await withTimeout(
-      this.#arrivals.settled(),
-      handoverTimeoutMs,
-      "The last messages did not come in time",
-    ).catch((error: unknown) => {
-      this.#logger.warn("Telegram messages were left behind", { error: errorMessage(error) });
-    });
+    await this.bring(sent, async () => this.inbound(said, address, sent), takesBack(command));
   }
 
   /**

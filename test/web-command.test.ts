@@ -77,7 +77,8 @@ function setup(
       ask,
     },
   };
-  return { bridge, message, issue, sendText, ask };
+  const send = async () => await bridge.take(message.address.key, async () => message);
+  return { send, issue, sendText, ask };
 }
 
 describe("Browser entry commands", () => {
@@ -89,7 +90,7 @@ describe("Browser entry commands", () => {
         [true, true],
       ]) {
         const s = setup(provider, "web", isOwner, isPrivate);
-        await s.bridge.received(s.message);
+        await s.send();
         expect(s.issue.mock.calls.length).toBe(isOwner && isPrivate ? 1 : 0);
         if (isOwner && isPrivate)
           expect(s.sendText.mock.calls[0]?.[1]?.button?.url).toMatch(
@@ -101,7 +102,7 @@ describe("Browser entry commands", () => {
   test("Telegram config keeps a Mini App button; Slack and Discord config issue browser links", async () => {
     for (const provider of ["telegram", "slack", "discord"]) {
       const s = setup(provider, "config");
-      await s.bridge.received(s.message);
+      await s.send();
       expect(s.sendText.mock.calls[0]?.[1]?.button?.kind).toBe(
         provider === "telegram" ? "webApp" : "url",
       );
@@ -116,7 +117,7 @@ describe("Browser entry commands", () => {
         [true, true],
       ]) {
         const s = setup(provider, "config", isOwner, isPrivate, false);
-        await s.bridge.received(s.message);
+        await s.send();
         expect(s.ask).toHaveBeenCalledTimes(isOwner && isPrivate ? 1 : 0);
         expect(s.sendText).toHaveBeenCalledTimes(isOwner && isPrivate ? 0 : 1);
       }
@@ -130,8 +131,8 @@ test("status names the signed-in account only to the owner in a private chat", a
     [true, false],
     [true, true],
   ] as const) {
-    const { bridge, message, sendText } = setup("telegram", "status", isOwner, privateChat);
-    await bridge.received(message);
+    const { send, sendText } = setup("telegram", "status", isOwner, privateChat);
+    await send();
     const text = sendText.mock.calls[0]?.[0] ?? "";
     expect(text).toContain("This chat: Claude · Opus.");
     expect(text).toContain("Claude: signed in");

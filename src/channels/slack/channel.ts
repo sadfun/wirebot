@@ -18,12 +18,12 @@ import type {
   OpenedChat,
   OutboundMessage,
   ProviderReference,
+  Read,
 } from "../../core/channel.js";
-import { notLetInText } from "../../core/commands.js";
+import { notLetInText, takesBack } from "../../core/commands.js";
 import { trimOldest } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
-import { ArrivalQueue } from "../arrivals.js";
 import { decodeCommandAction } from "../command-actions.js";
 import { untilAnswered } from "../connect.js";
 import type { Decide, Journal } from "../journal.js";
@@ -74,7 +74,6 @@ export class SlackChannel implements MessagingChannel {
   readonly #inbound: SlackInbound;
   readonly #journal: Journal;
   readonly #logger: Logger;
-  readonly #arrivals = new ArrivalQueue(async (message) => await this.deliver(message));
   /**
    * Whether each recent message was Wirebot's, by channel and ts: its twin is
    * given the same. A twin can come as late as Slack repeats an event.
@@ -142,6 +141,7 @@ export class SlackChannel implements MessagingChannel {
     await this.#socket.disconnect().catch((error: unknown) => {
       this.#logger.debug("Slack socket disconnect failed", { error: errorMessage(error) });
     });
+    await this.#inbox?.settled();
     await this.#questions.closeAll();
     await this.#journal.settled();
   }
@@ -267,14 +267,13 @@ export class SlackChannel implements MessagingChannel {
     const place = conversationOf(event);
     const isForUs = (): boolean =>
       isForBot(event, bot.userId, this.#questions.takesWriting(userId, place));
-    const chat = conversationKey(place);
-    const arrival = isForUs() ? this.#inbox?.arriving(chat) : undefined;
-    if (arrival === undefined) return;
-    const read = async (): Promise<InboundMessage | undefined> =>
+    if (!isForUs()) return;
+    await this.#inbox?.take(
+      conversationKey(place),
       // A message just before this one may have answered the question that made this one ours.
-      isForUs() ? await this.read(event, userId, bot, taken) : undefined;
-    if (this.#inbound.reading(event, bot).urgent) await this.#arrivals.takeNow(chat, arrival, read);
-    else await this.#arrivals.take(chat, arrival, read);
+      async () => (isForUs() ? await this.read(event, userId, bot, taken) : undefined),
+      { isUrgent: this.#inbound.reading(event, bot).urgent },
+    );
   }
 
   /** A message as the core takes it; undefined when there is nothing for it, or its sender was told why not. */
@@ -306,14 +305,11 @@ export class SlackChannel implements MessagingChannel {
     const { user_id: userId, channel_id: channel, response_url: responseUrl } = payload;
     if (userId === undefined || channel === undefined) return;
     const place = { channel, threadTs: undefined };
-    const chat = conversationKey(place);
-    const arrival = this.#inbox?.arriving(chat);
-    if (arrival === undefined) return;
     const command = parseSlashCommand(payload.text ?? "");
-    await this.#arrivals.takeNow(
-      chat,
-      arrival,
+    await this.#inbox?.take(
+      conversationKey(place),
       async () => await this.readSlashCommand(command, userId, place, responseUrl),
+      { isUrgent: true },
     );
   }
 
@@ -343,45 +339,42 @@ export class SlackChannel implements MessagingChannel {
 
   /** A press of one of Wirebot's own controls. */
   private async handlePress(press: SlackPress): Promise<void> {
-    const { actionId, userId, place } = press;
-    if (!(await this.#authorization.letsIn(userId, place.channel))) {
-      this.#logger.warn("Ignored Slack interaction from unauthorized user", { userId });
-    } else if (isQuestionAction(actionId)) await this.#questions.press(press);
-    else if (actionId.startsWith(commandActionPrefix)) await this.handleCommandPress(press);
+    const command = press.actionId.startsWith(commandActionPrefix)
+      ? decodeCommandAction(press.value)
+      : undefined;
+    if (command !== undefined) await this.handleCommandPress(press, command);
+    else if (isQuestionAction(press.actionId) && (await this.letsPress(press))) {
+      await this.#questions.press(press);
+    }
   }
 
-  private async handleCommandPress(press: SlackPress): Promise<void> {
-    const { userId, value, label, message } = press;
+  private async handleCommandPress(press: SlackPress, command: InboundCommand): Promise<void> {
+    const { userId, label, message } = press;
     const { channel } = press.place;
-    const command = decodeCommandAction(value);
-    if (command === undefined) return;
     const isDirect = isDirectChat(channel);
     // The button's message is in the thread, or begins it.
     const place = {
       channel,
       threadTs: isDirect ? undefined : (press.place.threadTs ?? message.ts),
     };
-    const answering = this.answering(userId, place);
-    const responder = isDirect
-      ? new SlackResponder(answering)
-      : new SlackPressResponder(
-          answering,
-          `${await this.directory.personName(userId)} pressed ${label}.`,
-        );
-    await this.deliver(await this.#inbound.command(command, userId, place, responder));
+    const read: Read = async () => {
+      if (!(await this.letsPress(press))) return undefined;
+      const answering = this.answering(userId, place);
+      const responder = isDirect
+        ? new SlackResponder(answering)
+        : new SlackPressResponder(
+            answering,
+            `${await this.directory.personName(userId)} pressed ${label}.`,
+          );
+      return await this.#inbound.command(command, userId, place, responder);
+    };
+    await this.#inbox?.take(conversationKey(place), read, { isUrgent: takesBack(command) });
   }
 
-  private async deliver(message: InboundMessage): Promise<void> {
-    const { address, sender, command, text, attachments } = message;
-    this.#logger.info("Slack message received", {
-      userId: sender.id,
-      userName: sender.displayName,
-      conversation: address.key,
-      ...(command === undefined ? {} : { command: command.name }),
-      chars: text.length,
-      attachments: attachments.length,
-    });
-    await this.#inbox?.received(message);
+  private async letsPress({ userId, place }: SlackPress): Promise<boolean> {
+    const isLetIn = await this.#authorization.letsIn(userId, place.channel);
+    if (!isLetIn) this.#logger.warn("Ignored Slack interaction from unauthorized user", { userId });
+    return isLetIn;
   }
 
   private answering(userId: string, place: SlackPlace): ResponderOptions {

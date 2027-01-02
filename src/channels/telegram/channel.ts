@@ -63,7 +63,7 @@ export class TelegramChannel implements MessagingChannel {
   readonly #answering: TelegramAnswering;
   readonly #journal: Journal;
   readonly #stopped = new AbortController();
-  #receiver: TelegramReceiver | undefined;
+  #inbox: Inbox | undefined;
   #polling: Promise<void> | undefined;
 
   public constructor(
@@ -99,7 +99,8 @@ export class TelegramChannel implements MessagingChannel {
     await registerCommands(this.#bot.api, this.#logger);
     ending.throwIfAborted();
 
-    this.#receiver = new TelegramReceiver({
+    this.#inbox = inbox;
+    const receiver = new TelegramReceiver({
       inbox,
       botUsername: username,
       access: this.access,
@@ -107,7 +108,7 @@ export class TelegramChannel implements MessagingChannel {
       answering: this.#answering,
       logger: this.#logger,
     });
-    this.listen(this.#receiver);
+    this.listen(receiver);
     this.#polling = this.poll().catch(() => undefined);
   }
 
@@ -132,7 +133,7 @@ export class TelegramChannel implements MessagingChannel {
   public async stop(): Promise<void> {
     this.#stopped.abort();
     await this.#polling;
-    await this.#receiver?.finish();
+    await this.#inbox?.settled();
     await this.#answering.questions.closeAll();
     await this.#journal.settled();
   }

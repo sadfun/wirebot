@@ -30,7 +30,6 @@ import { type CommandReading, notLetInText, readCommand, takesBack } from "../..
 import { trimOldest } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
-import { ArrivalQueue } from "../arrivals.js";
 import { untilAnswered } from "../connect.js";
 import type { Journal } from "../journal.js";
 import { idList } from "../native-ids.js";
@@ -82,7 +81,6 @@ export class DiscordChannel implements MessagingChannel {
   readonly #dispatches: DiscordDispatches;
   readonly #journal: Journal;
   readonly #recentEvents = new Set<string>();
-  readonly #arrivals = new ArrivalQueue(async (message) => await this.deliver(message));
   #inbox: Inbox | undefined;
   #botUserId: string | undefined;
 
@@ -123,8 +121,8 @@ export class DiscordChannel implements MessagingChannel {
       letsIn: (userId, place) => isLetIn(this.access, userId, place),
       isOwner: (userId) => this.isOwner(userId),
       responder: (chat, personName) => this.respond(chat, personName),
-      receive: async (channelId, command, read) =>
-        await this.receive(channelId, takesBack(command), read),
+      take: async (channelId, command, read) =>
+        await this.#inbox?.take(discordChatKey(channelId), read, { isUrgent: takesBack(command) }),
       suggest: async (address, command, typed) =>
         (await this.#inbox?.suggest(address, command, typed)) ?? [],
     });
@@ -228,7 +226,9 @@ export class DiscordChannel implements MessagingChannel {
   }
 
   public async stop(): Promise<void> {
+    const inbox = this.#inbox;
     this.#inbox = undefined;
+    await inbox?.settled();
     await this.#questions.closeAll();
     await this.#client.destroy();
     this.#dispatches.settle();
@@ -281,10 +281,10 @@ export class DiscordChannel implements MessagingChannel {
     const reading = readCommand(parseDiscordCommand(written), carriesMedia(message));
     // A message that opens a thread shares its id, and so its place in the queue, with the thread.
     const opensThread = message.inGuild() && !message.channel.isThread() && !answers;
-    await this.receive(
-      opensThread ? message.id : message.channelId,
-      reading.urgent,
+    await this.#inbox.take(
+      discordChatKey(opensThread ? message.id : message.channelId),
       async () => await this.read(message, botUserId, answers, { ...reading, written }),
+      { isUrgent: reading.urgent },
     );
   }
 
@@ -338,34 +338,6 @@ export class DiscordChannel implements MessagingChannel {
       ...content,
       context: { ...context, ...messageIds(message, chat.channelId) },
     };
-  }
-
-  /** Read a chat's next message or command and give it to the core. */
-  private async receive(
-    channelId: string,
-    urgent: boolean,
-    read: () => Promise<InboundMessage | undefined>,
-  ): Promise<void> {
-    const chat = discordChatKey(channelId);
-    const arrival = this.#inbox?.arriving(chat);
-    if (arrival === undefined) return;
-    if (urgent) await this.#arrivals.takeNow(chat, arrival, read);
-    else await this.#arrivals.take(chat, arrival, read);
-  }
-
-  private async deliver(inbound: InboundMessage): Promise<void> {
-    const inbox = this.#inbox;
-    if (inbox === undefined) return;
-    const { command, sender, address } = inbound;
-    this.#logger.info("Discord message received", {
-      userId: sender.id,
-      userName: sender.displayName,
-      conversation: address.key,
-      ...(command === undefined ? {} : { command: command.name }),
-      chars: inbound.text.length,
-      attachments: inbound.attachments.length,
-    });
-    await inbox.received(inbound);
   }
 
   private respond(chat: ReplyChat, personName?: string): DiscordResponder {

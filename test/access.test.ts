@@ -104,8 +104,11 @@ test("Telegram takes the owner, those let in, and everyone in a group that is le
   const sendMessage = mock(async (_chat: number, _text: string) => undefined);
   const receiver = new TelegramReceiver({
     inbox: {
-      arriving: () => ({ signal: new AbortController().signal, done: () => undefined }),
-      received: async (message) => void received.push(message),
+      take: async (_chat, read) => {
+        const message = await read();
+        if (message !== undefined) received.push(message);
+      },
+      settled: async () => undefined,
       suggest: async () => [],
     },
     botUsername: "wire_bot",

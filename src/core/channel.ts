@@ -116,7 +116,7 @@ export interface Question {
   readonly skippable?: boolean;
   /** What is written is a secret, which the prompt does not repeat. */
   readonly secret?: boolean;
-  /** Called once the prompt is in the chat: only what is written after that can answer it. */
+  /** Called once the prompt is in the chat: only a message that comes after that can answer it. */
   readonly shown?: () => void;
 }
 
@@ -216,8 +216,6 @@ export interface InboundMessage {
    */
   readonly isOwner: boolean;
   readonly responder: MessageResponder;
-  /** The message's own, from a connector that took a while to read it: the core ends it. */
-  readonly arrival?: Arrival;
   /** Mark this message 👀: the agent took it into the work under way. */
   readonly acknowledge?: () => Promise<void>;
 }
@@ -239,15 +237,33 @@ export interface Suggestion {
   readonly value: string;
 }
 
+/** What a message or a command reads as, its files saved; undefined when there is nothing in it for the core. */
+export type Read = () => Promise<InboundMessage | undefined>;
+
+/** Which messages one waits for, when it is not all that came to its chat before it. */
+export interface TakeOptions {
+  /** It waits for none of them: it takes them back, or is an answer. What comes after it waits for it all the same. */
+  readonly isUrgent?: boolean;
+  /** It waits only for those with the same word here, such as its sender's. */
+  readonly turn?: string;
+}
+
 /** What a connector brings to the core. */
 export interface Inbox {
   /**
-   * A message has come to the chat with this key and takes a while to read, its
-   * files among it. Called at once, in the order messages come.
+   * Take a message or a command that came to the chat with this key. Called
+   * in the order they come, before anything is awaited: a stop takes back what
+   * came before it, and each is read in its turn, however long that takes. It
+   * is read even when it was taken back. Resolves once the core is done with
+   * it, and rejects when `read` does.
    */
-  arriving(chat: string): Arrival;
-  /** A message or a command to the bot. */
-  received(message: InboundMessage): Promise<void>;
+  take(chat: string, read: Read, options?: TakeOptions): Promise<void>;
+  /**
+   * Settles once the messages that came so far are with the core, or after a
+   * few seconds. A connector waits for it as it stops, when it hears no more
+   * and can still answer.
+   */
+  settled(): Promise<void>;
   /**
    * Values for a command's argument, best first: for `model`, the models; for
    * `login` and `logout`, the providers; for `agentCommandName`, the
