@@ -2,8 +2,9 @@
 import type { InlineKeyboardButton, InlineKeyboardMarkup } from "grammy/types";
 import type { Question } from "../../core/channel.js";
 import { truncate } from "../../shared/text.js";
+import { closeCode } from "../markdown.js";
 import { doneLabel, type OpenQuestion, skipLabel, writtenHint } from "../questions.js";
-import { closeCode, escapeMarkdown, withoutImages } from "./markdown.js";
+import { escapeMarkdown, withoutImages } from "./markdown.js";
 
 /** Telegram cuts a button's label to what the screen takes, about this much on a phone. */
 const longestLabel = 30;

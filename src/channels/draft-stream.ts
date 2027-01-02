@@ -8,8 +8,9 @@ import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { truncate } from "../shared/text.js";
 import { DraftThrottle } from "./draft-throttle.js";
+import { splitMarkdown } from "./markdown.js";
 import { postReply } from "./post-reply.js";
-import { formatThinkingBlock, splitMessageText } from "./progress.js";
+import { formatThinkingBlock } from "./progress.js";
 
 /**
  * Channel-agnostic streaming reply: one editable progress message, deleted once
@@ -81,14 +82,6 @@ export abstract class DraftReplyStream implements OutboundStream {
   /** Adapt the rendered thinking block for the channel (e.g. entity escaping). */
   protected abstract renderProgress(block: string): string;
 
-  /** Convert final markdown into the channel's message format. */
-  protected abstract renderFinal(text: string): string;
-
-  /** Cut the rendered final text to what one message takes. */
-  protected splitFinal(text: string, limit: number): readonly string[] {
-    return splitMessageText(text, limit);
-  }
-
   public show(progress: ProgressSnapshot): void {
     // Mirror the run into stdout: every tool call once, and reasoning
     // summaries as they change.
@@ -113,7 +106,7 @@ export abstract class DraftReplyStream implements OutboundStream {
   ): Promise<readonly LostFile[]> {
     await this.#drafts.stop();
     if (text.length > 0) this.logger.info("Answer delivered", { chars: text.length });
-    const texts = text.length === 0 ? [] : this.splitFinal(this.renderFinal(text), this.#textLimit);
+    const texts = splitMarkdown(text, this.#textLimit);
     const lost = await postReply(
       { texts, files },
       {

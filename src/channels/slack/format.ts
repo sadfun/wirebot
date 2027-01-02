@@ -1,6 +1,7 @@
 /** Between Markdown, Slack's own mrkdwn, and plain text. */
+
+import { splitMarkdown } from "../markdown.js";
 import { splitToBytes } from "./limits.js";
-import { splitMarkdown } from "./markdown.js";
 
 const boldOpen = "\u0000B\u0000";
 const boldClose = "\u0000/B\u0000";

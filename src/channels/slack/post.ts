@@ -13,6 +13,7 @@ import type {
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { encodeCommandAction } from "../command-actions.js";
+import { splitMarkdown } from "../markdown.js";
 import { postReply } from "../post-reply.js";
 import { isFormRefused, type SlackApi, type SlackBody, type SlackPlace } from "./api.js";
 import { buttonRows, label, type SlackBlock, type SlackButton, section } from "./blocks.js";
@@ -26,7 +27,7 @@ import {
   splitToBytes,
   textByteLimit,
 } from "./limits.js";
-import { escapeForMarkdownBlock, splitMarkdown } from "./markdown.js";
+import { escapeForMarkdownBlock } from "./markdown.js";
 import {
   attachFiles,
   discard,

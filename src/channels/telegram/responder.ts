@@ -10,7 +10,7 @@ import type {
 } from "../../core/channel.js";
 import type { Logger } from "../../shared/logger.js";
 import { truncate } from "../../shared/text.js";
-import { splitMessageText } from "../progress.js";
+import { splitMarkdown } from "../markdown.js";
 import { plainTextLimit } from "./classic.js";
 import type { DraftTraffic } from "./draft-traffic.js";
 import { telegramSendParameters } from "./place.js";
@@ -53,7 +53,7 @@ export class TelegramResponder implements MessageResponder {
       });
       return;
     }
-    for (const chunk of splitMessageText(text, plainTextLimit)) {
+    for (const chunk of splitMarkdown(text, plainTextLimit)) {
       await api.sendMessage(place.chatId, chunk, parameters);
     }
   }

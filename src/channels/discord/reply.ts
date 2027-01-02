@@ -22,8 +22,8 @@ import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { encodeCommandAction } from "../command-actions.js";
 import { DraftReplyStream } from "../draft-stream.js";
+import { splitMarkdown } from "../markdown.js";
 import { postReply } from "../post-reply.js";
-import { splitMessageText } from "../progress.js";
 import type { DiscordActionRow, DiscordMessagingApi } from "./api.js";
 import type { CommandAnswer } from "./command-answer.js";
 import type { DiscordQuestions } from "./questions.js";
@@ -49,7 +49,7 @@ export async function publishDiscordMessage(
     message.text,
     message.attachments ?? [],
   );
-  const texts = nonEmptyChunks(text);
+  const texts = splitMarkdown(text, discordTextLimit);
   let buttons = commandRows(message, logger);
   let posted = false;
   let failure: unknown;
@@ -114,7 +114,7 @@ export class DiscordResponder implements MessageResponder {
   public async sendText(text: string, options?: SendOptions): Promise<void> {
     const { api, channelId, answer, logger } = this.#options;
     logger.info("Discord reply", { chars: text.length });
-    const chunks = nonEmptyChunks(text);
+    const chunks = splitMarkdown(text, discordTextLimit);
     const components = linkRows(options);
     const replyToMessageId = this.#answered ? undefined : this.#options.replyToMessageId;
     this.#answered = true;
@@ -209,10 +209,6 @@ class DiscordReplyStream extends DraftReplyStream {
   protected renderProgress(block: string): string {
     return block;
   }
-
-  protected renderFinal(text: string): string {
-    return text;
-  }
 }
 
 function commandRows(
@@ -270,8 +266,4 @@ function chunkButtons(buttons: readonly ButtonBuilder[]): DiscordActionRow[] {
     );
   }
   return rows;
-}
-
-function nonEmptyChunks(text: string): readonly string[] {
-  return text.length === 0 ? [] : splitMessageText(text, discordTextLimit);
 }

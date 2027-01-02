@@ -22,7 +22,6 @@ import {
   sectionByteLimit,
   textByteLimit,
 } from "./limits.js";
-import { splitMarkdown } from "./markdown.js";
 import { linkButton, SlackPoster } from "./post.js";
 import type { SlackQuestions } from "./questions.js";
 
@@ -190,14 +189,6 @@ class SlackReplyStream extends DraftReplyStream {
   // `<!channel>` would ping everyone.
   protected renderProgress(block: string): string {
     return cutToBytes(escapeSlackEntities(block), sectionByteLimit);
-  }
-
-  protected renderFinal(text: string): string {
-    return text;
-  }
-
-  protected override splitFinal(text: string, limit: number): readonly string[] {
-    return splitMarkdown(text, limit);
   }
 }
 

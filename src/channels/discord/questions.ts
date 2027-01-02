@@ -19,7 +19,7 @@ import { KeyedSerialQueue } from "../../shared/async.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { truncate } from "../../shared/text.js";
-import { splitMessageText } from "../progress.js";
+import { splitMarkdown } from "../markdown.js";
 import {
   closedQuestionText,
   doneLabel,
@@ -81,7 +81,7 @@ export class DiscordQuestions {
       ): Promise<string> =>
         (await place?.question(content, components)) ??
         (await this.#api.postMessage({ channelId, content, components }));
-      const parts = splitMessageText(questionText(question), questionTextLimit);
+      const parts = splitMarkdown(questionText(question), questionTextLimit);
       for (const part of parts.slice(0, -1)) await post(part);
       const text = parts.at(-1) ?? "";
       const hint = writtenHint(question);

@@ -9,8 +9,8 @@ import type { LostFile, OutboundAttachment } from "../../core/channel.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { truncate } from "../../shared/text.js";
+import { closeCode, splitMarkdown } from "../markdown.js";
 import { lossNotice } from "../post-reply.js";
-import { splitMessageText } from "../progress.js";
 import { type Album, albumsOf, ClassicMessages, captionLimit, plainTextLimit } from "./classic.js";
 import {
   asDocument,
@@ -21,7 +21,7 @@ import {
   textOf,
   withDocuments,
 } from "./composition.js";
-import { closeCode, escapeMarkdown } from "./markdown.js";
+import { escapeMarkdown } from "./markdown.js";
 import { judgeFiles, type OutboundFile } from "./outbound-files.js";
 import { replyingTo, type TelegramPlace, telegramSendParameters } from "./place.js";
 
@@ -176,7 +176,7 @@ class Delivery {
 
   private async sendChunks(text: string, markup?: InlineKeyboardMarkup): Promise<void> {
     if (text.length === 0) return;
-    const chunks = splitMessageText(text, plainTextLimit);
+    const chunks = splitMarkdown(text, plainTextLimit);
     await this.#placeholder.becomePlain(chunks[0] ?? "");
     let failure: unknown;
     for (const [index, chunk] of chunks.entries()) {

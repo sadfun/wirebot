@@ -42,10 +42,6 @@ class RecordingDraftStream extends DraftReplyStream {
   protected renderProgress(block: string): string {
     return block;
   }
-
-  protected renderFinal(text: string): string {
-    return text;
-  }
 }
 
 /** What a reply shows first. */
