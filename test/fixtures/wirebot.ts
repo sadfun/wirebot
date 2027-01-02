@@ -7,7 +7,7 @@ import { ScheduledRunsEngine } from "../../src/automations/engine.js";
 import { Schedules } from "../../src/automations/schedules.js";
 import { AutomationStore } from "../../src/automations/store.js";
 import { Delegations } from "../../src/conversation/delegation.js";
-import { type ChatMessage, Conversations } from "../../src/conversation/service.js";
+import { Conversations } from "../../src/conversation/service.js";
 import { SessionRecords } from "../../src/conversation/session-records.js";
 import { Sessions } from "../../src/conversation/sessions.js";
 import { Tasks } from "../../src/conversation/tasks.js";
@@ -55,7 +55,7 @@ export async function until<T>(what: () => T | undefined | false): Promise<T> {
 
 /** One life of Wirebot on a data folder. The agents' sessions (`kept`) outlive it. */
 export function wirebot(data: string, kept: Set<string>) {
-  const waits = { opening: async () => {}, letIn: async (_person: string) => true };
+  const waits = { opening: async () => {} };
   /** What is in the chats, as `chat: words`. */
   const said: string[] = [];
   const asked: Asked[] = [];
@@ -191,7 +191,7 @@ export function wirebot(data: string, kept: Set<string>) {
     outboundDirectory,
     logger,
   });
-  const mayGoOn = async ({ id }: { readonly id: string }) => await waits.letIn(id);
+  const mayGoOn = async () => true;
   const engine = new ScheduledRunsEngine({
     store,
     conversations,
@@ -235,7 +235,7 @@ export function wirebot(data: string, kept: Set<string>) {
         const at = asked.findIndex(({ text }) => text.includes(words));
         return at >= 0 && asked.splice(at, 1)[0];
       }),
-    say: async (chat: string, person: string, text: string, more: Partial<ChatMessage> = {}) =>
+    say: async (chat: string, person: string, text: string) =>
       await conversations.send({
         conversationKey: chat,
         connector,
@@ -249,7 +249,6 @@ export function wirebot(data: string, kept: Set<string>) {
           owner: reference("user", person),
         },
         guest: false,
-        ...more,
       }),
   };
 }

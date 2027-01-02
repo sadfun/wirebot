@@ -148,17 +148,17 @@ export class Delegations {
       });
   }
 
-  /** The task under way whose work a turn is: a scheduled run or a person may work in its chat too. */
-  private taskOf({ chat, owner, run, message }: Turn): Task | undefined {
+  /** The task under way whose work a turn is: a scheduled run or another person may work in its chat too. */
+  private taskOf({ chat, owner, run }: Turn): Task | undefined {
     const task = this.#tasks.at(chat);
-    if (run !== undefined || message !== undefined || !isFor(task, owner)) return undefined;
+    if (run !== undefined || !isFor(task, owner)) return undefined;
     return task.state === "working" ? task : undefined;
   }
 
   /** Send a turn that the restart cut short on, in the session it was in, while its owner may use Wirebot. */
   private async goOn(turn: WaitingTurn, isAllowed: boolean): Promise<void> {
-    const { conversations, turns, chats, logger } = this.#options;
-    const { chat, connector, owner, run, message } = turn;
+    const { turns, chats, logger } = this.#options;
+    const { chat, owner, run } = turn;
     if (!isAllowed || turn.restarts >= restartLimit) {
       logger.warn("Left a turn alone that a restart cut short", { chat, isAllowed });
       await this.leave(turn, isAllowed);
@@ -178,19 +178,7 @@ export class Delegations {
       return;
     }
     try {
-      if (message === undefined) {
-        await this.tellAt(turn, this.#tasks.at(chat), said, { goesOn: turn });
-        return;
-      }
-      // Its agent never had it: it goes there as it would have.
-      await conversations.send({
-        ...message,
-        conversationKey: chat,
-        connector,
-        invocation: { ...this.inChat(chat, owner), ownerName: message.sender },
-        guest: false,
-        goesOn: turn,
-      });
+      await this.tellAt(turn, this.#tasks.at(chat), said, { goesOn: turn });
     } catch (error) {
       if (this.isStopping) return;
       turns.giveUp(turn);

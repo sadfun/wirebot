@@ -10,7 +10,7 @@ import { type LiveSession, type SessionRef, sessionKey } from "./session.js";
 import { digest } from "./transcript.js";
 
 /** By id, in the order the agent lists them, the model first: it decides which efforts there are. */
-export type Options = readonly (readonly [string, OptionValue])[];
+type Options = readonly (readonly [string, OptionValue])[];
 
 export class SessionRecords {
   readonly #database: Database;
@@ -43,14 +43,10 @@ export class SessionRecords {
       .filter(isKnown)
       .toSorted((left, right) => Number(isModel(right)) - Number(isModel(left)))
       .map((option) => [option.configId, option.currentValue]);
-    this.keepOptions(session.ref, options);
-  }
-
-  public keepOptions(ref: SessionRef, options: Options): void {
     this.#database.run(
       `insert into sessions (key, options) values ($key, $options)
        on conflict do update set options = $options where options <> $options`,
-      { key: sessionKey(ref), options: JSON.stringify(options) },
+      { key: sessionKey(session.ref), options: JSON.stringify(options) },
     );
   }
 

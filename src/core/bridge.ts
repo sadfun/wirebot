@@ -292,7 +292,17 @@ export class Bridge implements Inbox {
         }
         // Sent right behind the reset, so that whatever is written meanwhile comes after it.
         const said = reply("Starting a fresh session.");
-        await Promise.all([said, startingOver, this.sendToAgent(first, came)]);
+        const sent = this.sendToAgent(first, came);
+        sent.catch(() => undefined);
+        await Promise.all([
+          said,
+          startingOver.catch(async (error: unknown) => {
+            // The words are not for the session the chat was to leave.
+            await conversations.stop(key);
+            throw error;
+          }),
+        ]);
+        await sent;
         return;
       }
       case "stop": {

@@ -12,7 +12,6 @@ Wirebot is simpler inside: about a seventh less code for the same features. To g
 
 ### Changed
 
-- What you write while Wirebot is stopping or while your message waits for its turn goes on after the restart, with its files, its voice and what it replied to. It used to end with "Stopped." or an error, and was lost.
 - An answer waits for a messenger that is away, for about a minute. One that could not be delivered at all is recorded as failed, and the chat is told once the messenger answers.
 - **Telegram**: a message sent after a file waits until that file is downloaded, as in Slack and Discord; in groups nobody waits for another's file. `/stop` and `/new` do not wait.
 - **Telegram**: the draft and its **Stop** button stay on the screen while a tool runs for long. They used to vanish after 30 seconds.

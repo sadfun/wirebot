@@ -23,37 +23,12 @@ function lives() {
 }
 
 const chat = "slack:C1:1.1";
-const request = { conversationKey: chat, connector: "slack" };
 const ann = reference("user", "ann");
 const conversation = reference("conversation", chat);
 const soon = () => ({
   name: "Watch",
   prompt: "old words",
   run_at: new Date(Date.now() + 40).toISOString(),
-});
-
-test("after a restart, messages that waited go to the agent as they came, in their order", async () => {
-  const { first, again } = lives();
-  void first.say(chat, "ann", "long work");
-  await first.asked("long work");
-  void first.say(chat, "ben", "the first", { context: { "reply.text": "what Ben answers" } });
-  void first.say(chat, "cleo", "the second");
-  const second = again();
-  second.waits.letIn = async (person) => {
-    if (person === "ann") await Bun.sleep(20);
-    return true;
-  };
-  second.start();
-  const cut = await second.asked("cut your turn short");
-  expect(cut.text).toContain("long work");
-  cut.answer("done");
-  const waited = await second.asked("the first");
-  expect(waited.text).toContain("what Ben answers");
-  expect(waited.text).not.toContain("cut your turn short");
-  waited.answer("one");
-  (await second.asked("the second")).answer("two");
-  await until(() => second.said.length === 3);
-  expect(second.said).toEqual([`${chat}: done`, `${chat}: one`, `${chat}: two`]);
 });
 
 test("after a restart, a chat goes on with what was cut short before it hears of a task's end", async () => {
@@ -73,20 +48,6 @@ test("after a restart, a chat goes on with what was cut short before it hears of
   expect(cut.text).toContain("long work");
   cut.answer("done");
   expect((await second.asked("")).text).toContain("dug");
-});
-
-test("what follows /new is not for the session left, also after a crash before the next is open", async () => {
-  const { first, again } = lives();
-  void first.say(chat, "ann", "hello");
-  const before = await first.asked("hello");
-  before.answer("hi");
-  await until(() => first.said.length > 0);
-  first.waits.opening = async () => await new Promise(() => undefined);
-  void first.conversations.reset(request);
-  void first.say(chat, "ann", "a new matter");
-  const second = again();
-  second.start();
-  expect((await second.asked("a new matter")).session).not.toBe(before.session);
 });
 
 test("a run does what its schedule says by the time its session is open", async () => {
@@ -118,23 +79,6 @@ test("who writes in a schedule is not refused because someone paused it", () => 
   first.schedules.update(id, { prompt: "Ann's words" }, revision);
   const late = () => first.schedules.update(id, { prompt: "Ben's words" }, revision);
   expect(late).toThrow("This schedule changed since you opened it.");
-});
-
-test("a heartbeat that is due goes after what a restart cut short in its chat", async () => {
-  const { first, again } = lives();
-  void first.say(chat, "ann", "long work");
-  await first.asked("long work");
-  const { agent, sessionId } = first.conversations.current(chat) ?? {};
-  const session = `${agent}/${sessionId}`;
-  const { id } = first.schedules.create(soon(), { owner: ann, conversation, session });
-  // What was said is long ago.
-  first.storage.run("update entries set entry = json_set(entry, '$.at', '2027-01-01T00:00:00Z')");
-  await Bun.sleep(50);
-  const second = again();
-  second.start();
-  const cut = await second.asked("");
-  expect(cut.text).toContain("long work");
-  expect(second.schedules.find(id).reason).toBe("The conversation is busy.");
 });
 
 test("a chat hears that a run no longer goes on with what a task of its brought", async () => {

@@ -241,18 +241,6 @@ export class Sessions {
   }
 
   /**
-   * What a chat has in place of a session it leaves, until its new one is open:
-   * one that its agent does not have, so that its first use starts one. Of the
-   * options on record of the one left it has the first, the model.
-   */
-  public yetToOpen(left: SessionRef): SessionRef {
-    const ref = { agent: left.agent, sessionId: crypto.randomUUID() };
-    const { records } = this.#options;
-    records.keepOptions(ref, records.options(left).slice(0, 1));
-    return ref;
-  }
-
-  /**
    * Give a session the options on record of one of its provider's, its own or
    * another's. Each is compared as it is by then: a new model can take the
    * effort with it.

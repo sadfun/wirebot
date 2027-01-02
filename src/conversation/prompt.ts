@@ -2,7 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import type { ContentBlock } from "@agentclientprotocol/sdk/experimental/v2/unstable";
-import type { InboundAttachment, MessageContext } from "../core/channel.js";
+import type { InboundAttachment } from "../core/channel.js";
 import type { Logger } from "../shared/logger.js";
 import type { VoiceTranscriber } from "../transcription/service.js";
 import { connectorDisplayName } from "./context.js";
@@ -66,16 +66,6 @@ export async function promptBlocks(
 export interface Said {
   readonly text: string;
   readonly attachments: readonly InboundAttachment[];
-}
-
-/** A person's message as it came: its voice not turned into words yet. */
-export interface Message extends Said {
-  /** Who wrote it. */
-  readonly sender: string;
-  /** It is a command of the agent's own, which goes alone: agents read one only as a prompt's one block. */
-  readonly isCommand: boolean;
-  readonly syntheticText: boolean;
-  readonly context?: MessageContext | undefined;
 }
 
 /**
