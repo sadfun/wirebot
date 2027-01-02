@@ -13,7 +13,6 @@ import type {
 import { AcpAgent } from "../acp/agent.js";
 import { findOption } from "../acp/options.js";
 import type { AppConfig } from "../config/env.js";
-import { KeyedSerialQueue } from "../shared/async.js";
 import { BridgeError } from "../shared/errors.js";
 import { ensureDirectory, readFileIfExists } from "../shared/fs.js";
 import type { Logger } from "../shared/logger.js";
@@ -38,7 +37,6 @@ export class Agents {
   readonly #shared: SharedResources;
   readonly #container: boolean;
   readonly #logger: Logger;
-  readonly #sharing = new KeyedSerialQueue();
 
   private constructor(entries: readonly Entry[], config: AppConfig, logger: Logger) {
     this.#entries = new Map(entries.map((entry) => [entry.agent.id, entry]));
@@ -106,11 +104,7 @@ export class Agents {
   /** Link the shared skills into an agent's home again, so a new session sees ones added since. */
   public async share(id: string): Promise<void> {
     const { profile, home } = this.entry(id);
-    // One at a time for a home: sessions that open together would link the same skills.
-    await this.#sharing.run(
-      home,
-      async () => await shareWithAgent(this.#shared, profile, home, this.#logger),
-    );
+    await shareWithAgent(this.#shared, profile, home, this.#logger);
   }
 
   /** The user's instructions for every agent, as they are now; empty when there are none. */
