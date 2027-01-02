@@ -1,6 +1,6 @@
 /**
  * End to end with the real agents and your own subscriptions: Wirebot as it
- * runs, with the ACP adapters `agents/` pins and a chat kept in memory in
+ * runs, with the ACP adapters package.json pins and a chat kept in memory in
  * place of a messenger. Run it with `bun run e2e`, signed in to Claude and
  * Codex on this computer. It spends a few minutes of each subscription.
  */
@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { AutomationStore } from "../../src/automations/store.js";
 import type { AutomationDefinition } from "../../src/automations/types.js";
-import type { AppConfig } from "../../src/config/env.js";
+import { type AppConfig, loadAppConfig } from "../../src/config/env.js";
 import { Tasks } from "../../src/conversation/tasks.js";
 import { startWirebot, type Wirebot } from "../../src/index.js";
 import type { LogLevel } from "../../src/shared/logger.js";
@@ -55,24 +55,13 @@ async function start(): Promise<void> {
 }
 
 function config(directory: string): AppConfig {
-  return {
-    telegram: undefined,
-    slack: undefined,
-    discord: undefined,
-    publicUrl: undefined,
-    tunnelMode: "off",
-    container: false,
-    dataDirectory: directory,
-    assetsDirectory: undefined,
-    skillsDirectory: undefined,
-    agents: undefined,
-    workspace: join(directory, "workspace"),
-    host: "127.0.0.1",
-    port: 0,
-    // No messenger is connected here, so nothing listens on it.
-    apiPort: 28788,
-    logLevel: "warn",
-  };
+  const configured = loadAppConfig({
+    WIREBOT_TUNNEL: "off",
+    WIREBOT_DATA_DIR: directory,
+    WIREBOT_WORKSPACE: join(directory, "workspace"),
+  });
+  // No messenger is connected here, so nothing listens on the port of their APIs.
+  return { ...configured, port: 0, apiPort: 28788 };
 }
 
 /** Set a Wirebot setting to the first of its choices whose name matches. */
