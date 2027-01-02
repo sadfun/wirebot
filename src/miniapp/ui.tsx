@@ -401,11 +401,10 @@ export function Segmented<Value extends string>(props: SegmentedProps<Value>): R
 }
 
 export function SearchField(props: InputHTMLAttributes<HTMLInputElement>): ReactElement {
-  const { className, ...rest } = props;
   return (
-    <div className={cn("search", className)}>
+    <div className="search">
       <Search className="search-icon" aria-hidden="true" />
-      <input type="search" className="search-input" autoComplete="off" {...rest} />
+      <input type="search" className="control search-input" autoComplete="off" {...props} />
     </div>
   );
 }
