@@ -172,8 +172,8 @@ export function ExpandableTextarea({
   rows,
   ...textareaProps
 }: ExpandableTextareaProps): ReactElement {
-  /** The text as it was when its full-screen editor was opened; undefined while that is not open. */
-  const [expanded, setExpanded] = useState<string>();
+  /** The form as it was when the full-screen editor was opened, which that writes over; undefined while it is not open. */
+  const [opened, setOpened] = useState<Pick<ExpandableTextareaProps, "value" | "onValueChange">>();
   return (
     <>
       <div className="expandable">
@@ -192,25 +192,21 @@ export function ExpandableTextarea({
           aria-label={`Edit ${label} full screen`}
           title="Edit full screen"
           disabled={disabled}
-          onClick={() => {
-            // Whoever holds the text learns that it is being written from now on.
-            onValueChange(value);
-            setExpanded(value);
-          }}
+          onClick={() => setOpened({ value, onValueChange })}
         >
           <Maximize2 aria-hidden="true" />
         </button>
       </div>
-      {expanded === undefined ? undefined : (
+      {opened === undefined ? undefined : (
         <FullscreenTextEditor
           label={label}
-          initialValue={expanded}
+          initialValue={opened.value}
           textareaProps={textareaProps}
           onApply={(nextValue) => {
-            onValueChange(nextValue);
-            setExpanded(undefined);
+            opened.onValueChange(nextValue);
+            setOpened(undefined);
           }}
-          onCancel={() => setExpanded(undefined)}
+          onCancel={() => setOpened(undefined)}
         />
       )}
     </>

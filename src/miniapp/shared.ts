@@ -47,7 +47,7 @@ export function useAsync<Value>(
 export interface Resource<Value> extends AsyncState<Value> {
   /** When the value came. */
   readonly at?: Date;
-  /** Asks for it again; the answer, unless it failed. */
+  /** Asks for it again; the answer, unless it failed or was old once it arrived. */
   readonly load: () => Promise<Value | undefined>;
   /** Changes the value by what a change of it answered with. */
   readonly update: (change: (value: Value | undefined) => Value) => void;
@@ -69,7 +69,8 @@ export function useResource<Value>(ask: () => Promise<Value>): Resource<Value> {
       setState((current) => (current.value === undefined ? {} : current));
       try {
         const value = await ask();
-        if (newest === own) update(() => value);
+        if (newest !== own) return undefined;
+        update(() => value);
         return value;
       } catch (error) {
         if (newest === own) setState((current) => ({ ...current, error }));

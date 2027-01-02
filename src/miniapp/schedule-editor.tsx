@@ -1,6 +1,6 @@
 /** The schedule editor: a draft, saved as a new schedule or over the one it was opened from, which it can delete too. */
 import { CalendarClock, Trash2 } from "lucide-react";
-import { type ReactElement, useState } from "react";
+import { type ReactElement, useRef, useState } from "react";
 import type { ManagedSchedule } from "../automations/schedules.js";
 import { call } from "./api.js";
 import { useAppData } from "./data.js";
@@ -18,7 +18,7 @@ import {
 } from "./schedule-draft.js";
 import { ScheduleFields } from "./schedule-fields.js";
 import { useAction } from "./shared.js";
-import { discardDraft, notifyHaptic, useUnsavedChanges } from "./telegram.js";
+import { discardDraft, isAnythingUnsaved, notifyHaptic, useUnsavedChanges } from "./telegram.js";
 import { Button, Failure, Notice, Placeholder } from "./ui.js";
 
 /** The list, which the editor lies under. */
@@ -36,6 +36,8 @@ interface ScheduleEditorProps {
 interface Edit {
   readonly from: ManagedSchedule | undefined;
   readonly written: Partial<ScheduleDraft>;
+  /** What the next save does, once one was refused because the schedule had changed. */
+  readonly warning?: Error;
 }
 
 export function ScheduleEditor({ schedule, isNew, ...props }: ScheduleEditorProps): ReactElement {
@@ -43,14 +45,16 @@ export function ScheduleEditor({ schedule, isNew, ...props }: ScheduleEditorProp
   const desktop = useDesktop();
   const [blank] = useState(newDraft);
   const [edit, setEdit] = useState<Edit>();
-  const { from, written } = edit ?? { from: schedule, written: {} };
-  // One that ends or is deleted while it is being written over stays, with what was written.
-  const existing = schedule ?? from;
+  // One that ended or was deleted is shown as it was last, to who is still writing.
+  const last = useRef(schedule);
+  last.current = schedule ?? last.current;
+  const existing = last.current;
+  const { from, written } = edit ?? { from: existing, written: {} };
   const saved = existing === undefined ? blank : draftOf(existing, blank);
   // What the person did not write is as it is now, also when it changes in a chat.
   const draft = { ...saved, ...written };
   const { name: _, prompt: __, ...times } = written;
-  const dirty = Object.keys(written).length > 0;
+  const dirty = edit !== undefined;
   // Times left as they were are not sent, so what the schedule waits for stays as it is.
   const moved = isNew || Object.keys(times).length > 0;
   const [problem, setProblem] = useState<string>();
@@ -61,6 +65,7 @@ export function ScheduleEditor({ schedule, isNew, ...props }: ScheduleEditorProp
     busy: saving,
     error,
     run: save,
+    clear,
   } = useAction(async () => {
     const values = {
       name: draft.name.trim(),
@@ -83,10 +88,11 @@ export function ScheduleEditor({ schedule, isNew, ...props }: ScheduleEditorProp
       // The schedule may be another by now, which needs a second word, or gone, which the editor shows.
       const now = (await schedules.load())?.find(({ id }) => id === from?.id);
       if (now === undefined || now.revision === from?.revision) throw reason;
-      setEdit({ from: now, written });
-      throw new Error(
+      const warning = new Error(
         "This schedule was changed meanwhile. Save again to put your changes over it.",
       );
+      setEdit({ from: now, written, warning });
+      throw warning;
     }
   });
   useUnsavedChanges(dirty);
@@ -98,7 +104,9 @@ export function ScheduleEditor({ schedule, isNew, ...props }: ScheduleEditorProp
 
   const change = (changes: Partial<ScheduleDraft>): void => {
     setProblem(undefined);
-    setEdit({ from, written: changesOf({ ...written, ...changes }, saved) });
+    clear();
+    const left = changesOf({ ...written, ...changes }, saved);
+    setEdit(Object.keys(left).length === 0 ? undefined : { ...edit, from, written: left });
   };
   const submit = (): void => {
     const found = taskProblem(draft) ?? (moved ? timesProblem(draft) : undefined);
@@ -107,8 +115,9 @@ export function ScheduleEditor({ schedule, isNew, ...props }: ScheduleEditorProp
     else notifyHaptic("warning");
   };
 
-  if (existing === undefined && !isNew) return <ScheduleNotFound />;
   const isGone = schedule === undefined && !isNew;
+  // The full-screen editor may hold text that the edit does not have yet.
+  if (isGone && !isAnythingUnsaved()) return <ScheduleNotFound />;
   const canSave = isNew || (dirty && !isGone);
   return (
     <>
@@ -152,7 +161,7 @@ export function ScheduleEditor({ schedule, isNew, ...props }: ScheduleEditorProp
             you wrote.
           </Notice>
         ) : (
-          <Failure error={error} />
+          <Failure error={saving ? undefined : (error ?? edit?.warning)} />
         )}
         {schedule === undefined || schedule.reason === null ? undefined : (
           <Notice tone="warning">
