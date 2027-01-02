@@ -286,7 +286,6 @@ export async function startWirebot(
     resources.push(scheduledRuns, delegations);
 
     await miniApp.start();
-    if (tunnel !== undefined) await unlessAborted(ending, tunnel.start());
     // One after another, each with the address of its own time, so that none puts an older one back.
     let announced = Promise.resolve();
     const announce = (): void => {
@@ -297,7 +296,7 @@ export async function startWirebot(
         for (const channel of connected.values()) await channel.webAppAt?.(url);
       });
     };
-    tunnel?.onChange(announce);
+    if (tunnel !== undefined) await unlessAborted(ending, tunnel.start(announce));
     /** What the last stop cut short in a messenger's chats goes on: scheduled runs first, and then all the rest. */
     const goOn = (connector: string): void => {
       const cutShort = turns.cutShort.filter((turn) => turn.connector === connector);
