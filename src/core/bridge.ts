@@ -29,9 +29,8 @@ import { commandText } from "./command-text.js";
 import {
   agentCommandName,
   helpText,
-  isPrivateCommand,
+  isOwnerCommand,
   isWirebotCommand,
-  ownerCommands,
   ownerOnlyText,
   privateChatOnlyText,
   takesBack,
@@ -217,12 +216,8 @@ export class Bridge implements Inbox {
   ): Promise<void> {
     // Nothing of any other command is on its way to an agent, for a stop to end.
     if (!takesBack(command)) message.arrival?.done();
-    if (ownerCommands.has(command.name) && !message.isOwner) {
-      await message.responder.sendText(ownerOnlyText);
-      return;
-    }
-    if (isPrivateCommand(command.name) && !isPrivate(message)) {
-      await message.responder.sendText(privateChatOnlyText);
+    if (isOwnerCommand(command.name) && !(message.isOwner && isPrivate(message))) {
+      await message.responder.sendText(message.isOwner ? privateChatOnlyText : ownerOnlyText);
       return;
     }
     const { conversations, delegations, agents, signIn } = this.#options;

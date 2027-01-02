@@ -9,7 +9,7 @@ const listed = (commands: typeof botCommands): readonly BotCommand[] =>
   commands.map(({ command, menuDescription }) => ({ command, description: menuDescription }));
 
 const everyCommand = listed(botCommands);
-const commandsAnywhere = listed(botCommands.filter(({ where }) => where === "anywhere"));
+const commandsAnywhere = listed(botCommands.filter(({ scope }) => scope !== "owner"));
 
 /** Telegram shows the list of the narrowest scope a chat is in; the default is for any other. */
 const commandLists: readonly {
