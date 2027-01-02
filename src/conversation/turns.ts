@@ -101,9 +101,12 @@ export class Turns {
     );
   }
 
-  /** The words of a waiting turn are on their way. False when it was stopped. */
-  public goesOn({ id }: WaitingTurn): boolean {
-    return this.#database.run("update turns set state = 'working' where id = $id", { id });
+  /** The words of a waiting turn are on their way, as one that may be another person's by now: a task's is. False when it was stopped. */
+  public goesOn({ id }: WaitingTurn, turn: NewTurn): boolean {
+    return this.#database.run(
+      "update turns set turn = json_patch(turn, $turn), state = 'working' where id = $id",
+      { id, turn: JSON.stringify(turn) },
+    );
   }
 
   /** Give up a turn while it waits. */
@@ -112,14 +115,14 @@ export class Turns {
   }
 
   /**
-   * Whether a person has a turn in a chat, be it one that waits, with whichever
-   * agent. A scheduled run's is not theirs.
+   * Whether a person has a turn in a chat, or anyone when none is named, be it one
+   * that waits, with whichever agent. A scheduled run's is not theirs.
    */
-  public has(chat: string, { id }: ProviderReference): boolean {
+  public has(chat: string, person?: ProviderReference): boolean {
     const theirs = `select 1 from turns
-      where chat = $chat and turn ->> '$.owner.id' = $id and turn ->> 'run' is null
-        and ${isBegun}`;
-    return this.#database.get(theirs, { chat, id }) !== undefined;
+      where chat = $chat and turn ->> '$.owner.id' = coalesce($id, turn ->> '$.owner.id')
+        and turn ->> 'run' is null and ${isBegun}`;
+    return this.#database.get(theirs, { chat, id: person?.id ?? null }) !== undefined;
   }
 
   /** Whether a chat has a turn or a message on record, but for those of its scheduled runs apart. */

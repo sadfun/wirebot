@@ -433,10 +433,11 @@ export class Delegations {
 
   /** Whether a task under way has more to do: a turn, or what a task it handed on comes back with. */
   private goesOn(task: Task): boolean {
-    const chat = chatOf(task);
-    return (
-      this.#options.turns.has(chat, task.from.owner) || this.#tasks.unsettledFrom(chat).length > 0
-    );
+    return this.hasTurn(task) || this.#tasks.unsettledFrom(chatOf(task)).length > 0;
+  }
+
+  private hasTurn(task: Task): boolean {
+    return this.#options.turns.has(chatOf(task), task.opened && task.from.owner);
   }
 
   /** Send a task's session words, those of a turn (`goesOn`) that is on record. Should they not get there, that is its end, unless it is at something else. */
@@ -465,18 +466,18 @@ export class Delegations {
 
   /** A turn in a chat has ended, which is kept with this: a task's, when the chat is one. */
   private turnEnded(session: LiveSession, last: TurnEnd, invocation: Invocation): void {
-    const chat = session.origin.conversationKey;
-    const task = this.#tasks.at(chat);
-    // A scheduled run in a task's chat, or another person's turn there, is no work of the task's.
-    if (invocation.run !== undefined || !isFor(task, invocation.owner)) return;
+    const task = this.#tasks.at(session.origin.conversationKey);
+    // A scheduled run in a task's chat is no work of the task's.
+    if (task === undefined || invocation.run !== undefined) return;
     // Once it was stopped it has ended. Once it has ended, what follows in a chat of its own is
     // between the agent and the person.
     if (task.state === "stopped" || (task.opened !== undefined && task.state !== "working")) return;
     // Sent more that it has not read yet, it goes on: its last turn's end is its own.
-    if (this.#options.turns.has(chat, task.from.owner)) return;
-    const end = endOf(last);
+    if (this.hasTurn(task)) return;
+    // Another person's turn in its chat says nothing of how it did, but may be the last thing it waited for.
+    const end = endOf(isFor(task, invocation.owner) ? last : {});
     // It has handed on some of its work, and goes on when that ends.
-    if (end.state === "done" && this.#tasks.unsettledFrom(chat).length > 0) return;
+    if (end.state === "done" && this.goesOn(task)) return;
     this.end(task, end, last.at);
     const { runsOn } = session;
     this.inBackground(async () => await this.report(task, runsOn));
@@ -885,9 +886,10 @@ function givenBy(from: LiveSession): Task["from"] {
   };
 }
 
-/** Whether a chat is a task's and the person the one it works for, not another in its chat. */
+/** Whether what a chat does for a person is a task's: all is in a hidden one, and in one opened what it does for whom the task works. */
 function isFor(task: Task | undefined, person: ProviderReference | undefined): task is Task {
-  return task !== undefined && person !== undefined && sameReference(person, task.from.owner);
+  if (task === undefined || person === undefined) return false;
+  return task.opened === undefined || sameReference(person, task.from.owner);
 }
 
 function requestOf(task: Task): ChatRequest {

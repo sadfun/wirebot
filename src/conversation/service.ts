@@ -1080,7 +1080,9 @@ export class Conversations {
       if (turn === undefined) return true;
       const { goesOn, said } = prompt;
       // Begun already, or its words are on record.
-      if (goesOn !== undefined && goesOn.message === undefined) return this.#turns.goesOn(goesOn);
+      if (goesOn !== undefined && goesOn.message === undefined) {
+        return this.#turns.goesOn(goesOn, turn);
+      }
       const own = run === undefined ? turn : { ...turn, run: { ...run, ...ref } };
       this.#turns.sent(own, said.text, goesOn);
       return true;
