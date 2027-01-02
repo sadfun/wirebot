@@ -133,7 +133,7 @@ function SettingsHome({ settings }: { readonly settings: SettingsView }): ReactE
         </Group>
       </section>
       <footer className="appFooter">
-        <WirebotLogo className="appFooter-logo" />
+        <WirebotLogo />
         <span>{settings.wirebotVersion}</span>
         {webApp === undefined ? (
           <button

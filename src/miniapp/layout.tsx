@@ -173,7 +173,7 @@ export function Rail(props: RailProps): ReactElement {
   return (
     <aside className="rail">
       <div className="rail-brand">
-        <WirebotLogo className="rail-logo" />
+        <WirebotLogo />
       </div>
       <nav className="rail-nav" aria-label="Main navigation">
         {tabItems.map(({ id, label, icon: Icon }) => {

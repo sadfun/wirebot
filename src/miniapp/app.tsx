@@ -73,7 +73,7 @@ export function SignIn({ error }: { readonly error: string | undefined }): React
   return (
     <main className="signIn">
       <div className="signIn-card">
-        <WirebotLogo className="signIn-logo" />
+        <WirebotLogo />
         <h1>Sign in to Wirebot</h1>
         <p className="signIn-lead">Manage your providers, skills, schedules and usage.</p>
         <ol className="signIn-steps">

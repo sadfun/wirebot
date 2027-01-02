@@ -56,7 +56,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       aria-busy={loading || undefined}
       {...props}
     >
-      {loading ? <LoaderCircle className="btn-spinner" aria-hidden="true" /> : undefined}
+      {loading ? <LoaderCircle className="spin" aria-hidden="true" /> : undefined}
       {children}
     </button>
   );
@@ -522,16 +522,11 @@ export function Placeholder({
   );
 }
 
-interface SpinnerProps extends HTMLAttributes<SVGSVGElement> {
-  readonly size?: "m" | "l";
-}
-
-export function Spinner({ size = "m", className, ...props }: SpinnerProps): ReactElement {
+export function Spinner({ size }: { readonly size?: "l" }): ReactElement {
   return (
     <LoaderCircle
-      className={cn("spinner", size === "l" && "spinner-l", className)}
+      className={cn("spin spinner", size === "l" && "spinner-l")}
       aria-label="Loading"
-      {...props}
     />
   );
 }
