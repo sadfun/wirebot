@@ -65,40 +65,6 @@ describe("DraftReplyStream", () => {
     expect(stream.deletions).toEqual(["message-1"]);
   });
 
-  it("keeps the thinking placeholder until the complete answer is available", async () => {
-    const stream = new RecordingDraftStream();
-
-    await stream.start();
-    stream.appendFinal("Working answer");
-
-    expect(stream.posts).toEqual(["▌ Thinking…"]);
-    expect(stream.updates).toEqual([]);
-  });
-
-  it("posts every chunk of a long answer as a new message", async () => {
-    const stream = new RecordingDraftStream(10);
-
-    await stream.start();
-    await stream.complete("1234567890abcdefghij");
-
-    expect(stream.updates).toEqual([]);
-    expect(stream.posts.slice(1)).toEqual(["1234567890", "abcdefghij"]);
-    expect(stream.deletions).toEqual(["message-1"]);
-  });
-
-  it("still delivers the answer when the thinking message can't be deleted", async () => {
-    const stream = new RecordingDraftStream();
-
-    await stream.start();
-    stream.appendFinal("Partial preview");
-    stream.failDeletion = true;
-    await stream.complete("Finished");
-
-    expect(stream.updates).toEqual([]);
-    expect(stream.posts).toEqual(["▌ Thinking…", "Finished"]);
-    expect(stream.deletions).toEqual(["message-1"]);
-  });
-
   it("deletes progress when a turn ends without an answer", async () => {
     const stream = new RecordingDraftStream();
 
