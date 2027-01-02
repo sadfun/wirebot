@@ -25,6 +25,8 @@ export interface SlackBody {
 }
 
 export interface SlackApi {
+  /** Resolves when Slack answers, and leaves nothing in any chat. */
+  ping(): Promise<void>;
   /** Post a message and return its `ts`. */
   postMessage(place: SlackPlace, body: SlackBody): Promise<string>;
   /** Replace a message, and with `fileIds` its whole list of files. */
@@ -61,6 +63,9 @@ export function slackWebClient(botToken: string): WebClient {
 
 export function webSlackApi(web: WebClient): SlackApi {
   return {
+    async ping() {
+      await web.auth.test();
+    },
     async postMessage({ channel, threadTs }, body) {
       const { ts } = await web.chat.postMessage({
         channel,

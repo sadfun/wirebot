@@ -9,6 +9,7 @@ const neverMade: ReadonlySet<unknown> = new Set([
   "EHOSTUNREACH",
   "ENETUNREACH",
   "ENOTFOUND",
+  "ERR_PROXY_TUNNEL",
 ]);
 
 /**
@@ -27,9 +28,27 @@ export function neverLeft(error: unknown): boolean {
  */
 export class Patience {
   #leftMs: number;
+  #hasFailed = false;
 
   public constructor(ms = 65_000) {
     this.#leftMs = ms;
+  }
+
+  /**
+   * Post a message. One that failed before may have arrived all the same, so
+   * before anything else is said the messenger is to answer `isThere`, which
+   * leaves no copy in the chat.
+   */
+  public async post<T>(
+    send: () => Promise<T>,
+    isAway: (error: unknown) => boolean,
+    isThere: () => Promise<unknown>,
+  ): Promise<T> {
+    if (this.#hasFailed) await this.do(isThere, () => true);
+    this.#hasFailed = true;
+    const posted = await this.do(send, isAway);
+    this.#hasFailed = false;
+    return posted;
   }
 
   /** Do the work, and again after a growing pause for as long as what stops it passes. */

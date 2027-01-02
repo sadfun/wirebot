@@ -157,7 +157,7 @@ export class SlackPoster {
 
   private async postBody(body: SlackBody): Promise<Posted> {
     const post = async (): Promise<string> => await this.#api.postMessage(this.#place, body);
-    const ts = await this.#patience.do(post, isAway);
+    const ts = await this.#patience.post(post, isAway, this.#api.ping);
     return { ts, body };
   }
 }

@@ -4,10 +4,11 @@ import { SlackPoster } from "../src/channels/slack/post.js";
 import { Logger } from "../src/shared/logger.js";
 
 /** A poster in a Slack that answers a message with what `post` throws, and what stands there then. */
-function poster(post: (body: SlackBody, stands: string[]) => void) {
+function poster(post: (body: SlackBody, stands: string[]) => void, ping = async () => {}) {
   const stands: string[] = [];
   const filesOn: string[] = [];
   const api: Partial<SlackApi> = {
+    ping,
     postMessage: async (_place, body) => {
       post(body, stands);
       return String(stands.push(body.text));
@@ -43,13 +44,24 @@ describe("posting in Slack", () => {
     expect(filesOn).toEqual(["2"]);
   });
 
-  it("does not post again what Slack may have taken", async () => {
-    const { slack, stands } = poster(({ text }, posted) => {
-      posted.push(text);
+  it("does not post again what Slack may have taken, and says nothing more until Slack answers", async () => {
+    let breaks = 2;
+    const goThrough = (): void => {
+      if (breaks === 0) return;
+      breaks -= 1;
       throw new Error("A request error occurred", { cause: { code: "ECONNRESET" } });
-    });
+    };
+    const { slack, stands } = poster(
+      ({ text }, posted) => {
+        if (breaks > 0) posted.push(text);
+        goThrough();
+      },
+      async () => goThrough(),
+    );
 
     await expect(slack.post("The answer")).rejects.toThrow("request error");
     expect(stands).toEqual(["The answer"]);
+    await slack.post("It was lost");
+    expect(stands).toEqual(["The answer", "It was lost"]);
   });
 });

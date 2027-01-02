@@ -246,7 +246,8 @@ class Delivery {
   /** Make one message; what went wrong, or undefined once it is posted. */
   private async attempt(send: () => Promise<number>): Promise<unknown> {
     try {
-      const messageId = await this.#patience.do(send, isAway);
+      const isThere = async (): Promise<unknown> => await this.#api.getMe();
+      const messageId = await this.#patience.post(send, isAway, isThere);
       this.#first ??= messageId;
       return undefined;
     } catch (error) {
