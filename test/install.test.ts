@@ -118,7 +118,7 @@ test("the installer asks until it has what works, and learns who the owner is fr
 
 test("the installer takes the owners from an .env of 0.6, and keeps its lines, but not a former owner", async () => {
   const slack =
-    'SLACK_ALLOWED_USER_IDS="U0A, U0B"\nSLACK_ADMIN_USER_IDS=U0B\nSLACK_APP_TOKEN=xapp-1\n';
+    'SLACK_ALLOWED_USER_IDS="U0A, U0B"\nSLACK_ADMIN_USER_IDS=U0C,U0B\nSLACK_APP_TOKEN=xapp-1\n';
   const { install, file } = server(
     `# mine\nTELEGRAM_BOT_TOKEN=1:good\nTELEGRAM_ALLOWED_USER_IDS=42\nSLACK_BOT_TOKEN=xoxb-1\n${slack}`,
   );

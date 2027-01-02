@@ -354,10 +354,20 @@ ensure_docker() {
   ok "Docker $(docker version -f '{{.Server.Version}}') with Compose $(docker compose version --short)"
 }
 
-# listed_owner MESSENGER → the first in the lists of an .env of before 0.7, of its admins if it has any, whom
-# Wirebot takes for the owner too (src/config/env.ts). Slack's whole workspace, *, names nobody.
+# listed_owner MESSENGER → whom Wirebot takes for the owner by the lists in an .env of before 0.7 (accessOf in
+# src/config/env.ts): the first it lets in, of its admins if it has any. Slack's whole workspace, *, names nobody.
 listed_owner() {
-  sort .env | sed -n -E "s/^$1_(ADMIN|ALLOWED)_USER_IDS=[\"' ]*([^\"', *]*).*/\2/p" | head -n 1
+  tr -d "\"' " <.env | awk -F= -v name="$1" '
+    $1 == name "_ALLOWED_USER_IDS" { allowed = $2 }
+    $1 == name "_ADMIN_USER_IDS" { admins = $2 }
+    END {
+      count = split(admins == "" ? allowed : admins, ids, ",")
+      for (i = 1; i <= count; i++) {
+        if (ids[i] == "*" || (allowed != "*" && !index("," allowed ",", "," ids[i] ","))) continue
+        print ids[i]
+        exit
+      }
+    }'
 }
 
 load_env() {
