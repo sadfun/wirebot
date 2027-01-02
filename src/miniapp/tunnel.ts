@@ -10,7 +10,6 @@ import { once } from "node:events";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
-import { endProcess } from "../acp/process.js";
 import { externalProcessEnvironment } from "../shared/environment.js";
 import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
@@ -18,6 +17,7 @@ import type { Logger } from "../shared/logger.js";
 /** Cloudflare's own address for asking for a tunnel stands in cloudflared's errors. */
 const urlPattern = /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/u;
 const addressTimeoutMs = 30_000;
+const stopTimeoutMs = 5_000;
 /** What cloudflared repeats, without ending, once Cloudflare has let go of its tunnel, as after ten minutes offline. */
 const goneText = "Tunnel not found";
 /** The pause before starting again doubles from one to the other; a tunnel that held longer resets it. */
@@ -116,12 +116,14 @@ export class QuickTunnel {
       {
         env: externalProcessEnvironment(),
         stdio: ["ignore", "pipe", "pipe"],
-        // A group of its own, as `endProcess` ends one.
-        detached: true,
       },
     );
 
-    const end = (): void => void endProcess(child);
+    let killing: NodeJS.Timeout | undefined;
+    const end = (): void => {
+      child.kill();
+      killing ??= setTimeout(() => child.kill("SIGKILL"), stopTimeoutMs);
+    };
     signal.addEventListener("abort", end, { once: true });
     let useless: string | undefined;
     const giveUp = (why: string): void => {
@@ -150,6 +152,7 @@ export class QuickTunnel {
       return `cloudflared failed: ${errorMessage(error)}`;
     } finally {
       clearTimeout(silence);
+      clearTimeout(killing);
       signal.removeEventListener("abort", end);
     }
   }
