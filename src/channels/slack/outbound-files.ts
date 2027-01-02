@@ -6,22 +6,14 @@
  * message goes after it, as a person's upload does.
  */
 
-import { stat } from "node:fs/promises";
-import { basename } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { LostFile, OutboundAttachment } from "../../core/channel.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
-import {
-  type LocalFile,
-  type SlackApi,
-  type SlackBody,
-  type SlackPlace,
-  slackErrorCode,
-} from "./api.js";
+import { type SlackApi, type SlackBody, type SlackPlace, slackErrorCode } from "./api.js";
 
 /** A file in Slack that nobody but the bot has yet. */
-interface UploadedFile extends LocalFile {
+interface UploadedFile extends OutboundAttachment {
   readonly id: string;
 }
 
@@ -71,16 +63,17 @@ export async function uploadPrivately(
 ): Promise<Uploads> {
   const uploaded: UploadedFile[] = [];
   const failures: LostFile[] = [];
-  const outcomes = await fewAtOnce(files, async ({ path, filename }) => {
-    const name = basename(filename).replaceAll(/[\r\n]/gu, "_") || "attachment";
+  const outcomes = await fewAtOnce(files, async (file) => {
+    const { filename, size } = file;
     try {
-      const file = await uploadable(path, name);
+      if (size === 0) throw new Error("the file is empty");
+      if (size > largestFile) throw new Error("it is over Slack's 1 GB limit");
       const id = await upload(api, file);
-      await api.completeUploads([{ id, title: name }]);
+      await api.completeUploads([{ id, title: filename }]);
       return { ...file, id };
     } catch (error) {
-      logger.warn("Slack attachment upload failed", { file: name, error: errorMessage(error) });
-      return { filename: name, reason: reasonOf(error) };
+      logger.warn("Slack attachment upload failed", { file: filename, error: errorMessage(error) });
+      return { filename, reason: reasonOf(error) };
     }
   });
   for (const outcome of outcomes) {
@@ -157,7 +150,7 @@ export async function discard(
 async function postApart(
   api: SlackApi,
   place: SlackPlace,
-  files: readonly LocalFile[],
+  files: readonly OutboundAttachment[],
   logger: Logger,
 ): Promise<readonly LostFile[]> {
   if (files.length === 0) return [];
@@ -184,17 +177,8 @@ async function postApart(
   return failures;
 }
 
-async function uploadable(path: string, filename: string): Promise<LocalFile> {
-  const { size } = await stat(path).catch(() => {
-    throw new Error("it could not be read");
-  });
-  if (size === 0) throw new Error("the file is empty");
-  if (size > largestFile) throw new Error("it is over Slack's 1 GB limit");
-  return { path, filename, size };
-}
-
 /** Send a file's bytes, once more when Slack did not say no: nobody sees the first try. */
-async function upload(api: SlackApi, file: LocalFile): Promise<string> {
+async function upload(api: SlackApi, file: OutboundAttachment): Promise<string> {
   try {
     return await api.uploadFile(file);
   } catch (error) {

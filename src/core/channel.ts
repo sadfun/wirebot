@@ -55,6 +55,8 @@ export interface InboundCommand {
 export interface OutboundAttachment {
   readonly path: string;
   readonly filename: string;
+  /** In bytes. */
+  readonly size: number;
 }
 
 /** A file that did not go with its message, which names it in the chat. */

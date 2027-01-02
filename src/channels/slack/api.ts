@@ -5,6 +5,7 @@
  */
 import { openAsBlob } from "node:fs";
 import { LogLevel, WebClient } from "@slack/web-api";
+import type { OutboundAttachment } from "../../core/channel.js";
 import type { SlackBlock } from "./blocks.js";
 import { cutToBytes, textByteLimit } from "./limits.js";
 import type { SlackFile } from "./message.js";
@@ -21,13 +22,6 @@ export interface SlackBody {
   readonly blocks?: readonly SlackBlock[];
 }
 
-/** A file on this computer, on its way to Slack. */
-export interface LocalFile {
-  readonly path: string;
-  readonly filename: string;
-  readonly size: number;
-}
-
 export interface SlackApi {
   /** Post a message and return its `ts`. */
   postMessage(place: SlackPlace, body: SlackBody): Promise<string>;
@@ -42,7 +36,7 @@ export interface SlackApi {
   /** Post what only one person sees. */
   postEphemeral(place: SlackPlace, userId: string, body: SlackBody): Promise<void>;
   /** Send a file's bytes and return its id. Nobody has it until `completeUploads`. */
-  uploadFile(file: LocalFile): Promise<string>;
+  uploadFile(file: OutboundAttachment): Promise<string>;
   /** Take in uploaded files: for the bot alone, or as a message of their own at `place`. */
   completeUploads(
     files: readonly Readonly<{ id: string; title: string }>[],

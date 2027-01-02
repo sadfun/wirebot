@@ -4,7 +4,6 @@
  * the messenger's message takes. A message or a file that cannot go is said in
  * the chat, and holds up nothing else.
  */
-import { stat } from "node:fs/promises";
 import type { LostFile, OutboundAttachment } from "../core/channel.js";
 import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
@@ -33,7 +32,7 @@ export async function postReply(
   parts: ReplyParts,
   poster: ReplyPoster,
 ): Promise<readonly LostFile[]> {
-  const batches = await batched(parts.files, poster);
+  const batches = batched(parts.files, poster);
   const messages = [
     ...parts.texts.slice(0, -1).map((text) => ({ text, files: [] })),
     ...(parts.texts.length === 0 && batches.length === 0
@@ -94,33 +93,24 @@ async function posted(
 }
 
 /** The files in the order they came, as many to a message as it takes. */
-async function batched(
+function batched(
   files: readonly OutboundAttachment[],
   {
     filesPerMessage,
     bytesPerMessage = Number.POSITIVE_INFINITY,
   }: Pick<ReplyPoster, "filesPerMessage" | "bytesPerMessage">,
-): Promise<readonly (readonly OutboundAttachment[])[]> {
+): readonly (readonly OutboundAttachment[])[] {
   const batches: OutboundAttachment[][] = [];
   let weight = 0;
   for (const file of files) {
-    const size = await sizeOf(file);
     const batch = batches.at(-1);
-    weight += size;
+    weight += file.size;
     if (batch === undefined || batch.length === filesPerMessage || weight > bytesPerMessage) {
       batches.push([file]);
-      weight = size;
+      weight = file.size;
     } else {
       batch.push(file);
     }
   }
   return batches;
-}
-
-/** A file that cannot be read weighs nothing here: its message says what is wrong with it. */
-async function sizeOf(file: OutboundAttachment): Promise<number> {
-  return await stat(file.path).then(
-    (found) => found.size,
-    () => 0,
-  );
 }

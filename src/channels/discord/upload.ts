@@ -3,7 +3,6 @@
  * out before anything is sent, since it would take its whole message down,
  * and is named under the text with the reason.
  */
-import { stat } from "node:fs/promises";
 import type { LostFile, OutboundAttachment } from "../../core/channel.js";
 import { formatBytes } from "../../shared/text.js";
 import type { DiscordMessagingApi } from "./api.js";
@@ -39,7 +38,7 @@ export async function prepareUpload(
       })),
     };
   }
-  const problems = await Promise.all(files.map(async (file) => await problemOf(file, limit)));
+  const problems = files.map(({ size }) => problemOf(size, limit));
   const refused = files.flatMap(({ filename }, index) => {
     const reason = problems[index];
     return reason === undefined ? [] : [{ filename, reason }];
@@ -53,12 +52,7 @@ export async function prepareUpload(
 }
 
 /** Why Discord would refuse the file. */
-async function problemOf(file: OutboundAttachment, limit: number): Promise<string | undefined> {
-  const size = await stat(file.path).then(
-    (found) => found.size,
-    () => undefined,
-  );
-  if (size === undefined) return "it could not be read";
+function problemOf(size: number, limit: number): string | undefined {
   if (size === 0) return "it is empty";
   return size > limit
     ? `it is ${formatBytes(size)}, over the ${formatBytes(limit)} limit here`

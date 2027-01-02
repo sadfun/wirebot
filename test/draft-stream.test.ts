@@ -48,7 +48,7 @@ class RecordingDraftStream extends DraftReplyStream {
 const thinking: ProgressSnapshot = { actions: [], plan: [] };
 
 function attachments(...names: readonly string[]): readonly OutboundAttachment[] {
-  return names.map((filename) => ({ path: `/tmp/${filename}`, filename }));
+  return names.map((filename) => ({ path: `/tmp/${filename}`, filename, size: 1 }));
 }
 
 describe("DraftReplyStream", () => {
