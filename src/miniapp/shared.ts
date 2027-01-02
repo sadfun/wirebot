@@ -85,8 +85,16 @@ export function useResource<Value>(ask: () => Promise<Value>): Resource<Value> {
 /** Loads a resource at once, and every minute while the caller is on the page. */
 export function usePolled({ load }: Pick<Resource<unknown>, "load">): void {
   useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), 60_000);
+    let isAsking = false;
+    const poll = async (): Promise<void> => {
+      // An answer that takes over a minute would be old each time.
+      if (isAsking) return;
+      isAsking = true;
+      await load();
+      isAsking = false;
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 60_000);
     return () => window.clearInterval(timer);
   }, [load]);
 }
