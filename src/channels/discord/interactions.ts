@@ -12,6 +12,7 @@ import {
   type RepliableInteraction,
 } from "discord.js";
 import type { InboundCommand, Inbox, Read } from "../../core/channel.js";
+import { typedCommand } from "../../core/command-text.js";
 import { agentCommandName, isConversationCommand, notLetInText } from "../../core/commands.js";
 import { withTimeout } from "../../shared/async.js";
 import { errorMessage } from "../../shared/errors.js";
@@ -155,7 +156,7 @@ export class DiscordInteractions {
     }
     // Discord does not show the others what was passed to a command.
     await interaction.reply({
-      content: `-# Running ${compactTruncate(asTyped(command), 200)}`,
+      content: `-# Running ${compactTruncate(typedCommand(command), 200)}`,
       flags: MessageFlags.SuppressEmbeds,
     });
     return undefined;
@@ -190,7 +191,7 @@ export class DiscordInteractions {
       responder: this.#host.responder(await chat, personName(interaction)),
       address: this.address(interaction, channelId),
       sender: { id: user.id, displayName: personName(interaction) },
-      text: asTyped(command),
+      text: typedCommand(command),
       command,
       attachments: [],
       context: nativeIds("discord", [
@@ -219,10 +220,6 @@ function personName(interaction: Interaction): string {
   return interaction.inCachedGuild()
     ? interaction.member.displayName
     : interaction.user.displayName;
-}
-
-function asTyped({ name, args }: InboundCommand): string {
-  return args.length === 0 ? `/${name}` : `/${name} ${args}`;
 }
 
 /** Answer so that only the person who acted sees it. */

@@ -29,7 +29,7 @@ import {
   type TakeOptions,
 } from "./channel.js";
 import type { Chats } from "./chats.js";
-import { commandText } from "./command-text.js";
+import { commandText, typedCommand } from "./command-text.js";
 import {
   agentCommandName,
   helpText,
@@ -501,9 +501,7 @@ function firstMessage(message: InboundMessage): InboundMessage | undefined {
 
 /** What the agent is sent: the message, or an agent command as the user wrote it. */
 function messageText(message: InboundMessage): string {
-  const command = message.command;
-  if (command === undefined) return message.text;
-  return `/${command.name}${command.args.length === 0 ? "" : ` ${command.args}`}`;
+  return message.command === undefined ? message.text : typedCommand(message.command);
 }
 
 /** When a message came, for work it asks for later, and from whom where there are others. */

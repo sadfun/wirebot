@@ -9,6 +9,7 @@ import type {
   MessageContext,
   MessageResponder,
 } from "../../core/channel.js";
+import { typedCommand } from "../../core/command-text.js";
 import { type CommandReading, readCommand } from "../../core/commands.js";
 import type { Logger } from "../../shared/logger.js";
 import { nativeIds } from "../native-ids.js";
@@ -91,7 +92,7 @@ export class SlackInbound {
   ): Promise<InboundMessage> {
     return {
       ...(await this.chatWith(userId, place, isDirectChat(place.channel))),
-      text: [`/${command.name}`, command.args].filter(Boolean).join(" "),
+      text: typedCommand(command),
       command,
       attachments: [],
       context: this.ids(place.channel, userId, place.threadTs, undefined),

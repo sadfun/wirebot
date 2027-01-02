@@ -13,6 +13,7 @@ import type {
   Inbox,
   Read,
 } from "../../core/channel.js";
+import { typedCommand } from "../../core/command-text.js";
 import { type CommandReading, notLetInText, readCommand, takesBack } from "../../core/commands.js";
 import { trimOldest } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
@@ -231,8 +232,7 @@ export class TelegramReceiver {
     address: ConversationAddress,
     sent: { readonly place: TelegramPlace; readonly from: PersonNamed },
   ): Promise<void> {
-    const text = `/${command.name} ${command.args}`.trim();
-    const said: Said = { text, command, attachments: [] };
+    const said: Said = { text: typedCommand(command), command, attachments: [] };
     await this.bring(sent, async () => this.inbound(said, address, sent), takesBack(command));
   }
 
