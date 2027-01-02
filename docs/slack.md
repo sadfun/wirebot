@@ -207,7 +207,8 @@ app's slash command run inside a thread. So there are two ways to give one:
   of its own, so `/wirebot new`, `stop`, `model` and `schedules` typed in a
   channel only tell you where to write them.
 - While the bot works, its message has a **Stop** button, which anyone let in
-  there may press.
+  there may press. In [bot mode](../README.md#thread-mode-and-bot-mode) there is no
+  such message: send `/wirebot stop`, or `@Wirebot /stop` in a thread.
 
 ## Notes and limits
 

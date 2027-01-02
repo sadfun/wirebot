@@ -14,6 +14,7 @@ Out of the box:
 * **Slack over Socket Mode** — direct messages, channel threads, questions with buttons, files both ways, commands, and scheduled runs without a public webhook.
 * **Discord** — direct messages and server threads, files in both directions, voice messages, approvals, native commands, settings, and scheduled runs with no public endpoint.
 * **A real agent experience** — streamed replies and thinking, interactive approvals, sessions that survive a restart, group chats, and guest mentions.
+* **Thread mode or bot mode** — follow the agent as it thinks and works, or have it write to you as a colleague would: short messages, when there is something to say.
 * **Every provider, every model** — pick the provider and model for each chat with `/model`, and the defaults for new chats in Settings.
 * **Scheduled runs** — describe an automation in plain language, and Wirebot runs it when it is due.
 * **A web app** — in Telegram as a Mini App and in a browser: the defaults of new chats, MCP servers, skills, schedules, and each provider's usage limits.
@@ -181,7 +182,7 @@ and reverse-proxy that origin to the container's port 8787 (publish it in your c
 
 Without `PUBLIC_URL`, Wirebot opens a [TryCloudflare quick tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/) with the cloudflared in the image. Quick tunnels are best-effort: Cloudflare offers no uptime guarantee, and the URL is a new one each time a tunnel opens. When a tunnel goes down, Wirebot opens another by itself, and links sent before stop working. Set `PUBLIC_URL` for an address that stays.
 
-`WIREBOT_TUNNEL=off` never opens a tunnel. With neither a tunnel nor `PUBLIC_URL` there are no browser sign-in links and no Settings button in Telegram, and `/config` asks in the chat which setting to change.
+`WIREBOT_TUNNEL=off` never opens a tunnel. With neither a tunnel nor `PUBLIC_URL` there are no browser sign-in links and no Settings button in Telegram, and `/config` asks in the chat which setting to change: the starting values of new chats, and none of the web app's others.
 
 ### Configuration reference
 
@@ -282,6 +283,15 @@ A message you send while the agent works goes to it straight away. The agent fol
 
 In a group chat, a channel or a thread, the agent is told who wrote each message. It gets the messages addressed to the bot by the people allowed; when what was said around one would help, it reads it from the messenger itself, or on Telegram, whose API keeps no history, from the copy of events.
 
+### Thread mode and bot mode
+
+**Settings → Communication mode** chooses how agents talk to you in the sessions that start after it:
+
+- **Thread mode**, the default, shows you the agent's session as it is: it thinks and works before your eyes, and what it writes last is its reply.
+- In **bot mode** you see none of that. The agent writes to you with a tool, `send_to_user`, in short messages and when it has something to say: that it is on it, what it found, where it is stuck. Whatever else it writes stays its own. Once you have written, the bot is shown typing until its first message, and with Claude before each further one. The agent can send one without a sound when it can wait. Slack lets a bot do neither.
+
+Some things reach you in both modes: questions and permission requests, errors, the output of a provider's own command such as Claude's `/context`, and the last message of a scheduled run. So does an answer to a guest. A session keeps the mode it began in: send `/new` to change an open chat. In bot mode there is no **Stop** button, as nothing shows the work: `/stop` does the same.
+
 ### Questions and permission requests
 
 An agent that needs a word from you asks in the chat, with buttons: a permission request with the options it offers, or a question with its answers. Take one, or simply write: your next message is the answer to a question. Written under a permission request, it refuses every request open in the chat and tells the agent what to do instead. A request of a task that works out of sight takes its buttons only.
@@ -294,7 +304,7 @@ A question waits for as long as you need. `/stop`, `/new` and moving the chat to
 
 Files you send are saved under `.wirebot/attachments` in the workspace and named to the agent; images go as images to an agent that takes them.
 
-An agent sends files as part of its reply: it names each on a line of its own, `<attach path="artifacts/report.pdf"/>`, which you do not see, and the reply arrives with its files, in one message wherever the messenger can show them so. A scheduled run's answer attaches files the same way. A path or a link in the text sends nothing. Only files in the workspace and in `/tmp` can be attached; images the agent generates come with a chat's reply by themselves, not with a scheduled run's answer. When a file could not be attached, you are told which and why; of a chat's reply, the agent is told too, with the next message.
+An agent sends files as part of its reply: it names each on a line of its own, `<attach path="artifacts/report.pdf"/>`, which you do not see, and the reply arrives with its files, in one message wherever the messenger can show them so. A scheduled run's answer attaches files the same way. A path or a link in the text sends nothing. Only files in the workspace and in `/tmp` can be attached; images the agent generates come with a chat's reply by themselves, not with a scheduled run's answer. When a file could not be attached, you are told which and why; of a chat's reply, the agent is told too, with the next message. In bot mode files go with any message the agent sends you, and images it generates only when it attaches them; of a file that is not there it is told at once, and you are not.
 
 ## Commands
 
@@ -320,7 +330,7 @@ Any other command goes to the chat's provider as written, so the provider's own 
 
 ## Telegram
 
-In a private chat you see the agent think and write as it goes, and Telegram's Stop button does what `/stop` does. An album is one message to the agent. Captions, replies, forwards, polls, contacts, locations and checklists reach it as text.
+In thread mode a private chat shows the agent think and write as it goes, with Telegram's Stop button, which does what `/stop` does. An album is one message to the agent. Captions, replies, forwards, polls, contacts, locations and checklists reach it as text.
 
 In a group, tag the bot, reply to one of its messages or send a command: whatever else people say there starts no work, also in a topic the bot opened for a task. When the agent asks you something, your next message there is the answer, with no tag needed. The agent finds the rest of the talk in the copy of events when it needs it, as far as the bot sees it: bots start with Telegram's privacy mode on, and then get only what is addressed to them, so there a question is best answered with its buttons or a reply. To let the bot follow the conversation, turn privacy mode off in @BotFather (`/setprivacy`) and add the bot to the group again, or make it an admin there.
 
@@ -367,6 +377,7 @@ Open `https://your-wirebot-origin/app` in a browser, or the bot's **Settings** m
 
 - **Settings**
   - **New chats** — the provider new chats start with, and each provider's starting values for the options it reports (model, reasoning effort, mode…). Each change saves at once; a chat's own `/model` overrides them for that chat.
+  - **Communication mode** — whether you follow the agents at work or get only what they write to you (see [Thread mode and bot mode](#thread-mode-and-bot-mode)).
   - **Access** — whom the bots answer besides you (see [Who may use it](#who-may-use-it)).
   - **Providers** — each provider and its sign-in, and **Restart providers**, which does what `/restart` does.
   - **MCP servers** — HTTP and stdio servers for every provider's sessions, beside Wirebot's own.
