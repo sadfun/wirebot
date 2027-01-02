@@ -481,8 +481,7 @@ export class MiniAppServer {
       return;
     }
     if (error instanceof SkillBrowserError) {
-      const status = error.code === "forbidden" ? 403 : error.code === "not_found" ? 404 : 413;
-      this.sendError(response, status, error.message);
+      this.sendError(response, error.code === "not_found" ? 404 : 413, error.message);
       return;
     }
     if (error instanceof ZodError) {
