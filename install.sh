@@ -368,7 +368,7 @@ ensure_docker() {
 # them for the owner (accessOf in src/config/env.ts). Slack's whole workspace, *, names nobody.
 listed() {
   eval "[ -z \"\$$1_OWNER_ID\" ]" && grep -Eqs "^$1_ALLOWED_USER_IDS *=." .env &&
-    grep -Eqs "^$1_(ADMIN_USER_IDS *=.|ALLOWED_USER_IDS *=[^*]+$)" .env
+    grep -Eqs "^$1_(ADMIN|ALLOWED)_USER_IDS *=[\"' ]*[^\"' *]" .env
 }
 
 load_env() {
