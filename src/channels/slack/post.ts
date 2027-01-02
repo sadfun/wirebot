@@ -17,7 +17,12 @@ import { answerPauses, patiently } from "../patience.js";
 import { postReply } from "../post-reply.js";
 import { isFormRefused, isRefusal, type SlackApi, type SlackBody, type SlackPlace } from "./api.js";
 import { buttonRows, label, type SlackBlock, type SlackButton, section } from "./blocks.js";
-import { escapeSlackEntities, markdownToMrkdwn, mrkdwnParts } from "./format.js";
+import {
+  escapeForMarkdownBlock,
+  escapeSlackEntities,
+  markdownToMrkdwn,
+  mrkdwnParts,
+} from "./format.js";
 import { commandActionPrefix, linkAction } from "./interaction.js";
 import {
   cutToBytes,
@@ -27,7 +32,6 @@ import {
   splitToBytes,
   textByteLimit,
 } from "./limits.js";
-import { escapeForMarkdownBlock } from "./markdown.js";
 import { attachFiles, discard, type Uploads, uploadPrivately } from "./outbound-files.js";
 
 /** A message that stands in the chat. */

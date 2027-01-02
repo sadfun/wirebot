@@ -1,10 +1,6 @@
 /** Between Markdown, Slack's own mrkdwn, and plain text. */
-
-import { splitMarkdown } from "../markdown.js";
+import { blocksOf, fenceAfter, splitMarkdown } from "../markdown.js";
 import { splitToBytes } from "./limits.js";
-
-const boldOpen = "\u0000B\u0000";
-const boldClose = "\u0000/B\u0000";
 
 /**
  * Convert standard Markdown produced by the agent into Slack's mrkdwn dialect.
@@ -15,12 +11,14 @@ const boldClose = "\u0000/B\u0000";
  * escaping Slack requires everywhere.
  */
 export function markdownToMrkdwn(markdown: string): string {
-  const segments = splitByCodeFence(markdown.replaceAll("\u0000", ""));
-  return segments
-    .map((segment) =>
-      segment.kind === "fence" ? escapeSlackEntities(segment.text) : convertProse(segment.text),
-    )
-    .join("");
+  return blocksOf(markdown)
+    .map(({ kind, lines }) => {
+      const text = lines.join("\n");
+      // In a quote the marks of the quote count, in code as around it.
+      if (kind === "fence" && !text.startsWith(">")) return escapeSlackEntities(text);
+      return kind === "table" && lines.length > 1 ? renderTable(lines) : convertText(text);
+    })
+    .join("\n");
 }
 
 /** Below this, a part of Markdown is too little to be worth cutting by its own marks. */
@@ -37,71 +35,6 @@ export function mrkdwnParts(markdown: string, limit: number): readonly string[] 
     if (parts.every((part) => Buffer.byteLength(part) <= limit)) return parts;
   }
   return splitToBytes(markdownToMrkdwn(markdown), limit);
-}
-
-interface Segment {
-  readonly kind: "prose" | "fence";
-  readonly text: string;
-}
-
-function splitByCodeFence(text: string): readonly Segment[] {
-  const segments: Segment[] = [];
-  const fence = /^(?:```|~~~)[^\n]*$/mu;
-  let remaining = text;
-  let insideFence = false;
-  while (remaining.length > 0) {
-    const match = fence.exec(remaining);
-    if (match === null || match.index === undefined) {
-      segments.push({ kind: insideFence ? "fence" : "prose", text: remaining });
-      break;
-    }
-    const lineEnd = match.index + match[0].length;
-    segments.push({
-      kind: insideFence ? "fence" : "prose",
-      text: remaining.slice(0, lineEnd),
-    });
-    remaining = remaining.slice(lineEnd);
-    insideFence = !insideFence;
-  }
-  return segments;
-}
-
-function convertProse(text: string): string {
-  // Slack has no table rendering: markdown tables become aligned monospace
-  // blocks, and everything else flows through the inline conversions.
-  const lines = text.split("\n");
-  const parts: string[] = [];
-  let prose: string[] = [];
-  const flushProse = (): void => {
-    if (prose.length > 0) {
-      parts.push(convertRichProse(prose.join("\n")));
-      prose = [];
-    }
-  };
-  let index = 0;
-  while (index < lines.length) {
-    const line = lines[index];
-    if (line === undefined) break;
-    if (isTableLine(line) && isTableLine(lines[index + 1])) {
-      flushProse();
-      const tableLines: string[] = [];
-      for (; index < lines.length; index += 1) {
-        const candidate = lines[index];
-        if (candidate === undefined || !isTableLine(candidate)) break;
-        tableLines.push(candidate);
-      }
-      parts.push(renderTable(tableLines));
-      continue;
-    }
-    prose.push(line);
-    index += 1;
-  }
-  flushProse();
-  return parts.join("\n");
-}
-
-function isTableLine(line: string | undefined): boolean {
-  return line !== undefined && /^\s*\|.*\|\s*$/u.test(line);
 }
 
 /** A cell longer than this stands out of its column: the rest is not padded to it. */
@@ -135,62 +68,66 @@ function renderTable(tableLines: readonly string[]): string {
   return `\`\`\`\n${escapeSlackEntities(body)}\n\`\`\``;
 }
 
-function convertRichProse(text: string): string {
-  const spans = splitByInlineCode(text);
-  return spans
-    .map((span) =>
-      span.kind === "code" ? escapeSlackEntities(span.text) : convertPlainProse(span.text),
-    )
+/** Text outside code blocks and tables; its inline code stays as it is. */
+function convertText(text: string): string {
+  return text
+    .split(/(`[^`\n]+`)/u)
+    .map((part, index) => (index % 2 === 1 ? escapeSlackEntities(part) : convertWords(part)))
     .join("");
 }
 
-function splitByInlineCode(
-  text: string,
-): readonly Readonly<{ kind: "plain" | "code"; text: string }>[] {
-  const spans: { kind: "plain" | "code"; text: string }[] = [];
-  const pattern = /`[^`\n]+`/gu;
-  let cursor = 0;
-  for (const match of text.matchAll(pattern)) {
-    if (match.index > cursor) spans.push({ kind: "plain", text: text.slice(cursor, match.index) });
-    spans.push({ kind: "code", text: match[0] });
-    cursor = match.index + match[0].length;
-  }
-  if (cursor < text.length) spans.push({ kind: "plain", text: text.slice(cursor) });
-  return spans;
+function convertWords(text: string): string {
+  return (
+    escapeSlackEntities(text)
+      // Markdown images and links become Slack links. The label drops `|`, which
+      // Slack reserves as its own separator. Local filesystem targets cannot be
+      // opened by the reader, so they render as inline code instead of a link.
+      .replaceAll(/!?\[([^\]\n]*)\]\((\S+?)\)/gu, (_match, label: string, url: string) => {
+        const safeLabel = label.replaceAll("|", "/").trim();
+        if (!/^(?:https?|mailto):/iu.test(url)) {
+          return safeLabel.length === 0 ? `\`${url}\`` : `${safeLabel} (\`${url}\`)`;
+        }
+        return safeLabel.length === 0 ? `<${url}>` : `<${url}|${safeLabel}>`;
+      })
+      .replaceAll(/\*\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*\*/gu, "**_$1_**")
+      // Italics first: bold, then written with one asterisk, would read as italics.
+      .replaceAll(/(?<![\w*])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?![\w*])/gu, "_$1_")
+      // Headings become bold lines.
+      .replaceAll(
+        /^#{1,6}[ \t]+(.+?)[ \t]*#*$/gmu,
+        (_match, heading: string) => `*${heading.replaceAll(/\*\*|__/gu, "")}*`,
+      )
+      .replaceAll(/\*\*(?=\S)([\s\S]+?)(?<=\S)\*\*/gu, "*$1*")
+      .replaceAll(/__(?=\S)([\s\S]+?)(?<=\S)__/gu, "*$1*")
+      .replaceAll(/~~(?=\S)([^~\n]+?)(?<=\S)~~/gu, "~$1~")
+      // List bullets: `*` and `+` markers would collide with bold; `•` reads well.
+      .replaceAll(/^([ \t]*)[*+-][ \t]+/gmu, "$1• ")
+      // Escaping turned Markdown blockquotes into `&gt;`; Slack needs a literal `>`.
+      .replaceAll(/^&gt;[ \t]?/gmu, "> ")
+  );
 }
 
-function convertPlainProse(text: string): string {
-  let result = escapeSlackEntities(text);
-  // Markdown images and links become Slack links. The label drops `|`, which
-  // Slack reserves as its own separator. Local filesystem targets cannot be
-  // opened by the reader, so they render as inline code instead of a link.
-  result = result.replaceAll(
-    /!?\[([^\]\n]*)\]\((\S+?)\)/gu,
-    (_match, label: string, url: string) => {
-      const safeLabel = label.replaceAll("|", "/").trim();
-      if (!/^(?:https?|mailto):/iu.test(url)) {
-        return safeLabel.length === 0 ? `\`${url}\`` : `${safeLabel} (\`${url}\`)`;
-      }
-      return safeLabel.length === 0 ? `<${url}>` : `<${url}|${safeLabel}>`;
-    },
+/**
+ * Write `<` so that Slack's markdown block, which draws Markdown as it is, shows
+ * it and reads no tag in it, such as one that calls everyone. In code it stands
+ * as it is; but for code in a quote or a list, as how Slack reads that is not known.
+ */
+export function escapeForMarkdownBlock(markdown: string): string {
+  let open: string | undefined;
+  return markdown
+    .split("\n")
+    .map((line) => {
+      const isInside = open !== undefined;
+      if (/^ {0,3}(?:```|~~~)/u.test(line)) open = fenceAfter(line, open);
+      return isInside || open !== undefined ? line : escapeOutsideCode(line);
+    })
+    .join("\n");
+}
+
+function escapeOutsideCode(line: string): string {
+  return line.replaceAll(/(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|</gu, (match) =>
+    match === "<" ? "&lt;" : match,
   );
-  // Headings become bold lines.
-  result = result.replaceAll(/^#{1,6}[ \t]+(.+?)[ \t]*#*$/gmu, (_match, heading: string) => {
-    const plain = heading.replaceAll(/\*\*|__/gu, "");
-    return `${boldOpen}${plain}${boldClose}`;
-  });
-  // Bold before italic, through placeholders, so `**x**` never reads as
-  // two nested single-asterisk spans.
-  result = result.replaceAll(/\*\*(?=\S)([\s\S]+?)(?<=\S)\*\*/gu, `${boldOpen}$1${boldClose}`);
-  result = result.replaceAll(/__(?=\S)([\s\S]+?)(?<=\S)__/gu, `${boldOpen}$1${boldClose}`);
-  result = result.replaceAll(/(?<![\w*])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?![\w*])/gu, "_$1_");
-  result = result.replaceAll(/~~(?=\S)([^~\n]+?)(?<=\S)~~/gu, "~$1~");
-  // List bullets: `*` and `+` markers would collide with bold; `•` reads well.
-  result = result.replaceAll(/^([ \t]*)[*+-][ \t]+/gmu, "$1• ");
-  // Escaping turned Markdown blockquotes into `&gt;`; Slack needs a literal `>`.
-  result = result.replaceAll(/^&gt;[ \t]?/gmu, "> ");
-  result = result.replaceAll(boldOpen, "*").replaceAll(boldClose, "*");
-  return result;
 }
 
 export function escapeSlackEntities(text: string): string {
