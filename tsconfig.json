@@ -19,10 +19,10 @@
     "jsx": "react-jsx",
     "erasableSyntaxOnly": true,
     "forceConsistentCasingInFileNames": true,
-    "skipLibCheck": false,
+    "skipLibCheck": true,
     "resolveJsonModule": true,
-    "types": ["node"]
+    "types": ["bun"]
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "scripts/**/*.d.ts"],
+  "include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts"],
   "exclude": ["dist", "node_modules", ".wirebot"]
 }

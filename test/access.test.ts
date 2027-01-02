@@ -171,11 +171,11 @@ test("Telegram's own window lets in whom the owner chooses, once, and no one an 
   expect(answer(1, people(requestId + 1))).toBe(false);
   expect(answer(2, people(requestId))).toBe(false);
   expect(answer(1, { text: "hello" })).toBe(false);
-  expect(access.rules("telegram")).toEqual([]);
+  expect(access.rules()).toEqual([]);
   expect(answer(1, people(requestId))).toBe(true);
   expect(answer(1, people(requestId))).toBe(false);
   expect(answer(1, { chat_shared: group })).toBe(true);
-  expect(access.rules("telegram")).toEqual([
+  expect(access.rules()).toEqual([
     { kind: "person", id: "2", name: "Anna K" },
     { kind: "person", id: "3", name: "3" },
     { kind: "chat", id: "-100", name: "Team" },

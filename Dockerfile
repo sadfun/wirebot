@@ -14,7 +14,6 @@ RUN mkdir agents \
     && cp node_modules/@anthropic-ai/claude-agent-sdk-linux-*/claude agents/
 
 COPY tsconfig.json ./
-COPY scripts ./scripts
 COPY src ./src
 
 RUN bun run compile
