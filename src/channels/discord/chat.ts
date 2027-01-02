@@ -17,7 +17,6 @@ import { isOwnerCommand } from "../../core/commands.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { compactTruncate } from "../../shared/text.js";
-import { discordDeliveryTarget } from "./references.js";
 
 /** Where a message is answered. */
 export interface DiscordChat {
@@ -61,7 +60,6 @@ export function discordAddress(
     key: discordChatKey(channelId),
     isPrivate,
     isGuest: false,
-    deliveryTarget: discordDeliveryTarget(channelId),
     title: isPrivate ? personName : serverChatTitle(client, channelId),
   };
 }

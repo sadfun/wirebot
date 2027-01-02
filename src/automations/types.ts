@@ -33,7 +33,6 @@ export interface AutomationDefinition {
   readonly id: string;
   readonly owner: ProviderReference;
   readonly conversation: ProviderReference;
-  readonly deliveryTarget: ProviderReference;
   readonly name: string;
   readonly prompt: string;
   readonly status: "active" | "paused";

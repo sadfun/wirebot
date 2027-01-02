@@ -2,20 +2,18 @@ import type { Access, Directory } from "./access.js";
 
 export interface ConversationAddress {
   readonly channel: string;
+  /**
+   * The chat's one name, kept with all that is of the chat. Its connector alone
+   * reads from it where to write, also after an update: those of before stay
+   * readable. A guest's names no place.
+   */
   readonly key: string;
   readonly isPrivate: boolean;
   readonly isGuest: boolean;
-  /** Provider-owned destination for messages sent without an inbound request. */
-  readonly deliveryTarget?: ProviderReference;
+  /** In a Slack channel itself, which is no chat of the bot's: each of its threads is one. */
+  readonly isOutsideThreads?: boolean;
   /** What people call the chat: a person's name for a direct chat, a group's, channel's or thread's otherwise. */
   readonly title?: string | undefined;
-}
-
-/** A chat as the messenger's own id names it: where a chat can be opened beside it. */
-export interface NamedChat {
-  /** Its id among the chats, as `ConversationAddress.key` names a chat. */
-  readonly key: string;
-  readonly target: ProviderReference;
 }
 
 /**
@@ -26,7 +24,7 @@ export interface NamedChat {
  */
 export interface ProviderReference {
   readonly provider: string;
-  readonly resource: "conversation" | "destination" | "user";
+  readonly resource: "conversation" | "user";
   readonly id: string;
 }
 
@@ -283,28 +281,28 @@ export interface Inbox {
 }
 
 /** A chat a messenger opened beside another, for work that runs apart from it. */
-export interface OpenedChat extends NamedChat {
+export interface OpenedChat {
+  readonly key: string;
   readonly title: string;
 }
 
+/** A messenger. Each `chat` here is a `ConversationAddress.key`, also one of before the connector last started. */
 export interface MessagingChannel {
   readonly name: string;
   /** Whom it lets in, and whom the owner may; undefined where there is nobody to choose from. */
   readonly access?: Access;
   readonly directory?: Directory;
-  /** Whether a person is let in where `target` leads, before unattended work goes on for them there. */
-  letsIn(person: ProviderReference, target: ProviderReference): boolean | Promise<boolean>;
+  /** Whether a person is let in to a chat, before unattended work goes on for them there. */
+  letsIn(person: ProviderReference, chat: string): boolean | Promise<boolean>;
   /** Connect, however long the network takes to come up, unless `ending` is aborted before. */
   start(inbox: Inbox, ending: AbortSignal): Promise<void>;
   /** Post a message as the bot, its text and files as one reply's (see `OutboundStream.complete`). */
-  publish(target: ProviderReference, message: OutboundMessage): Promise<readonly LostFile[]>;
+  publish(chat: string, message: OutboundMessage): Promise<readonly LostFile[]>;
   /**
    * Answer in a chat without a message to answer: streams, texts and questions
-   * go to `target`, a `ConversationAddress.deliveryTarget` or an opened chat's,
-   * and only `person` may answer the questions. It works for a chat of before
-   * the connector last started.
+   * go there, and only `person` may answer the questions.
    */
-  responder(target: ProviderReference, person: ProviderReference): MessageResponder;
+  responder(chat: string, person: ProviderReference): MessageResponder;
   /**
    * The web app's address, for a messenger that keeps a button to it; undefined
    * where there is none. Called after `start`, and again when a quick tunnel
@@ -313,24 +311,23 @@ export interface MessagingChannel {
   webAppAt?(url: string | undefined): Promise<void>;
   /**
    * The chat an id of the messenger's own API names (Telegram's chat_id, a
-   * Slack channel, a Discord channel); undefined when it is no such id.
+   * Slack channel, a Discord channel), to open one beside it; undefined when
+   * it is no such id.
    */
-  named?(id: string): NamedChat | undefined;
+  named?(id: string): string | undefined;
   /**
-   * The ids in the messenger's own API of the chat a `ConversationAddress.key`
-   * names, as "chat_id=-100123, message_thread_id=7": what an agent is told of
-   * the chat its session began in. Undefined for a key of no chat there, such
-   * as a guest's.
+   * The ids of a chat in the messenger's own API, as "chat_id=-100123,
+   * message_thread_id=7": what an agent is told of the chat its session began
+   * in. Undefined for a key of no chat there, such as a guest's.
    */
-  idsOf?(key: string): string | undefined;
+  idsOf?(chat: string): string | undefined;
   /**
-   * Open a chat beside the one `beside` names, for `owner` to follow and
-   * answer: a topic in Telegram, a thread in a Slack or Discord channel.
-   * Undefined where there is no room for one, as in a direct chat without
-   * topics.
+   * Open a chat beside another, for `owner` to follow and answer: a topic in
+   * Telegram, a thread in a Slack or Discord channel. Undefined where there is
+   * no room for one, as in a direct chat without topics.
    */
   openChat?(
-    beside: ProviderReference,
+    beside: string,
     owner: ProviderReference,
     title: string,
   ): Promise<OpenedChat | undefined>;

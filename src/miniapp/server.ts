@@ -3,11 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ZodError, z } from "zod";
-import type { TelegramPlace } from "../channels/telegram/place.js";
-import {
-  telegramConversationKey,
-  telegramDeliveryTarget,
-} from "../channels/telegram/references.js";
+import { telegramConversationKey } from "../channels/telegram/references.js";
 import { BridgeError } from "../shared/errors.js";
 import { telegramUserOf } from "./auth.js";
 import { type AppPrincipal, type BrowserAuth, sessionLifetimeMs } from "./browser-auth.js";
@@ -232,15 +228,10 @@ function refusal(error: unknown): Response {
 
 function telegramPerson(userId: number): AppPrincipal {
   // A person's own chat with the bot has the person's id.
-  const place: TelegramPlace = { chatId: userId, destination: { kind: "chat" } };
+  const chat = telegramConversationKey({ chatId: userId, destination: { kind: "chat" } });
   return {
     owner: { provider: "telegram", resource: "user", id: String(userId) },
-    conversation: {
-      provider: "telegram",
-      resource: "conversation",
-      id: telegramConversationKey(place),
-    },
-    deliveryTarget: telegramDeliveryTarget(place),
+    conversation: { provider: "telegram", resource: "conversation", id: chat },
   };
 }
 

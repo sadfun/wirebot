@@ -161,16 +161,16 @@ export function chatBusy(): BridgeError {
   );
 }
 
-/** The turn that work with an agent in a chat is; undefined for a guest's, which is for nobody Wirebot could write to later. */
+/** The turn that work with an agent in a chat is; undefined for a guest's. */
 function turnIn(
   { conversationKey: chat, connector }: ChatRequest,
   agent: string,
   invocation: Invocation,
 ): NewTurn | undefined {
-  const { owner, deliveryTarget: target, run, turn } = invocation;
-  if (owner === undefined || target === undefined) return undefined;
+  const { owner, run, turn } = invocation;
+  if (owner === undefined) return undefined;
   const key = turn ?? run?.id ?? turnOf(owner, chat, agent);
-  return { key, agent, chat, connector, owner, target };
+  return { key, agent, chat, connector, owner };
 }
 
 /** A session's for a scheduled run: nobody can be asked in one of its own. */

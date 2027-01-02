@@ -9,7 +9,6 @@ import type {
   MessageCommandAction,
   MessageResponder,
   MessagingChannel,
-  NamedChat,
   OpenedChat,
   OutboundMessage,
   ProviderReference,
@@ -18,7 +17,7 @@ import type { Logger } from "../../shared/logger.js";
 import { encodeCommandAction } from "../command-actions.js";
 import { untilAnswered } from "../connect.js";
 import type { Journal } from "../journal.js";
-import { idList } from "../native-ids.js";
+import { idList, notItsOwn } from "../native-ids.js";
 import type { ChannelParts } from "../parts.js";
 import { knownChat, TelegramDirectory } from "./directory.js";
 import { DraftTraffic } from "./draft-traffic.js";
@@ -30,12 +29,7 @@ import { TelegramPoster } from "./poster.js";
 import { TelegramQuestions } from "./questions.js";
 import { waitingOutRateLimits } from "./rate-limit.js";
 import { isLetIn, TelegramReceiver } from "./receiver.js";
-import {
-  parseTelegramDeliveryTarget,
-  telegramConversationKey,
-  telegramDeliveryTarget,
-  telegramPlaceOf,
-} from "./references.js";
+import { telegramConversationKey, telegramPlaceOf } from "./references.js";
 import { type TelegramAnswering, TelegramResponder } from "./responder.js";
 
 /** How long Telegram holds a poll that has nothing to bring. */
@@ -124,10 +118,11 @@ export class TelegramChannel implements MessagingChannel {
     );
   }
 
-  public letsIn(person: ProviderReference, target: ProviderReference): boolean {
+  public letsIn(person: ProviderReference, chat: string): boolean {
     const userId = this.userId(person);
-    if (userId === undefined) return false;
-    return isLetIn(this.access, userId, parseTelegramDeliveryTarget(target).chatId);
+    const place = telegramPlaceOf(chat);
+    if (userId === undefined || place === undefined) return false;
+    return isLetIn(this.access, userId, place.chatId);
   }
 
   public async stop(): Promise<void> {
@@ -139,35 +134,31 @@ export class TelegramChannel implements MessagingChannel {
   }
 
   /** A chat by its chat_id, as Telegram's API names it. */
-  public named(id: string): NamedChat | undefined {
+  public named(id: string): string | undefined {
     const chatId = /^-?\d+$/u.test(id) ? Number(id) : Number.NaN;
     if (!Number.isSafeInteger(chatId)) return undefined;
-    const place: TelegramPlace = { chatId, destination: { kind: "chat" } };
-    return { key: telegramConversationKey(place), target: telegramDeliveryTarget(place) };
+    return telegramConversationKey({ chatId, destination: { kind: "chat" } });
   }
 
   /** A chat or a topic, by the parameters a send there takes. */
-  public idsOf(key: string): string | undefined {
-    const place = telegramPlaceOf(key);
+  public idsOf(chat: string): string | undefined {
+    const place = telegramPlaceOf(chat);
     return place === undefined ? undefined : idList(telegramChatIds(place));
   }
 
-  public async publish(
-    target: ProviderReference,
-    message: OutboundMessage,
-  ): Promise<readonly LostFile[]> {
-    return await this.#answering.poster.post(parseTelegramDeliveryTarget(target), {
+  public async publish(chat: string, message: OutboundMessage): Promise<readonly LostFile[]> {
+    return await this.#answering.poster.post(telegramPlaceOf(chat) ?? notItsOwn(chat), {
       text: message.text,
       attachments: message.attachments ?? [],
       markup: message.action === undefined ? undefined : commandKeyboard(message.action),
     });
   }
 
-  public responder(target: ProviderReference, person: ProviderReference): MessageResponder {
+  public responder(chat: string, person: ProviderReference): MessageResponder {
     const userId = this.userId(person);
     if (userId === undefined) throw new Error("The person to answer is not one of Telegram's");
     return new TelegramResponder(this.#answering, {
-      place: parseTelegramDeliveryTarget(target),
+      place: telegramPlaceOf(chat) ?? notItsOwn(chat),
       userId,
     });
   }
@@ -177,13 +168,13 @@ export class TelegramChannel implements MessagingChannel {
    * on in BotFather, and in a forum where the bot may manage topics.
    */
   public async openChat(
-    beside: ProviderReference,
+    beside: string,
     owner: ProviderReference,
     title: string,
   ): Promise<OpenedChat | undefined> {
-    const here = parseTelegramDeliveryTarget(beside);
-    const { chatId, destination } = here;
-    if (destination.kind !== "chat" && destination.kind !== "topic") return undefined;
+    const here = telegramPlaceOf(beside);
+    if (here === undefined || here.destination.kind === "directMessagesTopic") return undefined;
+    const { chatId } = here;
     if (!this.letsIn(owner, beside)) return undefined;
     const isPrivate = isPersonalChat(here);
     if (isPrivate && this.#bot.botInfo.has_topics_enabled !== true) return undefined;
@@ -194,11 +185,7 @@ export class TelegramChannel implements MessagingChannel {
       chatId,
       destination: { kind: "topic", messageThreadId: topic.message_thread_id },
     };
-    return {
-      key: telegramConversationKey(place),
-      title: topic.name,
-      target: telegramDeliveryTarget(place),
-    };
+    return { key: telegramConversationKey(place), title: topic.name };
   }
 
   /** Telegram's updates until the connector stops, each handled at once, beside the others. */

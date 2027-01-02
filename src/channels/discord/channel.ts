@@ -21,7 +21,6 @@ import type {
   LostFile,
   MessageResponder,
   MessagingChannel,
-  NamedChat,
   OpenedChat,
   OutboundMessage,
   ProviderReference,
@@ -31,7 +30,7 @@ import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { untilAnswered } from "../connect.js";
 import type { Journal } from "../journal.js";
-import { idList } from "../native-ids.js";
+import { idList, notItsOwn } from "../native-ids.js";
 import type { ChannelParts } from "../parts.js";
 import { type DiscordMessagingApi, discordMessagingApi } from "./api.js";
 import {
@@ -59,7 +58,6 @@ import {
 } from "./message.js";
 import { commandRow, DiscordPoster } from "./post.js";
 import { DiscordQuestions } from "./questions.js";
-import { discordDeliveryTarget, parseDiscordDeliveryTarget } from "./references.js";
 import { DiscordResponder, type ReplyChat } from "./reply.js";
 
 /** Of one request, its files included: 20 MB take a slow line longer than discord.js waits by itself. */
@@ -152,12 +150,15 @@ export class DiscordChannel implements MessagingChannel {
     });
   }
 
-  public async letsIn(person: ProviderReference, target: ProviderReference): Promise<boolean> {
-    if (person.provider !== this.name || person.resource !== "user") return false;
+  public async letsIn(person: ProviderReference, chat: string): Promise<boolean> {
+    const channelId = discordChannelOf(chat);
+    if (person.provider !== this.name || person.resource !== "user" || channelId === undefined) {
+      return false;
+    }
     const { id } = person;
     if (isLetIn(this.access, id, { guildId: null, channel: null })) return true;
     try {
-      const channel = await this.#client.channels.fetch(parseDiscordDeliveryTarget(target));
+      const channel = await this.#client.channels.fetch(channelId);
       if (channel === null || channel.isDMBased()) return false;
       return isLetIn(this.access, id, { guildId: channel.guildId, channel });
     } catch (error) {
@@ -167,16 +168,18 @@ export class DiscordChannel implements MessagingChannel {
   }
 
   public async publish(
-    target: ProviderReference,
+    chat: string,
     { text, attachments, action }: OutboundMessage,
   ): Promise<readonly LostFile[]> {
-    const poster = new DiscordPoster(this.#api, parseDiscordDeliveryTarget(target), this.#logger);
+    const channelId = discordChannelOf(chat) ?? notItsOwn(chat);
+    const poster = new DiscordPoster(this.#api, channelId, this.#logger);
     const buttons = action === undefined ? undefined : [commandRow(action)];
     return await poster.post(text, attachments, buttons);
   }
 
-  public responder(target: ProviderReference, person: ProviderReference): MessageResponder {
-    return this.respond({ channelId: parseDiscordDeliveryTarget(target), userId: person.id });
+  public responder(chat: string, person: ProviderReference): MessageResponder {
+    const channelId = discordChannelOf(chat) ?? notItsOwn(chat);
+    return this.respond({ channelId, userId: person.id });
   }
 
   /**
@@ -185,12 +188,12 @@ export class DiscordChannel implements MessagingChannel {
    * thread's work stays where only its members see it.
    */
   public async openChat(
-    beside: ProviderReference,
+    beside: string,
     owner: ProviderReference,
     title: string,
   ): Promise<OpenedChat | undefined> {
     if (!(await this.letsIn(owner, beside))) return undefined;
-    const chat = await this.#client.channels.fetch(parseDiscordDeliveryTarget(beside));
+    const chat = await this.#client.channels.fetch(discordChannelOf(beside) ?? notItsOwn(beside));
     if (chat?.type === ChannelType.PrivateThread) return undefined;
     const parent = chat?.isThread() === true ? chat.parent : chat;
     const me = this.#client.user;
@@ -200,22 +203,17 @@ export class DiscordChannel implements MessagingChannel {
       name: discordThreadName(title),
       reason: "A task one agent handed another",
     });
-    return {
-      key: discordChatKey(thread.id),
-      title: thread.name,
-      target: discordDeliveryTarget(thread.id),
-    };
+    return { key: discordChatKey(thread.id), title: thread.name };
   }
 
   /** A channel, a thread or a direct chat, by its snowflake. */
-  public named(id: string): NamedChat | undefined {
-    if (!/^\d{15,20}$/u.test(id)) return undefined;
-    return { key: discordChatKey(id), target: discordDeliveryTarget(id) };
+  public named(id: string): string | undefined {
+    return /^\d{15,20}$/u.test(id) ? discordChatKey(id) : undefined;
   }
 
   /** A channel, a thread or a direct chat, as Discord's API names it. */
-  public idsOf(key: string): string | undefined {
-    const channelId = discordChannelOf(key);
+  public idsOf(chat: string): string | undefined {
+    const channelId = discordChannelOf(chat);
     return channelId === undefined ? undefined : idList([["channel_id", channelId]]);
   }
 

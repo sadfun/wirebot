@@ -13,14 +13,6 @@ export function compactTruncate(text: string, limit: number): string {
   return truncate(text.replaceAll(/\s+/g, " ").trim(), limit);
 }
 
-export function decodeBase64UrlJson(value: string): unknown {
-  return JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
-}
-
-export function encodeBase64UrlJson(value: unknown): string {
-  return Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
-}
-
 /**
  * JSON text as one line of a JSON-lines file. JSON leaves U+0085, U+2028 and
  * U+2029 as they are, and readers of lines end one at them: Python's

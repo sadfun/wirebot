@@ -9,10 +9,10 @@ export interface Invocation {
   readonly asks?: Asking | undefined;
   /** Mark the message the work answers as taken in. */
   readonly acknowledge?: (() => Promise<void>) | undefined;
+  /** The person; undefined for a guest's work, which is for nobody Wirebot could write to later. */
   readonly owner?: ProviderReference | undefined;
   /** The owner's name, as people in the chat know them. */
   readonly ownerName?: string | undefined;
-  readonly deliveryTarget?: ProviderReference | undefined;
   /** The person's chat the work is for, when its session is in another: a hidden task's. */
   readonly personChat?: string | undefined;
   /** The scheduled run the work is, whose messages say so. */

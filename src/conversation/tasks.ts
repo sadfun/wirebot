@@ -3,7 +3,7 @@
  * and how it stands. Its conversation is kept as any chat's is, in the record
  * of its chat, and only pointed at from here.
  */
-import type { ProviderReference } from "../core/channel.js";
+import type { OpenedChat, ProviderReference } from "../core/channel.js";
 import type { Database } from "../storage/database.js";
 import type { RunSession } from "./turns.js";
 
@@ -13,16 +13,13 @@ export interface Task {
   readonly agent: string;
   readonly model?: string | undefined;
   /** The chat opened for the person to follow it in; without one it works hidden. */
-  readonly opened?:
-    | { readonly key: string; readonly title: string; readonly target: ProviderReference }
-    | undefined;
+  readonly opened?: OpenedChat | undefined;
   readonly from: {
     /** The chat of the session that handed it over: a person's, or another task's. */
     readonly chat: string;
     readonly connector: string;
-    /** The person's chat all of it is for, and where in it the bot writes. */
+    /** The person's chat all of it is for. */
     readonly personChat: string;
-    readonly target: ProviderReference;
     readonly owner: ProviderReference;
     /** The scheduled run it was handed over in: its session hears how the task ended, not its chat's. */
     readonly run?: RunSession | undefined;
@@ -69,6 +66,12 @@ export class Tasks {
   /** The task a chat is. */
   public at(chat: string): Task | undefined {
     return this.#database.documents<Task>("select task from tasks where chat = $chat", { chat })[0];
+  }
+
+  /** The person's chat that work in a chat is for: that one itself, unless it is a hidden task's. */
+  public personChat(chat: string): string {
+    const task = this.at(chat);
+    return task === undefined || task.opened !== undefined ? chat : task.from.personChat;
   }
 
   /** The tasks handed over in a chat. */

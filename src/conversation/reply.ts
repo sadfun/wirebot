@@ -372,7 +372,7 @@ export class ReplyView {
     const isStopping = error instanceof BridgeError && error.code === "STOPPED";
     if (!isStopping) return this.errorText(error.message);
     // A guest's work goes on nowhere.
-    const goesOn = this.invocation.deliveryTarget !== undefined;
+    const goesOn = this.invocation.owner !== undefined;
     return goesOn ? `${error.message} This goes on once it runs again.` : error.message;
   }
 

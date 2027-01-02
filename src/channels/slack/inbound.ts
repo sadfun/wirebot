@@ -25,7 +25,6 @@ import {
   type SlackMessageEvent,
   withoutMentionOf,
 } from "./message.js";
-import { slackDeliveryTarget } from "./references.js";
 
 interface SlackReading {
   readonly api: SlackApi;
@@ -130,13 +129,8 @@ export class SlackInbound {
         key: conversationKey({ channel, threadTs }),
         isPrivate: isDirect,
         isGuest: false,
-        // A channel is no chat of the bot's: each of its threads is one.
-        ...(isDirect || threadTs !== undefined
-          ? {
-              deliveryTarget: slackDeliveryTarget(channel, isDirect ? "im" : "channel", threadTs),
-              title,
-            }
-          : {}),
+        isOutsideThreads: !isDirect && threadTs === undefined,
+        title,
       },
       sender: { id: userId, displayName },
     };

@@ -22,7 +22,7 @@ export interface ScheduledRunsEngineOptions {
   readonly store: AutomationStore;
   readonly conversations: Conversations;
   /** Whether a schedule's owner is still let in to its chat; asked until it is known. */
-  readonly mayGoOn: (person: ProviderReference, target: ProviderReference) => Promise<boolean>;
+  readonly mayGoOn: (person: ProviderReference, chat: string) => Promise<boolean>;
   /** What a run says in its chat. */
   readonly messages: RunMessages;
   readonly workspace: string;
@@ -80,9 +80,9 @@ export class ScheduledRunsEngine {
   }
 
   /** Work a run that is due, unless it has to wait: it stays due then, for the next look. */
-  private async startRun({ id, owner, deliveryTarget }: AutomationDefinition): Promise<void> {
+  private async startRun({ id, owner, conversation }: AutomationDefinition): Promise<void> {
     const { store, conversations, mayGoOn, logger } = this.#options;
-    const isAllowed = await mayGoOn(owner, deliveryTarget);
+    const isAllowed = await mayGoOn(owner, conversation.id);
     // It may have been changed, paused or deleted meanwhile.
     const automation = store.listDue(new Date()).find((due) => due.id === id);
     if (automation === undefined) return;
@@ -133,7 +133,7 @@ export class ScheduledRunsEngine {
     signal: AbortSignal,
   ): Promise<RunAnswer> {
     const { store, conversations } = this.#options;
-    const { id, name, conversation, threadId, owner, deliveryTarget } = automation;
+    const { id, name, conversation, threadId, owner } = automation;
     const memoryPath = await this.ensureMemoryFile(id);
     const options = {
       model: automation.model ?? undefined,
@@ -146,7 +146,6 @@ export class ScheduledRunsEngine {
       said: { role: "wirebot", text: scheduledPrompt(automation, run, memoryPath, new Date()) },
       invocation: {
         owner,
-        deliveryTarget,
         run: { id: run.id, name, apart: threadId === null, options },
       },
       signal,
@@ -168,6 +167,6 @@ function placeOf(automation: AutomationDefinition, { id }: AutomationRun): RunPl
   return {
     run: { id, name: automation.name },
     chat: automation.conversation.id,
-    target: automation.deliveryTarget,
+    connector: automation.conversation.provider,
   };
 }

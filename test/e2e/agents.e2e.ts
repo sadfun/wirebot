@@ -632,7 +632,7 @@ describe("Wirebot with the real agents", () => {
       expect(due - asked).toBeGreaterThan(minute);
       const sent = () => channel.published.filter((p) => p.message.text.includes("SCHEDULED-OK"));
       await until(() => sent().length > 0, due - Date.now() + 4 * minute);
-      expect(sent().map((p) => p.target.id)).toEqual(["scheduled"]);
+      expect(sent().map((p) => p.chat)).toEqual(["scheduled"]);
       expect(sent()[0]?.at).toBeGreaterThanOrEqual(due);
       // Both rules end at their one run, or the runs deleted their schedules.
       const ended = () => automations().every((each) => each.nextRunAt === null);
@@ -643,7 +643,7 @@ describe("Wirebot with the real agents", () => {
         4 * minute,
       );
       expect(runs().filter((status) => status !== "succeeded")).toEqual([]);
-      expect(channel.published.filter((p) => p.target.id === "quiet")).toEqual([]);
+      expect(channel.published.filter((p) => p.chat === "quiet")).toEqual([]);
     },
     9 * minute,
   );
@@ -660,7 +660,7 @@ describe("Wirebot with the real agents", () => {
       console.log(report(exchange));
       const told = () =>
         channel.published.filter(
-          (p) => p.target.id === "scheduled-task" && p.message.text.includes("PAPAYA"),
+          (p) => p.chat === "scheduled-task" && p.message.text.includes("PAPAYA"),
         );
       await until(() => told().length > 0, 7 * minute);
       expect(told()[0]?.message.text.startsWith("⏱")).toBe(true);

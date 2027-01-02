@@ -58,13 +58,7 @@ function setup(
     logger,
   });
   const message: InboundMessage = {
-    address: {
-      channel: provider,
-      key: `${provider}:dm`,
-      isPrivate,
-      isGuest: false,
-      deliveryTarget: { provider, resource: "destination", id: "dm" },
-    },
+    address: { channel: provider, key: `${provider}:dm`, isPrivate, isGuest: false },
     sender: { id: "owner", displayName: "Owner" },
     text: `/${command}`,
     command: { name: command, args: "" },

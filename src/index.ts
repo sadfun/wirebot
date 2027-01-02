@@ -209,9 +209,9 @@ export async function startWirebot(
       outboundDirectory,
       logger: logger.child({ component: "scheduled-runs" }),
     });
-    const mayGoOn = (person: ProviderReference, target: ProviderReference) =>
+    const mayGoOn = (person: ProviderReference, chat: string) =>
       untilAnswered(
-        async () => connectors.get(person.provider)?.letsIn(person, target) ?? false,
+        async () => connectors.get(person.provider)?.letsIn(person, chat) ?? false,
         () => false,
         ending,
         logger,

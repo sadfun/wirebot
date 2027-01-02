@@ -14,7 +14,6 @@ import type {
   LostFile,
   MessageResponder,
   MessagingChannel,
-  NamedChat,
   OpenedChat,
   OutboundMessage,
   ProviderReference,
@@ -27,7 +26,7 @@ import type { Logger } from "../../shared/logger.js";
 import { decodeCommandAction } from "../command-actions.js";
 import { untilAnswered } from "../connect.js";
 import type { Journal } from "../journal.js";
-import { idList } from "../native-ids.js";
+import { idList, notItsOwn } from "../native-ids.js";
 import type { ChannelParts } from "../parts.js";
 import { isRefusal, type SlackApi, type SlackPlace, slackWebClient, webSlackApi } from "./api.js";
 import { SlackAuthorization } from "./authorization.js";
@@ -48,7 +47,6 @@ import {
 import { commandButton, SlackPoster } from "./post.js";
 import { isQuestionAction } from "./question-blocks.js";
 import { SlackQuestions } from "./questions.js";
-import { parseSlackDeliveryTarget, slackDeliveryTarget } from "./references.js";
 import { type ResponderOptions, SlackCommandResponder, SlackResponder } from "./reply.js";
 
 /**
@@ -138,37 +136,37 @@ export class SlackChannel implements MessagingChannel {
     await this.#journal.settled();
   }
 
-  public async letsIn(person: ProviderReference, target: ProviderReference): Promise<boolean> {
-    if (person.provider !== this.name || person.resource !== "user") return false;
-    const { channel } = parseSlackDeliveryTarget(target);
-    return await this.#authorization.stillLetsIn(person.id, channel);
+  public async letsIn(person: ProviderReference, chat: string): Promise<boolean> {
+    const place = slackPlaceOf(chat);
+    if (person.provider !== this.name || person.resource !== "user" || place === undefined) {
+      return false;
+    }
+    return await this.#authorization.stillLetsIn(person.id, place.channel);
   }
 
   public async publish(
-    target: ProviderReference,
+    chat: string,
     { text, attachments, action }: OutboundMessage,
   ): Promise<readonly LostFile[]> {
-    const poster = new SlackPoster(this.#api, parseSlackDeliveryTarget(target), this.#logger);
+    const place = slackPlaceOf(chat) ?? notItsOwn(chat);
+    const poster = new SlackPoster(this.#api, place, this.#logger);
     return await poster.post(text, attachments, action && commandButton(action));
   }
 
-  public responder(target: ProviderReference, person: ProviderReference): MessageResponder {
-    const { channel, threadTs } = parseSlackDeliveryTarget(target);
-    return new SlackResponder(this.answering(person.id, { channel, threadTs }));
+  public responder(chat: string, person: ProviderReference): MessageResponder {
+    const place = slackPlaceOf(chat) ?? notItsOwn(chat);
+    return new SlackResponder(this.answering(person.id, place));
   }
 
   /** A channel or a direct chat by its id: C…, G… or D…. */
-  public named(id: string): NamedChat | undefined {
+  public named(id: string): string | undefined {
     if (!/^[CDG][A-Z0-9]+$/u.test(id)) return undefined;
-    return {
-      key: conversationKey({ channel: id, threadTs: undefined }),
-      target: slackDeliveryTarget(id, isDirectChat(id) ? "im" : "channel"),
-    };
+    return conversationKey({ channel: id, threadTs: undefined });
   }
 
   /** A direct chat, or a thread of a channel, as Slack's API names it. */
-  public idsOf(key: string): string | undefined {
-    const place = slackPlaceOf(key);
+  public idsOf(chat: string): string | undefined {
+    const place = slackPlaceOf(chat);
     if (place === undefined) return undefined;
     return idList([
       ["channel", place.channel],
@@ -181,21 +179,18 @@ export class SlackChannel implements MessagingChannel {
    * with the app is one conversation, with no threads of its own.
    */
   public async openChat(
-    beside: ProviderReference,
+    beside: string,
     owner: ProviderReference,
     title: string,
   ): Promise<OpenedChat | undefined> {
-    const { channel, channelType } = parseSlackDeliveryTarget(beside);
-    if (channelType === "im" || !(await this.letsIn(owner, beside))) return undefined;
+    const channel = slackPlaceOf(beside)?.channel;
+    if (channel === undefined || isDirectChat(channel)) return undefined;
+    if (!(await this.letsIn(owner, beside))) return undefined;
     const threadTs = await this.#api.postMessage(
       { channel, threadTs: undefined },
       { text: escapeSlackEntities(title) },
     );
-    return {
-      key: conversationKey({ channel, threadTs }),
-      title,
-      target: slackDeliveryTarget(channel, channelType, threadTs),
-    };
+    return { key: conversationKey({ channel, threadTs }), title };
   }
 
   /**

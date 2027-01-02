@@ -18,8 +18,6 @@ export interface Turn {
   readonly chat: string;
   readonly connector: string;
   readonly owner: ProviderReference;
-  /** Where in the chat the bot writes. */
-  readonly target: ProviderReference;
   /** Whom it was with, and alone goes on with it. */
   readonly agent: string;
   /** The scheduled run whose turn it is. */

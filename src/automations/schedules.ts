@@ -52,7 +52,6 @@ export type ManagedSchedule = {
 export interface ScheduleBinding {
   readonly owner: ProviderReference;
   readonly conversation: ProviderReference;
-  readonly deliveryTarget: ProviderReference;
   /** The session its runs continue; without one each run starts its own. */
   readonly session?: string;
 }
@@ -107,7 +106,6 @@ export class Schedules {
       id,
       owner: binding.owner,
       conversation,
-      deliveryTarget: binding.deliveryTarget,
       name: input.name,
       prompt: input.prompt,
       status: "active",

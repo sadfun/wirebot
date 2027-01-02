@@ -19,6 +19,11 @@ export function nativeIds(
   };
 }
 
+/** No connector writes to a chat whose key is not one of its own. */
+export function notItsOwn(chat: string): never {
+  throw new Error(`${chat} is no chat of this messenger's`);
+}
+
 /** The ids as an agent reads them: "channel=C1, thread_ts=1.2". */
 export function idList(ids: readonly NamedId[]): string {
   return ids

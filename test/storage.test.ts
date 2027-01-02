@@ -4,6 +4,9 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AutomationStore } from "../src/automations/store.js";
+import { discordChannelOf } from "../src/channels/discord/chat.js";
+import { slackPlaceOf } from "../src/channels/slack/inbound.js";
+import { telegramPlaceOf } from "../src/channels/telegram/references.js";
 import { SessionRecords } from "../src/conversation/session-records.js";
 import { Tasks } from "../src/conversation/tasks.js";
 import { Transcripts } from "../src/conversation/transcript.js";
@@ -95,7 +98,9 @@ test("all that 0.6 kept arrives, once", () => {
   const at = { chat, connector: "telegram", owner, target };
   const from = { ...codex, id: "begun", name: "Backup", apart: true };
   const turn = { ...at, key: from.id, agent: "codex", run: from, words: ["Back up"], restarts: 0 };
-  keep(folder, "turns.json", 1, { turns: [turn] });
+  // A task's that nobody sees: its target was the person's chat, which now its task alone names.
+  const unseen = { ...turn, key: "task:dig 42 codex", chat: "task:dig", run: undefined };
+  keep(folder, "turns.json", 1, { turns: [turn, unseen] });
 
   const task = {
     id: "look",
@@ -107,7 +112,8 @@ test("all that 0.6 kept arrives, once", () => {
     startedAt: nine,
     reported: false,
   };
-  keep(folder, "tasks.json", 1, { tasks: [task] });
+  const hidden = { ...task, id: "dig", opened: undefined };
+  keep(folder, "tasks.json", 1, { tasks: [task, hidden] });
 
   const going = { ...schedule, id: "going" };
   const begun = { ...run, id: "begun", automationId: "going", threadId: "codex/c-1" };
@@ -157,8 +163,11 @@ test("all that 0.6 kept arrives, once", () => {
   const entries = said.map((entry, index) => ({ ...entry, index }));
   expect<unknown>(transcripts.unseen(chat, "another", 0)).toEqual({ entries, length: 3 });
 
-  expect(new Turns(database).cutShort).toMatchObject([turn]);
-  expect<unknown>(new Tasks(database).at("telegram:42/7")).toEqual(task);
+  expect(new Turns(database).cutShort).toMatchObject([turn, { chat: "task:dig" }]);
+  const tasks = new Tasks(database);
+  expect<unknown>(tasks.at("telegram:42/7")).toEqual(task);
+  const worksFor = [chat, "telegram:42/7", "task:dig"].map((each) => tasks.personChat(each));
+  expect(worksFor).toEqual([chat, "telegram:42/7", chat]);
   expect(new Chats(database, [], logger).titleOf(chat)).toBe("Anna");
 
   const schedules = new AutomationStore(database);
@@ -191,6 +200,25 @@ test("what 0.5 kept arrives too", () => {
   expect(new ConversationStore(database).active(chat)).toEqual(codex);
   const recurring = { ...schedule, schedule: { type: "recurring", ...rule } };
   expect<unknown>(new AutomationStore(database).listAutomations()).toEqual([recurring]);
+});
+
+test("the key of a chat that any version kept says where to write", () => {
+  const chatId = -100_123;
+  expect(
+    ["telegram:42:0", "telegram:-100123:7", "telegram:-100123:direct:9"].map(telegramPlaceOf),
+  ).toEqual([
+    { chatId: 42, destination: { kind: "chat" } },
+    { chatId, destination: { kind: "topic", messageThreadId: 7 } },
+    { chatId, destination: { kind: "directMessagesTopic", directMessagesTopicId: 9 } },
+  ]);
+  expect(slackPlaceOf("slack:D1:main")).toEqual({ channel: "D1", threadTs: undefined });
+  expect(slackPlaceOf("slack:C1:1772355600.000100")).toEqual({
+    channel: "C1",
+    threadTs: "1772355600.000100",
+  });
+  expect(discordChannelOf("discord:501000000000000001")).toBe("501000000000000001");
+  // Neither a guest's call nor a task that nobody sees is a place.
+  expect(["telegram:guest:77", "task:dig"].map(telegramPlaceOf)).toEqual([undefined, undefined]);
 });
 
 test("a database of before moves into its own folder, with what its log holds", () => {

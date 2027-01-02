@@ -10,7 +10,6 @@ function principal(provider = "discord", id = "123"): AppPrincipal {
   return {
     owner: { provider, resource: "user", id },
     conversation: { provider, resource: "conversation", id: `${provider}:dm` },
-    deliveryTarget: { provider, resource: "destination", id: "dm" },
   };
 }
 

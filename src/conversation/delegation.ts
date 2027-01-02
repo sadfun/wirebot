@@ -63,7 +63,7 @@ import {
 const listedEnded = 10;
 
 /** Where a session works, for whom, and for which scheduled run. */
-type Address = Pick<Task["from"], "chat" | "connector" | "target" | "owner" | "run">;
+type Address = Pick<Task["from"], "chat" | "connector" | "owner" | "run">;
 
 export interface DelegationsOptions {
   readonly storage: Atomic;
@@ -74,7 +74,7 @@ export interface DelegationsOptions {
   readonly turns: Turns;
   readonly chats: Chats;
   /** Whether a person whose work a restart cut short is still let in to its chat; asked until it is known. */
-  readonly mayGoOn: (person: ProviderReference, target: ProviderReference) => Promise<boolean>;
+  readonly mayGoOn: (person: ProviderReference, chat: string) => Promise<boolean>;
   readonly questions: Questions;
   /** Where a scheduled run that goes on once a task it handed over ended posts its answer. */
   readonly runMessages: RunMessages;
@@ -132,8 +132,9 @@ export class Delegations {
   /** Send a turn that the restart cut short on, in the session it was in, while its owner may use Wirebot. */
   private async goOn(turn: WaitingTurn): Promise<void> {
     const { turns, mayGoOn, chats, logger } = this.#options;
-    const { chat, owner, target, run } = turn;
-    const isAllowed = await mayGoOn(owner, target);
+    const { chat, owner, run } = turn;
+    const personChat = this.#tasks.personChat(chat);
+    const isAllowed = await mayGoOn(owner, personChat);
     if (!isAllowed || turn.restarts >= restartLimit) {
       logger.warn("Left a turn alone that a restart cut short", { chat, isAllowed });
       await this.leave(turn);
@@ -158,7 +159,7 @@ export class Delegations {
       if (this.isStopping) return;
       turns.giveUp(turn);
       if (error instanceof BridgeError && error.code === "REPORTED") return;
-      const responder = chats.responder(target, owner);
+      const responder = chats.responder(personChat, owner);
       await responder.sendText(`Wirebot restarted and could not go on: ${errorMessage(error)}`);
     }
   }
@@ -166,9 +167,9 @@ export class Delegations {
   /** A turn that the restart cut short does not go on: whatever it was of has failed. */
   private async leave(turn: WaitingTurn): Promise<void> {
     const { turns, runMessages, storage } = this.#options;
-    const { chat, target, run, key } = turn;
+    const { chat, connector, run, key } = turn;
     if (run !== undefined) {
-      await runMessages.giveUp({ run, chat, target }, key);
+      await runMessages.giveUp({ run, chat, connector }, key);
       return;
     }
     const task = this.taskOf(turn);
@@ -182,13 +183,13 @@ export class Delegations {
   /** A scheduled run's turn goes on in its session, also where the person has gone on there since, and ends as any of a run's. */
   private async goOnRun(turn: WaitingTurn, run: RunSession): Promise<void> {
     const { conversations, runMessages } = this.#options;
-    const { chat, connector, owner, target, key } = turn;
+    const { chat, connector, owner, key } = turn;
     await this.giving(chat, async (signal) => {
       const going = async (): Promise<RunAnswer> => {
         const { answer } = await conversations.tellRun(run, {
           chat: { conversationKey: chat, connector },
           said: { role: "wirebot", text: goOnText(turn) },
-          invocation: { owner, deliveryTarget: target, run, turn: key },
+          invocation: { owner, run, turn: key },
           signal,
           goesOn: turn,
         });
@@ -196,14 +197,14 @@ export class Delegations {
         if (answer === undefined) throw runStopped();
         return answer;
       };
-      await runMessages.finish({ run, chat, target }, key, signal, going());
+      await runMessages.finish({ run, chat, connector }, key, signal, going());
     });
   }
 
   /** Its giver goes on with it only while its owner may use Wirebot; a later start looks again. */
   private async tellAfterRestart(task: Task): Promise<void> {
-    const { owner, target } = task.from;
-    if (await this.#options.mayGoOn(owner, target)) {
+    const { owner, personChat } = task.from;
+    if (await this.#options.mayGoOn(owner, personChat)) {
       await this.report(task);
       return;
     }
@@ -601,7 +602,7 @@ export class Delegations {
     const { conversations } = this.#options;
     const chat: ChatRequest =
       task === undefined ? { conversationKey: at.chat, connector: at.connector } : requestOf(task);
-    const { run, target } = at;
+    const { run } = at;
     // The person has gone on in the run's session since.
     const isContinued = run?.apart === true && conversations.holds(at.chat, run);
     if (run === undefined || isContinued) {
@@ -609,7 +610,7 @@ export class Delegations {
     }
     // Not the run's own turn, whose answer may still be on its way to the chat.
     const turn = crypto.randomUUID();
-    const invocation = { owner: at.owner, deliveryTarget: target, run, turn };
+    const invocation = { owner: at.owner, run, turn };
     // Its turn and the posting of its answer are one work, which a stop of its chat ends.
     return await this.giving(at.chat, async (signal) => {
       const words = { chat, said, invocation, signal, ...onRecord };
@@ -619,7 +620,7 @@ export class Delegations {
       // session, which did not hand the task over, is not told either.
       if (!taken) return !conversations.holds(at.chat, run);
       if (answer !== undefined) {
-        const place = { run, chat: at.chat, target };
+        const place = { run, chat: at.chat, connector: at.connector };
         await this.#options.runMessages.finish(place, turn, signal, Promise.resolve(answer));
       }
       return true;
@@ -628,10 +629,10 @@ export class Delegations {
 
   /** Tell the person themselves: the agent they asked cannot. */
   private async tellPerson(task: Task): Promise<void> {
-    const { target, owner } = task.from;
+    const { personChat, owner } = task.from;
     try {
       await this.#options.chats
-        .responder(target, owner)
+        .responder(personChat, owner)
         .sendText(endedForPerson(task, this.nameOf(task), this.lastMessage(task)));
     } catch (error) {
       this.#options.logger.warn("Could not tell how a task ended", { task: task.id, error });
@@ -641,11 +642,10 @@ export class Delegations {
   /** Whom a task's session works for, and how it reaches them. */
   private invocationOf(task: Task): Invocation {
     const { from, opened } = task;
-    if (opened !== undefined) return this.inChat(opened.key, opened.target, from.owner);
+    if (opened !== undefined) return this.inChat(opened.key, from.owner);
     return {
       asks: from.unattended ? undefined : this.asksFor(task),
       owner: from.owner,
-      deliveryTarget: from.target,
       personChat: from.personChat,
     };
   }
@@ -654,21 +654,20 @@ export class Delegations {
    * The same for any chat, which may be a task's: its own work until it has
    * ended, and that of the people in its chat after, or of another of them.
    */
-  private invocationAt({ chat, target, owner }: Address, task: Task | undefined): Invocation {
+  private invocationAt({ chat, owner }: Address, task: Task | undefined): Invocation {
     if (isFor(task, owner) && (task.opened === undefined || task.state === "working")) {
       return this.invocationOf(task);
     }
-    return this.inChat(chat, target, owner);
+    return this.inChat(chat, owner);
   }
 
   /** Work the person sees in a chat, though no message of theirs began it. */
-  private inChat(chat: string, target: ProviderReference, owner: ProviderReference): Invocation {
-    const responder = this.#options.chats.responder(target, owner);
+  private inChat(chat: string, owner: ProviderReference): Invocation {
+    const responder = this.#options.chats.responder(chat, owner);
     return {
       responder,
       asks: this.#options.questions.asking(responder, chat, owner),
       owner,
-      deliveryTarget: target,
     };
   }
 
@@ -678,8 +677,8 @@ export class Delegations {
    * agent, not for this one, so it asks for a decision alone.
    */
   private asksFor(task: Task): Asking | undefined {
-    const { target, owner, personChat } = task.from;
-    const { asks } = this.inChat(personChat, target, owner);
+    const { owner, personChat } = task.from;
+    const { asks } = this.inChat(personChat, owner);
     if (asks === undefined) return undefined;
     const whose = `🤝 ${this.nameOf(task)}, on “${task.title}”:`;
     return {
@@ -815,7 +814,7 @@ export class Delegations {
         `${id} is no chat id of ${connectorDisplayName(connector)}, so the task did not start. Give one as its API names it: the ids of this chat come with each message.`,
       );
     }
-    const opened = await this.#options.chats.openBeside(chat.key, chat.target, owner, title);
+    const opened = await this.#options.chats.openBeside(chat, owner, title);
     if (opened !== undefined) return opened;
     throw new BridgeError(
       `Wirebot could not open a topic or a thread in ${id}, so the task did not start. Telegram has them in a group with topics where the bot may manage them, and in the person's private chat once topics are on for the bot in BotFather; Slack and Discord have them in channels, not in direct messages. Tell the person, or hand the task over without start_in_chat.`,
@@ -827,7 +826,7 @@ export class Delegations {
     const { opened, from } = task;
     if (opened === undefined) return;
     try {
-      await this.#options.chats.responder(opened.target, from.owner).sendText(text);
+      await this.#options.chats.responder(opened.key, from.owner).sendText(text);
     } catch (error) {
       this.#options.logger.warn("Could not write in a task's chat", { error });
     }
@@ -841,9 +840,9 @@ function giverName(from: LiveSession): string {
 
 /** The chat, the person and the run a session works for, which a task it hands over is for too. */
 function givenBy(from: LiveSession): Task["from"] {
-  const { owner, asks, deliveryTarget: target, personChat, run } = from.invocation;
+  const { owner, asks, personChat, run } = from.invocation;
   // A guest's mention is work for nobody: it reaches no chat but the one it came from.
-  if (owner === undefined || target === undefined) {
+  if (owner === undefined) {
     throw new Error("This work is for nobody, so it hands no task over.");
   }
   const chat = from.origin.conversationKey;
@@ -851,7 +850,6 @@ function givenBy(from: LiveSession): Task["from"] {
     chat,
     connector: from.origin.connector,
     personChat: personChat ?? chat,
-    target,
     owner,
     ...(run === undefined ? {} : { run: { ...run, ...from.ref } }),
     unattended: asks === undefined,
