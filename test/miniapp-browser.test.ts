@@ -64,7 +64,10 @@ describe("Browser HTTP app", () => {
     expect(await (await call("session", headers)).json()).toEqual({ provider: "slack" });
     expect(await (await call("settings", headers)).json()).toEqual(settingsView);
     expect((await call("unknown", headers)).status).toBe(404);
-    expect((await request("/api/settings", { headers })).status).toBe(405);
+    // A page of an older version asks by GET. Its words are for Telegram, whose sign-in outlives an update.
+    const outdated = await request("/api/settings", { headers });
+    expect(outdated.status).toBe(401);
+    expect(await outdated.json()).toMatchObject({ error: expect.stringContaining("updated") });
     expect((await call("login", headers, { token })).status).toBe(401);
     const logout = await call("logout", headers);
     expect(logout.headers.get("set-cookie")).toContain("Max-Age=0");
@@ -72,8 +75,6 @@ describe("Browser HTTP app", () => {
     const ended = await call("settings", headers);
     expect(ended.status).toBe(401);
     expect(await ended.json()).toMatchObject({ code: "MINIAPP_UNAUTHORIZED" });
-    // A page of an older version, which asks by GET, is sent to sign in as well.
-    expect((await request("/api/settings", { headers })).status).toBe(401);
   });
 
   test("rejects CSRF, simple cross-origin requests, and unauthorized users", async () => {
