@@ -37,7 +37,7 @@ export function sessionKey(ref: SessionRef): string {
 }
 
 /** The agent of records Wirebot wrote before ACP, when it ran Codex alone. */
-export const preAcpAgent = "codex";
+const preAcpAgent = "codex";
 
 /** A session as kept in records outside the agent; a bare id is from before ACP. */
 export function parseSessionKey(key: string): SessionRef {

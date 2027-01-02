@@ -13,8 +13,7 @@ type ById<T> = Readonly<Record<string, T>>;
 
 interface OldSession {
   readonly sessionId: string;
-  /** Null in some betas of 0.6. */
-  readonly seen: number | null;
+  readonly seen: number;
 }
 
 interface OldConversations {
@@ -77,7 +76,7 @@ export function takeOver(folder: string, database: Database, logger: Logger): vo
           chat,
           agent,
           sessionId,
-          seen: seen ?? 0,
+          seen,
         });
       }
     }
