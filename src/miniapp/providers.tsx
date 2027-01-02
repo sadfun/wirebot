@@ -14,6 +14,7 @@ import { ConfirmDialog } from "./dialogs.js";
 import { useAction } from "./shared.js";
 import {
   Avatar,
+  Badge,
   CommandChip,
   Failure,
   Group,
@@ -24,7 +25,6 @@ import {
   RowButton,
   SectionLabel,
   Spinner,
-  StatusPill,
 } from "./ui.js";
 
 export function ProvidersPage({ agents }: { readonly agents: readonly AgentView[] }): ReactElement {
@@ -44,9 +44,9 @@ export function ProvidersPage({ agents }: { readonly agents: readonly AgentView[
                 label={agent.name}
                 detail={agent.note}
                 after={
-                  <StatusPill tone={agent.signedIn ? "success" : "warning"}>
+                  <Badge state tone={agent.signedIn ? "success" : "warning"}>
                     {agent.signedIn ? "Signed in" : "Not signed in"}
-                  </StatusPill>
+                  </Badge>
                 }
               />
             ))}

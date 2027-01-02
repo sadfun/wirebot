@@ -83,7 +83,7 @@ export function ScheduleFields(props: ScheduleFieldsProps): ReactElement {
       ) : (
         <RepeatFields {...{ draft, disabled, onChange }} />
       )}
-      <div className="callout callout-accent">
+      <div className="notice notice-large tone-accent">
         <CalendarClock aria-hidden="true" />
         <span>{timesText(draft, schedule?.start_at)}</span>
       </div>

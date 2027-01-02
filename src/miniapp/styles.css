@@ -2,39 +2,48 @@
  * Palette. Wirebot's own, light and dark: the browser follows the system,
  * Telegram its user's theme (client.tsx sets data-appearance on <html>), and
  * Telegram's header and bars are painted in --bg.
+ *
+ * What differs is written var(--light, …) var(--dark, …): one of the two is
+ * always empty, and the other gives what stands in it. light-dark() does so
+ * for colors only, and Safari has it only since 17.5.
  * ------------------------------------------------------------------------- */
 
 :root {
   color-scheme: light;
-  --bg: #f6f5f2;
-  --sidebar: #efeee9;
-  --surface: #ffffff;
-  --elevated: #ffffff;
-  --fill: rgba(28, 25, 18, 0.055);
-  --fill-strong: rgba(28, 25, 18, 0.09);
-  --line: rgba(28, 25, 18, 0.085);
-  --line-strong: rgba(28, 25, 18, 0.14);
-  --text: #171717;
-  --text-2: #67655f;
-  --text-3: #9c9a94;
-  --accent: #1e83ff;
-  --accent-text: #0a6fe8;
-  --accent-soft: rgba(30, 131, 255, 0.11);
-  --accent-ring: rgba(30, 131, 255, 0.28);
+  --light: initial;
+  --dark: ;
+  --bg: var(--light, #f6f5f2) var(--dark, #111111);
+  --sidebar: var(--light, #efeee9) var(--dark, #0b0b0b);
+  --surface: var(--light, #ffffff) var(--dark, #1b1b1b);
+  --elevated: var(--light, #ffffff) var(--dark, #1f1f1f);
+  --fill: var(--light, rgba(28, 25, 18, 0.055)) var(--dark, rgba(255, 255, 255, 0.065));
+  --fill-strong: var(--light, rgba(28, 25, 18, 0.09)) var(--dark, rgba(255, 255, 255, 0.1));
+  --line: var(--light, rgba(28, 25, 18, 0.085)) var(--dark, rgba(255, 255, 255, 0.075));
+  --line-strong: var(--light, rgba(28, 25, 18, 0.14)) var(--dark, rgba(255, 255, 255, 0.13));
+  --text: var(--light, #171717) var(--dark, #f4f3ef);
+  --text-2: var(--light, #67655f) var(--dark, #a5a39e);
+  --text-3: var(--light, #9c9a94) var(--dark, #6f6e6a);
+  --accent: var(--light, #1e83ff) var(--dark, #2f8cff);
+  --accent-text: var(--light, #0a6fe8) var(--dark, #5ea7ff);
+  --accent-soft: var(--light, rgba(30, 131, 255, 0.11)) var(--dark, rgba(47, 140, 255, 0.16));
+  --accent-ring: var(--light, rgba(30, 131, 255, 0.28)) var(--dark, rgba(47, 140, 255, 0.4));
   --on-accent: #ffffff;
-  --success: #1c9552;
-  --success-soft: rgba(28, 149, 82, 0.12);
-  --warning: #b86e00;
-  --warning-soft: rgba(224, 138, 0, 0.14);
-  --danger: #d93a3f;
-  --danger-soft: rgba(217, 58, 63, 0.1);
-  --switch-off: #e4e3de;
-  --glass: rgba(255, 255, 255, 0.8);
-  --backdrop: rgba(18, 16, 12, 0.36);
-  --code-bg: #f4f3ef;
-  --shadow-card: 0 1px 2px rgba(28, 25, 18, 0.04);
-  --shadow-raised: 0 1px 2px rgba(28, 25, 18, 0.06), 0 0 0 1px var(--line);
-  --shadow-pop: 0 24px 48px -16px rgba(28, 25, 18, 0.28), 0 4px 12px rgba(28, 25, 18, 0.06);
+  --warning: var(--light, #b86e00) var(--dark, #f2ad42);
+  --danger: var(--light, #d93a3f) var(--dark, #ff6b6e);
+  --danger-soft: var(--light, rgba(217, 58, 63, 0.1)) var(--dark, rgba(255, 107, 110, 0.14));
+  --switch-off: var(--light, #e4e3de) var(--dark, #3a3a3a);
+  --glass: var(--light, rgba(255, 255, 255, 0.8)) var(--dark, rgba(32, 32, 32, 0.74));
+  --backdrop: var(--light, rgba(18, 16, 12, 0.36)) var(--dark, rgba(0, 0, 0, 0.6));
+  --code-bg: var(--light, #f4f3ef) var(--dark, #151515);
+  --shadow-card: var(--light, 0 1px 2px rgba(28, 25, 18, 0.04)) var(--dark, none);
+  --shadow-raised: var(--light, 0 1px 2px rgba(28, 25, 18, 0.06), 0 0 0 1px var(--line))
+    var(--dark, 0 0 0 1px var(--line-strong));
+  --shadow-pop: var(
+      --light,
+      0 24px 48px -16px rgba(28, 25, 18, 0.28),
+      0 4px 12px rgba(28, 25, 18, 0.06)
+    )
+    var(--dark, 0 28px 56px -16px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.07));
   --font-sans:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Roboto,
     "Helvetica Neue", Arial, sans-serif;
@@ -49,101 +58,66 @@
 
 :root[data-appearance="dark"] {
   color-scheme: dark;
-  --bg: #111111;
-  --sidebar: #0b0b0b;
-  --surface: #1b1b1b;
-  --elevated: #1f1f1f;
-  --fill: rgba(255, 255, 255, 0.065);
-  --fill-strong: rgba(255, 255, 255, 0.1);
-  --line: rgba(255, 255, 255, 0.075);
-  --line-strong: rgba(255, 255, 255, 0.13);
-  --text: #f4f3ef;
-  --text-2: #a5a39e;
-  --text-3: #6f6e6a;
-  --accent: #2f8cff;
-  --accent-text: #5ea7ff;
-  --accent-soft: rgba(47, 140, 255, 0.16);
-  --accent-ring: rgba(47, 140, 255, 0.4);
-  --success: #3fcf83;
-  --success-soft: rgba(63, 207, 131, 0.14);
-  --warning: #f2ad42;
-  --warning-soft: rgba(242, 173, 66, 0.14);
-  --danger: #ff6b6e;
-  --danger-soft: rgba(255, 107, 110, 0.14);
-  --switch-off: #3a3a3a;
-  --glass: rgba(32, 32, 32, 0.74);
-  --backdrop: rgba(0, 0, 0, 0.6);
-  --code-bg: #151515;
-  --shadow-card: none;
-  --shadow-raised: 0 0 0 1px var(--line-strong);
-  --shadow-pop: 0 28px 56px -16px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --light: ;
+  --dark: initial;
 }
 
 /* Before the script sets the appearance, a dark system gets no white flash. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-appearance]) {
-    --bg: #111111;
-    background: #111111;
+    --light: ;
+    --dark: initial;
   }
 }
 
-/* Tints for icon tiles, avatars and markers. */
+/* Tints: of icon tiles and avatars, and what a badge or a notice tells by its color. */
 .tone-blue {
-  --tone: #1e83ff;
-  --tone-soft: rgba(30, 131, 255, 0.12);
+  --tone: var(--light, #1e83ff) var(--dark, #5ea7ff);
+  --tone-soft: var(--light, rgba(30, 131, 255, 0.12)) var(--dark, rgba(94, 167, 255, 0.16));
 }
 .tone-violet {
-  --tone: #7357f5;
-  --tone-soft: rgba(115, 87, 245, 0.12);
+  --tone: var(--light, #7357f5) var(--dark, #a491ff);
+  --tone-soft: var(--light, rgba(115, 87, 245, 0.12)) var(--dark, rgba(164, 145, 255, 0.16));
 }
 .tone-amber {
-  --tone: #d27f00;
-  --tone-soft: rgba(230, 145, 10, 0.15);
+  --tone: var(--light, #d27f00) var(--dark, #f5b54a);
+  --tone-soft: var(--light, rgba(230, 145, 10, 0.15)) var(--dark, rgba(245, 181, 74, 0.15));
 }
 .tone-green {
-  --tone: #1c9552;
-  --tone-soft: rgba(28, 149, 82, 0.13);
+  --tone: var(--light, #1c9552) var(--dark, #4fd690);
+  --tone-soft: var(--light, rgba(28, 149, 82, 0.13)) var(--dark, rgba(79, 214, 144, 0.14));
 }
 .tone-coral {
-  --tone: #e8583f;
-  --tone-soft: rgba(232, 88, 63, 0.13);
+  --tone: var(--light, #e8583f) var(--dark, #ff8f7a);
+  --tone-soft: var(--light, rgba(232, 88, 63, 0.13)) var(--dark, rgba(255, 143, 122, 0.15));
 }
 .tone-teal {
-  --tone: #0b9792;
-  --tone-soft: rgba(11, 151, 146, 0.13);
+  --tone: var(--light, #0b9792) var(--dark, #3fd8d1);
+  --tone-soft: var(--light, rgba(11, 151, 146, 0.13)) var(--dark, rgba(63, 216, 209, 0.14));
 }
 .tone-gray {
-  --tone: #77756f;
-  --tone-soft: rgba(28, 25, 18, 0.07);
+  --tone: var(--light, #77756f) var(--dark, #a5a39e);
+  --tone-soft: var(--light, rgba(28, 25, 18, 0.07)) var(--dark, rgba(255, 255, 255, 0.08));
 }
-
-[data-appearance="dark"] .tone-blue {
-  --tone: #5ea7ff;
-  --tone-soft: rgba(94, 167, 255, 0.16);
+.tone-neutral {
+  --tone: var(--text-2);
+  --tone-soft: var(--fill);
 }
-[data-appearance="dark"] .tone-violet {
-  --tone: #a491ff;
-  --tone-soft: rgba(164, 145, 255, 0.16);
+.tone-accent {
+  --tone: var(--accent-text);
+  --tone-soft: var(--accent-soft);
 }
-[data-appearance="dark"] .tone-amber {
-  --tone: #f5b54a;
-  --tone-soft: rgba(245, 181, 74, 0.15);
+.tone-success {
+  --tone: var(--light, #1c9552) var(--dark, #3fcf83);
+  --tone-soft: var(--light, rgba(28, 149, 82, 0.12)) var(--dark, rgba(63, 207, 131, 0.14));
 }
-[data-appearance="dark"] .tone-green {
-  --tone: #4fd690;
-  --tone-soft: rgba(79, 214, 144, 0.14);
+.tone-warning {
+  --tone: var(--warning);
+  --tone-soft: var(--light, rgba(224, 138, 0, 0.14)) var(--dark, rgba(242, 173, 66, 0.14));
 }
-[data-appearance="dark"] .tone-coral {
-  --tone: #ff8f7a;
-  --tone-soft: rgba(255, 143, 122, 0.15);
-}
-[data-appearance="dark"] .tone-teal {
-  --tone: #3fd8d1;
-  --tone-soft: rgba(63, 216, 209, 0.14);
-}
-[data-appearance="dark"] .tone-gray {
-  --tone: #a5a39e;
-  --tone-soft: rgba(255, 255, 255, 0.08);
+.tone-danger {
+  --tone: var(--danger);
+  --tone-soft: var(--danger-soft);
 }
 
 /* ---------------------------------------------------------------------------
@@ -776,12 +750,8 @@ img.avatar {
 }
 
 .avatar-mark {
-  background: #ffffff;
+  background: var(--light, #ffffff) var(--dark, #262626);
   box-shadow: inset 0 0 0 1px var(--line);
-}
-
-[data-appearance="dark"] .avatar-mark {
-  background: #262626;
 }
 
 .avatar-mark svg {
@@ -800,56 +770,25 @@ img.avatar {
   font-weight: 600;
   letter-spacing: 0.01em;
   white-space: nowrap;
+  color: var(--tone);
+  background: var(--tone-soft);
 }
 
-.badge-neutral {
-  color: var(--text-2);
-  background: var(--fill);
-}
-
-.badge-accent {
-  color: var(--accent-text);
-  background: var(--accent-soft);
-}
-
-.badge-warning {
-  color: var(--warning);
-  background: var(--warning-soft);
-}
-
-.badge-danger {
-  color: var(--danger);
-  background: var(--danger-soft);
-}
-
-.statusPill {
-  display: inline-flex;
+.badge-state {
   height: 24px;
-  flex-shrink: 0;
-  align-items: center;
   gap: 6px;
   padding: 0 9px;
   border-radius: 999px;
   font-size: 12.5px;
-  font-weight: 600;
-  white-space: nowrap;
+  letter-spacing: normal;
 }
 
-.statusPill-dot {
+.badge-state::before {
   width: 6px;
   height: 6px;
   border-radius: 999px;
   background: currentColor;
-}
-
-.statusPill-success {
-  color: var(--success);
-  background: var(--success-soft);
-}
-
-.statusPill-warning {
-  color: var(--warning);
-  background: var(--warning-soft);
+  content: "";
 }
 
 .commandChip {
@@ -1137,15 +1076,11 @@ label.row-copy {
   bottom: 3px;
   left: 3px;
   border-radius: 9px;
-  background: var(--surface);
+  background: var(--light, #ffffff) var(--dark, #3a3a3a);
   box-shadow:
     0 1px 3px rgba(0, 0, 0, 0.1),
     0 0 0 0.5px var(--line);
   transition: transform 0.3s var(--ease);
-}
-
-[data-appearance="dark"] .segmented-thumb {
-  background: #3a3a3a;
 }
 
 .segmented-item {
@@ -1417,94 +1352,56 @@ input:is([type="date"], [type="time"]) {
   color: var(--text-2);
 }
 
-.callout-accent {
-  flex-direction: row;
-  align-items: flex-start;
-  border-color: transparent;
-  background: var(--accent-soft);
-  color: var(--text);
-}
-
-.callout-accent > svg {
-  width: 18px;
-  height: 18px;
-  flex-shrink: 0;
-  margin-top: 1px;
-  color: var(--accent-text);
-}
-
 .notice {
   display: flex;
   align-items: flex-start;
   gap: 10px;
   padding: 11px 14px;
   border-radius: 13px;
+  background: var(--tone-soft);
   font-size: 14px;
   line-height: 1.45;
   animation: fadeIn 0.2s var(--ease);
 }
 
-.notice-icon {
+.notice > svg {
   width: 18px;
   height: 18px;
   flex-shrink: 0;
   margin-top: 1px;
+  color: var(--tone);
 }
 
-.notice-success {
-  background: var(--success-soft);
+.notice-large {
+  padding: 15px 17px;
+  border-radius: 16px;
 }
 
-.notice-success .notice-icon {
-  color: var(--success);
-}
-
-.notice-warning {
-  background: var(--warning-soft);
-}
-
-.notice-warning .notice-icon {
-  color: var(--warning);
-}
-
-.notice-error {
-  background: var(--danger-soft);
-}
-
-.notice-error .notice-icon {
-  color: var(--danger);
-}
-
+/* Why something is not shown, in its place. */
 .banner {
-  display: flex;
   gap: 12px;
   padding: 14px 16px;
-  border-radius: 16px;
-  background: var(--danger-soft);
+  color: var(--text-2);
 }
 
-.banner-icon {
+.banner > svg {
   width: 20px;
   height: 20px;
-  flex-shrink: 0;
-  color: var(--danger);
+  margin-top: 0;
 }
 
-.banner-copy {
+.banner > div {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
-.banner-header {
+.banner strong {
+  display: block;
+  margin-bottom: 3px;
   font-size: 15px;
   font-weight: 600;
-}
-
-.banner-body {
-  margin-top: 3px;
-  font-size: 14px;
-  line-height: 1.45;
-  color: var(--text-2);
-  overflow-wrap: anywhere;
+  line-height: 1.4;
+  color: var(--text);
 }
 
 .placeholder {
@@ -1526,18 +1423,13 @@ input:is([type="date"], [type="time"]) {
   margin-bottom: 16px;
   place-items: center;
   border-radius: 20px;
-  color: var(--accent-text);
-  background: var(--accent-soft);
+  color: var(--tone);
+  background: var(--tone-soft);
 }
 
 .placeholder-icon svg {
   width: 28px;
   height: 28px;
-}
-
-.placeholder-error .placeholder-icon {
-  color: var(--danger);
-  background: var(--danger-soft);
 }
 
 .placeholder-header {
@@ -1816,14 +1708,11 @@ input:is([type="date"], [type="time"]) {
   max-height: 340px;
   padding: 6px;
   overflow-y: auto;
+  border: var(--light, 1px solid var(--line)) var(--dark, none);
   border-radius: 14px;
   background: var(--elevated);
   box-shadow: var(--shadow-pop);
   animation: menuIn 0.14s var(--ease);
-}
-
-[data-appearance="light"] .menu {
-  border: 1px solid var(--line);
 }
 
 .menu .option {

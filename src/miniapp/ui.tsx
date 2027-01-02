@@ -278,30 +278,15 @@ export function ToggleRow(props: ToggleRowProps): ReactElement {
   );
 }
 
-export function Badge({
-  tone,
-  children,
-}: {
-  readonly tone?: "neutral" | "accent" | "warning" | "danger";
+interface BadgeProps {
+  readonly tone?: "neutral" | "accent" | "success" | "warning" | "danger";
+  /** Tells how something is now, behind a dot: "Signed in". */
+  readonly state?: boolean;
   readonly children: ReactNode;
-}): ReactElement {
-  return <span className={cn("badge", `badge-${tone ?? "neutral"}`)}>{children}</span>;
 }
 
-/** A short state with a colored dot: "Signed in", "Paused"… */
-export function StatusPill({
-  tone,
-  children,
-}: {
-  readonly tone: "success" | "warning";
-  readonly children: ReactNode;
-}): ReactElement {
-  return (
-    <span className={cn("statusPill", `statusPill-${tone}`)}>
-      <span className="statusPill-dot" aria-hidden="true" />
-      {children}
-    </span>
-  );
+export function Badge({ tone = "neutral", state, children }: BadgeProps): ReactElement {
+  return <span className={cn("badge", state && "badge-state", `tone-${tone}`)}>{children}</span>;
 }
 
 /** A command to send the bot, which a tap copies. */
@@ -482,17 +467,19 @@ export function Hint({
   );
 }
 
+const noticeIcons = { success: CircleCheck, warning: TriangleAlert, danger: CircleAlert };
+
 interface NoticeProps {
-  readonly tone: "success" | "warning" | "error";
+  readonly tone: keyof typeof noticeIcons;
   readonly children: ReactNode;
 }
 
 /** A one-line status message shown at the top of a screen. */
 export function Notice({ tone, children }: NoticeProps): ReactElement {
-  const Icon = tone === "success" ? CircleCheck : tone === "warning" ? TriangleAlert : CircleAlert;
+  const Icon = noticeIcons[tone];
   return (
-    <div className={`notice notice-${tone}`} role={tone === "error" ? "alert" : "status"}>
-      <Icon className="notice-icon" aria-hidden="true" />
+    <div className={`notice tone-${tone}`} role={tone === "danger" ? "alert" : "status"}>
+      <Icon aria-hidden="true" />
       <span>{children}</span>
     </div>
   );
@@ -500,7 +487,7 @@ export function Notice({ tone, children }: NoticeProps): ReactElement {
 
 /** Why something asked of Wirebot did not work, if it did not. */
 export function Failure({ error }: { readonly error: unknown }): ReactElement | undefined {
-  return error === undefined ? undefined : <Notice tone="error">{messageOf(error)}</Notice>;
+  return error === undefined ? undefined : <Notice tone="danger">{messageOf(error)}</Notice>;
 }
 
 interface BannerProps {
@@ -511,11 +498,11 @@ interface BannerProps {
 /** What could not be shown, in its place, and why. */
 export function Banner({ header, reason }: BannerProps): ReactElement {
   return (
-    <div className="banner" role="alert">
-      <CircleAlert className="banner-icon" aria-hidden="true" />
-      <div className="banner-copy">
-        <div className="banner-header">{header}</div>
-        <div className="banner-body">{reason}</div>
+    <div className="notice notice-large banner tone-danger" role="alert">
+      <CircleAlert aria-hidden="true" />
+      <div>
+        <strong>{header}</strong>
+        {reason}
       </div>
     </div>
   );
@@ -524,6 +511,7 @@ export function Banner({ header, reason }: BannerProps): ReactElement {
 interface PlaceholderProps extends HTMLAttributes<HTMLDivElement> {
   readonly header: ReactNode;
   readonly icon?: LucideIcon;
+  readonly tone?: "accent" | "danger";
   readonly description?: ReactNode;
   readonly action?: ReactNode;
 }
@@ -532,6 +520,7 @@ interface PlaceholderProps extends HTMLAttributes<HTMLDivElement> {
 export function Placeholder({
   header,
   icon: Icon,
+  tone = "accent",
   description,
   action,
   className,
@@ -541,7 +530,7 @@ export function Placeholder({
   return (
     <div className={cn("placeholder", className)} {...props}>
       {Icon === undefined ? undefined : (
-        <span className="placeholder-icon" aria-hidden="true">
+        <span className={`placeholder-icon tone-${tone}`} aria-hidden="true">
           <Icon />
         </span>
       )}
@@ -589,7 +578,7 @@ export function LoadingState(props: LoadingStateProps): ReactElement {
       ) : (
         <Placeholder
           icon={CircleAlert}
-          className="placeholder-error"
+          tone="danger"
           header={props.failed}
           description={messageOf(props.error)}
           action={

@@ -17,7 +17,7 @@ import { messageOf, useAction, usePolled } from "./shared.js";
 import { ButtonLink, Group, Hint, IconTile, Notice, Placeholder, Switch } from "./ui.js";
 
 interface PageNotice {
-  readonly tone: "success" | "error";
+  readonly tone: "success" | "danger";
   readonly text: string;
 }
 
@@ -47,7 +47,7 @@ export function SchedulesTab(): ReactElement {
         text: status === "active" ? `“${schedule.name}” resumed.` : `“${schedule.name}” paused.`,
       });
     } catch (reason) {
-      setNotice({ tone: "error", text: messageOf(reason) });
+      setNotice({ tone: "danger", text: messageOf(reason) });
       // It may be another schedule by now, as the next try then finds it.
       void load();
       throw reason;

@@ -163,7 +163,7 @@ export function McpServerEditor(props: McpServerEditorProps): ReactElement {
           </>
         )}
         {issues.general.map((message) => (
-          <Notice key={message} tone="error">
+          <Notice key={message} tone="danger">
             {message}
           </Notice>
         ))}

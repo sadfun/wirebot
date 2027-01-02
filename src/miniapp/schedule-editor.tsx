@@ -153,7 +153,7 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
         }
         body="form"
       >
-        {problem === undefined ? undefined : <Notice tone="error">{problem}</Notice>}
+        {problem === undefined ? undefined : <Notice tone="danger">{problem}</Notice>}
         <Failure error={error} />
         {existing === undefined || existing.reason === null ? undefined : (
           <Notice tone="warning">
