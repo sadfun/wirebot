@@ -46,13 +46,14 @@ export class ChatGptVoiceTranscriber implements VoiceTranscriber {
   }
 
   public async transcribe(path: string): Promise<string> {
-    let { status, body } = await upload(path, await this.tokens());
+    const { stopped } = this.#codex;
+    let { status, body } = await upload(path, await this.tokens(), stopped);
     if (status === "401") {
       this.#refreshing ??= this.refresh().finally(() => {
         this.#refreshing = undefined;
       });
       await this.#refreshing;
-      ({ status, body } = await upload(path, await this.tokens()));
+      ({ status, body } = await upload(path, await this.tokens(), stopped));
     }
     if (status !== "200") {
       throw new BridgeError(`Voice transcription failed with HTTP ${status}`);
@@ -109,6 +110,7 @@ export class ChatGptVoiceTranscriber implements VoiceTranscriber {
 async function upload(
   path: string,
   { access_token: token, account_id: account }: Tokens,
+  signal: AbortSignal,
 ): Promise<{ readonly status: string; readonly body: string }> {
   const headers = [
     `Authorization: Bearer ${token}`,
@@ -134,6 +136,7 @@ async function upload(
     ],
     {
       env: externalProcessEnvironment(),
+      signal,
       timeout: requestTimeoutMs + 1_000,
       killSignal: "SIGKILL",
       maxBuffer: responseLimit,

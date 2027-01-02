@@ -357,15 +357,20 @@ export class Conversations {
     else if (startsOver || this.live(key)?.busy !== true) waiting.show();
     const all = [...(this.#sideWork.get(key) ?? [])];
     const work = all.find((one) => one === message.arrival) ?? this.sideWork(key);
+    const wordsOf = ({ text, attachments }: Said): string =>
+      messageText(text, message.connector, attachments);
+    // On record while it waits: a stop of Wirebot, or a crash, would lose it.
+    const turn = turnIn(request, this.agentFor(key), message.invocation);
     let waited: WaitingTurn | undefined;
+    this.keep(() => {
+      waited = turn && this.#turns.wait({ ...turn, isMessage: true }, wordsOf(message));
+    });
     // Voice is turned into words while the chat's session opens.
     const transcribing = this.transcribed(message, waiting).then((said) => {
-      // On record while it waits: a stop of Wirebot, or a crash, would lose it.
-      const turn = turnIn(request, this.agentFor(key), message.invocation);
-      const words = messageText(said.text, message.connector, said.attachments);
-      this.keep(() => {
-        waited = turn && this.#turns.wait({ ...turn, isMessage: true }, words);
-      });
+      const left = waited;
+      if (left !== undefined && said.text !== message.text) {
+        this.keep(() => this.#turns.reword(left, wordsOf(said)));
+      }
       return said;
     });
     transcribing.catch(() => undefined);
@@ -410,8 +415,7 @@ export class Conversations {
       waiting.end(isStopped ? "Stopped." : "");
       if (!isStopped) throw error;
     } finally {
-      // Also once its voice is words, which may be later: only then is it on record.
-      void transcribing.then(takeBack, () => undefined);
+      takeBack();
       work.done();
     }
   }

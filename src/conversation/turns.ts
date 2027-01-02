@@ -100,6 +100,14 @@ export class Turns {
     return this.#database.run("update turns set state = 'working' where id = $id", { id });
   }
 
+  /** The words of a waiting turn are others now, as a voice message's once it is heard. Nothing to one that was given up. */
+  public reword({ id }: WaitingTurn, words: string): void {
+    this.#database.run(
+      "update turns set turn = json_set(turn, '$.words', json_array($words)) where id = $id",
+      { id, words },
+    );
+  }
+
   /** Give up a turn that waits. */
   public giveUp({ id }: WaitingTurn): void {
     this.#database.run("delete from turns where id = $id", { id });
