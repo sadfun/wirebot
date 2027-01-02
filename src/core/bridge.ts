@@ -206,6 +206,8 @@ export class Bridge implements Inbox {
       ? conversations.defaultAgent()
       : conversations.agentOf(message.address.key);
     const { signedIn } = await this.#options.signIn.gate(agent, message);
+    // Stopped meanwhile, or the new session it was for could not be had.
+    if (came.arrival.signal.aborted) return;
     if (signedIn === undefined) {
       await this.#options.conversations.send(this.chatMessage(message, came));
       return;
