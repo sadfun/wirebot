@@ -4,7 +4,7 @@ import { cpSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Channel, Interaction } from "discord.js";
-import type { CallbackQuery, Message } from "grammy/types";
+import type { CallbackQuery, Message, Update } from "grammy/types";
 import type { DiscordPostOptions } from "../src/channels/discord/api.js";
 import { isLetIn as isLetInToDiscord } from "../src/channels/discord/chat.js";
 import { DiscordInteractions, type InteractionHost } from "../src/channels/discord/interactions.js";
@@ -120,14 +120,15 @@ test("Telegram takes the owner, those let in, and everyone in a group that is le
   const write = async (from: number, chat: number, isBot = false): Promise<boolean | undefined> => {
     received.length = 0;
     const inGroup = { id: chat, type: "supergroup", title: "Team" };
-    await receiver.receive({
+    const message = {
       message_id: 1,
       date: 0,
       from: { id: from, is_bot: isBot, first_name: "Somebody" },
       chat: chat < 0 ? inGroup : { id: chat, type: "private", first_name: "Somebody" },
       text: "/status@wire_bot",
       entities: [{ type: "bot_command", offset: 0, length: 16 }],
-    } as Message);
+    } as Message;
+    await receiver.take({ update_id: 1, message } as Update, () => undefined);
     return received[0]?.isOwner;
   };
   expect(await write(1, 1)).toBe(true);
@@ -140,10 +141,11 @@ test("Telegram takes the owner, those let in, and everyone in a group that is le
   expect(await write(4, -100, true)).toBeUndefined();
   expect(sendMessage.mock.calls).toEqual([[3, notLetInText]]);
   expect(access.met()).toMatchObject([{ kind: "person", id: "3", name: "Somebody" }]);
-  const button = { data: "q:0123456789abcdef:0", from: { id: 2 } } as CallbackQuery;
-  await receiver.press(button);
+  const query = { data: "q:0123456789abcdef:0", from: { id: 2 } } as CallbackQuery;
+  const button = { update_id: 2, callback_query: query };
+  await receiver.take(button, () => undefined);
   access.shutOut(person("2"));
-  await receiver.press(button);
+  await receiver.take(button, () => undefined);
   expect(press).toHaveBeenCalledTimes(1);
 });
 

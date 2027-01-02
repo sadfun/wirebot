@@ -1,6 +1,6 @@
 /** The Telegram connector: the bot's connection, and what the core asks of it. */
 import { Bot } from "grammy";
-import type { InlineKeyboardMarkup, Message, Update } from "grammy/types";
+import type { InlineKeyboardMarkup, Update } from "grammy/types";
 import type { TelegramConfig } from "../../config/env.js";
 import type { Access } from "../../core/access.js";
 import type {
@@ -38,10 +38,6 @@ import {
   telegramPlaceOf,
 } from "./references.js";
 import { type TelegramAnswering, TelegramResponder } from "./responder.js";
-
-interface WithReferences {
-  readonly reference_messages?: readonly Message[];
-}
 
 /** How long Telegram holds a poll that has nothing to bring. */
 const pollSeconds = 30;
@@ -228,35 +224,24 @@ export class TelegramChannel implements MessagingChannel {
   }
 
   private listen(receiver: TelegramReceiver): void {
-    // First of all, and as it came: what the handlers below make of an update, the receiver tells already.
-    this.#bot.use(async (context, next) => {
-      if (context.message !== undefined && this.directory.take(context.message)) {
-        this.#journal.write(context.update, true);
+    this.#bot.use(async ({ update, chat: where, me }) => {
+      const { message } = update;
+      if (message !== undefined && this.directory.take(message)) {
+        this.#journal.write(update, true);
         return;
       }
       // Telegram does not list the groups a bot is in: each is known by what comes from it, the bot's own joining first.
-      const chat = context.chat === undefined ? undefined : knownChat(context.chat);
+      const chat = where === undefined ? undefined : knownChat(where);
       if (chat?.kind === "chat") this.access.note(chat);
       // The bot's own service messages come back, as a topic it opened or a message it pinned.
-      if (context.update.message?.from?.id !== context.me.id) {
-        const decide = this.#journal.hold(context.update);
-        const isOwn = receiver.isOwn(context.update);
-        if (isOwn instanceof Promise) void isOwn.then(decide);
-        else decide(isOwn);
+      if (message?.from?.id === me.id) return;
+      const decide = this.#journal.hold(update);
+      try {
+        await receiver.take(update, () => decide(true));
+      } finally {
+        decide(false);
       }
-      await next();
     });
-    this.#bot.on("message", async (context) => await receiver.receive(context.message));
-    this.#bot.on("guest_message", async (context) => {
-      const update: Update & WithReferences = context.update;
-      const message: Message & WithReferences = context.guestMessage;
-      await receiver.receiveGuest(message, update.reference_messages ?? message.reference_messages);
-    });
-    this.#bot.on("callback_query", async (context) => await receiver.press(context.callbackQuery));
-    this.#bot.on(
-      "stopped_message_generation",
-      async (context) => await receiver.generationStopped(context.stoppedMessageGeneration),
-    );
   }
 
   private userId(principal: ProviderReference): number | undefined {

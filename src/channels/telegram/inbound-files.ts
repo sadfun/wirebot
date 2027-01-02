@@ -56,10 +56,6 @@ export class InboundFiles {
     }
   }
 
-  public get isEmpty(): boolean {
-    return this.#downloads.length === 0;
-  }
-
   /** The files once each has come or failed, in the order they were added. */
   public async settled(): Promise<SettledFiles> {
     const downloads = await Promise.all(this.#downloads);

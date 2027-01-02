@@ -10,10 +10,7 @@ import { KeyedSerialQueue } from "../shared/async.js";
 type Read = () => Promise<InboundMessage | undefined>;
 
 /** Read a message; undefined as well once it is taken back, however far the reading is. */
-export async function readArriving(
-  arrival: Arrival,
-  read: Read,
-): Promise<InboundMessage | undefined> {
+async function readArriving(arrival: Arrival, read: Read): Promise<InboundMessage | undefined> {
   let message: InboundMessage | undefined;
   try {
     message = await Promise.race([read(), takenBack(arrival.signal)]);
@@ -54,6 +51,11 @@ export class ArrivalQueue {
       delivered,
       this.#turns.run(chat, async () => void (await reading.catch(() => undefined))),
     ]);
+  }
+
+  /** Settles once the messages that came so far are with the core, or were taken back. */
+  public async settled(): Promise<void> {
+    await this.#turns.settled();
   }
 
   private async give(message: InboundMessage | undefined): Promise<void> {
