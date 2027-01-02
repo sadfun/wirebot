@@ -153,16 +153,19 @@ export class Sessions {
       );
       const response = await context.request("session/new", params);
       const session = this.register(agent, response.sessionId, request, grant);
-      session.settings = settings;
-      if (grant.botMode) this.#options.records.noteBotMode(session.ref);
-      opened(session, response);
-      session.titled = false;
-      session.unused = true;
-      if (given !== undefined) this.instructed(session, given);
-      await this.applyOptions(session, request.options ?? {}).catch(async (error: unknown) => {
+      // Whatever fails from here on, as the record on a full disk, leaves no session of no chat open.
+      try {
+        session.settings = settings;
+        if (grant.botMode) this.#options.records.noteBotMode(session.ref);
+        opened(session, response);
+        session.titled = false;
+        session.unused = true;
+        if (given !== undefined) this.instructed(session, given);
+        await this.applyOptions(session, request.options ?? {});
+      } catch (error) {
         await this.discard(session);
         throw error;
-      });
+      }
       return session;
     } catch (error) {
       this.#options.tools.revoke(grant.token);

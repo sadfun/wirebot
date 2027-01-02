@@ -238,6 +238,7 @@ export function wirebot(data: string, kept: Set<string>) {
     preferences,
     transcripts,
     storage,
+    sessions,
     conversations,
     delegations,
     tasks,

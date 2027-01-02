@@ -111,11 +111,11 @@ export class Transcripts {
     return { entries, length: this.length(conversation) };
   }
 
-  /** The answers of agents in the chat since then. */
-  public answers(conversation: string, since: string): readonly TranscriptEntry[] {
+  /** What was said in the chat since then. */
+  public since(conversation: string, since: string): readonly TranscriptEntry[] {
     return this.#database.documents(
       `select entry from entries
-       where chat = $chat and entry ->> 'role' = 'agent' and entry ->> 'at' >= $since
+       where chat = $chat and entry ->> 'at' >= $since
        order by number`,
       { chat: digest(conversation), since },
     );

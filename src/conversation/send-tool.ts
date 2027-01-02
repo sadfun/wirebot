@@ -58,13 +58,14 @@ export function sendTool(
       const { text: written, silent } = input as unknown as Input;
       const { text, paths } = takeAttachments(written);
       const chat = session.origin.conversationKey;
+      // The turn and the work it is of, whatever comes while it waits behind another message.
+      const { invocation, work } = session;
+      if (invocation.responder === undefined) {
+        throw new BridgeError(
+          "Nobody waits for a message from this turn. In a scheduled run, write what the person should get as your last message: Wirebot posts it.",
+        );
+      }
       return await sending.run(chat, async () => {
-        const { invocation } = session;
-        if (invocation.responder === undefined) {
-          throw new BridgeError(
-            "Nobody waits for a message from this turn. In a scheduled run, write what the person should get as your last message: Wirebot posts it.",
-          );
-        }
         const staging = join(outboundDirectory, crypto.randomUUID());
         try {
           const { files, unattached } = await stageFiles({ workspace, attached: paths }, staging);
@@ -72,7 +73,7 @@ export function sendTool(
             throw new BridgeError(unattached ?? "There is nothing in the message.");
           }
           // While its files were copied, or a message before it went.
-          if (session.isStopped) {
+          if (work.isStopped) {
             throw new BridgeError("This work was stopped: the message was not sent.");
           }
           const message = { text, attachments: files, silent: silent === true };

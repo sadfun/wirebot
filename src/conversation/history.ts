@@ -73,7 +73,7 @@ function itemsOf(entry: IndexedEntry, agentName: (id: string) => string): readon
     }),
   );
   const notes = [
-    entry.files === undefined ? undefined : `[Files sent: ${entry.files.join(", ")}]`,
+    entry.files === undefined ? undefined : filesSent(entry.files),
     entry.ended === undefined ? undefined : endings[entry.ended],
     entry.failure === undefined ? undefined : `[Error: ${entry.failure}]`,
   ].filter((note): note is string => note !== undefined);
@@ -81,6 +81,11 @@ function itemsOf(entry: IndexedEntry, agentName: (id: string) => string): readon
   return words.length === 0
     ? work
     : [...work, { entry, kind: "words", heading: `${heading}:`, text: quoted(words) }];
+}
+
+/** The line that names the files that went with an agent's words. */
+export function filesSent(files: readonly string[]): string {
+  return `[Files sent: ${files.join(", ")}]`;
 }
 
 /** Words as someone's: nobody's own line can pass for a heading, and so for another's words. */

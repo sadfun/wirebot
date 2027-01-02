@@ -10,6 +10,10 @@ To go back to 0.7.0-beta7 or older after the update, copy the data first: an old
 
 - **Bot mode**: under **Settings → Communication mode** you choose whether new sessions show all the agent does, as before (**Thread mode**), or only what it writes to you itself, in short messages like a teammate's (**Bot mode**). The agent sends them with a tool, `send_to_user`, with files where it has any, and in Telegram and Discord without a sound when it can wait; there the bot is shown typing until it has answered you. An open chat changes with `/new`.
 
+### Changed
+
+- A task's last message comes back to the agent that handed it over with the names of the files it sent. One that answered with a file alone was said to have left no message.
+
 ## [0.7.0-beta7] - 2027-01-02
 
 Wirebot is simpler inside: about a seventh less code for the same features. To go back to 0.7.0-beta6 or older after the update, copy the data first: schedules made since would not run there, and work that was cut short would not go on.

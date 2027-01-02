@@ -58,6 +58,11 @@ export interface SessionOrigin {
 /** What an agent sent the person, as it was delivered. */
 export type SentMessage = Pick<FinishedReply, "text" | "files">;
 
+/** The agent's work until a stop ends it: a call of its tools is of the work it came in. */
+export interface Work {
+  readonly isStopped: boolean;
+}
+
 export interface SessionEvents {
   /** The agent took in words sent with `prompt`. */
   accepted(said: Incoming, invocation: Invocation): void;
@@ -141,6 +146,7 @@ export class LiveSession implements SessionListener {
   #delivered: Promise<void> = Promise.resolve();
   /** The chat that last talked here, for work the agent starts on its own. */
   #last: Invocation = {};
+  #work = { isStopped: false };
   /** Since when nothing has been sent here and no work has run. */
   #quietSince = Date.now();
   #background = false;
@@ -172,8 +178,10 @@ export class LiveSession implements SessionListener {
   /** Whether the agent's process ended in the middle of something. */
   public cutShort = false;
 
-  /** Whether its work was told to stop, and nothing was asked of it since. */
-  public isStopped = false;
+  /** The work the agent is at now, which a message it sends is of. */
+  public get work(): Work {
+    return this.#work;
+  }
 
   /** Whether the agent is working on something shown here, or its reply is still on its way. */
   public get busy(): boolean {
@@ -241,7 +249,8 @@ export class LiveSession implements SessionListener {
   ): Promise<Sent> {
     const pending: Pending = { invocation, said };
     this.#pending.push(pending);
-    this.isStopped = false;
+    // New work, after work that was stopped.
+    if (this.#work.isStopped) this.#work = { isStopped: false };
     const view = this.#view === undefined ? this.open(invocation, said) : undefined;
     try {
       const context = await this.agent.context();
@@ -286,8 +295,10 @@ export class LiveSession implements SessionListener {
   public async cancel(): Promise<boolean> {
     const asking = this.withdraw();
     if (!this.busy) return asking || this.runsOn;
-    this.isStopped = true;
+    const work = this.#work;
     await (await this.agent.context()).notify("session/cancel", { sessionId: this.ref.sessionId });
+    // Once the agent is told: work that no stop reached goes on as it was.
+    work.isStopped = true;
     return true;
   }
 

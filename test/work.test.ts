@@ -1,8 +1,9 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sessionKey } from "../src/conversation/session.js";
+import { SessionRecords } from "../src/conversation/session-records.js";
 import { reference, until, wirebot } from "./fixtures/wirebot.js";
 
 const folders: string[] = [];
@@ -194,7 +195,7 @@ test("in bot mode a chat gets what its agent sends, and nothing else it writes",
   await until(() => first.conversations.live(chat)?.busy === false);
   expect(first.said).toEqual([`${chat}: Checking now.`]);
   // The chat's record tells another agent what was said there, and what was not.
-  const record = first.transcripts.answers(chat, "");
+  const record = first.transcripts.since(chat, "").filter(({ role }) => role === "agent");
   expect(record.map(({ text, unsent }) => [text, unsent])).toEqual([
     ["Checking now.", undefined],
     ["My own notes.", true],
@@ -253,12 +254,12 @@ test("in bot mode nothing more is sent of work that was stopped", async () => {
   const sent = first.sendToUser(chat, "The build.");
   const next = first.sendToUser(chat, "And its log.");
   await Bun.sleep(5);
-  const stopped = first.conversations.stop(chat);
+  await first.conversations.stop(chat);
   upload.resolve();
   expect(await sent).toBe("Sent.");
   await expect(next).rejects.toThrow("was stopped");
   asked.answer("");
-  await stopped;
+  await until(() => first.conversations.live(chat) === undefined);
   expect(first.said).toEqual([`${chat}: The build.`]);
 });
 
@@ -270,16 +271,17 @@ test("in bot mode a command's output comes alone, whatever its agent saw and sen
   (await first.asked("look at it")).calls("Read", [{ type: "content", content: image }]);
   const upload = Promise.withResolvers<void>();
   first.waits.publishing = async () => await upload.promise;
-  const sent = first.sendToUser(chat, "Looking.");
+  // The second waits behind the first, which is on its way as the command comes.
+  const sent = [first.sendToUser(chat, "Looking."), first.sendToUser(chat, "Still looking.")];
   await Bun.sleep(5);
   void first.say(chat, "ann", "/context");
   const command = await first.asked("/context");
   upload.resolve();
-  await sent;
+  await Promise.all(sent);
   command.answer("10% used");
   await until(() => first.conversations.live(chat)?.busy === false);
-  expect(first.said).toEqual([`${chat}: Looking.`, `${chat}: 10% used`]);
-  const [, output] = first.transcripts.answers(chat, "");
+  expect(first.said).toEqual([`${chat}: Looking.`, `${chat}: Still looking.`, `${chat}: 10% used`]);
+  const output = first.transcripts.since(chat, "").at(-1);
   expect([output?.text, output?.files]).toEqual(["10% used", undefined]);
 });
 
@@ -296,5 +298,41 @@ test("in bot mode a task's words come back to who handed it over, though a file 
   await first.sendToUser(`${chat}:own`, "Found the leak.");
   await first.sendToUser(`${chat}:own`, '<attach path="report.md"/>');
   digging.answer("");
-  expect((await first.asked("dig")).text).toContain("Found the leak.");
+  expect((await first.asked("dig")).text).toContain("Found the leak.\n\n[Files sent: report.md]");
+});
+
+test("a task's last message is what it said since it was last written to", async () => {
+  const { first } = lives();
+  void first.say(chat, "ann", "hand it over");
+  const given = await first.asked("hand it over");
+  const session = await until(() => first.conversations.live(chat));
+  await first.delegations.begin(session, { agent: "codex", task: "draw it", start_in_chat: chat });
+  given.answer("");
+  const drawing = await first.asked("draw it");
+  // Its work took in a message of the person's, and answered it with a chart alone.
+  const at = new Date().toISOString();
+  for (const entry of [
+    { role: "agent", text: "Still checking." },
+    { role: "user", name: "Ann", text: "just the chart" },
+    { role: "agent", text: "", files: ["image-1.png"] },
+  ] as const) {
+    first.transcripts.append(`${chat}:own`, { at, ...entry });
+  }
+  drawing.answer("");
+  const ended = (await first.asked("has finished")).text;
+  expect(ended).toEndWith("Its last message:\n\n[Files sent: image-1.png]");
+});
+
+test("a session that cannot be kept as it opens is not left open", async () => {
+  const { first } = lives();
+  first.preferences.update((current) => ({ ...current, communicationMode: "bot" }));
+  const full = spyOn(SessionRecords.prototype, "noteBotMode").mockImplementation(() => {
+    throw new Error("The disk is full.");
+  });
+  try {
+    await first.say(chat, "ann", "hello").catch(() => undefined);
+  } finally {
+    full.mockRestore();
+  }
+  expect(first.sessions.all()).toEqual([]);
 });
