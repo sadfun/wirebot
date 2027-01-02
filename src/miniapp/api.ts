@@ -1,7 +1,7 @@
 /**
  * Makes the calls of the web app (calls.ts), as the person signed in: with
  * Telegram's signed init data or the browser's session. A refusal surfaces as
- * ApiError with the server's words and, for a rejected input, its issues.
+ * ApiError with the server's words and code and, for a rejected input, its issues.
  */
 import type { AppPrincipal } from "./browser-auth.js";
 import type { WebCalls } from "./calls.js";
@@ -9,13 +9,14 @@ import type { ValidationIssue } from "./server.js";
 import { webApp } from "./telegram.js";
 
 export class ApiError extends Error {
-  public readonly status: number;
+  /** Wirebot's own; what stands between, such as a proxy, has none. */
+  public readonly code: string | undefined;
   public readonly issues: readonly ValidationIssue[];
 
-  public constructor(message: string, status: number, issues: readonly ValidationIssue[] = []) {
+  public constructor(message: string, code?: string, issues: readonly ValidationIssue[] = []) {
     super(message);
     this.name = "ApiError";
-    this.status = status;
+    this.code = code;
     this.issues = issues;
   }
 }
@@ -32,7 +33,9 @@ export async function call<Name extends keyof WebCalls>(
   try {
     return (await post(name, input[0])) as Awaited<ReturnType<WebCalls[Name]>>;
   } catch (error) {
-    const isOut = error instanceof ApiError && (error.status === 401 || error.status === 403);
+    const isOut =
+      error instanceof ApiError &&
+      (error.code === "MINIAPP_UNAUTHORIZED" || error.code === "MINIAPP_FORBIDDEN");
     if (isOut && webApp === undefined) window.dispatchEvent(new Event("wirebot:session-expired"));
     throw error;
   }
@@ -61,9 +64,10 @@ async function post(name: string, input: unknown = null): Promise<unknown> {
   });
   if (response.ok) return await response.json();
   // What answers need not be Wirebot: a tunnel's page about its own error is no JSON.
-  const { error, issues } = (await response.json().catch(() => ({}))) as {
+  const { error, code, issues } = (await response.json().catch(() => ({}))) as {
     readonly error?: string;
+    readonly code?: string;
     readonly issues?: readonly ValidationIssue[];
   };
-  throw new ApiError(error ?? `Request failed (${response.status}).`, response.status, issues);
+  throw new ApiError(error ?? `Request failed (${response.status}).`, code, issues);
 }

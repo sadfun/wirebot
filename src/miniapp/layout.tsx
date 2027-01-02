@@ -13,7 +13,7 @@ import {
 import { type ReactElement, type ReactNode, useSyncExternalStore } from "react";
 import { cn } from "./cn.js";
 import { type AppTab, navigate, type Route, routeLink, tabs, useRoute } from "./route.js";
-import { useTelegramBackButton, webApp } from "./telegram.js";
+import { useLayer, webApp } from "./telegram.js";
 import { LoadingState, type LoadingStateProps } from "./ui.js";
 
 const desktopQuery = window.matchMedia("(min-width: 900px)");
@@ -67,8 +67,6 @@ interface PageProps {
   readonly back?: { readonly label: string; readonly route: Route };
   /** What Telegram's back button does instead of going back at once. */
   readonly onBack?: (() => void) | undefined;
-  /** Whether that button is away, while something is under way. */
-  readonly busy?: boolean;
   /** What a desktop's header says instead of the page this one lies under, and the title. */
   readonly crumbs?: readonly string[] | undefined;
   /** At the right of a desktop's header, and of the title on a phone. */
@@ -87,7 +85,7 @@ export function Page(props: PageProps): ReactElement {
   const { title, back, action, bottomBar, body = "sections" } = props;
   const desktop = useDesktop();
   const goBack = props.onBack ?? (back === undefined ? undefined : () => navigate(back.route));
-  useTelegramBackButton(props.busy ? undefined : goBack);
+  useLayer(goBack);
   if (desktop) {
     return (
       <>

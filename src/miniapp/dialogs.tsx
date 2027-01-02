@@ -16,7 +16,7 @@ import {
 } from "react";
 import { cn } from "./cn.js";
 import { messageOf } from "./shared.js";
-import { discardDraft, useTelegramBackButton, useUnsavedChanges } from "./telegram.js";
+import { discardDraft, useLayer, useUnsavedChanges } from "./telegram.js";
 import { Button } from "./ui.js";
 
 /**
@@ -25,14 +25,12 @@ import { Button } from "./ui.js";
  * flight, the overlay stays.
  */
 function useModalChrome(onClose: (() => void) | undefined): void {
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  useTelegramBackButton(onClose);
+  const close = useLayer(onClose);
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") onCloseRef.current?.();
+      if (event.key === "Escape") close();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
@@ -174,7 +172,8 @@ export function ExpandableTextarea({
   rows,
   ...textareaProps
 }: ExpandableTextareaProps): ReactElement {
-  const [expanded, setExpanded] = useState(false);
+  /** The form as it was when the full-screen editor was opened, which that writes over; undefined while it is not open. */
+  const [opened, setOpened] = useState<Pick<ExpandableTextareaProps, "value" | "onValueChange">>();
   return (
     <>
       <div className="expandable">
@@ -193,23 +192,23 @@ export function ExpandableTextarea({
           aria-label={`Edit ${label} full screen`}
           title="Edit full screen"
           disabled={disabled}
-          onClick={() => setExpanded(true)}
+          onClick={() => setOpened({ value, onValueChange })}
         >
           <Maximize2 aria-hidden="true" />
         </button>
       </div>
-      {expanded ? (
+      {opened === undefined ? undefined : (
         <FullscreenTextEditor
           label={label}
-          initialValue={value}
+          initialValue={opened.value}
           textareaProps={textareaProps}
           onApply={(nextValue) => {
-            onValueChange(nextValue);
-            setExpanded(false);
+            opened.onValueChange(nextValue);
+            setOpened(undefined);
           }}
-          onCancel={() => setExpanded(false)}
+          onCancel={() => setOpened(undefined)}
         />
-      ) : undefined}
+      )}
     </>
   );
 }

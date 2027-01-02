@@ -14,7 +14,7 @@ interface TelegramWebApp {
     onClick(listener: () => void): void;
   };
   readonly HapticFeedback: {
-    notificationOccurred(type: "error" | "success" | "warning"): void;
+    notificationOccurred(type: "error" | "success"): void;
   };
   ready(): void;
   expand(): void;
@@ -74,32 +74,39 @@ export function paintTelegramChrome(color: string): void {
   }
 }
 
-export function notifyHaptic(type: "error" | "success" | "warning"): void {
+export function notifyHaptic(type: "error" | "success"): void {
   webApp?.HapticFeedback.notificationOccurred(type);
 }
 
-/** What the back button does on each layer that is open. Layers mount in stacking order, so the last one's counts. */
-const backHandlers: { readonly current: (() => void) | undefined }[] = [];
-webApp?.BackButton.onClick(() => backHandlers.at(-1)?.current?.());
+/** What closes each layer that can be closed. Layers mount in stacking order, so the last one is the topmost. */
+const layers: { readonly current: (() => void) | undefined }[] = [];
+webApp?.BackButton.onClick(() => layers.at(-1)?.current?.());
 
 function showBackButton(): void {
-  if (backHandlers.length > 0) webApp?.BackButton.show();
+  if (layers.length > 0) webApp?.BackButton.show();
   else webApp?.BackButton.hide();
 }
 
-export function useTelegramBackButton(handler: (() => void) | undefined): void {
-  const handlerRef = useRef(handler);
-  handlerRef.current = handler;
-  const enabled = handler !== undefined;
+/**
+ * A layer of the app, which the back button closes while it is the topmost;
+ * without `close` it stays. The function returned does the same for other keys.
+ */
+export function useLayer(close: (() => void) | undefined): () => void {
+  const layer = useRef(close);
+  layer.current = close;
+  const closes = close !== undefined;
   useEffect(() => {
-    if (!enabled) return;
-    backHandlers.push(handlerRef);
+    if (!closes) return;
+    layers.push(layer);
     showBackButton();
     return () => {
-      backHandlers.splice(backHandlers.indexOf(handlerRef), 1);
+      layers.splice(layers.indexOf(layer), 1);
       showBackButton();
     };
-  }, [enabled]);
+  }, [closes]);
+  return () => {
+    if (layers.at(-1) === layer) layer.current?.();
+  };
 }
 
 /** How many layers hold something unsaved. */
@@ -153,6 +160,10 @@ async function agreed(question: string): Promise<boolean> {
   return window.confirm(question);
 }
 
+export function isAnythingUnsaved(): boolean {
+  return unsaved > 0;
+}
+
 export function navigateWithUnsavedGuard(action: () => void): void {
-  void discardDraft(unsaved > 0, action);
+  void discardDraft(isAnythingUnsaved(), action);
 }

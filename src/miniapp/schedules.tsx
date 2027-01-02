@@ -35,6 +35,8 @@ export function SchedulesTab(): ReactElement {
 
   const toggling = useAction(async (schedule: ManagedSchedule) => {
     const status = schedule.status === "active" ? "paused" : "active";
+    // A refusal goes with the next try, so that another one comes into sight again.
+    setNotice((current) => (current?.tone === "danger" ? undefined : current));
     try {
       const updated = await call("updateSchedule", {
         id: schedule.id,
@@ -114,16 +116,15 @@ export function SchedulesTab(): ReactElement {
     />
   ));
   const editor =
-    opened === undefined && detail !== "new" ? undefined : (
-      <ScheduleEditor key={detail} schedule={opened} onSaved={onSaved} onDeleted={onDeleted} />
+    detail === undefined ? undefined : (
+      <ScheduleEditor
+        key={detail}
+        schedule={opened}
+        isNew={detail === "new"}
+        onSaved={onSaved}
+        onDeleted={onDeleted}
+      />
     );
-  const missing = (
-    <Placeholder
-      icon={CalendarClock}
-      header="Schedule not found"
-      description="It may have been deleted."
-    />
-  );
   const empty = (
     <Placeholder
       className={desktop ? undefined : "placeholder-page"}
@@ -160,9 +161,7 @@ export function SchedulesTab(): ReactElement {
       >
         {editor ?? (
           <div className="paneBody">
-            {detail !== undefined ? (
-              missing
-            ) : rows.length === 0 ? (
+            {rows.length === 0 ? (
               empty
             ) : (
               <Placeholder
@@ -178,13 +177,6 @@ export function SchedulesTab(): ReactElement {
     );
   }
   if (editor !== undefined) return editor;
-  if (detail !== undefined) {
-    return (
-      <Page title="Schedule" back={schedulesPage}>
-        {missing}
-      </Page>
-    );
-  }
   return (
     <Page title="Schedules" subtitle={summary} action={newLink}>
       {noticeLine}

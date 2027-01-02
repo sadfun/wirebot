@@ -113,7 +113,14 @@ export class MiniAppServer {
     if (path === "/healthz") return json({ ok: true, busy: controller.busy });
     if (!path.startsWith("/api/")) return this.file(request.method, path);
 
-    if (request.method !== "POST") return methodNotAllowed("POST");
+    // Only a page of an older version asks so, left open over the update: a browser
+    // is led to its sign-in by this, and Telegram shows the words.
+    if (request.method !== "POST") {
+      throw new BridgeError(
+        "Wirebot was updated. Close this page and open it again.",
+        "MINIAPP_UNAUTHORIZED",
+      );
+    }
     const name = path.slice("/api/".length);
     if (name === "login") {
       requireOwnPage(request);
@@ -135,7 +142,9 @@ export class MiniAppServer {
   }
 
   private file(method: string, path: string): Response {
-    if (method !== "GET" && method !== "HEAD") return methodNotAllowed("GET, HEAD");
+    if (method !== "GET" && method !== "HEAD") {
+      return json({ error: "Method not allowed" }, 405, { Allow: "GET, HEAD" });
+    }
     const asset = this.#assets.get(pagePattern.test(path) ? "page" : path);
     if (asset === undefined) return json({ error: "Not found" }, 404);
     const headers = {
@@ -205,10 +214,6 @@ function json(
   headers: Readonly<Record<string, string>> = {},
 ): Response {
   return Response.json(value ?? null, { status, headers: { ...securityHeaders, ...headers } });
-}
-
-function methodNotAllowed(allowed: string): Response {
-  return json({ error: "Method not allowed" }, 405, { Allow: allowed });
 }
 
 function refusal(error: unknown): Response {
