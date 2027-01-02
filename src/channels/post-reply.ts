@@ -44,7 +44,7 @@ export async function postReply(
   let lostTexts = 0;
   /** What the poster has named itself. */
   const named: LostFile[] = [];
-  const lostFiles: string[] = [];
+  const lostFiles: LostFile[] = [];
   const goes = async (text: string, files: readonly OutboundAttachment[]): Promise<boolean> => {
     const lost = await posted(poster, text, files);
     named.push(...(lost ?? []));
@@ -56,17 +56,24 @@ export async function postReply(
     if (text.length > 0 && (files.length === 0 || !(await goes(text, [])))) lostTexts += 1;
     for (const file of files) {
       const alone = text.length > 0 || files.length > 1;
-      if (!alone || !(await goes("", [file]))) lostFiles.push(file.filename);
+      if (!alone || !(await goes("", [file]))) lostFiles.push({ filename: file.filename });
     }
   }
-  const notice = [
-    lostTexts === 0
-      ? undefined
-      : `⚠️ ${lostTexts} part${lostTexts === 1 ? "" : "s"} of the reply could not be delivered.`,
-    lostFiles.length === 0 ? undefined : `⚠️ Could not attach ${lostFiles.join(", ")}.`,
-  ].filter((line): line is string => line !== undefined);
+  const notice = lossNotice(lostTexts, lostFiles);
   if (notice.length > 0) await posted(poster, notice.join("\n"), []);
-  return [...named, ...lostFiles.map((filename) => ({ filename }))];
+  return [...named, ...lostFiles];
+}
+
+/** What the chat is told of a reply's texts and files that did not go: a line for each reason. */
+export function lossNotice(texts: number, files: readonly LostFile[]): readonly string[] {
+  const parts = `${texts} part${texts === 1 ? "" : "s"}`;
+  return [
+    ...(texts === 0 ? [] : [`⚠️ ${parts} of the reply could not be delivered.`]),
+    ...[...Map.groupBy(files, ({ reason }) => reason)].map(([reason, lost]) => {
+      const names = lost.map(({ filename }) => filename).join(", ");
+      return `⚠️ Could not attach ${names}${reason === undefined ? "" : `: ${reason}`}.`;
+    }),
+  ];
 }
 
 /** Post a message; the files it lost, or undefined when it did not go. */
