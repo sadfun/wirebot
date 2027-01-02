@@ -2,7 +2,7 @@
 
 All notable changes to Wirebot are documented in this file.
 
-## [Unreleased]
+## [0.7.0-beta8] - 2027-01-02
 
 To go back to 0.7.0-beta7 or older after the update, copy the data first: an older version does not open it once this one has.
 
