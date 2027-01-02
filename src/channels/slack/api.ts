@@ -4,6 +4,7 @@
  * answer and tries a failed call a few times, not for half an hour.
  */
 import { openAsBlob } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { KnownBlock } from "@slack/types";
 import { ErrorCode, LogLevel, WebClient } from "@slack/web-api";
 import type { OutboundAttachment } from "../../core/channel.js";
@@ -53,27 +54,31 @@ export interface SlackApi {
 const callTimeoutMs = 30_000;
 const callRetries = 3;
 
-export function slackWebClient(botToken: string): WebClient {
+export function slackWebClient(botToken: string, retries = callRetries): WebClient {
   return new WebClient(botToken, {
     logLevel: LogLevel.ERROR,
     timeout: callTimeoutMs,
-    retryConfig: { retries: callRetries },
+    retryConfig: { retries },
   });
 }
 
-export function webSlackApi(web: WebClient): SlackApi {
+/** `posting` makes its calls once each: what became of a message is asked of every try. */
+export function webSlackApi(web: WebClient, posting: WebClient): SlackApi {
   return {
     async ping() {
       await web.auth.test();
     },
     async postMessage({ channel, threadTs }, body) {
-      const { ts } = await web.chat.postMessage({
-        channel,
-        ...bodyArguments(body),
-        unfurl_links: false,
-        unfurl_media: false,
-        ...(threadTs === undefined ? {} : { thread_ts: threadTs }),
-      });
+      const { ts } = await tried(
+        async () =>
+          await posting.chat.postMessage({
+            channel,
+            ...bodyArguments(body),
+            unfurl_links: false,
+            unfurl_media: false,
+            ...(threadTs === undefined ? {} : { thread_ts: threadTs }),
+          }),
+      );
       if (ts === undefined) {
         throw new Error("Slack did not return a timestamp for the posted message");
       }
@@ -170,6 +175,21 @@ export function isAway(error: unknown): boolean {
   const { code, cause } = error as { readonly code?: unknown; readonly cause?: unknown };
   const isBusy = /rate limit/u.test(errorMessage(error));
   return code === ErrorCode.HTTPError || isBusy || neverLeft(cause);
+}
+
+/** Post as often as the client tries its other calls. Of several failures, one after which the message may be there counts. */
+async function tried<T>(post: () => Promise<T>): Promise<T> {
+  let unsure: unknown;
+  for (let left = callRetries, pauseMs = 1_000; ; left -= 1, pauseMs *= 2) {
+    try {
+      return await post();
+    } catch (error) {
+      if (!isAway(error)) unsure ??= error;
+      if (isRefusal(error)) throw error;
+      if (left === 0) throw unsure ?? error;
+    }
+    await sleep(pauseMs);
+  }
 }
 
 const refusedForItsForm: ReadonlySet<string | undefined> = new Set([

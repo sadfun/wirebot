@@ -81,7 +81,7 @@ export class SlackChannel implements MessagingChannel {
     this.#journal = journal;
     this.#logger = logger;
     this.#web = slackWebClient(config.botToken);
-    this.#api = webSlackApi(this.#web);
+    this.#api = webSlackApi(this.#web, slackWebClient(config.botToken, 0));
     this.directory = new SlackDirectory(this.#web, logger);
     this.#authorization = new SlackAuthorization(access, this.directory, logger);
     this.#questions = new SlackQuestions(this.#api, logger);
