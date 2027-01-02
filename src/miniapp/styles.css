@@ -1260,6 +1260,7 @@ input:is([type="date"], [type="time"]) {
   background: var(--tone-soft);
   font-size: var(--notice-text, 14px);
   line-height: 1.45;
+  scroll-margin: 12px;
   animation: fadeIn 0.2s var(--ease);
 }
 

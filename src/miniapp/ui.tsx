@@ -459,11 +459,18 @@ interface NoticeProps {
   readonly children: ReactNode;
 }
 
-/** A one-line status message shown at the top of a screen. */
+const intoSight = (element: HTMLElement | null): void =>
+  element?.scrollIntoView({ block: "nearest" });
+
+/** A one-line status message shown at the top of a screen. A refusal comes into sight, wherever the button was pressed. */
 export function Notice({ tone, children }: NoticeProps): ReactElement {
   const Icon = noticeIcons[tone];
   return (
-    <div className={`notice tone-${tone}`} role={tone === "danger" ? "alert" : "status"}>
+    <div
+      className={`notice tone-${tone}`}
+      role={tone === "danger" ? "alert" : "status"}
+      ref={tone === "danger" ? intoSight : undefined}
+    >
       <Icon aria-hidden="true" />
       <span>{children}</span>
     </div>
