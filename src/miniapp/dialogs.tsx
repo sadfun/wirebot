@@ -5,7 +5,7 @@
  */
 import { Check, Maximize2, X } from "lucide-react";
 import {
-  type MouseEvent,
+  type HTMLAttributes,
   type ReactElement,
   type ReactNode,
   type TextareaHTMLAttributes,
@@ -17,24 +17,22 @@ import {
 import { cn } from "./cn.js";
 import { messageOf } from "./shared.js";
 import { discardDraft, useTelegramBackButton, useUnsavedChanges } from "./telegram.js";
-import { Button, Caption } from "./ui.js";
+import { Button } from "./ui.js";
 
 /**
  * Overlay chrome: locks body scroll while mounted, and closes on Escape or
- * the Telegram BackButton while `enabled` (pass false while a mutation is in
- * flight to make the overlay non-dismissable).
+ * the Telegram BackButton. Without `onClose`, as while a mutation is in
+ * flight, the overlay stays.
  */
-function useModalChrome(onClose: () => void, enabled = true): void {
+function useModalChrome(onClose: (() => void) | undefined): void {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  const enabledRef = useRef(enabled);
-  enabledRef.current = enabled;
-  useTelegramBackButton(enabled ? () => onCloseRef.current() : undefined);
+  useTelegramBackButton(onClose);
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape" && enabledRef.current) onCloseRef.current();
+      if (event.key === "Escape") onCloseRef.current?.();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
@@ -42,6 +40,27 @@ function useModalChrome(onClose: () => void, enabled = true): void {
       window.removeEventListener("keydown", onKeyDown);
     };
   }, []);
+}
+
+interface OverlayProps extends HTMLAttributes<HTMLElement> {
+  readonly isSheet?: boolean;
+  readonly onClose: (() => void) | undefined;
+}
+
+/** A panel over the page, which a press beside it closes too. */
+function Overlay({ isSheet, onClose, ...panel }: OverlayProps): ReactElement {
+  useModalChrome(onClose);
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: the backdrop dismisses on click; Escape is handled while the panel is open.
+    <div
+      className={cn("overlay", isSheet && "overlay-sheet")}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose?.();
+      }}
+    >
+      <section role="dialog" aria-modal="true" {...panel} />
+    </div>
+  );
 }
 
 interface ConfirmDialogProps {
@@ -56,47 +75,39 @@ interface ConfirmDialogProps {
 }
 
 export function ConfirmDialog(props: ConfirmDialogProps): ReactElement {
-  useModalChrome(props.onCancel, !props.busy);
-  const dialogId = useId();
-  const dismissBackdrop = (event: MouseEvent<HTMLDivElement>): void => {
-    if (event.target === event.currentTarget && !props.busy) props.onCancel();
-  };
+  const id = useId();
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: the backdrop dismisses on click; Escape is handled while the dialog is open.
-    <div className="modalBackdrop" onMouseDown={dismissBackdrop}>
-      <section
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={`${dialogId}-title`}
-        aria-describedby={`${dialogId}-description`}
-      >
-        <h2 id={`${dialogId}-title`} className="title">
-          {props.title}
-        </h2>
-        <p id={`${dialogId}-description`} className="modal-description">
-          {props.description}
-        </p>
-        {props.error === undefined ? undefined : (
-          <Caption className="modal-error" role="alert">
-            {messageOf(props.error)}
-          </Caption>
-        )}
-        <div className="modal-actions">
-          <Button variant="secondary" disabled={props.busy} onClick={props.onCancel}>
-            Cancel
-          </Button>
-          <Button
-            variant={props.variant ?? "destructive"}
-            loading={props.busy}
-            autoFocus
-            onClick={props.onConfirm}
-          >
-            {props.confirmLabel}
-          </Button>
+    <Overlay
+      className="modal"
+      aria-labelledby={`${id}-title`}
+      aria-describedby={`${id}-description`}
+      onClose={props.busy ? undefined : props.onCancel}
+    >
+      <h2 id={`${id}-title`} className="title">
+        {props.title}
+      </h2>
+      <p id={`${id}-description`} className="modal-description">
+        {props.description}
+      </p>
+      {props.error === undefined ? undefined : (
+        <div className="caption modal-error" role="alert">
+          {messageOf(props.error)}
         </div>
-      </section>
-    </div>
+      )}
+      <div className="modal-actions">
+        <Button variant="secondary" disabled={props.busy} onClick={props.onCancel}>
+          Cancel
+        </Button>
+        <Button
+          variant={props.variant ?? "destructive"}
+          loading={props.busy}
+          autoFocus
+          onClick={props.onConfirm}
+        >
+          {props.confirmLabel}
+        </Button>
+      </div>
+    </Overlay>
   );
 }
 
@@ -111,45 +122,38 @@ interface SheetProps {
 
 /** A dismissable panel: a bottom sheet on phones, a centered card on desktop. */
 export function Sheet(props: SheetProps): ReactElement {
-  useModalChrome(props.onClose);
-  const sheetId = useId();
-  const dismissBackdrop = (event: MouseEvent<HTMLDivElement>): void => {
-    if (event.target === event.currentTarget) props.onClose();
-  };
+  const titleId = useId();
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: the backdrop dismisses on click; Escape is handled while the sheet is open.
-    <div className="modalBackdrop modalBackdrop-sheet" onMouseDown={dismissBackdrop}>
-      <section
-        className={cn("stack sheet", props.className)}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={`${sheetId}-title`}
-      >
-        <span className="sheet-grabber" aria-hidden="true" />
-        <header className="sheet-header">
-          <div className="stack sheet-heading">
-            <strong id={`${sheetId}-title`} className="title">
-              {props.title}
-            </strong>
-            {props.description === undefined ? undefined : (
-              <Caption className="sheet-description">{props.description}</Caption>
-            )}
-          </div>
-          <button
-            type="button"
-            className="tile tone-neutral sheet-close"
-            aria-label="Close"
-            onClick={props.onClose}
-          >
-            <X aria-hidden="true" />
-          </button>
-        </header>
-        <div className="sheet-body">{props.children}</div>
-        {props.footer === undefined ? undefined : (
-          <footer className="sheet-footer">{props.footer}</footer>
-        )}
-      </section>
-    </div>
+    <Overlay
+      isSheet
+      className={cn("stack sheet", props.className)}
+      aria-labelledby={titleId}
+      onClose={props.onClose}
+    >
+      <span className="sheet-grabber" aria-hidden="true" />
+      <header className="sheet-header">
+        <div className="stack sheet-heading">
+          <strong id={titleId} className="title">
+            {props.title}
+          </strong>
+          {props.description === undefined ? undefined : (
+            <span className="caption">{props.description}</span>
+          )}
+        </div>
+        <button
+          type="button"
+          className="tile tone-neutral sheet-close"
+          aria-label="Close"
+          onClick={props.onClose}
+        >
+          <X aria-hidden="true" />
+        </button>
+      </header>
+      <div className="sheet-body">{props.children}</div>
+      {props.footer === undefined ? undefined : (
+        <footer className="sheet-footer">{props.footer}</footer>
+      )}
+    </Overlay>
   );
 }
 
@@ -254,7 +258,7 @@ function FullscreenTextEditor(props: FullscreenTextEditorProps): ReactElement {
           <strong id={`${textareaId}-title`} className="oneLine">
             {props.label}
           </strong>
-          <Caption>{dirty ? "Draft not applied" : "Editing draft"}</Caption>
+          <span className="caption">{dirty ? "Draft not applied" : "Editing draft"}</span>
         </div>
         <Button size="s" className="editor-apply" onClick={() => props.onApply(value)}>
           <Check aria-hidden="true" />
@@ -272,13 +276,15 @@ function FullscreenTextEditor(props: FullscreenTextEditorProps): ReactElement {
         />
       </div>
       <footer className="editor-footer">
-        <Caption>
+        <span className="caption">
           {value.length.toLocaleString()}
           {props.textareaProps.maxLength === undefined
             ? " characters"
             : ` / ${Number(props.textareaProps.maxLength).toLocaleString()}`}
-        </Caption>
-        <Caption>Apply returns this draft to the form. Save the form to persist it.</Caption>
+        </span>
+        <span className="caption">
+          Apply returns this draft to the form. Save the form to persist it.
+        </span>
       </footer>
     </section>
   );

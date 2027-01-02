@@ -560,15 +560,3 @@ export function LoadingState(props: LoadingStateProps): ReactElement {
     </div>
   );
 }
-
-export function Caption({
-  className,
-  children,
-  ...props
-}: HTMLAttributes<HTMLSpanElement>): ReactElement {
-  return (
-    <span className={cn("caption", className)} {...props}>
-      {children}
-    </span>
-  );
-}

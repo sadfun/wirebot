@@ -1880,7 +1880,7 @@ input:is([type="date"], [type="time"]) {
  * ------------------------------------------------------------------------- */
 
 /* Safari's keyboard covers the page without making it smaller, so client.tsx tells what is in sight. */
-.modalBackdrop,
+.overlay,
 .editor {
   position: fixed;
   top: var(--sight-top, 0);
@@ -1889,7 +1889,7 @@ input:is([type="date"], [type="time"]) {
   height: var(--sight-height, 100%);
 }
 
-.modalBackdrop {
+.overlay {
   z-index: 100;
   display: grid;
   place-items: center;
@@ -1919,7 +1919,6 @@ input:is([type="date"], [type="time"]) {
 }
 
 .modal-error {
-  display: block;
   margin-top: 12px;
   color: var(--danger);
 }
@@ -1935,7 +1934,7 @@ input:is([type="date"], [type="time"]) {
   height: var(--button-height, 46px);
 }
 
-.modalBackdrop-sheet {
+.overlay-sheet {
   place-items: end stretch;
   padding: 0;
 }
@@ -1965,14 +1964,14 @@ input:is([type="date"], [type="time"]) {
   padding: 12px 18px 10px 20px;
 }
 
+.sheet-heading .caption {
+  font-size: 13.5px;
+}
+
 .sheet-heading {
   flex: 1;
   gap: 3px;
   padding-top: 4px;
-}
-
-.sheet-description {
-  font-size: 13.5px;
 }
 
 .sheet-close {
@@ -2004,7 +2003,7 @@ input:is([type="date"], [type="time"]) {
 }
 
 @media (min-width: 640px) {
-  .modalBackdrop-sheet {
+  .overlay-sheet {
     place-items: center;
     padding: 24px;
   }
