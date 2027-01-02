@@ -25,6 +25,17 @@ describe("cutting Markdown to a message's size", () => {
     ]);
   });
 
+  test("repeats no code block that ended with its quote, or whose end is unclear", () => {
+    expect(splitMarkdown("> ```\n> ls\nFirst words.\n\nMore of them.", 25)).toEqual([
+      "> ```\n> ls\nFirst words.",
+      "More of them.",
+    ]);
+    expect(splitMarkdown("```\nls\n``` lists it.\n\nMore of them.", 25)).toEqual([
+      "```\nls\n``` lists it.",
+      "More of them.",
+    ]);
+  });
+
   test("repeats a table's head", () => {
     const head = "| a | b |\n| - | - |";
     expect(splitMarkdown(`${head}\n| 1 | 2 |\n| 3 | 4 |\n| 5 | 6 |`, 42)).toEqual([

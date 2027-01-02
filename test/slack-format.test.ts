@@ -19,10 +19,14 @@ describe("an agent's Markdown in Slack", () => {
     expect(markdownToMrkdwn(markdown)).toBe(mrkdwn);
   });
 
-  test("calls nobody, and shows code as it stands", () => {
-    expect(
-      escapeForMarkdownBlock("<!channel> `a < b`\n```\na < b\n> ```\na < b\n```\n<!here>"),
-    ).toBe("&lt;!channel> `a < b`\n```\na < b\n> ```\na < b\n```\n&lt;!here>");
+  test.each([
+    [
+      "<!channel> `a < b`\n```\na < b\n> ```\na < b\n```\n<!here>",
+      "&lt;!channel> `a < b`\n```\na < b\n> ```\na < b\n```\n&lt;!here>",
+    ],
+    ["- ```\n  ls\n  ```\n\n<!channel> <T>", "- ```\n  ls\n  ```\n\n&lt;!channel> &lt;T>"],
+  ])("calls nobody in %j, and shows code as it stands", (markdown, block) => {
+    expect(escapeForMarkdownBlock(markdown)).toBe(block);
   });
 });
 
