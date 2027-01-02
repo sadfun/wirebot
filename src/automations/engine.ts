@@ -3,7 +3,6 @@
  * chat's agent without getting in the user's way, then posting the run's
  * answer, or its failure, in the schedule's chat.
  */
-import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type Conversations,
@@ -15,7 +14,7 @@ import { parseSessionKey, sessionKey } from "../conversation/session.js";
 import { goOnText, restartLimit, type Turns, type WaitingTurn } from "../conversation/turns.js";
 import type { ProviderReference } from "../core/channel.js";
 import { errorMessage } from "../shared/errors.js";
-import { ensureDirectory } from "../shared/fs.js";
+import { seedFile } from "../shared/fs.js";
 import type { Logger } from "../shared/logger.js";
 import type { Atomic } from "../storage/database.js";
 import type { RunMessages, RunPlace } from "./answer.js";
@@ -319,18 +318,8 @@ export class ScheduledRunsEngine {
 
   /** What the runs of a schedule tell each other, in a file they read and write themselves. */
   private async ensureMemoryFile(automationId: string): Promise<string> {
-    const directory = join(this.#workspace, ".wirebot", "automations", automationId);
-    const path = join(directory, "memory.md");
-    await ensureDirectory(directory);
-    try {
-      await writeFile(path, "# Automation memory\n\n", {
-        encoding: "utf8",
-        mode: 0o600,
-        flag: "wx",
-      });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
+    const path = join(this.#workspace, ".wirebot", "automations", automationId, "memory.md");
+    await seedFile(path, "# Automation memory\n\n");
     return path;
   }
 }

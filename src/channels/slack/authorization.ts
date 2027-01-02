@@ -1,6 +1,6 @@
 /** Who is let in to the bot in Slack: its owner, and whom the owner's rules name. */
 import type { Access } from "../../core/access.js";
-import { trimInsertionOrderedMap } from "../../shared/collections.js";
+import { trimOldest } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { slackErrorCode } from "./api.js";
@@ -79,7 +79,7 @@ export class SlackAuthorization {
     const standing = standingOf(user, this.#directory.signedIn().id);
     this.#standings.delete(userId);
     this.#standings.set(userId, { standing, checkedAt: Date.now() });
-    trimInsertionOrderedMap(this.#standings, standingCacheLimit);
+    trimOldest(this.#standings, standingCacheLimit);
     return standing;
   }
 }

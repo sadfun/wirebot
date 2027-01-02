@@ -37,21 +37,16 @@ export class Logger {
   }
 
   public error(message: string, error?: unknown, fields?: LogFields): void {
-    this.write("error", message, {
-      ...fields,
-      ...(error === undefined ? {} : { error: errorMessage(error) }),
-    });
+    this.write("error", message, { ...fields, error });
   }
 
   private write(level: LogLevel, message: string, fields: LogFields = {}): void {
     if (priorities[level] < priorities[this.#minimumLevel]) return;
-    const line = JSON.stringify({
-      ...this.#context,
-      ...fields,
-      timestamp: new Date().toISOString(),
-      level,
-      message,
-    });
+    const line = JSON.stringify(
+      { ...this.#context, ...fields, timestamp: new Date().toISOString(), level, message },
+      // As it is, an error would be written as `{}`.
+      (_, value: unknown) => (value instanceof Error ? errorMessage(value) : value),
+    );
     if (level === "error" || level === "warn") console.error(line);
     else console.log(line);
   }

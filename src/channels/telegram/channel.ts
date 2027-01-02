@@ -14,7 +14,7 @@ import type {
   OutboundMessage,
   ProviderReference,
 } from "../../core/channel.js";
-import { trimInsertionOrdered } from "../../shared/collections.js";
+import { trimOldest } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { encodeCommandAction } from "../command-actions.js";
@@ -228,7 +228,7 @@ export class TelegramChannel implements MessagingChannel {
     const key = String(updateId);
     if (this.#seenUpdates.has(key)) return true;
     this.#seenUpdates.add(key);
-    trimInsertionOrdered(this.#seenUpdates, rememberedUpdates);
+    trimOldest(this.#seenUpdates, rememberedUpdates);
     return false;
   }
 

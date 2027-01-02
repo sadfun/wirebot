@@ -12,7 +12,7 @@ import {
 } from "../core/access.js";
 import type { MessagingChannel } from "../core/channel.js";
 import { kept, withTimeout } from "../shared/async.js";
-import { trimInsertionOrderedMap } from "../shared/collections.js";
+import { trimOldest } from "../shared/collections.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 
 export interface AccessView {
@@ -152,7 +152,7 @@ export class AccessController {
       this.#lookUps.get(key) ??
       kept(knownForMs, async () => await this.messenger(messenger).directory.lookUp({ kind, id }));
     this.#lookUps.set(key, lookUp);
-    trimInsertionOrderedMap(this.#lookUps, 1_000);
+    trimOldest(this.#lookUps, 1_000);
     const known = await withTimeout(lookUp(), lookUpTimeoutMs, "Too slow").catch(() => undefined);
     return { name: id, ...rule, ...known, kind, id };
   }

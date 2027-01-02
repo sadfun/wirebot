@@ -165,14 +165,16 @@ export class Bridge implements Inbox {
     const agent = message.address.isGuest
       ? conversations.defaultAgent()
       : conversations.agentOf(message.address.key);
-    const gate = await this.#options.signIn.gate(agent, message);
-    if (gate.state === "ready") await this.send(message, received);
-    if (gate.state !== "signing-in") return;
+    const { signedIn } = await this.#options.signIn.gate(agent, message);
+    if (signedIn === undefined) {
+      await this.send(message, received);
+      return;
+    }
     // Sent as it came: the chat may have moved to another agent meanwhile.
     const { arrival: _arrival, ...sent } = message;
-    void gate.signedIn
-      .then(async (signedIn) => {
-        if (signedIn) await this.sendToAgent(sent, received);
+    void signedIn
+      .then(async (mayGoOn) => {
+        if (mayGoOn) await this.sendToAgent(sent, received);
       })
       .catch(async (error: unknown) => await this.report(message, error));
   }

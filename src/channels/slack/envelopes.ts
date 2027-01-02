@@ -4,7 +4,7 @@
  * journal, and to the connector when it is Wirebot's.
  */
 import type { SocketModeClient } from "@slack/socket-mode";
-import { trimInsertionOrdered } from "../../shared/collections.js";
+import { trimOldest } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import type { Decide, Journal } from "../journal.js";
@@ -106,7 +106,7 @@ export class SlackEnvelopes {
     if (typeof eventId !== "string") return false;
     if (this.#seen.has(eventId)) return true;
     this.#seen.add(eventId);
-    trimInsertionOrdered(this.#seen, rememberedEvents);
+    trimOldest(this.#seen, rememberedEvents);
     return false;
   }
 

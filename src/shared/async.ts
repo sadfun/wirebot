@@ -1,25 +1,5 @@
 import { BridgeError } from "./errors.js";
 
-export interface Deferred<T> {
-  readonly promise: Promise<T>;
-  readonly resolve: (value: T | PromiseLike<T>) => void;
-  readonly reject: (reason?: unknown) => void;
-}
-
-export function deferred<T>(): Deferred<T> {
-  let resolve: Deferred<T>["resolve"] | undefined;
-  let reject: Deferred<T>["reject"] | undefined;
-  const promise = new Promise<T>((promiseResolve, promiseReject) => {
-    resolve = promiseResolve;
-    reject = promiseReject;
-  });
-
-  if (resolve === undefined || reject === undefined) {
-    throw new BridgeError("Failed to create deferred promise", "DEFERRED_INIT_FAILED");
-  }
-  return { promise, resolve, reject };
-}
-
 export async function withTimeout<T>(
   promise: Promise<T>,
   timeoutMs: number,
@@ -80,38 +60,29 @@ export class KeyedSerialQueue {
    * this succeeds waits until the returned lease is released.
    */
   public tryAcquire(key: string): Readonly<{ release: () => void }> | undefined {
-    if (this.#tails.has(key)) return undefined;
-    let releasePromise: (() => void) | undefined;
-    const current = new Promise<void>((resolve) => {
-      releasePromise = resolve;
-    });
-    this.#tails.set(key, current);
-    let released = false;
-    return {
-      release: () => {
-        if (released) return;
-        released = true;
-        releasePromise?.();
-        if (this.#tails.get(key) === current) this.#tails.delete(key);
-      },
-    };
+    return this.#tails.has(key) ? undefined : this.lease(key);
   }
 
   public async run<T>(key: string, task: () => Promise<T>): Promise<T> {
-    const previous = this.#tails.get(key) ?? Promise.resolve();
-    let release: (() => void) | undefined;
-    const current = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    this.#tails.set(key, current);
-
-    await previous.catch(() => undefined);
+    const previous = this.#tails.get(key);
+    const { release } = this.lease(key);
+    await previous;
     try {
       return await task();
     } finally {
-      release?.();
-      if (this.#tails.get(key) === current) this.#tails.delete(key);
+      release();
     }
+  }
+
+  private lease(key: string): Readonly<{ release: () => void }> {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.#tails.set(key, promise);
+    return {
+      release: () => {
+        resolve();
+        if (this.#tails.get(key) === promise) this.#tails.delete(key);
+      },
+    };
   }
 }
 

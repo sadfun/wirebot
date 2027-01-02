@@ -16,7 +16,7 @@ import { type LoginPresenter, login, loginError } from "../acp/login.js";
 import type { Agents } from "../agents/registry.js";
 import { type AgentSettings, agentField } from "../agents/settings.js";
 import type { Conversations } from "../conversation/service.js";
-import { deferred } from "../shared/async.js";
+import { aborted } from "../shared/async.js";
 import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import {
@@ -33,11 +33,10 @@ import { commandText } from "./command-text.js";
  */
 const choiceMs = 10 * 60_000;
 
-/** Whether a message may go to its agent: now, never, or once a sign-in it started ends. */
-type SignInGate =
-  | { readonly state: "ready" }
-  | { readonly state: "refused" }
-  | { readonly state: "signing-in"; readonly signedIn: Promise<boolean> };
+/** Whether a message may go to its agent: now, or, where it waits for a sign-in, once `signedIn` says so. */
+interface SignInGate {
+  readonly signedIn?: Promise<boolean>;
+}
 
 /** A sign-in under way: it asks its questions of whoever sent `message`, in that chat. */
 interface Running {
@@ -45,6 +44,8 @@ interface Running {
   readonly message: InboundMessage;
   /** Whether the messages it holds may go on. */
   readonly done: Promise<boolean>;
+  /** Takes the code it waits for, while it does. */
+  takeCode?: ((code: string) => void) | undefined;
 }
 
 export interface SignInOptions {
@@ -61,8 +62,6 @@ export class SignIn {
   readonly #conversations: Conversations;
   readonly #settings: AgentSettings;
   readonly #logger: Logger;
-  /** Sign-ins waiting for a pasted code, by chat and sender. */
-  readonly #codes = new Map<string, (code: string) => void>();
   /** The sign-in under way for each agent: one at a time, as the account is shared. */
   readonly #running = new Map<string, Running>();
 
@@ -78,17 +77,19 @@ export class SignIn {
    * word: whatever else the person writes meanwhile is not for the sign-in.
    */
   public takeCode(message: InboundMessage): boolean {
-    const key = codeKey(message);
-    const resolve = this.#codes.get(key);
+    const waiting = [...this.#running.values()].find(
+      (running) =>
+        running.takeCode !== undefined && isOwn(running, message) && isSameChat(running, message),
+    );
     const code = message.text.trim();
     const isCode =
       /^\S+$/u.test(code) &&
       message.command === undefined &&
       message.syntheticText !== true &&
       message.attachments.length === 0;
-    if (resolve === undefined || !isCode) return false;
-    this.#codes.delete(key);
-    resolve(code);
+    if (waiting === undefined || !isCode) return false;
+    waiting.takeCode?.(code);
+    waiting.takeCode = undefined;
     return true;
   }
 
@@ -100,18 +101,17 @@ export class SignIn {
     if (maySignIn && running !== undefined) return await this.hold(running, message);
     const status = await agent.knownAuthStatus().catch(() => undefined);
     // Without a status the message goes through, and the agent's own error shows.
-    if (status?.state !== "unauthenticated") return { state: "ready" };
+    if (status?.state !== "unauthenticated") return {};
     if (!maySignIn) {
       await message.responder.sendText(
         `${agent.name} isn't signed in yet. My owner can sign it in with ${commandText({ ...message.address, isPrivate: true }, `login ${agent.id}`)} in a private chat with me. Send your message again then.`,
       );
-      return { state: "refused" };
+      return { signedIn: Promise.resolve(false) };
     }
     // Another message may have started one while the status was read.
     const started = this.#running.get(agent.id);
     if (started !== undefined) return await this.hold(started, message);
     return {
-      state: "signing-in",
       signedIn: this.track(agent, message, async () => await this.setUp(agent, message)),
     };
   }
@@ -195,7 +195,7 @@ export class SignIn {
   /** Hold a message for the agent's sign-in under way, saying whom and where it waits for. */
   private async hold(running: Running, message: InboundMessage): Promise<SignInGate> {
     await message.responder.sendText(waitingText(running, message));
-    return { state: "signing-in", signedIn: this.held(running, message) };
+    return { signedIn: this.held(running, message) };
   }
 
   /**
@@ -203,7 +203,8 @@ export class SignIn {
    * answer, hears it if the sign-in does not go through.
    */
   private async held(running: Running, message: InboundMessage): Promise<boolean> {
-    const signedIn = await running.done;
+    // Why it failed, the one who started it was told.
+    const signedIn = await running.done.catch(() => false);
     if (!signedIn && !isSameChat(running, message)) {
       await message.responder
         .sendText(
@@ -221,27 +222,13 @@ export class SignIn {
    */
   private async setUp(agent: AcpAgent, message: InboundMessage): Promise<boolean> {
     const responder = message.responder;
-    let picked: AcpAgent | undefined;
-    let signedIn: readonly AcpAgent[];
-    let everywhere = false;
-    try {
-      signedIn = await this.signedInAgents();
-      picked = await this.pick(agent, signedIn, message);
-      if (picked !== undefined && picked !== agent) {
-        everywhere = await this.use(picked, agent, message);
-      }
-    } catch (error) {
-      this.#logger.warn("Choosing an agent failed", {
-        agent: agent.id,
-        error: errorMessage(error),
-      });
-      await responder.sendText(`Error: ${errorMessage(error)}`).catch(() => undefined);
-      return false;
-    }
+    const signedIn = await this.signedInAgents();
+    const picked = await this.pick(agent, signedIn, message);
     if (picked === undefined) {
       await responder.sendText("Nothing was chosen. Send your message again when you're ready.");
       return false;
     }
+    const everywhere = picked !== agent && (await this.use(picked, agent, message));
     if (signedIn.includes(picked)) {
       await responder.sendText(
         everywhere
@@ -356,7 +343,7 @@ export class SignIn {
         );
         return false;
       }
-      account = await login(agent, method, this.presenter(responder, codeKey(message)));
+      account = await login(agent, method, this.presenter(agent, responder));
     } catch (error) {
       this.#logger.warn("Sign-in failed", { agent: agent.id, error: errorMessage(error) });
       await responder
@@ -376,25 +363,20 @@ export class SignIn {
     return true;
   }
 
-  private presenter(responder: MessageResponder, key: string): LoginPresenter {
+  private presenter(agent: AcpAgent, responder: MessageResponder): LoginPresenter {
     return {
       openUrl: async (text, url) => {
         await responder.sendText(text, { button: { label: "Open sign-in", kind: "url", url } });
       },
       pastedCode: async (signal) => {
-        if (signal.aborted) return undefined;
-        const code = deferred<string | undefined>();
-        this.#codes.set(key, code.resolve);
-        const abandon = (): void => {
-          if (this.#codes.get(key) === code.resolve) this.#codes.delete(key);
-          code.resolve(undefined);
-        };
-        signal.addEventListener("abort", abandon, { once: true });
-        try {
-          return await code.promise;
-        } finally {
-          signal.removeEventListener("abort", abandon);
-        }
+        const running = this.#running.get(agent.id);
+        if (running === undefined) return undefined;
+        const code = new Promise<string>((resolve) => {
+          running.takeCode = resolve;
+        });
+        const pasted = await Promise.race([code, aborted(signal)]);
+        running.takeCode = undefined;
+        return pasted ?? undefined;
       },
     };
   }
@@ -462,8 +444,4 @@ function signingIn({ agent, message }: Running): string {
 /** A provider's own words may come without their full stop. */
 function sentence(text: string): string {
   return /[.!?]$/u.test(text) ? text : `${text}.`;
-}
-
-function codeKey(message: InboundMessage): string {
-  return `${message.address.channel}\0${message.address.key}\0${message.sender.id}`;
 }

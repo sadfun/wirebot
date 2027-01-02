@@ -6,7 +6,7 @@
  * (`close`); `context` is whatever it needs to find the prompt by then.
  */
 import { type Question, WrittenAnswer } from "../core/channel.js";
-import { type Deferred, deferred, withTimeout } from "../shared/async.js";
+import { withTimeout } from "../shared/async.js";
 import { truncate } from "../shared/text.js";
 
 export interface OpenQuestion<TContext> {
@@ -22,7 +22,7 @@ export interface OpenQuestion<TContext> {
 
 interface Pending<TContext> extends OpenQuestion<TContext> {
   readonly picked: Set<string>;
-  readonly result: Deferred<readonly string[] | undefined>;
+  readonly result: PromiseWithResolvers<readonly string[] | undefined>;
 }
 
 /** Show under a prompt, now without its buttons, what became of the question. */
@@ -59,8 +59,8 @@ export class PendingQuestions<TContext> {
   ): Promise<readonly string[] | undefined> {
     if (signal?.aborted === true) return undefined;
     const token = crypto.randomUUID().replaceAll("-", "").slice(0, 16);
-    const result = deferred<readonly string[] | undefined>();
-    const posting = deferred<void>();
+    const result = Promise.withResolvers<readonly string[] | undefined>();
+    const posting = Promise.withResolvers<void>();
     this.#posting.set(token, posting.promise);
     try {
       const context = await post(token);

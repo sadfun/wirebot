@@ -9,11 +9,10 @@ import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
-import { deferred } from "../shared/async.js";
+import { endProcess } from "../acp/process.js";
 import { externalProcessEnvironment } from "../shared/environment.js";
 import { BridgeError } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
-import { terminateChild } from "../shared/process.js";
 
 /** Cloudflare's own address for asking for a tunnel stands in cloudflared's errors. */
 const urlPattern = /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/u;
@@ -70,7 +69,7 @@ export class QuickTunnel {
     if (this.#running !== undefined) {
       throw new BridgeError("Quick tunnel is already started", "TUNNEL_ALREADY_STARTED");
     }
-    const first = deferred<string | undefined>();
+    const first = Promise.withResolvers<string | undefined>();
     this.#running = this.keepOpen(first.resolve).finally(() => first.resolve(undefined));
     return await first.promise;
   }
@@ -104,11 +103,11 @@ export class QuickTunnel {
   private async runCloudflared(opened: (url: string) => void): Promise<string> {
     const { signal } = this.#stopping;
     const child = this.spawn();
-    const ended = deferred<string>();
+    const ended = Promise.withResolvers<string>();
     child.once("error", (error) => ended.resolve(`cloudflared failed: ${error.message}`));
     child.once("exit", (code, by) => ended.resolve(`cloudflared exited (${by ?? code})`));
 
-    const end = (): void => void terminateChild(child);
+    const end = (): void => void endProcess(child);
     signal.addEventListener("abort", end, { once: true });
     let useless: string | undefined;
     const giveUp = (why: string): void => {
@@ -155,7 +154,8 @@ export class QuickTunnel {
       {
         env: externalProcessEnvironment(),
         stdio: ["ignore", "pipe", "pipe"],
-        shell: false,
+        // A group of its own, as `endProcess` ends one.
+        detached: true,
       },
     );
   }

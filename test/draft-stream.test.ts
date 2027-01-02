@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { DraftReplyStream } from "../src/channels/draft-stream.js";
 import type { OutboundAttachment } from "../src/core/channel.js";
-import { deferred } from "../src/shared/async.js";
 import { Logger } from "../src/shared/logger.js";
 
 class RecordingDraftStream extends DraftReplyStream {
@@ -116,7 +115,7 @@ describe("DraftReplyStream", () => {
 
   it("waits for the initial post before deleting and still delivers attachments on deletion failure", async () => {
     const stream = new RecordingDraftStream();
-    const initialPost = deferred<string>();
+    const initialPost = Promise.withResolvers<string>();
     stream.initialPost = initialPost.promise;
     stream.failDeletion = true;
 

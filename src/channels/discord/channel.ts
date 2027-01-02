@@ -34,7 +34,7 @@ import {
   readCommand,
   takesBack,
 } from "../../core/commands.js";
-import { trimInsertionOrdered } from "../../shared/collections.js";
+import { trimOldest } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { ArrivalQueue } from "../arrivals.js";
@@ -431,7 +431,7 @@ export class DiscordChannel implements MessagingChannel {
   private wasRecentlyProcessed(key: string): boolean {
     if (this.#recentEvents.has(key)) return true;
     this.#recentEvents.add(key);
-    trimInsertionOrdered(this.#recentEvents, recentEventLimit);
+    trimOldest(this.#recentEvents, recentEventLimit);
     return false;
   }
 }

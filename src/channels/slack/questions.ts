@@ -3,7 +3,7 @@
  * buttons, and leaving it in the chat with what became of it.
  */
 import type { Question } from "../../core/channel.js";
-import { trimInsertionOrderedMap } from "../../shared/collections.js";
+import { trimOldest } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import {
@@ -116,7 +116,7 @@ export class SlackQuestions {
   ): Promise<void> {
     const body = closedQuestion(question, outcome);
     this.#closed.set(token, body);
-    trimInsertionOrderedMap(this.#closed, rememberedOutcomes);
+    trimOldest(this.#closed, rememberedOutcomes);
     try {
       await this.#api.updateMessage(place.channel, ts, body);
     } catch (error) {

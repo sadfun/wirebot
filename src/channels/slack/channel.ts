@@ -20,7 +20,7 @@ import type {
   ProviderReference,
 } from "../../core/channel.js";
 import { notLetInText, ownerOnlyText, privateChatOnlyText } from "../../core/commands.js";
-import { trimInsertionOrderedMap } from "../../shared/collections.js";
+import { trimOldest } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { ArrivalQueue } from "../arrivals.js";
@@ -252,7 +252,7 @@ export class SlackChannel implements MessagingChannel {
     }
     const verdict = Promise.withResolvers<boolean>();
     this.#verdicts.set(key, verdict.promise);
-    trimInsertionOrderedMap(this.#verdicts, rememberedEvents);
+    trimOldest(this.#verdicts, rememberedEvents);
     void verdict.promise.then(decide);
     try {
       await this.takeMessage(event, bot, () => verdict.resolve(true));

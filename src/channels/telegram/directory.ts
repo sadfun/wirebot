@@ -11,7 +11,7 @@ import { GrammyError } from "grammy";
 import type { Chat, KeyboardButton, Message } from "grammy/types";
 import type { Access, Directory, Known, RuleKind, Subject } from "../../core/access.js";
 import { withTimeout } from "../../shared/async.js";
-import { trimInsertionOrdered } from "../../shared/collections.js";
+import { trimOldest } from "../../shared/collections.js";
 import { type FileSource, telegramFileUrl } from "./inbound-files.js";
 import { personName } from "./names.js";
 
@@ -57,7 +57,7 @@ export class TelegramDirectory implements Directory {
       requestButton(kind, requestId),
     );
     this.#asked.add(String(requestId));
-    trimInsertionOrdered(this.#asked, rememberedWindows);
+    trimOldest(this.#asked, rememberedWindows);
     return id;
   }
 

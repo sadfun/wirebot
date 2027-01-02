@@ -13,8 +13,8 @@ import type {
   Inbox,
 } from "../../core/channel.js";
 import { type CommandReading, notLetInText, readCommand } from "../../core/commands.js";
-import { type Deferred, deferred, KeyedSerialQueue, withTimeout } from "../../shared/async.js";
-import { trimInsertionOrdered } from "../../shared/collections.js";
+import { KeyedSerialQueue, withTimeout } from "../../shared/async.js";
+import { trimOldest } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { readArriving } from "../arrivals.js";
@@ -61,7 +61,7 @@ export class TelegramReceiver {
   readonly #logger: Logger;
   readonly #albums = new AlbumCollector((sender, album) => this.albumArrived(sender, album));
   /** Whether each album of a group still being joined is to the bot, by its id. */
-  readonly #albumsToBot = new Map<string, Deferred<boolean>>();
+  readonly #albumsToBot = new Map<string, PromiseWithResolvers<boolean>>();
   /** A person's messages in a chat, in order: what follows an album waits for its files. */
   readonly #handover = new KeyedSerialQueue();
   /** Whom it told that they are not let in, by their ids. */
@@ -275,7 +275,7 @@ export class TelegramReceiver {
     if (sent === undefined) return false;
     const { media_group_id: albumId } = message;
     if (albumId === undefined || isPersonalChat(sent.place)) return this.isToBot([message], sent);
-    const verdict = this.#albumsToBot.get(albumId) ?? deferred<boolean>();
+    const verdict = this.#albumsToBot.get(albumId) ?? Promise.withResolvers<boolean>();
     this.#albumsToBot.set(albumId, verdict);
     return verdict.promise;
   }
@@ -332,7 +332,7 @@ export class TelegramReceiver {
     const person = knownChat(chat);
     if (person === undefined || this.#refused.has(person.id)) return;
     this.#refused.add(person.id);
-    trimInsertionOrdered(this.#refused, rememberedRefusals);
+    trimOldest(this.#refused, rememberedRefusals);
     this.#reception.access.note(person);
     this.#logger.debug("Refused someone who is not let in to Telegram", { userId: chat.id });
     this.#reception.answering.api.sendMessage(chat.id, notLetInText).catch((error: unknown) => {

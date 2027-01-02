@@ -16,7 +16,6 @@ import type {
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { known } from "../acp/known.js";
 import type { OutboundStream, ProgressPlanStep, ProgressSnapshot } from "../core/channel.js";
-import { deferred } from "../shared/async.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { previewText, takeAttachments } from "./attachments.js";
@@ -69,7 +68,7 @@ export function cutShort(reply: Ending): string | undefined {
 export class ReplyView {
   /** Who the reply is for; follows the newest message that joined it. */
   public invocation: Invocation;
-  readonly #result = deferred<FinishedReply>();
+  readonly #result = Promise.withResolvers<FinishedReply>();
   readonly #stream: OutboundStream;
   readonly #context: RenderContext;
   readonly #directory: string;
