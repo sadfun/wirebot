@@ -9,7 +9,7 @@ import { readFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { GrammyError } from "grammy";
 import type { Chat, KeyboardButton, Message } from "grammy/types";
-import type { Admission, Directory, Known, RuleKind, Subject } from "../../core/access.js";
+import type { Access, Directory, Known, RuleKind, Subject } from "../../core/access.js";
 import { withTimeout } from "../../shared/async.js";
 import { trimInsertionOrdered } from "../../shared/collections.js";
 import { type FileSource, telegramFileUrl } from "./inbound-files.js";
@@ -23,13 +23,13 @@ const rememberedWindows = 20;
 export class TelegramDirectory implements Directory {
   public readonly kinds = ["person", "chat"] as const;
   readonly #source: FileSource;
-  readonly #admission: Admission;
+  readonly #access: Access;
   /** The windows prepared and not answered. Not to be guessed: an agent can have the bot ask for people too. */
   readonly #asked = new Set<string>();
 
-  public constructor(source: FileSource, admission: Admission) {
+  public constructor(source: FileSource, access: Access) {
     this.#source = source;
-    this.#admission = admission;
+    this.#access = access;
   }
 
   public async search(words: string): Promise<readonly Known[]> {
@@ -53,7 +53,7 @@ export class TelegramDirectory implements Directory {
   public async askOwner(kind: RuleKind): Promise<string> {
     const requestId = randomInt(1, 2 ** 31);
     const { id } = await this.#source.api.savePreparedKeyboardButton(
-      Number(this.#admission.owner),
+      Number(this.#access.owner),
       requestButton(kind, requestId),
     );
     this.#asked.add(String(requestId));
@@ -63,18 +63,18 @@ export class TelegramDirectory implements Directory {
 
   /** Let in whom a message of the owner's names, if it answers what `askOwner` prepared; says whether it does. */
   public take({ from, chat, users_shared: people, chat_shared: group }: Message): boolean {
-    const { owner } = this.#admission;
+    const { owner } = this.#access;
     const requestId = String(people?.request_id ?? group?.request_id);
     if (String(from?.id) !== owner || String(chat.id) !== owner) return false;
     if (!this.#asked.delete(requestId)) return false;
     for (const { user_id, first_name = "", last_name, username } of people?.users ?? []) {
       const id = String(user_id);
       const name = [first_name, last_name].filter(Boolean).join(" ") || username || id;
-      if (id !== owner) this.#admission.letIn({ kind: "person", id, name });
+      if (id !== owner) this.#access.letIn({ kind: "person", id, name });
     }
     if (group !== undefined) {
       const id = String(group.chat_id);
-      this.#admission.letIn({ kind: "chat", id, name: group.title ?? id });
+      this.#access.letIn({ kind: "chat", id, name: group.title ?? id });
     }
     return true;
   }

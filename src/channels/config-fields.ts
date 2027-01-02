@@ -3,14 +3,8 @@
  * line per setting, and a picker per setting. The settings are the agents'
  * own options (`AgentSettings`); this only shapes them for a chat.
  */
-import type { SettingField, SettingsSnapshot } from "../agents/settings.js";
+import type { AgentSettings, SettingField, SettingsSnapshot } from "../agents/settings.js";
 import { errorMessage } from "../shared/errors.js";
-
-/** The settings a chat screen reads and changes, easy to fake in tests. */
-export interface SettingsAccess {
-  read(): Promise<SettingsSnapshot>;
-  set(key: string, value: string | undefined): Promise<void>;
-}
 
 export interface ConfigOverviewModel {
   readonly title: string;
@@ -73,7 +67,7 @@ function fieldLabel(field: SettingField): string {
 
 /** Apply a picker's choice and say how it went. */
 export async function applyConfigValue(
-  settings: SettingsAccess,
+  settings: AgentSettings,
   field: string,
   encoded: string,
 ): Promise<string> {

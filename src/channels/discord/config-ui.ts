@@ -5,7 +5,7 @@ import {
   type MessageActionRowComponentBuilder,
   StringSelectMenuBuilder,
 } from "discord.js";
-import type { SettingsSnapshot } from "../../agents/settings.js";
+import type { AgentSettings, SettingsSnapshot } from "../../agents/settings.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import {
@@ -14,11 +14,8 @@ import {
   findField,
   overviewModel,
   pickerModel,
-  type SettingsAccess,
 } from "../config-fields.js";
 import type { DiscordActionRow, DiscordMessagingApi } from "./api.js";
-
-export type { SettingsAccess } from "../config-fields.js";
 
 export const discordConfigActionPrefix = "wirebot_cfg";
 
@@ -30,10 +27,10 @@ interface DiscordConfigScreen {
 /** Compact select-menu settings UI for Discord direct messages. */
 export class DiscordConfigUi {
   readonly #api: DiscordMessagingApi;
-  readonly #config: SettingsAccess;
+  readonly #config: AgentSettings;
   readonly #logger: Logger;
 
-  public constructor(api: DiscordMessagingApi, config: SettingsAccess, logger: Logger) {
+  public constructor(api: DiscordMessagingApi, config: AgentSettings, logger: Logger) {
     this.#api = api;
     this.#config = config;
     this.#logger = logger;

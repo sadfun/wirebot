@@ -13,7 +13,8 @@ import {
   Partials,
   Routes,
 } from "discord.js";
-import type { Admission } from "../../core/access.js";
+import type { BotConfig } from "../../config/env.js";
+import type { Access } from "../../core/access.js";
 import type {
   InboundMessage,
   Inbox,
@@ -40,6 +41,7 @@ import { ArrivalQueue } from "../arrivals.js";
 import { untilAnswered } from "../connect.js";
 import type { Journal } from "../journal.js";
 import { idList } from "../native-ids.js";
+import type { ChannelParts } from "../parts.js";
 import { type DiscordMessagingApi, discordMessagingApi } from "./api.js";
 import {
   chatFor,
@@ -52,7 +54,7 @@ import {
   threadPermissions,
 } from "./chat.js";
 import { menuCommands } from "./commands.js";
-import { DiscordConfigUi, type SettingsAccess } from "./config-ui.js";
+import { DiscordConfigUi } from "./config-ui.js";
 import { DiscordDirectory, knownPerson } from "./directory.js";
 import { DiscordDispatches } from "./dispatches.js";
 import { messageIds, readIncoming } from "./incoming.js";
@@ -79,7 +81,7 @@ export class DiscordChannel implements MessagingChannel {
   readonly #client: Client;
   readonly #api: DiscordMessagingApi;
   readonly #botToken: string;
-  readonly #admission: Admission;
+  public readonly access: Access;
   readonly #attachmentDirectory: string;
   readonly #logger: Logger;
   readonly #configUi: DiscordConfigUi | undefined;
@@ -93,16 +95,12 @@ export class DiscordChannel implements MessagingChannel {
   #botUserId: string | undefined;
 
   public constructor(
-    botToken: string,
-    admission: Admission,
-    attachmentDirectory: string,
-    journal: Journal,
-    logger: Logger,
-    configAccess?: SettingsAccess,
+    { botToken }: BotConfig,
+    { access, attachmentDirectory, journal, logger, chatSettings }: ChannelParts,
   ) {
     this.#journal = journal;
     this.#botToken = botToken;
-    this.#admission = admission;
+    this.access = access;
     this.#attachmentDirectory = attachmentDirectory;
     this.#logger = logger;
     this.#client = new Client({
@@ -127,11 +125,11 @@ export class DiscordChannel implements MessagingChannel {
     this.#dispatches = new DiscordDispatches(journal, this.#client, logger);
     this.#questions = new DiscordQuestions(this.#api, logger);
     this.#configUi =
-      configAccess === undefined
+      chatSettings === undefined
         ? undefined
         : new DiscordConfigUi(
             this.#api,
-            configAccess,
+            chatSettings,
             logger.child({ component: "discord-config" }),
           );
     this.#interactions = new DiscordInteractions({
@@ -139,7 +137,7 @@ export class DiscordChannel implements MessagingChannel {
       questions: this.#questions,
       configUi: this.#configUi,
       logger,
-      letsIn: (userId, place) => isLetIn(this.#admission, userId, place),
+      letsIn: (userId, place) => isLetIn(this.access, userId, place),
       isOwner: (userId) => this.isOwner(userId),
       responder: (chat, personName) => this.respond(chat, personName),
       receive: async (channelId, command, read) =>
@@ -182,11 +180,11 @@ export class DiscordChannel implements MessagingChannel {
   public async letsIn(person: ProviderReference, target: ProviderReference): Promise<boolean> {
     if (person.provider !== this.name || person.resource !== "user") return false;
     const { id } = person;
-    if (isLetIn(this.#admission, id, { guildId: null, channel: null })) return true;
+    if (isLetIn(this.access, id, { guildId: null, channel: null })) return true;
     try {
       const channel = await this.#client.channels.fetch(parseDiscordDeliveryTarget(target));
       if (channel === null || channel.isDMBased()) return false;
-      return isLetIn(this.#admission, id, { guildId: channel.guildId, channel });
+      return isLetIn(this.access, id, { guildId: channel.guildId, channel });
     } catch (error) {
       if (error instanceof DiscordAPIError) return false;
       throw error;
@@ -309,10 +307,10 @@ export class DiscordChannel implements MessagingChannel {
   private takes(message: Message, botUserId: string, answers: boolean): boolean {
     if (!answers && !isToBot(message, botUserId)) return false;
     const userId = message.author.id;
-    if (isLetIn(this.#admission, userId, message)) return true;
+    if (isLetIn(this.access, userId, message)) return true;
     this.#logger.warn("Ignored Discord message from unauthorized user", { userId });
     if (message.channel.isDMBased()) {
-      this.#admission.met(knownPerson(message.author));
+      this.access.note(knownPerson(message.author));
       message.reply(notLetInText).catch((error: unknown) => {
         this.#logger.debug("Could not tell them so", { error: errorMessage(error) });
       });
@@ -427,7 +425,7 @@ export class DiscordChannel implements MessagingChannel {
   }
 
   private isOwner(userId: string): boolean {
-    return this.#admission.owner === userId;
+    return this.access.owner === userId;
   }
 
   private wasRecentlyProcessed(key: string): boolean {

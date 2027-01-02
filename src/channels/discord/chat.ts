@@ -11,7 +11,7 @@ import {
   MessageFlags,
   PermissionFlagsBits,
 } from "discord.js";
-import type { Admission } from "../../core/access.js";
+import type { Access } from "../../core/access.js";
 import type { ConversationAddress } from "../../core/channel.js";
 import { ownerCommands } from "../../core/commands.js";
 import { errorMessage } from "../../shared/errors.js";
@@ -34,15 +34,15 @@ export interface DiscordPlace {
 
 /** Whether someone may use the bot there: a person by themselves anywhere, or all in a server or a channel. */
 export function isLetIn(
-  admission: Admission,
+  access: Access,
   userId: string,
   { guildId, channel }: DiscordPlace,
 ): boolean {
-  if (admission.owner === userId || admission.has("person", userId)) return true;
+  if (access.owner === userId || access.has("person", userId)) return true;
   if (guildId === null) return false;
   // A thread goes with its channel.
   const channelId = channel?.isThread() === true ? channel.parentId : channel?.id;
-  return admission.has("server", guildId) || (!!channelId && admission.has("channel", channelId));
+  return access.has("server", guildId) || (!!channelId && access.has("channel", channelId));
 }
 
 export const threadPermissions = [

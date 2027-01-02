@@ -5,7 +5,7 @@
  * each other in a group, is the journal's alone.
  */
 import type { CallbackQuery, Message, MessageGenerationStopped, Update, User } from "grammy/types";
-import type { Admission } from "../../core/access.js";
+import type { Access } from "../../core/access.js";
 import type {
   ConversationAddress,
   InboundCommand,
@@ -39,7 +39,7 @@ const rememberedRefusals = 500;
 interface TelegramReception {
   readonly inbox: Inbox;
   readonly botUsername: string;
-  readonly admission: Admission;
+  readonly access: Access;
   readonly files: FileSource;
   readonly answering: TelegramAnswering;
   readonly logger: Logger;
@@ -333,7 +333,7 @@ export class TelegramReceiver {
     if (person === undefined || this.#refused.has(person.id)) return;
     this.#refused.add(person.id);
     trimInsertionOrdered(this.#refused, rememberedRefusals);
-    this.#reception.admission.met(person);
+    this.#reception.access.note(person);
     this.#logger.debug("Refused someone who is not let in to Telegram", { userId: chat.id });
     this.#reception.answering.api.sendMessage(chat.id, notLetInText).catch((error: unknown) => {
       this.#logger.debug("Could not tell them so", { error: errorMessage(error) });
@@ -407,11 +407,11 @@ export class TelegramReceiver {
     person: { readonly id: number; readonly is_bot?: boolean },
     chatId: number | undefined,
   ): boolean {
-    return person.is_bot !== true && isLetIn(this.#reception.admission, person.id, chatId);
+    return person.is_bot !== true && isLetIn(this.#reception.access, person.id, chatId);
   }
 
   private isOwner({ id }: PersonNamed): boolean {
-    return this.#reception.admission.owner === String(id);
+    return this.#reception.access.owner === String(id);
   }
 
   private files(): InboundFiles {
@@ -422,12 +422,12 @@ export class TelegramReceiver {
 type PersonNamed = Parameters<typeof personName>[0];
 
 /** Whether someone may use the bot in a chat: a person by themselves anywhere, or all in a group. */
-export function isLetIn(admission: Admission, userId: number, chatId: number | undefined): boolean {
+export function isLetIn(access: Access, userId: number, chatId: number | undefined): boolean {
   const person = String(userId);
   return (
-    admission.owner === person ||
-    admission.has("person", person) ||
-    (chatId !== undefined && chatId < 0 && admission.has("chat", String(chatId)))
+    access.owner === person ||
+    access.has("person", person) ||
+    (chatId !== undefined && chatId < 0 && access.has("chat", String(chatId)))
   );
 }
 

@@ -12,6 +12,7 @@ import type {
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { AcpAgent } from "../acp/agent.js";
 import { findOption } from "../acp/options.js";
+import type { AppConfig } from "../config/env.js";
 import { KeyedSerialQueue } from "../shared/async.js";
 import { BridgeError } from "../shared/errors.js";
 import { ensureDirectory, readFileIfExists } from "../shared/fs.js";
@@ -19,18 +20,7 @@ import type { Logger } from "../shared/logger.js";
 import type { VoiceTranscriber } from "../transcription/service.js";
 import { adapterCommand } from "./adapter.js";
 import { type AgentProfile, agentProfiles, fullAccess } from "./profiles.js";
-import { type SharedResources, shareWithAgent } from "./shared.js";
-
-export interface AgentsConfig {
-  readonly dataDirectory: string;
-  readonly workspace: string;
-  /** Ids of the agents to run, in order; all of them when undefined. */
-  readonly enabled: readonly string[] | undefined;
-  readonly container: boolean;
-  readonly shared: SharedResources;
-  /** What every agent's process gets besides its own: the messengers' APIs and their events. */
-  readonly environment: Readonly<Record<string, string>>;
-}
+import { type SharedResources, sharedResources, shareWithAgent } from "./shared.js";
 
 /** The end of a read-only twin's id; the rest is its provider's. */
 const readOnlyMark = ":read-only";
@@ -50,16 +40,25 @@ export class Agents {
   readonly #logger: Logger;
   readonly #sharing = new KeyedSerialQueue();
 
-  private constructor(entries: readonly Entry[], config: AgentsConfig, logger: Logger) {
+  private constructor(entries: readonly Entry[], config: AppConfig, logger: Logger) {
     this.#entries = new Map(entries.map((entry) => [entry.agent.id, entry]));
-    this.#shared = config.shared;
+    this.#shared = sharedResources(config);
     this.#container = config.container;
     this.#logger = logger;
   }
 
-  public static async create(config: AgentsConfig, logger: Logger): Promise<Agents> {
-    const profiles = selectProfiles(config.enabled);
-    const { container, dataDirectory, environment, workspace } = config;
+  /**
+   * The agents the configuration names, with their homes and shared skills in
+   * place; each one's process gets `environment` besides its own.
+   */
+  public static async create(
+    config: AppConfig,
+    environment: Readonly<Record<string, string>>,
+    logger: Logger,
+  ): Promise<Agents> {
+    const profiles = selectProfiles(config.agents);
+    const { container, dataDirectory, workspace } = config;
+    await ensureDirectory(workspace);
     const agents = await Promise.all(
       profiles.map(async (profile) => {
         // Absolute: the adapter runs in the workspace, and a relative home would move with it.

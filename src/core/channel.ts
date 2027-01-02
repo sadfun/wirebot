@@ -1,4 +1,4 @@
-import type { Directory } from "./access.js";
+import type { Access, Directory } from "./access.js";
 
 export interface ConversationAddress {
   readonly channel: string;
@@ -265,7 +265,8 @@ export interface OpenedChat {
 
 export interface MessagingChannel {
   readonly name: string;
-  /** Whom the owner may let in there; undefined where there is nobody to choose from. */
+  /** Whom it lets in, and whom the owner may; undefined where there is nobody to choose from. */
+  readonly access?: Access;
   readonly directory?: Directory;
   /** Whether a person is let in where `target` leads, before unattended work goes on for them there. */
   letsIn(person: ProviderReference, target: ProviderReference): boolean | Promise<boolean>;

@@ -1,7 +1,8 @@
 /** The Telegram connector: the bot's connection, and what the core asks of it. */
 import { Bot } from "grammy";
 import type { InlineKeyboardMarkup, Message, Update } from "grammy/types";
-import type { Admission } from "../../core/access.js";
+import type { TelegramConfig } from "../../config/env.js";
+import type { Access } from "../../core/access.js";
 import type {
   Inbox,
   LostFile,
@@ -19,6 +20,7 @@ import type { Logger } from "../../shared/logger.js";
 import { encodeCommandAction } from "../command-actions.js";
 import type { Journal } from "../journal.js";
 import { idList } from "../native-ids.js";
+import type { ChannelParts } from "../parts.js";
 import { knownChat, TelegramDirectory } from "./directory.js";
 import { DraftTraffic } from "./draft-traffic.js";
 import type { FileSource } from "./inbound-files.js";
@@ -42,6 +44,8 @@ interface WithReferences {
   readonly reference_messages?: readonly Message[];
 }
 
+/** How long a poll waits for an update. */
+const pollTimeoutSeconds = 30;
 /** getUpdates' largest batch. */
 const rememberedUpdates = 100;
 
@@ -49,8 +53,7 @@ export class TelegramChannel implements MessagingChannel {
   public readonly name = "telegram";
   public readonly directory: TelegramDirectory;
   readonly #bot: Bot;
-  readonly #admission: Admission;
-  readonly #pollTimeout: number;
+  public readonly access: Access;
   readonly #logger: Logger;
   readonly #files: FileSource;
   readonly #answering: TelegramAnswering;
@@ -60,23 +63,17 @@ export class TelegramChannel implements MessagingChannel {
   #polling: TelegramPolling | undefined;
 
   public constructor(
-    token: string,
-    apiRoot: string,
-    admission: Admission,
-    pollTimeout: number,
-    attachmentDirectory: string,
-    journal: Journal,
-    logger: Logger,
+    { botToken, apiBase: apiRoot }: TelegramConfig,
+    { access, attachmentDirectory, journal, logger }: ChannelParts,
   ) {
-    this.#admission = admission;
-    this.#pollTimeout = pollTimeout;
+    this.access = access;
     this.#journal = journal;
     this.#logger = logger;
-    this.#bot = new Bot(token, { client: { apiRoot } });
+    this.#bot = new Bot(botToken, { client: { apiRoot } });
     const { api } = this.#bot;
     api.config.use(waitingOutRateLimits(logger));
-    this.#files = { api, apiRoot, botToken: token, directory: attachmentDirectory };
-    this.directory = new TelegramDirectory(this.#files, admission);
+    this.#files = { api, apiRoot, botToken, directory: attachmentDirectory };
+    this.directory = new TelegramDirectory(this.#files, access);
     const traffic = new DraftTraffic();
     this.#answering = {
       api,
@@ -101,7 +98,7 @@ export class TelegramChannel implements MessagingChannel {
     this.#receiver = new TelegramReceiver({
       inbox,
       botUsername: username,
-      admission: this.#admission,
+      access: this.access,
       files: this.#files,
       answering: this.#answering,
       logger: this.#logger,
@@ -111,7 +108,7 @@ export class TelegramChannel implements MessagingChannel {
       this.#bot,
       {
         fetch: {
-          timeout: this.#pollTimeout,
+          timeout: pollTimeoutSeconds,
           // Edits, channel posts, reactions and the bot's own membership are for the journal alone.
           allowed_updates: [
             "message",
@@ -136,7 +133,7 @@ export class TelegramChannel implements MessagingChannel {
   /** Point the button beside the message field at the web app, or at the commands where there is none. */
   public async webAppAt(url: string | undefined): Promise<void> {
     const miniApp = url === undefined ? undefined : `${url}/miniapp`;
-    const { owner } = this.#admission;
+    const { owner } = this.access;
     await registerMenuButton(
       this.#bot.api,
       owner === undefined ? undefined : Number(owner),
@@ -148,7 +145,7 @@ export class TelegramChannel implements MessagingChannel {
   public letsIn(person: ProviderReference, target: ProviderReference): boolean {
     const userId = this.userId(person);
     if (userId === undefined) return false;
-    return isLetIn(this.#admission, userId, parseTelegramDeliveryTarget(target).chatId);
+    return isLetIn(this.access, userId, parseTelegramDeliveryTarget(target).chatId);
   }
 
   public async stop(): Promise<void> {
@@ -245,7 +242,7 @@ export class TelegramChannel implements MessagingChannel {
       }
       // Telegram does not list the groups a bot is in: each is known by what comes from it, the bot's own joining first.
       const chat = context.chat === undefined ? undefined : knownChat(context.chat);
-      if (chat?.kind === "chat") this.#admission.met(chat);
+      if (chat?.kind === "chat") this.access.note(chat);
       // The bot's own service messages come back, as a topic it opened or a message it pinned.
       if (context.update.message?.from?.id !== context.me.id) {
         const decide = this.#journal.hold(context.update);

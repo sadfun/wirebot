@@ -57,8 +57,6 @@ async function start(): Promise<void> {
 function config(directory: string): AppConfig {
   return {
     telegram: undefined,
-    telegramApiBase: "https://api.telegram.org",
-    telegramPollTimeout: 30,
     slack: undefined,
     discord: undefined,
     publicUrl: undefined,

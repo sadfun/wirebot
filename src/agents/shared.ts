@@ -7,6 +7,8 @@
  */
 import { lstat, readdir, readlink, realpath, rm, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { AppConfig } from "../config/env.js";
 import { ensureDirectory, isPathWithin, readFileIfExists } from "../shared/fs.js";
 import type { Logger } from "../shared/logger.js";
 import type { AgentProfile } from "./profiles.js";
@@ -26,6 +28,18 @@ export interface SharedSkill {
   readonly builtIn: boolean;
   /** Its own folder, by its true path. */
   readonly folder: string;
+}
+
+/** Wirebot's own skills come with the image or the source checkout; a compiled binary has none. */
+export function sharedResources({ dataDirectory, skillsDirectory }: AppConfig): SharedResources {
+  const checkout = (): string =>
+    fileURLToPath(new URL("../../capabilities/skills", import.meta.url));
+  return {
+    builtInSkills:
+      skillsDirectory ?? (typeof WIREBOT_COMPILED === "undefined" ? checkout() : undefined),
+    skills: join(dataDirectory, "shared", "skills"),
+    instructions: join(dataDirectory, "shared", "AGENTS.md"),
+  };
 }
 
 /** The skills every agent sees, as `shareWithAgent` links them. */

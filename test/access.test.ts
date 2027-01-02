@@ -37,8 +37,8 @@ function newFolder(): string {
 
 function accessTo(messenger: string, configured: Partial<ConfiguredAccess> = {}): Access {
   const storage = openStorage(newFolder(), logger);
-  const access = { owner: "1", letIn: [], ...configured };
-  return new Access(storage, new WirebotSettingsStore(storage), new Map([[messenger, access]]));
+  const settings = new WirebotSettingsStore(storage);
+  return new Access(messenger, { owner: "1", letIn: [], ...configured }, settings, storage);
 }
 
 const person = (id: string): Known => ({ kind: "person", id, name: `Person ${id}` });
@@ -79,25 +79,26 @@ describe("the configuration", () => {
 });
 
 test("rules count in their own messenger, until the owner takes them back", () => {
-  const access = accessTo("slack", { letIn: [{ kind: "person", id: "fixed" }] });
-  access.letIn("slack", person("2"));
-  access.letIn("slack", person("2"));
-  expect(access.rules("slack")).toHaveLength(1);
-  expect(access.for("slack").has("person", "2")).toBe(true);
-  expect(access.for("slack").has("channel", "2")).toBe(false);
-  expect(access.for("telegram").has("person", "2")).toBe(false);
-  // Whoever is let in is no owner.
-  expect(access.isOwner({ provider: "slack", resource: "user", id: "2" })).toBe(false);
-  expect(access.isOwner({ provider: "telegram", resource: "user", id: "1" })).toBe(false);
-  for (const id of ["2", "fixed"]) access.shutOut("slack", { kind: "person", id });
-  expect(access.for("slack").has("person", "2")).toBe(false);
-  expect(access.for("slack").has("person", "fixed")).toBe(true);
+  const storage = openStorage(newFolder(), logger);
+  const settings = new WirebotSettingsStore(storage);
+  const configured = { owner: "1", letIn: [{ kind: "person", id: "fixed" }] } as const;
+  const access = new Access("slack", configured, settings, storage);
+  const other = new Access("telegram", { owner: "1", letIn: [] }, settings, storage);
+  access.letIn(person("2"));
+  access.letIn(person("2"));
+  expect(access.rules()).toHaveLength(1);
+  expect(access.has("person", "2")).toBe(true);
+  expect(access.has("channel", "2")).toBe(false);
+  expect(other.has("person", "2")).toBe(false);
+  for (const id of ["2", "fixed"]) access.shutOut({ kind: "person", id });
+  expect(access.has("person", "2")).toBe(false);
+  expect(access.has("person", "fixed")).toBe(true);
 });
 
 test("Telegram takes the owner, those let in, and everyone in a group that is let in", async () => {
   const access = accessTo("telegram");
-  access.letIn("telegram", person("2"));
-  access.letIn("telegram", { kind: "chat", id: "-100", name: "Team" });
+  access.letIn(person("2"));
+  access.letIn({ kind: "chat", id: "-100", name: "Team" });
   const received: InboundMessage[] = [];
   const press = mock(async () => {});
   const sendMessage = mock(async (_chat: number, _text: string) => undefined);
@@ -108,7 +109,7 @@ test("Telegram takes the owner, those let in, and everyone in a group that is le
       suggest: async () => [],
     },
     botUsername: "wire_bot",
-    admission: access.for("telegram"),
+    access,
     files: { api: {} as never, apiRoot: "", botToken: "", directory: "" },
     answering: {
       api: { sendMessage },
@@ -138,10 +139,10 @@ test("Telegram takes the owner, those let in, and everyone in a group that is le
   for (const chat of [-200, 3, 3]) expect(await write(3, chat)).toBeUndefined();
   expect(await write(4, -100, true)).toBeUndefined();
   expect(sendMessage.mock.calls).toEqual([[3, notLetInText]]);
-  expect(access.met("telegram")).toMatchObject([{ kind: "person", id: "3", name: "Somebody" }]);
+  expect(access.met()).toMatchObject([{ kind: "person", id: "3", name: "Somebody" }]);
   const button = { data: "q:0123456789abcdef:0", from: { id: 2 } } as CallbackQuery;
   await receiver.press(button);
-  access.shutOut("telegram", person("2"));
+  access.shutOut(person("2"));
   await receiver.press(button);
   expect(press).toHaveBeenCalledTimes(1);
 });
@@ -150,7 +151,7 @@ test("Telegram's own window lets in whom the owner chooses, once, and no one an 
   const access = accessTo("telegram");
   const savePreparedKeyboardButton = mock(async (_user: number, _button: object) => ({ id: "w" }));
   const source = { api: { savePreparedKeyboardButton } } as unknown as FileSource;
-  const directory = new TelegramDirectory(source, access.for("telegram"));
+  const directory = new TelegramDirectory(source, access);
   const ask = async (kind: "person" | "chat"): Promise<number> => {
     expect(await directory.askOwner(kind)).toBe("w");
     const [user, button] = savePreparedKeyboardButton.mock.lastCall ?? [];
@@ -195,8 +196,8 @@ test("Slack asks what someone is to the workspace before a place lets them in", 
   };
   const letIn = async (rule: Subject, channel: string): Promise<readonly string[]> => {
     const access = accessTo("slack");
-    access.letIn("slack", { ...rule, name: "Rule" });
-    const authorization = new SlackAuthorization(access.for("slack"), directory, logger);
+    access.letIn({ ...rule, name: "Rule" });
+    const authorization = new SlackAuthorization(access, directory, logger);
     const ids = ["1", ...Object.keys(people)];
     const answers = await Promise.all(ids.map((id) => authorization.letsIn(id, channel)));
     return ids.filter((_, index) => answers[index]);
@@ -212,29 +213,28 @@ test("Slack asks what someone is to the workspace before a place lets them in", 
 test("Slack applies changes made while it looks up the author of a scheduled run", async () => {
   const access = accessTo("slack");
   const rule = { kind: "channel", id: "C1", name: "Team" } as const;
-  access.letIn("slack", rule);
+  access.letIn(rule);
   const lookup = Promise.withResolvers<SlackStanding>();
   const directory = {
     signedIn: () => ({ id: "T1", name: "Team" }),
     askAbout: () => lookup.promise,
   };
-  const auth = new SlackAuthorization(access.for("slack"), directory, logger);
+  const auth = new SlackAuthorization(access, directory, logger);
   const check = auth.stillLetsIn("U2", "C1");
-  access.shutOut("slack", rule);
+  access.shutOut(rule);
   lookup.resolve({ team_id: "T1" });
   expect(await check).toBe(false);
-  access.letIn("slack", person("U2"));
+  access.letIn(person("U2"));
   expect(await auth.letsIn("U2", "C1")).toBe(true);
 });
 
 test("Discord lets in by server, and by channel with its threads", () => {
   const letIn = (rule: Subject, guildId: string | null, id: string, parentId?: string): boolean => {
     const access = accessTo("discord");
-    access.letIn("discord", { ...rule, name: "Rule" });
+    access.letIn({ ...rule, name: "Rule" });
     const channel = { id, parentId, isThread: () => parentId !== undefined } as unknown as Channel;
-    const admission = access.for("discord");
-    expect(isLetInToDiscord(admission, "1", { guildId, channel })).toBe(true);
-    return isLetInToDiscord(admission, "2", { guildId, channel });
+    expect(isLetInToDiscord(access, "1", { guildId, channel })).toBe(true);
+    return isLetInToDiscord(access, "2", { guildId, channel });
   };
   expect(letIn({ kind: "server", id: "S" }, "S", "C")).toBe(true);
   expect(letIn({ kind: "server", id: "S" }, "other", "C")).toBe(false);
@@ -278,7 +278,7 @@ test("Discord gives a provider's sign-in link in the chat, and Wirebot's own onl
 
 test("the Access page shows names as they are now, and offers only whom it can let in", async () => {
   const access = accessTo("telegram", { letIn: [{ kind: "person", id: "2" }] });
-  access.for("telegram").met({ kind: "chat", id: "-100", name: "Team" });
+  access.note({ kind: "chat", id: "-100", name: "Team" });
   const anna: Known = { ...person("3"), name: "Anna", picture: "data:image/png;base64," };
   const directory = {
     kinds: ["person", "chat"] as const,
@@ -288,8 +288,8 @@ test("the Access page shows names as they are now, and offers only whom it can l
       return id === "3" ? anna : undefined;
     },
   };
-  const channel = { name: "telegram", directory } as unknown as MessagingChannel;
-  const controller = new AccessController(access, [channel], true);
+  const channel = { name: "telegram", access, directory } as unknown as MessagingChannel;
+  const controller = new AccessController([channel], true);
   const team = { kind: "chat", id: "-100", name: "Team" } as const;
   expect(await controller.search("telegram", "")).toMatchObject([anna, team]);
 

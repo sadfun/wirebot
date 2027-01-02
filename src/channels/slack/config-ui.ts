@@ -3,7 +3,7 @@
  * settings screen. It is edited in place: an overview with a button per
  * setting, and a picker per setting whose buttons apply the change.
  */
-import type { SettingsSnapshot } from "../../agents/settings.js";
+import type { AgentSettings, SettingsSnapshot } from "../../agents/settings.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import {
@@ -12,23 +12,20 @@ import {
   findField,
   overviewModel,
   pickerModel,
-  type SettingsAccess,
 } from "../config-fields.js";
 import type { SlackApi, SlackBody } from "./api.js";
 import { buttonRows, label, type SlackButton, section } from "./blocks.js";
 import { escapeSlackEntities } from "./format.js";
 import { cutToBytes, sectionByteLimit } from "./limits.js";
 
-export type { SettingsAccess } from "../config-fields.js";
-
 export const slackConfigActionPrefix = "wirebot_cfg";
 
 export class SlackConfigUi {
   readonly #api: SlackApi;
-  readonly #config: SettingsAccess;
+  readonly #config: AgentSettings;
   readonly #logger: Logger;
 
-  public constructor(api: SlackApi, config: SettingsAccess, logger: Logger) {
+  public constructor(api: SlackApi, config: AgentSettings, logger: Logger) {
     this.#api = api;
     this.#config = config;
     this.#logger = logger;

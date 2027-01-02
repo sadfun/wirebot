@@ -1,5 +1,5 @@
 /** Who is let in to the bot in Slack: its owner, and whom the owner's rules name. */
-import type { Admission } from "../../core/access.js";
+import type { Access } from "../../core/access.js";
 import { trimInsertionOrderedMap } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
@@ -26,13 +26,13 @@ const unknownPerson = new Set<string | undefined>(["user_not_found", "user_not_v
 const standingCacheTtlMs = 10 * 60 * 1_000;
 
 export class SlackAuthorization {
-  readonly #admission: Admission;
+  readonly #access: Access;
   readonly #directory: MembershipDirectory;
   readonly #logger: Logger;
   readonly #standings = new Map<string, Readonly<{ standing: Standing; checkedAt: number }>>();
 
-  public constructor(admission: Admission, directory: MembershipDirectory, logger: Logger) {
-    this.#admission = admission;
+  public constructor(access: Access, directory: MembershipDirectory, logger: Logger) {
+    this.#access = access;
     this.#directory = directory;
     this.#logger = logger;
   }
@@ -49,9 +49,9 @@ export class SlackAuthorization {
 
   /** A channel includes local guests. The whole workspace only includes full members. */
   public async stillLetsIn(userId: string, channel: string): Promise<boolean> {
-    const person = () => this.isOwner(userId) || this.#admission.has("person", userId);
-    const inChannel = () => !isDirectChat(channel) && this.#admission.has("channel", channel);
-    const inWorkspace = () => this.#admission.has("workspace", this.#directory.signedIn().id);
+    const person = () => this.isOwner(userId) || this.#access.has("person", userId);
+    const inChannel = () => !isDirectChat(channel) && this.#access.has("channel", channel);
+    const inWorkspace = () => this.#access.has("workspace", this.#directory.signedIn().id);
     if (person()) return true;
     if (!inChannel() && !inWorkspace()) return false;
     // The owner can change any of the three rules while Slack answers.
@@ -64,7 +64,7 @@ export class SlackAuthorization {
   }
 
   public isOwner(userId: string): boolean {
-    return this.#admission.owner === userId;
+    return this.#access.owner === userId;
   }
 
   private async standing(userId: string): Promise<Standing> {

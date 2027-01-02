@@ -3,9 +3,9 @@
  * signed in, without connecting a messenger. It proves the agents' adapters
  * run where Wirebot is installed.
  */
+import { Agents } from "../agents/registry.js";
 import { loadAppConfig } from "../config/env.js";
 import { accountSummary } from "../core/sign-in.js";
-import { createAgents } from "../index.js";
 import { errorMessage } from "../shared/errors.js";
 import { Logger } from "../shared/logger.js";
 import { closeOwnMemory } from "../shared/own-memory.js";
@@ -14,7 +14,7 @@ export async function checkAgents(): Promise<number> {
   const config = loadAppConfig();
   if (config.container) closeOwnMemory();
   // No messenger is connected, so the agents are given none of their APIs.
-  const agents = await createAgents(config, new Logger("warn", { service: "wirebot" }), {});
+  const agents = await Agents.create(config, {}, new Logger("warn", { service: "wirebot" }));
   try {
     const results = await Promise.all(
       agents.list().map(async (agent) => {

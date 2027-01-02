@@ -42,32 +42,35 @@ const searchTimeoutMs = 20_000;
 const lookUpTimeoutMs = 4_000;
 const knownForMs = 10 * 60_000;
 
+interface Messenger {
+  readonly access: Access;
+  readonly directory: Directory;
+}
+
 export class AccessController {
-  readonly #access: Access;
-  readonly #directories: ReadonlyMap<string, Directory>;
+  readonly #messengers: ReadonlyMap<string, Messenger>;
   readonly #isolated: boolean;
   readonly #lookUps = new Map<string, () => Promise<Known | undefined>>();
 
-  public constructor(access: Access, channels: readonly MessagingChannel[], isolated: boolean) {
-    this.#access = access;
+  public constructor(channels: readonly MessagingChannel[], isolated: boolean) {
     this.#isolated = isolated;
-    this.#directories = new Map(
-      channels.flatMap(({ name, directory }) =>
-        directory === undefined ? [] : [[name, directory]],
+    this.#messengers = new Map(
+      channels.flatMap(({ name, access, directory }) =>
+        access === undefined || directory === undefined ? [] : [[name, { access, directory }]],
       ),
     );
   }
 
   public async view(): Promise<AccessView> {
-    const view = async ([messenger, { kinds }]: [string, Directory]): Promise<MessengerAccess> => {
-      const owner = this.#access.ownerOf(messenger);
-      const fixed = this.#access.configured(messenger);
-      const rules = this.#access
-        .rules(messenger)
-        .filter((rule) => !fixed.some((other) => isSame(rule, other)));
+    const view = async ([messenger, { access, directory }]: [
+      string,
+      Messenger,
+    ]): Promise<MessengerAccess> => {
+      const { owner, fixed } = access;
+      const rules = access.rules().filter((rule) => !fixed.some((other) => isSame(rule, other)));
       return {
         messenger,
-        kinds,
+        kinds: directory.kinds,
         owner:
           owner === undefined
             ? undefined
@@ -78,27 +81,27 @@ export class AccessController {
         ]),
       };
     };
-    const messengers = await Promise.all([...this.#directories].map(view));
+    const messengers = await Promise.all([...this.#messengers].map(view));
     return { isolated: this.#isolated, messengers };
   }
 
   public async search(messenger: string, words: string): Promise<readonly Known[]> {
-    const owner = this.#access.ownerOf(messenger);
+    const { access, directory } = this.messenger(messenger);
     const candidates = (people: readonly Known[]): Known[] => {
-      const rules = this.#access.rules(messenger);
+      const rules = access.rules();
       const result: Known[] = [];
       for (const known of people) {
-        if (known.kind === "person" && known.id === owner) continue;
-        if (this.#access.has(messenger, known, rules)) continue;
+        if (known.kind === "person" && known.id === access.owner) continue;
+        if (access.has(known.kind, known.id, rules)) continue;
         if (!result.some((other) => isSame(known, other))) result.push(known);
         if (result.length === shownAtOnce) break;
       }
       return result;
     };
-    const met = candidates(matching(this.#access.met(messenger), words));
+    const met = candidates(matching(access.met(), words));
     const [found, lately] = await Promise.all([
       withTimeout(
-        this.directory(messenger).search(words.trim()),
+        directory.search(words.trim()),
         searchTimeoutMs,
         "The messenger is still listing its people and channels. Try again in a minute.",
       ).catch((error: unknown) => {
@@ -111,30 +114,31 @@ export class AccessController {
 
   public letIn(input: unknown): void {
     const { messenger, ...known } = ruleSchema.parse(input);
-    if (!this.directory(messenger).kinds.includes(known.kind) || known.id === "*") {
+    const { access, directory } = this.messenger(messenger);
+    if (!directory.kinds.includes(known.kind) || known.id === "*") {
       throw new BridgeError(`There is no ${known.kind} to let in there.`, "INVALID_ACCESS_RULE");
     }
-    this.#access.letIn(messenger, known);
+    access.letIn(known);
   }
 
   public shutOut(input: unknown): void {
     const { messenger, ...known } = ruleSchema.parse(input);
-    this.#access.shutOut(messenger, known);
+    this.messenger(messenger).access.shutOut(known);
   }
 
   /** What opens the messenger's own window, where the owner chooses whom to let in. */
   public async ask(input: unknown): Promise<string> {
     const { messenger, kind } = askSchema.parse(input);
-    const directory = this.directory(messenger);
+    const { directory } = this.messenger(messenger);
     if (directory.askOwner === undefined || !directory.kinds.includes(kind)) {
       throw new BridgeError(`${messenger} has no window to choose in.`, "INVALID_ACCESS_RULE");
     }
     return await directory.askOwner(kind);
   }
 
-  private directory(messenger: string): Directory {
-    const directory = this.#directories.get(messenger);
-    if (directory !== undefined) return directory;
+  private messenger(name: string): Messenger {
+    const messenger = this.#messengers.get(name);
+    if (messenger !== undefined) return messenger;
     throw new BridgeError("Wirebot has no bot in this messenger.", "INVALID_ACCESS_RULE");
   }
 
@@ -146,7 +150,7 @@ export class AccessController {
     const key = `${messenger} ${kind} ${id}`;
     const lookUp =
       this.#lookUps.get(key) ??
-      kept(knownForMs, async () => await this.directory(messenger).lookUp({ kind, id }));
+      kept(knownForMs, async () => await this.messenger(messenger).directory.lookUp({ kind, id }));
     this.#lookUps.set(key, lookUp);
     trimInsertionOrderedMap(this.#lookUps, 1_000);
     const known = await withTimeout(lookUp(), lookUpTimeoutMs, "Too slow").catch(() => undefined);

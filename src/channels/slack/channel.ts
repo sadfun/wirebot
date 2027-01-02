@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { SocketModeClient } from "@slack/socket-mode";
 import { LogLevel, type WebClient } from "@slack/web-api";
 import type { SlackConfig } from "../../config/env.js";
-import type { Admission } from "../../core/access.js";
+import type { Access } from "../../core/access.js";
 import type {
   InboundCommand,
   InboundMessage,
@@ -28,10 +28,11 @@ import { decodeCommandAction } from "../command-actions.js";
 import { untilAnswered } from "../connect.js";
 import type { Decide, Journal } from "../journal.js";
 import { idList } from "../native-ids.js";
+import type { ChannelParts } from "../parts.js";
 import { isRefusal, type SlackApi, type SlackPlace, slackWebClient, webSlackApi } from "./api.js";
 import { SlackAuthorization } from "./authorization.js";
 import { mentionedCommandRefusal, parseSlashCommand, slashCommandRefusal } from "./commands.js";
-import { type SettingsAccess, SlackConfigUi, slackConfigActionPrefix } from "./config-ui.js";
+import { SlackConfigUi, slackConfigActionPrefix } from "./config-ui.js";
 import { SlackDirectory } from "./directory.js";
 import { rememberedEvents, SlackEnvelopes, type SlackSlashCommandPayload } from "./envelopes.js";
 import { escapeSlackEntities } from "./format.js";
@@ -67,6 +68,7 @@ export class SlackChannel implements MessagingChannel {
   readonly #web: WebClient;
   readonly #socket: SocketModeClient;
   readonly #api: SlackApi;
+  public readonly access: Access;
   public readonly directory: SlackDirectory;
   readonly #authorization: SlackAuthorization;
   readonly #questions: SlackQuestions;
@@ -85,18 +87,15 @@ export class SlackChannel implements MessagingChannel {
 
   public constructor(
     config: SlackConfig,
-    admission: Admission,
-    attachmentDirectory: string,
-    journal: Journal,
-    logger: Logger,
-    configAccess?: SettingsAccess,
+    { access, attachmentDirectory, journal, logger, chatSettings }: ChannelParts,
   ) {
+    this.access = access;
     this.#journal = journal;
     this.#logger = logger;
     this.#web = slackWebClient(config.botToken);
     this.#api = webSlackApi(this.#web);
     this.directory = new SlackDirectory(this.#web, logger);
-    this.#authorization = new SlackAuthorization(admission, this.directory, logger);
+    this.#authorization = new SlackAuthorization(access, this.directory, logger);
     this.#questions = new SlackQuestions(this.#api, logger);
     this.#inbound = new SlackInbound({
       api: this.#api,
@@ -108,9 +107,9 @@ export class SlackChannel implements MessagingChannel {
       logger,
     });
     this.#configUi =
-      configAccess === undefined
+      chatSettings === undefined
         ? undefined
-        : new SlackConfigUi(this.#api, configAccess, logger.child({ component: "slack-config" }));
+        : new SlackConfigUi(this.#api, chatSettings, logger.child({ component: "slack-config" }));
     this.#socket = new SocketModeClient({ appToken: config.appToken, logLevel: LogLevel.ERROR });
     const envelopes = new SlackEnvelopes(
       journal,
