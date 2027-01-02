@@ -7,6 +7,7 @@
 import type { LostFile, OutboundAttachment } from "../core/channel.js";
 import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
+import { formatBytes } from "../shared/text.js";
 import { splitMarkdown } from "./markdown.js";
 
 export interface ReplyParts {
@@ -85,6 +86,8 @@ export async function postReply(
       if (!alone || !(await goes("", [file]))) lostFiles.push({ filename: file.filename });
     }
   }
+  // One that was lost whole is for whoever gave it to tell of.
+  if (!isPosted && lostTexts > 0) throw failure;
   const notice = lossNotice(lostTexts, lostFiles);
   if (notice.length > 0) await goes(notice.join("\n"), []);
   if (!isPosted) throw failure;
@@ -101,6 +104,14 @@ export function lossNotice(texts: number, files: readonly LostFile[]): readonly 
       return `⚠️ Could not attach ${names}${reason === undefined ? "" : `: ${reason}`}.`;
     }),
   ];
+}
+
+/** Why a file cannot go where those of up to `limit` bytes can; undefined when it can. */
+export function problemOfSize(size: number, limit: number): string | undefined {
+  if (size === 0) return "it is empty";
+  return size > limit
+    ? `it is ${formatBytes(size)}, over the ${formatBytes(limit)} limit here`
+    : undefined;
 }
 
 /** The files in the order they came, as many to a message as it takes. */

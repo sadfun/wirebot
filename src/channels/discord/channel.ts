@@ -217,12 +217,14 @@ export class DiscordChannel implements MessagingChannel {
     return channelId === undefined ? undefined : idList([["channel_id", channelId]]);
   }
 
+  /**
+   * The client is left as it is until the process ends. Without it nothing can
+   * be said any more in a chat, and what is written to the bot meanwhile would
+   * be lost: Discord keeps nothing for when it is back.
+   */
   public async stop(): Promise<void> {
-    const inbox = this.#inbox;
-    this.#inbox = undefined;
-    await inbox?.settled();
+    await this.#inbox?.settled();
     await this.#questions.closeAll();
-    await this.#client.destroy();
     this.#dispatches.settle();
     await this.#journal.settled();
   }

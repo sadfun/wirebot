@@ -217,8 +217,8 @@ function refusal(error: unknown): Response {
     return json({ error: "Invalid request", issues }, 400);
   }
   if (!(error instanceof BridgeError)) return json({ error: "Internal server error" }, 500);
-  const { message, code = "" } = error;
-  const status = errorStatus[code] ?? 422;
+  const { message, code } = error;
+  const status = errorStatus[code ?? ""] ?? 422;
   return json(
     { error: message, code },
     status,

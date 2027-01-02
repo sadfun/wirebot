@@ -188,7 +188,9 @@ export class ReplyView {
     } catch (error) {
       this.#context.logger.error("Could not deliver a reply", error);
       const failure = errorMessage(error);
-      await this.#stream.complete(this.errorText(failure)).catch(() => undefined);
+      await this.#stream
+        .complete(`⚠️ The reply could not be delivered: ${failure}`)
+        .catch(() => undefined);
       return this.settled({ ended: "failed", failure, text });
     } finally {
       void this.dispose();
@@ -370,14 +372,10 @@ export class ReplyView {
 
   private failureText(error: Error): string {
     const isStopping = error instanceof BridgeError && error.code === "STOPPED";
-    if (!isStopping) return this.errorText(error.message);
+    if (!isStopping) return `${this.#context.agentName} error: ${error.message}`;
     // A guest's work goes on nowhere.
     const goesOn = this.invocation.owner !== undefined;
     return goesOn ? `${error.message} This goes on once it runs again.` : error.message;
-  }
-
-  private errorText(message: string): string {
-    return `${this.#context.agentName} error: ${message}`;
   }
 }
 
