@@ -69,6 +69,8 @@ describe("Browser HTTP app", () => {
     const logout = await call("logout", headers);
     expect(logout.headers.get("set-cookie")).toContain("Max-Age=0");
     expect((await call("settings", headers)).status).toBe(401);
+    // A page of an older version, which asks by GET, is sent to sign in as well.
+    expect((await request("/api/settings", { headers })).status).toBe(401);
   });
 
   test("rejects CSRF, simple cross-origin requests, and unauthorized users", async () => {

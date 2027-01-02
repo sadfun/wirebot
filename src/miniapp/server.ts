@@ -113,7 +113,6 @@ export class MiniAppServer {
     if (path === "/healthz") return json({ ok: true, busy: controller.busy });
     if (!path.startsWith("/api/")) return this.file(request.method, path);
 
-    if (request.method !== "POST") return methodNotAllowed("POST");
     const name = path.slice("/api/".length);
     if (name === "login") {
       requireOwnPage(request);
@@ -128,7 +127,9 @@ export class MiniAppServer {
       return json(null, 200, sessionCookie("", 0));
     }
     const person = this.authenticate(request);
-    // After the sign-in, so that nobody else learns which calls there are.
+    // After the sign-in, so that nobody else learns which calls there are, and a
+    // page of an older version, left open over an update, is sent to sign in again.
+    if (request.method !== "POST") return methodNotAllowed("POST");
     const call = this.#calls.get(name);
     if (call === undefined) return json({ error: "Not found" }, 404);
     return json(await call(person, await inputOf(request)));
