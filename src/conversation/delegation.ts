@@ -840,7 +840,6 @@ export class Delegations {
     if (task === undefined || task.from.chat !== from.origin.conversationKey) {
       throw new BridgeError(
         `There is no task ${id} handed over in this chat. task_status without an id lists those there are.`,
-        "UNKNOWN_TASK",
       );
     }
     return task;
@@ -870,7 +869,6 @@ export class Delegations {
     if (this.modesFor(from, agent, offered)?.exceeds(String(mode)) !== true) return;
     throw new BridgeError(
       `Task ${task.id} runs in the mode ${String(mode)}, which allows more than yours. Hand the work over as a new task.`,
-      "MODE_TOO_WIDE",
     );
   }
 
@@ -883,7 +881,6 @@ export class Delegations {
     );
     throw new BridgeError(
       `${agent.name} isn't signed in. The person can sign in with ${command} in a private chat with the bot.`,
-      "NOT_SIGNED_IN",
     );
   }
 
@@ -938,14 +935,12 @@ export class Delegations {
     if (chat === undefined) {
       throw new BridgeError(
         `${id} is no chat id of ${connectorDisplayName(connector)}, so the task did not start. Give one as its API names it: the ids of this chat come with each message.`,
-        "UNKNOWN_CHAT",
       );
     }
     const opened = await this.#options.chats.openBeside(chat.key, chat.target, owner, title);
     if (opened !== undefined) return opened;
     throw new BridgeError(
       `Wirebot could not open a topic or a thread in ${id}, so the task did not start. Telegram has them in a group with topics where the bot may manage them, and in the person's private chat once topics are on for the bot in BotFather; Slack and Discord have them in channels, not in direct messages. Tell the person, or hand the task over without start_in_chat.`,
-      "NO_ROOM",
     );
   }
 
@@ -975,7 +970,7 @@ function ownerOf(from: LiveSession): ProviderReference {
 
 function refuseStopped(signal: AbortSignal): void {
   if (!signal.aborted) return;
-  throw new BridgeError("The task was stopped before it began.", "INTERRUPTED");
+  throw new BridgeError("The task was stopped before it began.");
 }
 
 /** Whether a chat is a task's and the person the one it works for, not another in its chat. */

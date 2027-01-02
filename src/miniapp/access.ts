@@ -105,7 +105,7 @@ export class AccessController {
         searchTimeoutMs,
         "The messenger is still listing its people and channels. Try again in a minute.",
       ).catch((error: unknown) => {
-        throw new BridgeError(`Could not search: ${errorMessage(error)}`, "SEARCH_FAILED");
+        throw new BridgeError(`Could not search: ${errorMessage(error)}`);
       }),
       Promise.all(met.map(async (known) => await this.known(messenger, known))),
     ]);
@@ -116,7 +116,7 @@ export class AccessController {
     const { messenger, ...known } = ruleSchema.parse(input);
     const { access, directory } = this.messenger(messenger);
     if (!directory.kinds.includes(known.kind) || known.id === "*") {
-      throw new BridgeError(`There is no ${known.kind} to let in there.`, "INVALID_ACCESS_RULE");
+      throw new BridgeError(`There is no ${known.kind} to let in there.`);
     }
     access.letIn(known);
   }
@@ -131,7 +131,7 @@ export class AccessController {
     const { messenger, kind } = askSchema.parse(input);
     const { directory } = this.messenger(messenger);
     if (directory.askOwner === undefined || !directory.kinds.includes(kind)) {
-      throw new BridgeError(`${messenger} has no window to choose in.`, "INVALID_ACCESS_RULE");
+      throw new BridgeError(`${messenger} has no window to choose in.`);
     }
     return await directory.askOwner(kind);
   }
@@ -139,7 +139,7 @@ export class AccessController {
   private messenger(name: string): Messenger {
     const messenger = this.#messengers.get(name);
     if (messenger !== undefined) return messenger;
-    throw new BridgeError("Wirebot has no bot in this messenger.", "INVALID_ACCESS_RULE");
+    throw new BridgeError("Wirebot has no bot in this messenger.");
   }
 
   /** A rule's subject as the messenger shows them now, or as they were called when it was made. */

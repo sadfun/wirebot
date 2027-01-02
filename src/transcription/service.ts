@@ -55,10 +55,7 @@ export class ChatGptVoiceTranscriber implements VoiceTranscriber {
       ({ status, body } = await upload(path, await this.tokens()));
     }
     if (status !== "200") {
-      throw new BridgeError(
-        `Voice transcription failed with HTTP ${status}`,
-        "TRANSCRIPTION_HTTP_ERROR",
-      );
+      throw new BridgeError(`Voice transcription failed with HTTP ${status}`);
     }
 
     let transcript: string;
@@ -72,7 +69,7 @@ export class ChatGptVoiceTranscriber implements VoiceTranscriber {
       );
     }
     if (transcript.length === 0) {
-      throw new BridgeError("No speech was detected in the voice message", "TRANSCRIPTION_EMPTY");
+      throw new BridgeError("No speech was detected in the voice message");
     }
     return transcript;
   }
@@ -152,20 +149,16 @@ async function upload(
   } catch (error) {
     const { code, signal, stderr = "" } = error as ExecFileException;
     if (code === "ENOENT") {
-      throw new BridgeError(
-        "This deployment has no curl-impersonate transcription transport",
-        "TRANSCRIPTION_UNAVAILABLE",
-      );
+      throw new BridgeError("This deployment has no curl-impersonate transcription transport");
     }
     throw new BridgeError(
       `Voice transcription transport exited with ${signal ?? code}: ${stderr.trim().slice(0, 500)}`,
-      "TRANSCRIPTION_TRANSPORT_FAILED",
     );
   }
 }
 
 /** Curl reads a quoted value of its configuration and of a form alike. */
 function quoted(value: string): string {
-  if (/[\r\n]/u.test(value)) throw new BridgeError("Invalid value for curl", "INVALID_CURL_VALUE");
+  if (/[\r\n]/u.test(value)) throw new BridgeError("Invalid value for curl");
   return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 }

@@ -161,7 +161,6 @@ export function wasStopped(error: unknown): boolean {
 export function chatBusy(): BridgeError {
   return new BridgeError(
     "Something still runs in this chat. Wait until it ends, or stop it, and try again.",
-    "CONVERSATION_BUSY",
   );
 }
 
@@ -320,7 +319,7 @@ export class Conversations {
 
   public defaultAgent(): string {
     const agent = this.#agents.starting(this.#settings().defaultAgent);
-    if (agent === undefined) throw new BridgeError("Wirebot runs no providers.", "NO_AGENTS");
+    if (agent === undefined) throw new BridgeError("Wirebot runs no providers.");
     return agent.id;
   }
 
@@ -700,7 +699,7 @@ export class Conversations {
       const blocks = await promptBlocks(work.said.text, [], work.context);
       // Checked with nothing awaited before the prompt: once sent, a stop cancels the session's work.
       if (opening.signal.aborted) {
-        throw new BridgeError("The task was stopped before it began.", "INTERRUPTED");
+        throw new BridgeError("The task was stopped before it began.");
       }
       return await this.dispatch(
         session,
@@ -711,7 +710,7 @@ export class Conversations {
     try {
       const sent = await this.#lanes.run(key, start);
       if (session === undefined || !(await sent.taken)) {
-        throw new BridgeError("The task was stopped before it began.", "INTERRUPTED");
+        throw new BridgeError("The task was stopped before it began.");
       }
       return session;
     } catch (error) {
@@ -803,10 +802,7 @@ export class Conversations {
   /** Refuse what a session's work asks for while a restart waits for that work: waiting for it would hang both. */
   private refuseWhileRestarting(): void {
     if (this.#restart === undefined && !this.#stopping) return;
-    throw new BridgeError(
-      "The agents are restarting. Hand the task over once they are back.",
-      "RESTARTING",
-    );
+    throw new BridgeError("The agents are restarting. Hand the task over once they are back.");
   }
 
   /**
@@ -876,7 +872,6 @@ export class Conversations {
     if (current !== undefined && (agent === undefined || agent === current.agent)) return current;
     throw new BridgeError(
       "There is no session to go on in: the agent had not begun, is no longer run, or the chat has moved to another. Begin the work anew.",
-      "NO_SESSION",
     );
   }
 
@@ -1223,7 +1218,7 @@ export class Conversations {
     prompt: Prompt,
     invocation: Invocation,
   ): Promise<FinishedReply> {
-    const busy = new BridgeError("The session was busy.", "SESSION_BUSY");
+    const busy = new BridgeError("The session was busy.");
     if (session.busy) throw busy;
     const sent = await this.submit(session, prompt, invocation);
     await sent.taken;
@@ -1325,7 +1320,6 @@ function refuseUntaken(session: LiveSession, options: Readonly<Record<string, Op
       option === undefined
         ? `${agent.name} has no option ${name}. The agents tool lists its options.`
         : `${agent.name} did not take the mode ${String(value)}.`,
-      "OPTION_NOT_TAKEN",
     );
   }
 }

@@ -67,7 +67,7 @@ export class QuickTunnel {
    */
   public async start(): Promise<string | undefined> {
     if (this.#running !== undefined) {
-      throw new BridgeError("Quick tunnel is already started", "TUNNEL_ALREADY_STARTED");
+      throw new BridgeError("Quick tunnel is already started");
     }
     const first = Promise.withResolvers<string | undefined>();
     this.#running = this.keepOpen(first.resolve).finally(() => first.resolve(undefined));

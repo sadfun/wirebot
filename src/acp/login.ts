@@ -111,7 +111,7 @@ async function terminalLogin(
   }).finally(() => pasting.abort());
   await relayed;
   if (exitCode !== 0) {
-    throw new BridgeError(lastLine(output) ?? `${agent.name} sign-in failed.`, "LOGIN_FAILED");
+    throw new BridgeError(lastLine(output) ?? `${agent.name} sign-in failed.`);
   }
 }
 

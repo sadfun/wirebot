@@ -144,7 +144,6 @@ export class Agents {
     if (this.#container) return `${provider}${readOnlyMark}`;
     throw new BridgeError(
       "Read-only works in Wirebot's Docker image alone. Here, choose one of the provider's own modes.",
-      "NO_READ_ONLY",
     );
   }
 
@@ -231,7 +230,7 @@ export class Agents {
   private entry(id: string): Entry {
     const entry = this.#entries.get(id);
     if (entry === undefined) {
-      throw new BridgeError(`Wirebot does not run a provider named ${id}.`, "UNKNOWN_AGENT");
+      throw new BridgeError(`Wirebot does not run a provider named ${id}.`);
     }
     return entry;
   }
@@ -243,10 +242,7 @@ function selectProfiles(enabled: readonly string[] | undefined): readonly AgentP
     const profile = agentProfiles.find((candidate) => candidate.id === id);
     if (profile === undefined) {
       const known = agentProfiles.map((candidate) => candidate.id).join(", ");
-      throw new BridgeError(
-        `WIREBOT_AGENTS names an unknown provider: ${id} (known: ${known}).`,
-        "UNKNOWN_AGENT",
-      );
+      throw new BridgeError(`WIREBOT_AGENTS names an unknown provider: ${id} (known: ${known}).`);
     }
     return profile;
   });

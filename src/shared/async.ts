@@ -7,7 +7,7 @@ export async function withTimeout<T>(
 ): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new BridgeError(message, "TIMEOUT")), timeoutMs);
+    timer = setTimeout(() => reject(new BridgeError(message)), timeoutMs);
     timer.unref();
   });
 

@@ -77,7 +77,7 @@ export class AgentSettings {
   public async set(key: string, value: string | undefined): Promise<void> {
     if (key === agentField) {
       if (value !== undefined && this.#agents.find(value) === undefined) {
-        throw new BridgeError(`There is no provider ${value}.`, "UNKNOWN_AGENT");
+        throw new BridgeError(`There is no provider ${value}.`);
       }
       this.#store.update((settings) => ({ ...settings, defaultAgent: value ?? null }));
       return;
@@ -86,11 +86,11 @@ export class AgentSettings {
     const { configOptions: options } = await this.#agents.get(agentId).sessionSetup();
     const option = options.filter(isKnown).find((candidate) => candidate.configId === configId);
     if (option === undefined) {
-      throw new BridgeError(`There is no setting ${key}.`, "UNKNOWN_SETTING");
+      throw new BridgeError(`There is no setting ${key}.`);
     }
     const parsed = value === undefined ? undefined : parse(option, value);
     if (parsed !== undefined && !offers(option, parsed)) {
-      throw new BridgeError(`${option.name} has no value ${value}.`, "UNKNOWN_VALUE");
+      throw new BridgeError(`${option.name} has no value ${value}.`);
     }
     // The agent's own default is no choice: picked, it goes on following the agent's default.
     const chosen = parsed === option.currentValue ? undefined : parsed;

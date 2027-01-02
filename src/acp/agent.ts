@@ -298,7 +298,7 @@ export class AcpAgent {
     operation: () => Promise<T>,
   ): Promise<T> {
     if (this.#requestElicitation !== undefined) {
-      throw new BridgeError(`${this.name} is already waiting on a sign-in.`, "LOGIN_IN_PROGRESS");
+      throw new BridgeError(`${this.name} is already waiting on a sign-in.`);
     }
     this.#requestElicitation = handler;
     try {
@@ -367,7 +367,7 @@ export class AcpAgent {
       });
     });
     if (child.stdin === null || child.stdout === null) {
-      throw new BridgeError(`${this.name} could not be started.`, "AGENT_START_FAILED");
+      throw new BridgeError(`${this.name} could not be started.`);
     }
     const stream = ndJsonStream(
       Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,

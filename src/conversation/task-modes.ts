@@ -76,12 +76,10 @@ export function usableModes(request: ModeRequest): UsableModes | undefined {
       if (allowed.length === 0) {
         throw new BridgeError(
           `${agent.name} has no mode here that allows no more than yours, ${String(own)}, so ${giver.name} ${offersReadOnly ? "can hand it a task with read_only alone" : "cannot hand it a task"}.`,
-          "MODE_TOO_WIDE",
         );
       }
       throw new BridgeError(
         `${agent.name} cannot take a task in the mode ${String(wanted)}: it has no such mode that works here, or it allows more than yours, ${String(own)}. It can take one in: ${allowed.join(", ")}.`,
-        "MODE_TOO_WIDE",
       );
     },
   };
