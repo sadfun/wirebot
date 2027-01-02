@@ -265,6 +265,7 @@ parse_args() {
         set -- "$arg_name" "$arg_value" "$@"
         ;;
     esac
+    arg_key='' # of the setting whose value comes next
     case $1 in
       -y | --yes | --non-interactive) AUTO=1 ;;
       --no-auto-update) AUTO_UPDATE=0 ;;
@@ -274,32 +275,28 @@ parse_args() {
         usage
         exit 0
         ;;
-      --dir | --image | --public-url | --codex-api-key | --anthropic-api-key | --telegram-token | \
-        --telegram-user-ids | --slack-bot-token | --slack-app-token | --slack-user-ids | \
-        --discord-token | --discord-user-ids | --telegram-owner-id | --slack-owner-id | --discord-owner-id)
-        [ $# -ge 2 ] || die "$1 needs a value."
-        # shellcheck disable=SC2034 # the API keys reach .env through $MANAGED
-        case $1 in
-          --dir) DIR=$2 ;;
-          --image) IMAGE=$2 ;;
-          --public-url) PUBLIC_URL=$2 ;;
-          --codex-api-key) CODEX_API_KEY=$2 ;;
-          --anthropic-api-key) ANTHROPIC_API_KEY=$2 ;;
-          --telegram-token) TELEGRAM_BOT_TOKEN=$2 ;;
-          --telegram-owner-id) TELEGRAM_OWNER_ID=$2 ;;
-          --telegram-user-ids) TELEGRAM_ALLOWED_USER_IDS=$2 ;;
-          --slack-bot-token) SLACK_BOT_TOKEN=$2 ;;
-          --slack-app-token) SLACK_APP_TOKEN=$2 ;;
-          --slack-owner-id) SLACK_OWNER_ID=$2 ;;
-          --slack-user-ids) SLACK_ALLOWED_USER_IDS=$2 ;;
-          --discord-token) DISCORD_BOT_TOKEN=$2 ;;
-          --discord-owner-id) DISCORD_OWNER_ID=$2 ;;
-          --discord-user-ids) DISCORD_ALLOWED_USER_IDS=$2 ;;
-        esac
-        shift
-        ;;
+      --dir) arg_key=DIR ;;
+      --image) arg_key=IMAGE ;;
+      --public-url) arg_key=PUBLIC_URL ;;
+      --codex-api-key) arg_key=CODEX_API_KEY ;;
+      --anthropic-api-key) arg_key=ANTHROPIC_API_KEY ;;
+      --telegram-token) arg_key=TELEGRAM_BOT_TOKEN ;;
+      --telegram-owner-id) arg_key=TELEGRAM_OWNER_ID ;;
+      --telegram-user-ids) arg_key=TELEGRAM_ALLOWED_USER_IDS ;;
+      --slack-bot-token) arg_key=SLACK_BOT_TOKEN ;;
+      --slack-app-token) arg_key=SLACK_APP_TOKEN ;;
+      --slack-owner-id) arg_key=SLACK_OWNER_ID ;;
+      --slack-user-ids) arg_key=SLACK_ALLOWED_USER_IDS ;;
+      --discord-token) arg_key=DISCORD_BOT_TOKEN ;;
+      --discord-owner-id) arg_key=DISCORD_OWNER_ID ;;
+      --discord-user-ids) arg_key=DISCORD_ALLOWED_USER_IDS ;;
       *) die "Unknown option: $1 (see --help)" ;;
     esac
+    if [ -n "$arg_key" ]; then
+      [ $# -ge 2 ] || die "$1 needs a value."
+      eval "$arg_key=\$2"
+      shift
+    fi
     shift
   done
 }
