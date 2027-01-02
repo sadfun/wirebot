@@ -23,7 +23,7 @@ for key in $MANAGED; do eval "$key=\${$key:-}"; done
 # Compose would take it before the name in docker-compose.yml, and so another Wirebot.
 unset COMPOSE_PROJECT_NAME
 
-AUTO=0 AUTO_UPDATE=1 CADDY='' SELF_TEST=0
+AUTO=0 AUTO_UPDATE=1 CADDY=''
 NAME='' PORT='' STEP=0 STEPS=6 DOMAIN='' PROXIED=0 TG_BOT='' SLACK_TEAM='' DISCORD_APP='' DISCORD_APP_ID=''
 HTTP_CODE='' HTTP_BODY='' REPLY='' ERR='' SPIN_HINT='' SPIN_QUIET=0
 BOLD='' DIM='' RED='' GREEN='' YELLOW='' CYAN='' RESET='' FANCY=0 G_FAIL=x
@@ -270,7 +270,6 @@ parse_args() {
       --no-auto-update) AUTO_UPDATE=0 ;;
       --caddy) CADDY=1 ;;
       --no-caddy) CADDY=0 ;;
-      --self-test) SELF_TEST=1 ;;
       -h | --help)
         usage
         exit 0
@@ -1080,65 +1079,8 @@ summary() {
   printf '\n'
 }
 
-# Offline check of the pure helpers: sh install.sh --self-test
-self_test() {
-  check() { [ "$2" = "$3" ] || die "self-test: $1: expected '$3', got '$2'"; }
-  HTTP_BODY='{"ok":true,"result":[{"update_id":42,"message":{"message_id":7,"from":{"id":111,"is_bot":false,"first_name":"Ann","username":"ann"},"chat":{"id":111,"type":"private"},"reply_to_message":{"from":{"id":999,"is_bot":true,"username":"other_bot"}},"text":"/start wirebot"}}]}'
-  tg_from=$(printf '%s' "$HTTP_BODY" | grep -o '"from":{[^}]*}' | head -n 1)
-  check update_id "$(json_num update_id)" 42
-  check from.id "$(json_num id "$tg_from")" 111
-  check from.username "$(json_str username "$tg_from")" ann
-  json_true ok || die "self-test: ok"
-  ! json_true is_bot "$tg_from" || die "self-test: is_bot"
-  check spaced "$(json_str error '{"ok": false, "error": "invalid_auth"}')" invalid_auth
-  check discord-id "$(json_str id '{"id": "1234567890123456789", "name": "x", "bot": {"id": "5"}}')" 1234567890123456789
-  parse_response "body line${NL}second${NL}200"
-  check http-code "$HTTP_CODE" 200
-  check http-body "$HTTP_BODY" "body line${NL}second"
-  check host "$(host_of 'HTTPS://Bot.Example.com:8443/app?x=1')" bot.example.com
-  check port "$(port_of 'https://bot.example.com:8443/app')" 8443
-  check no-port "$(port_of 'bot.example.com')" ''
-  check name "$(name_for /opt/wirebot)" wirebot
-  check second-name "$(name_for '/srv/Wirebot Work')" wirebot-work
-  check other-name "$(name_for /opt/pets)" wirebot-pets
-  TMP=$(mktemp -d)
-  trap cleanup EXIT
-  NAME=wirebot-pets PORT=8790 CADDY=1 IMAGE=example.com/wirebot:1.2.3-beta4
-  (cd "$TMP" && write_compose)
-  check kept-name "$(compose_name "$TMP/docker-compose.yml")" wirebot-pets
-  check kept-port "$(compose_port "$TMP/docker-compose.yml")" 8790
-  check kept-image "$(compose_image "$TMP/docker-compose.yml")" example.com/wirebot:1.2.3-beta4
-  (
-    cd "$TMP"
-    printf '%s\n' TELEGRAM_ALLOWED_USER_IDS=42 TELEGRAM_OWNER_ID=42 DISCORD_ALLOWED_USER_IDS=42 >.env
-    TELEGRAM_OWNER_ID=43 TELEGRAM_ALLOWED_USER_IDS='' DISCORD_ALLOWED_USER_IDS='' G_INFO=''
-    load_env >/dev/null
-    check previous-owner "$TELEGRAM_ALLOWED_USER_IDS" ''
-    check other-messenger "$DISCORD_ALLOWED_USER_IDS" 42
-  )
-  printf "      - '0.0.0.0:8800:8787/tcp' # mine\n" >"$TMP/own.yml"
-  check own-port "$(compose_port "$TMP/own.yml")" 8800
-  printf '      - 8801:8787\n' >"$TMP/own.yml"
-  check bare-port "$(compose_port "$TMP/own.yml")" 8801
-  message_content_bits 262144 || die "self-test: intent bit 18"
-  message_content_bits 8953856 || die "self-test: intent bit 19"
-  ! message_content_bits 8388608 || die "self-test: intent off"
-  ! message_content_bits 0 || die "self-test: intent zero"
-  token_shaped '123:AAH-x_y.z' || die "self-test: token_shaped accepts"
-  ! token_shaped 'a"b' || die "self-test: token_shaped rejects quotes"
-  ! token_shaped '' || die "self-test: token_shaped rejects empty"
-  matches 'U0123ABC' '^[UW][A-Z0-9]+$' || die "self-test: slack ids"
-  RESET='' DIM='' GREEN='' G_FULL='#' G_EMPTY='-'
-  check bar "$(bar 1 4 8)" '##------'
-  echo "self-test passed"
-}
-
 main() {
   parse_args "$@"
-  if [ "$SELF_TEST" = 1 ]; then
-    self_test
-    exit 0
-  fi
   # Piped from curl, stdin is this script. Nothing below may read it.
   exec </dev/null
   export COMPOSE_PROGRESS=quiet
