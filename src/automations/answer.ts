@@ -81,7 +81,7 @@ export class RunMessages {
           .filter(Boolean)
           .join("\n\n"),
         ...(files.length === 0 ? {} : { attachments: files }),
-        actions: [{ label: "Continue this run", command: { name: "continue", args: place.runId } }],
+        action: { label: "Continue this run", command: { name: "continue", args: place.runId } },
       };
       if (signal.aborted) throw runStopped();
       const lost = await this.publish(place.target, message);

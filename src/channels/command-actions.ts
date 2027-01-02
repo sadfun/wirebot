@@ -1,26 +1,16 @@
 /**
- * Shared `tx:<name>:<args>` codec for command action buttons. The payload
- * rides in each channel's opaque button value (Telegram callback data, Slack
- * button value, Discord custom_id); channel-specific size limits stay at the
- * call sites.
+ * A command as a button carries it, `tx:<name>:<args>`: in Telegram's callback
+ * data, a Slack button's value and a Discord button's custom_id. Wirebot's own
+ * are `stop` and `continue` with a run's id, which fit Telegram's 64 bytes,
+ * the least of the three.
  */
-export function encodeCommandAction(name: string, args: string): string {
-  // The decoder's single-line regex is the contract: reject names it would
-  // not match and control characters that would break the round-trip.
-  if (
-    !/^[a-z][a-z0-9_]*$/u.test(name) ||
-    [...args].some((character) => character.charCodeAt(0) < 32)
-  ) {
-    throw new Error("Provider command action is not safe for a button payload");
-  }
+import type { InboundCommand } from "../core/channel.js";
+
+export function encodeCommandAction({ name, args }: InboundCommand): string {
   return `tx:${name}:${args}`;
 }
 
-export function decodeCommandAction(
-  value: string,
-): Readonly<{ name: string; args: string }> | undefined {
-  const match = /^tx:([a-z][a-z0-9_]*):(.*)$/u.exec(value);
-  const name = match?.[1];
-  const args = match?.[2];
+export function decodeCommandAction(value: string): InboundCommand | undefined {
+  const [, name, args] = /^tx:([a-z][a-z0-9_]*):(.*)$/u.exec(value) ?? [];
   return name === undefined || args === undefined ? undefined : { name, args };
 }

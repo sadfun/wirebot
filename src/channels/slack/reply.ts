@@ -9,12 +9,10 @@ import type {
   SendOptions,
 } from "../../core/channel.js";
 import type { Logger } from "../../shared/logger.js";
-import { encodeCommandAction } from "../command-actions.js";
 import { DraftReplyStream } from "../draft-stream.js";
 import type { SlackApi, SlackBody, SlackPlace } from "./api.js";
-import { buttonRows, label, section } from "./blocks.js";
+import { buttonRows, section } from "./blocks.js";
 import { escapeSlackEntities, mrkdwnParts } from "./format.js";
-import { commandActionPrefix } from "./interaction.js";
 import {
   cutToBytes,
   filesPerMessage,
@@ -22,7 +20,7 @@ import {
   sectionByteLimit,
   textByteLimit,
 } from "./limits.js";
-import { linkButton, SlackPoster } from "./post.js";
+import { commandButton, linkButton, SlackPoster } from "./post.js";
 import type { SlackQuestions } from "./questions.js";
 
 const webhookTimeoutMs = 10_000;
@@ -198,14 +196,7 @@ function progressBody(content: string): SlackBody {
     text: cutToBytes(content, textByteLimit),
     blocks: [
       section(content),
-      ...buttonRows([
-        {
-          type: "button",
-          text: label("Stop"),
-          action_id: `${commandActionPrefix}_stop`,
-          value: encodeCommandAction("stop", ""),
-        },
-      ]),
+      ...buttonRows([commandButton({ label: "Stop", command: { name: "stop", args: "" } })]),
     ],
   };
 }

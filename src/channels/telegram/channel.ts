@@ -14,7 +14,6 @@ import type {
   OutboundMessage,
   ProviderReference,
 } from "../../core/channel.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { encodeCommandAction } from "../command-actions.js";
 import { untilAnswered } from "../connect.js";
@@ -159,7 +158,7 @@ export class TelegramChannel implements MessagingChannel {
     return await this.#answering.poster.post(parseTelegramDeliveryTarget(target), {
       text: message.text,
       attachments: message.attachments ?? [],
-      markup: this.commandKeyboard(message.actions ?? []),
+      markup: message.action === undefined ? undefined : commandKeyboard(message.action),
     });
   }
 
@@ -249,24 +248,9 @@ export class TelegramChannel implements MessagingChannel {
     const userId = /^\d+$/u.test(principal.id) ? Number(principal.id) : Number.NaN;
     return Number.isSafeInteger(userId) ? userId : undefined;
   }
+}
 
-  private commandKeyboard(
-    actions: readonly MessageCommandAction[],
-  ): InlineKeyboardMarkup | undefined {
-    // The only producer is a scheduled run's message ("continue" plus a
-    // UUID, ~48 bytes), comfortably inside Telegram's 64-byte callback-data cap.
-    const rows = actions.flatMap(({ label, command }) => {
-      try {
-        const data = encodeCommandAction(command.name, command.args);
-        return [[{ text: label.slice(0, 64), callback_data: data }]];
-      } catch (error) {
-        this.#logger.warn("Dropped a Telegram command action", {
-          command: command.name,
-          error: errorMessage(error),
-        });
-        return [];
-      }
-    });
-    return rows.length === 0 ? undefined : { inline_keyboard: rows };
-  }
+function commandKeyboard({ label, command }: MessageCommandAction): InlineKeyboardMarkup {
+  const button = { text: label, callback_data: encodeCommandAction(command) };
+  return { inline_keyboard: [[button]] };
 }

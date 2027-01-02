@@ -10,7 +10,9 @@ import {
   type MessageActionRowComponentBuilder,
 } from "discord.js";
 import type {
+  ActionButton,
   LostFile,
+  MessageCommandAction,
   MessageResponder,
   OutboundAttachment,
   OutboundMessage,
@@ -18,7 +20,6 @@ import type {
   Question,
   SendOptions,
 } from "../../core/channel.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { encodeCommandAction } from "../command-actions.js";
 import { DraftReplyStream } from "../draft-stream.js";
@@ -50,7 +51,7 @@ export async function publishDiscordMessage(
     message.attachments ?? [],
   );
   const texts = splitMarkdown(text, discordTextLimit);
-  let buttons = commandRows(message, logger);
+  let buttons = message.action === undefined ? undefined : [commandRow(message.action)];
   let posted = false;
   let failure: unknown;
   const lost = await postReply(
@@ -115,7 +116,7 @@ export class DiscordResponder implements MessageResponder {
     const { api, channelId, answer, logger } = this.#options;
     logger.info("Discord reply", { chars: text.length });
     const chunks = splitMarkdown(text, discordTextLimit);
-    const components = linkRows(options);
+    const components = options?.button === undefined ? undefined : [linkRow(options.button)];
     const replyToMessageId = this.#answered ? undefined : this.#options.replyToMessageId;
     this.#answered = true;
     if ((await answer?.text(chunks, components)) === true) return;
@@ -211,59 +212,20 @@ class DiscordReplyStream extends DraftReplyStream {
   }
 }
 
-function commandRows(
-  message: OutboundMessage,
-  logger: Logger,
-): readonly DiscordActionRow[] | undefined {
-  const buttons: ButtonBuilder[] = [];
-  for (const action of message.actions ?? []) {
-    // One unencodable action must not take down the whole delivery. Discord
-    // caps a custom_id at 100 characters.
-    let customId: string;
-    try {
-      customId = encodeCommandAction(action.command.name, action.command.args);
-    } catch (error) {
-      logger.warn("Dropped a Discord command action", {
-        command: action.command.name,
-        error: errorMessage(error),
-      });
-      continue;
-    }
-    if (customId.length > 100) {
-      logger.warn("Dropped a Discord command action", { command: action.command.name });
-      continue;
-    }
-    buttons.push(
-      new ButtonBuilder()
-        .setCustomId(customId)
-        .setLabel(action.label.slice(0, 80))
-        .setStyle(ButtonStyle.Primary),
-    );
-  }
-  return buttons.length === 0 ? undefined : chunkButtons(buttons);
+/** A button that runs a command where it stands. */
+function commandRow({ label, command }: MessageCommandAction): DiscordActionRow {
+  return buttonRow(
+    new ButtonBuilder()
+      .setCustomId(encodeCommandAction(command))
+      .setLabel(label)
+      .setStyle(ButtonStyle.Primary),
+  );
 }
 
-function linkRows(options: SendOptions | undefined): readonly DiscordActionRow[] | undefined {
-  const button = options?.button;
-  if (button === undefined) return undefined;
-  return [
-    new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(
-      new ButtonBuilder()
-        .setLabel(button.label.slice(0, 80))
-        .setURL(button.url)
-        .setStyle(ButtonStyle.Link),
-    ),
-  ];
+function linkRow({ label, url }: ActionButton): DiscordActionRow {
+  return buttonRow(new ButtonBuilder().setLabel(label).setURL(url).setStyle(ButtonStyle.Link));
 }
 
-function chunkButtons(buttons: readonly ButtonBuilder[]): DiscordActionRow[] {
-  const rows: DiscordActionRow[] = [];
-  for (let index = 0; index < Math.min(buttons.length, 25); index += 5) {
-    rows.push(
-      new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(
-        ...buttons.slice(index, index + 5),
-      ),
-    );
-  }
-  return rows;
+function buttonRow(button: ButtonBuilder): DiscordActionRow {
+  return new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(button);
 }

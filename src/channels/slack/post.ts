@@ -7,6 +7,7 @@
 import type {
   ActionButton,
   LostFile,
+  MessageCommandAction,
   OutboundAttachment,
   OutboundMessage,
 } from "../../core/channel.js";
@@ -203,7 +204,7 @@ export async function publishSlackMessage(
   const poster = new SlackPoster(api, place, logger);
   const texts = splitMarkdown(message.text, markdownLimit);
   const end = texts.at(-1) ?? "";
-  let buttons = commandButtons(message, logger);
+  let buttons = message.action === undefined ? [] : [commandButton(message.action)];
   let delivered = false;
   let failure: unknown;
   const lost = await postReply(
@@ -239,34 +240,14 @@ export function linkButton(button: ActionButton): SlackButton {
   };
 }
 
-function commandButtons(message: OutboundMessage, logger: Logger): readonly SlackButton[] {
-  return (message.actions ?? []).flatMap(({ label: name, command }, index) => {
-    // One unencodable action must not take down the whole delivery.
-    try {
-      return [
-        {
-          type: "button",
-          text: label(name),
-          action_id: `${commandActionPrefix}_${index}`,
-          value: encodeSlackCommandValue(command.name, command.args),
-        },
-      ];
-    } catch (error) {
-      logger.warn("Dropped a Slack command action", {
-        command: command.name,
-        error: errorMessage(error),
-      });
-      return [];
-    }
-  });
-}
-
-function encodeSlackCommandValue(name: string, args: string): string {
-  const value = encodeCommandAction(name, args);
-  if (Buffer.byteLength(value, "utf8") > 2_000) {
-    throw new Error("Provider command action exceeds Slack's button value limit");
-  }
-  return value;
+/** A button that runs a command where it stands. */
+export function commandButton({ label: name, command }: MessageCommandAction): SlackButton {
+  return {
+    type: "button",
+    text: label(name),
+    action_id: `${commandActionPrefix}_${command.name}`,
+    value: encodeCommandAction(command),
+  };
 }
 
 /** Slack notifies, and tells who is mentioned, by `text`, so nothing in it may read as a tag. */

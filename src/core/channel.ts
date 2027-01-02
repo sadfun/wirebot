@@ -84,7 +84,8 @@ export interface MessageCommandAction {
 export interface OutboundMessage {
   readonly text: string;
   readonly attachments?: readonly OutboundAttachment[];
-  readonly actions?: readonly MessageCommandAction[];
+  /** A button under its end. */
+  readonly action?: MessageCommandAction;
 }
 
 export interface ChoiceOption {
