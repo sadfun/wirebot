@@ -153,8 +153,6 @@ export async function startWirebot(
           logger.child({ component: `${name}-journal` }),
         ),
         logger: logger.child({ component: name }),
-        // Without the web app, Slack and Discord show the settings in the chat.
-        chatSettings: hasPublicUrl ? undefined : agentSettings,
       };
     });
     const connectors = new Map(channels.map((channel) => [channel.name, channel]));
@@ -267,6 +265,7 @@ export async function startWirebot(
     const bridge = new Bridge({
       conversations,
       agents,
+      settings: agentSettings,
       signIn: new SignIn({
         agents,
         conversations,

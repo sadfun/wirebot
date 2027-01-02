@@ -26,14 +26,7 @@ import type {
   OutboundMessage,
   ProviderReference,
 } from "../../core/channel.js";
-import {
-  type CommandReading,
-  notLetInText,
-  ownerOnlyText,
-  privateChatOnlyText,
-  readCommand,
-  takesBack,
-} from "../../core/commands.js";
+import { type CommandReading, notLetInText, readCommand, takesBack } from "../../core/commands.js";
 import { trimOldest } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
@@ -54,7 +47,6 @@ import {
   threadPermissions,
 } from "./chat.js";
 import { menuCommands } from "./commands.js";
-import { DiscordConfigUi } from "./config-ui.js";
 import { DiscordDirectory, knownPerson } from "./directory.js";
 import { DiscordDispatches } from "./dispatches.js";
 import { messageIds, readIncoming } from "./incoming.js";
@@ -85,7 +77,6 @@ export class DiscordChannel implements MessagingChannel {
   public readonly access: Access;
   readonly #attachmentDirectory: string;
   readonly #logger: Logger;
-  readonly #configUi: DiscordConfigUi | undefined;
   readonly #questions: DiscordQuestions;
   readonly #interactions: DiscordInteractions;
   readonly #dispatches: DiscordDispatches;
@@ -97,7 +88,7 @@ export class DiscordChannel implements MessagingChannel {
 
   public constructor(
     { botToken }: BotConfig,
-    { access, attachmentDirectory, journal, logger, chatSettings }: ChannelParts,
+    { access, attachmentDirectory, journal, logger }: ChannelParts,
   ) {
     this.#journal = journal;
     this.#botToken = botToken;
@@ -125,18 +116,9 @@ export class DiscordChannel implements MessagingChannel {
     this.#api = discordMessagingApi(this.#client);
     this.#dispatches = new DiscordDispatches(journal, this.#client, logger);
     this.#questions = new DiscordQuestions(this.#api, logger);
-    this.#configUi =
-      chatSettings === undefined
-        ? undefined
-        : new DiscordConfigUi(
-            this.#api,
-            chatSettings,
-            logger.child({ component: "discord-config" }),
-          );
     this.#interactions = new DiscordInteractions({
       client: this.#client,
       questions: this.#questions,
-      configUi: this.#configUi,
       logger,
       letsIn: (userId, place) => isLetIn(this.access, userId, place),
       isOwner: (userId) => this.isOwner(userId),
@@ -383,34 +365,7 @@ export class DiscordChannel implements MessagingChannel {
       chars: inbound.text.length,
       attachments: inbound.attachments.length,
     });
-    try {
-      if (command?.name === "config" && this.#configUi !== undefined) {
-        await this.openConfig(inbound, this.#configUi);
-      } else {
-        await inbox.received(inbound);
-      }
-    } catch (error) {
-      this.#logger.error("Discord message handler failed", error, {
-        conversation: inbound.address.key,
-      });
-      await inbound.responder
-        .sendText(`Bridge error: ${errorMessage(error)}`)
-        .catch(() => undefined);
-    }
-  }
-
-  /** The bridge never sees this command, so its gates cannot apply here. */
-  private async openConfig(inbound: InboundMessage, configUi: DiscordConfigUi): Promise<void> {
-    const { address, responder } = inbound;
-    if (!inbound.isOwner) {
-      await responder.sendText(ownerOnlyText);
-      return;
-    }
-    if (!address.isPrivate || address.deliveryTarget === undefined) {
-      await responder.sendText(privateChatOnlyText);
-      return;
-    }
-    await configUi.open(parseDiscordDeliveryTarget(address.deliveryTarget));
+    await inbox.received(inbound);
   }
 
   private respond(chat: ReplyChat, personName?: string): DiscordResponder {

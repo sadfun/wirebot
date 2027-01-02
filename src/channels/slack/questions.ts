@@ -60,11 +60,9 @@ export class SlackQuestions {
   }
 
   public async press({ userId, place, message, value, ticked }: SlackPress): Promise<void> {
-    const pressed = parsePress(value);
-    if (pressed === undefined) return;
-    const { token, press } = pressed;
+    const { token = "", press } = parsePress(value) ?? {};
     const question = await this.#open.pressed(token);
-    if (question === undefined) {
+    if (press === undefined || question === undefined) {
       const body = this.#closed.get(token) ?? closedMessage(message, closedQuestionText);
       await this.#api.updateMessage(place.channel, message.ts, body);
       return;

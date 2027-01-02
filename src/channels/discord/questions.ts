@@ -41,6 +41,8 @@ interface AskedAt {
 }
 
 const customIdPrefix = "wirebot_ask";
+/** The settings that older versions drew in a chat, of which menus may still stand there. */
+const settingsPrefix = "wirebot_cfg";
 /** Of a message's 2,000 characters, the rest is for the hint and later for the outcome. */
 const questionTextLimit = 1_650;
 const buttonLabelLimit = 80;
@@ -99,7 +101,7 @@ export class DiscordQuestions {
   }
 
   public owns(customId: string): boolean {
-    return customId.startsWith(`${customIdPrefix}:`);
+    return customId.startsWith(`${customIdPrefix}:`) || customId.startsWith(`${settingsPrefix}:`);
   }
 
   public async press(interaction: ButtonInteraction | StringSelectMenuInteraction): Promise<void> {

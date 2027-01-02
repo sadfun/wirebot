@@ -118,7 +118,7 @@ for you alone.
 
 `/config` and `/web` give the owner a private browser sign-in link, when picked from the menu: only
 there can the bot answer so that the agents do not see it. It expires after 5 minutes and works once; the browser session lasts 12 hours. Set `PUBLIC_URL` to an HTTPS origin or use the
-automatic quick tunnel. Without either, `/config` opens a settings menu in the chat.
+automatic quick tunnel. Without either, `/config` asks in the chat which setting to change.
 
 ### Questions and approvals
 

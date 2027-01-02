@@ -6,6 +6,7 @@
  */
 import type { AvailableCommand } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { Agents } from "../agents/registry.js";
+import type { AgentSettings } from "../agents/settings.js";
 import { listingText } from "../automations/listing.js";
 import type { Schedules } from "../automations/schedules.js";
 import type { Delegations } from "../conversation/delegation.js";
@@ -38,6 +39,7 @@ import {
 } from "./commands.js";
 import { modelCommand, modelSuggestions } from "./model-command.js";
 import type { Questions } from "./questions.js";
+import { settingsCommand } from "./settings-command.js";
 import { isPrivate, type SignIn } from "./sign-in.js";
 
 const introText =
@@ -49,6 +51,7 @@ const noWebAppText =
 export interface BridgeOptions {
   readonly conversations: Conversations;
   readonly agents: Agents;
+  readonly settings: AgentSettings;
   readonly signIn: SignIn;
   readonly schedules: Schedules;
   readonly delegations: Delegations;
@@ -402,14 +405,15 @@ export class Bridge implements Inbox {
     );
   }
 
+  /** The web app's settings, or the same ones asked for in the chat while it has no address. */
   private async openSettings(message: InboundMessage): Promise<void> {
-    if (message.address.channel !== "telegram") {
-      await this.openBrowserApp(message);
-      return;
-    }
     const publicUrl = this.#options.publicUrl();
     if (publicUrl === undefined) {
-      await message.responder.sendText(noWebAppText);
+      await settingsCommand(this.#options.settings, message);
+      return;
+    }
+    if (message.address.channel !== "telegram") {
+      await this.openBrowserApp(message);
       return;
     }
     await message.responder.sendText("Open the Mini App to change Wirebot's settings.", {

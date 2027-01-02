@@ -19,7 +19,7 @@ import type {
   OutboundMessage,
   ProviderReference,
 } from "../../core/channel.js";
-import { notLetInText, ownerOnlyText, privateChatOnlyText } from "../../core/commands.js";
+import { notLetInText } from "../../core/commands.js";
 import { trimOldest } from "../../shared/collections.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
@@ -32,7 +32,6 @@ import type { ChannelParts } from "../parts.js";
 import { isRefusal, type SlackApi, type SlackPlace, slackWebClient, webSlackApi } from "./api.js";
 import { SlackAuthorization } from "./authorization.js";
 import { mentionedCommandRefusal, parseSlashCommand, slashCommandRefusal } from "./commands.js";
-import { SlackConfigUi, slackConfigActionPrefix } from "./config-ui.js";
 import { SlackDirectory } from "./directory.js";
 import { rememberedEvents, SlackEnvelopes, type SlackSlashCommandPayload } from "./envelopes.js";
 import { escapeSlackEntities } from "./format.js";
@@ -73,7 +72,6 @@ export class SlackChannel implements MessagingChannel {
   readonly #authorization: SlackAuthorization;
   readonly #questions: SlackQuestions;
   readonly #inbound: SlackInbound;
-  readonly #configUi: SlackConfigUi | undefined;
   readonly #journal: Journal;
   readonly #logger: Logger;
   readonly #arrivals = new ArrivalQueue(async (message) => await this.deliver(message));
@@ -87,7 +85,7 @@ export class SlackChannel implements MessagingChannel {
 
   public constructor(
     config: SlackConfig,
-    { access, attachmentDirectory, journal, logger, chatSettings }: ChannelParts,
+    { access, attachmentDirectory, journal, logger }: ChannelParts,
   ) {
     this.access = access;
     this.#journal = journal;
@@ -106,10 +104,6 @@ export class SlackChannel implements MessagingChannel {
       attachmentDirectory,
       logger,
     });
-    this.#configUi =
-      chatSettings === undefined
-        ? undefined
-        : new SlackConfigUi(this.#api, chatSettings, logger.child({ component: "slack-config" }));
     this.#socket = new SocketModeClient({ appToken: config.appToken, logLevel: LogLevel.ERROR });
     const envelopes = new SlackEnvelopes(
       journal,
@@ -353,17 +347,7 @@ export class SlackChannel implements MessagingChannel {
     if (!(await this.#authorization.letsIn(userId, place.channel))) {
       this.#logger.warn("Ignored Slack interaction from unauthorized user", { userId });
     } else if (isQuestionAction(actionId)) await this.#questions.press(press);
-    else if (actionId.startsWith(slackConfigActionPrefix)) await this.handleConfigPress(press);
     else if (actionId.startsWith(commandActionPrefix)) await this.handleCommandPress(press);
-  }
-
-  private async handleConfigPress(press: SlackPress): Promise<void> {
-    const { userId, place, value, message } = press;
-    if (this.#authorization.isOwner(userId)) {
-      await this.#configUi?.handleAction(value, place.channel, message.ts);
-    } else {
-      await this.#api.postEphemeral(place, userId, { text: ownerOnlyText });
-    }
   }
 
   private async handleCommandPress(press: SlackPress): Promise<void> {
@@ -387,9 +371,8 @@ export class SlackChannel implements MessagingChannel {
     await this.deliver(await this.#inbound.command(command, userId, place, responder));
   }
 
-  /** Hand a message to the core, and tell its sender what went wrong there. */
   private async deliver(message: InboundMessage): Promise<void> {
-    const { address, sender, command, text, attachments, responder } = message;
+    const { address, sender, command, text, attachments } = message;
     this.#logger.info("Slack message received", {
       userId: sender.id,
       userName: sender.displayName,
@@ -398,18 +381,7 @@ export class SlackChannel implements MessagingChannel {
       chars: text.length,
       attachments: attachments.length,
     });
-    try {
-      const configUi = command?.name === "config" ? this.#configUi : undefined;
-      if (configUi === undefined) await this.#inbox?.received(message);
-      // The bridge never sees this command, so its checks cannot apply here.
-      else if (!message.isOwner) await responder.sendText(ownerOnlyText);
-      else if (!address.isPrivate || address.deliveryTarget === undefined) {
-        await responder.sendText(privateChatOnlyText);
-      } else await configUi.open(parseSlackDeliveryTarget(address.deliveryTarget).channel);
-    } catch (error) {
-      this.#logger.error("Slack message handler failed", error, { conversation: address.key });
-      await responder.sendText(`Bridge error: ${errorMessage(error)}`).catch(() => undefined);
-    }
+    await this.#inbox?.received(message);
   }
 
   private answering(userId: string, place: SlackPlace): ResponderOptions {

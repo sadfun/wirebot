@@ -169,7 +169,7 @@ export const ownerCommands: ReadonlySet<string> = new Set([
   "restart",
 ]);
 
-/** Denial for the owner's commands; connectors reuse it where they intercept /config. */
+/** Denial for the owner's commands. */
 export const ownerOnlyText =
   "This command changes Wirebot for everyone using it: only its owner can run it.";
 
@@ -177,7 +177,7 @@ export const ownerOnlyText =
 export const notLetInText =
   "I answer only my owner and those they let in. If you know them, ask them to add you under Settings → Access.";
 
-/** Refusal of a command that answers in a direct chat alone; connectors reuse it where they intercept one. */
+/** Refusal of a command that answers in a direct chat alone. */
 export const privateChatOnlyText = "This command is available in a private bot chat only.";
 
 /** Whether a command needs to know which chat it is for (agent commands do too). */

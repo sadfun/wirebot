@@ -22,6 +22,8 @@ import { cutToBytes, labelLimit, sectionByteLimit, splitToBytes, textByteLimit }
 type Press = number | "done" | "skip";
 
 const actionPrefix = "wirebot_answer";
+/** The settings that older versions drew in a chat, of which buttons may still stand there. */
+const settingsPrefix = "wirebot_cfg";
 /** Slack takes 50 blocks in a message; a prompt leaves room for its options. */
 const mostTextSections = 8;
 const mostButtons = 5;
@@ -32,7 +34,7 @@ const mostInSight = 10;
 const mostInMenu = 100;
 
 export function isQuestionAction(actionId: string): boolean {
-  return actionId.startsWith(actionPrefix);
+  return actionId.startsWith(actionPrefix) || actionId.startsWith(settingsPrefix);
 }
 
 export function parsePress(value: string): Readonly<{ token: string; press: Press }> | undefined {

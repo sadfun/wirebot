@@ -149,8 +149,8 @@ See [Who may use it](../README.md#who-may-use-it) for what they share with you.
   Slack gives its lists page by page.
 
 Set `PUBLIC_URL` to an HTTPS origin or use the automatic quick tunnel. Without
-either, `/wirebot config` keeps the compact in-chat settings picker, which has no
-Access page. Browser sessions last 12 hours.
+either, `/wirebot config` asks in the chat which setting to change, and there is
+no Access page. Browser sessions last 12 hours.
 
 ## 4. Configure Wirebot
 

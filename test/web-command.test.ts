@@ -6,7 +6,7 @@ import type { Schedules } from "../src/automations/schedules.js";
 import type { Delegations } from "../src/conversation/delegation.js";
 import type { Conversations } from "../src/conversation/service.js";
 import { Bridge } from "../src/core/bridge.js";
-import type { InboundMessage, SendOptions } from "../src/core/channel.js";
+import type { InboundMessage, Question, SendOptions } from "../src/core/channel.js";
 import type { Chats } from "../src/core/chats.js";
 import { Questions } from "../src/core/questions.js";
 import { SignIn } from "../src/core/sign-in.js";
@@ -15,11 +15,18 @@ import { Logger } from "../src/shared/logger.js";
 
 const logger = new Logger("error");
 
-function setup(provider: string, command: string, isOwner = true, isPrivate = true) {
+function setup(
+  provider: string,
+  command: string,
+  isOwner = true,
+  isPrivate = true,
+  hasWebApp = true,
+) {
   const auth = new BrowserAuth(() => true);
   const issue = mock(auth.issue.bind(auth));
   auth.issue = issue;
   const sendText = mock(async (_text: string, _options?: SendOptions) => {});
+  const ask = mock(async (_question: Question) => undefined);
   const agent = {
     id: "claude",
     name: "Claude",
@@ -35,15 +42,17 @@ function setup(provider: string, command: string, isOwner = true, isPrivate = tr
     isReadOnly: () => false,
     modelChoice: async () => ({ agentName: "Claude", model: "Opus" }),
   } as unknown as Conversations;
+  const settings = { read: async () => ({ fields: [], problems: [] }) } as unknown as AgentSettings;
   const bridge = new Bridge({
     conversations,
     agents,
-    signIn: new SignIn({ agents, conversations, settings: {} as AgentSettings, logger }),
+    settings,
+    signIn: new SignIn({ agents, conversations, settings, logger }),
     schedules: {} as Schedules,
     delegations: {} as Delegations,
     questions: new Questions(),
     chats: { seen: async () => undefined } as unknown as Chats,
-    publicUrl: () => "https://wirebot.example",
+    publicUrl: () => (hasWebApp ? "https://wirebot.example" : undefined),
     browserAuth: auth,
     logger,
   });
@@ -65,10 +74,10 @@ function setup(provider: string, command: string, isOwner = true, isPrivate = tr
       createStream: () => {
         throw new Error("unused");
       },
-      ask: async () => undefined,
+      ask,
     },
   };
-  return { bridge, message, issue, sendText };
+  return { bridge, message, issue, sendText, ask };
 }
 
 describe("Browser entry commands", () => {
@@ -96,6 +105,21 @@ describe("Browser entry commands", () => {
       expect(s.sendText.mock.calls[0]?.[1]?.button?.kind).toBe(
         provider === "telegram" ? "webApp" : "url",
       );
+      expect(s.ask).not.toHaveBeenCalled();
+    }
+  });
+  test("without a web app /config asks for the settings, the owner alone in a private bot chat", async () => {
+    for (const provider of ["telegram", "slack", "discord"]) {
+      for (const [isOwner, isPrivate] of [
+        [false, true],
+        [true, false],
+        [true, true],
+      ]) {
+        const s = setup(provider, "config", isOwner, isPrivate, false);
+        await s.bridge.received(s.message);
+        expect(s.ask).toHaveBeenCalledTimes(isOwner && isPrivate ? 1 : 0);
+        expect(s.sendText).toHaveBeenCalledTimes(isOwner && isPrivate ? 0 : 1);
+      }
     }
   });
 });

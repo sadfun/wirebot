@@ -1,7 +1,6 @@
 /**
  * What people do with Discord's own controls: commands from the menu and
- * their completion, a question's answers, the settings' menus, and the
- * buttons under a message.
+ * their completion, a question's answers, and the buttons under a message.
  */
 import {
   type AutocompleteInteraction,
@@ -11,16 +10,9 @@ import {
   type Interaction,
   MessageFlags,
   type RepliableInteraction,
-  type StringSelectMenuInteraction,
 } from "discord.js";
 import type { InboundCommand, InboundMessage, Inbox } from "../../core/channel.js";
-import {
-  agentCommandName,
-  isConversationCommand,
-  notLetInText,
-  ownerOnlyText,
-  privateChatOnlyText,
-} from "../../core/commands.js";
+import { agentCommandName, isConversationCommand, notLetInText } from "../../core/commands.js";
 import { withTimeout } from "../../shared/async.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
@@ -30,7 +22,6 @@ import { nativeIds } from "../native-ids.js";
 import { type DiscordPlace, discordAddress } from "./chat.js";
 import { CommandAnswer } from "./command-answer.js";
 import { commandOf, isAnsweredInPrivate, menuChoices } from "./commands.js";
-import { type DiscordConfigUi, discordConfigActionPrefix } from "./config-ui.js";
 import type { DiscordQuestions } from "./questions.js";
 import type { DiscordResponder, ReplyChat } from "./reply.js";
 
@@ -38,7 +29,6 @@ import type { DiscordResponder, ReplyChat } from "./reply.js";
 export interface InteractionHost {
   readonly client: Client;
   readonly questions: DiscordQuestions;
-  readonly configUi: DiscordConfigUi | undefined;
   readonly logger: Logger;
   letsIn(userId: string, place: DiscordPlace): boolean;
   isOwner(userId: string): boolean;
@@ -91,9 +81,6 @@ export class DiscordInteractions {
     const { customId } = interaction;
     if (this.#host.questions.owns(customId)) {
       return async () => await this.#host.questions.press(interaction);
-    }
-    if (customId.startsWith(`${discordConfigActionPrefix}:`)) {
-      return async () => await this.pressSettings(interaction);
     }
     const command = interaction.isButton() ? decodeCommandAction(customId) : undefined;
     if (!interaction.isButton() || command === undefined) return undefined;
@@ -192,31 +179,6 @@ export class DiscordInteractions {
       .update({ components: [] })
       .then(() => ({ channelId, userId: user.id, replyToMessageId: message.id }));
     await this.run(interaction, command, chat);
-  }
-
-  private async pressSettings(
-    interaction: ButtonInteraction | StringSelectMenuInteraction,
-  ): Promise<void> {
-    const { channelId, user, customId, message } = interaction;
-    await interaction.deferUpdate();
-    if (!isDirect(interaction) || !this.#host.isOwner(user.id)) {
-      const content = isDirect(interaction) ? ownerOnlyText : privateChatOnlyText;
-      await interaction.followUp({ content, flags: MessageFlags.Ephemeral });
-      return;
-    }
-    const { configUi } = this.#host;
-    if (customId === `${discordConfigActionPrefix}:back`) {
-      await configUi?.showOverview(channelId, message.id);
-      return;
-    }
-    const picked = interaction.isStringSelectMenu() ? interaction.values[0] : undefined;
-    if (picked === undefined) return;
-    if (customId === `${discordConfigActionPrefix}:field`) {
-      await configUi?.handleField(channelId, message.id, picked);
-      return;
-    }
-    const field = customId.slice(`${discordConfigActionPrefix}:value:`.length);
-    await configUi?.handleValue(channelId, message.id, field, picked);
   }
 
   /**
