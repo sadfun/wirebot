@@ -48,17 +48,16 @@ const skillsRoute: Route = { tab: "skills" };
 export function SkillsTab(): ReactElement {
   const route = useRoute();
   const desktop = useDesktop();
-  const data = useAppData();
+  const { value: skills, error, load } = useAppData().skills;
   const [query, setQuery] = useState("");
-  const skills = data.skills;
   const selectedName = route.detail;
   if (skills === undefined) {
     const loading = (
       <LoadingState
-        header={data.skillsError === undefined ? "Loading skills" : "Couldn’t load skills"}
+        header={error === undefined ? "Loading skills" : "Couldn’t load skills"}
         description="Reading the shared skills…"
-        error={data.skillsError}
-        onRetry={data.reloadSkills}
+        error={error}
+        onRetry={() => void load()}
       />
     );
     if (desktop) return loading;

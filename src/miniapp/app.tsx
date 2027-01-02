@@ -39,17 +39,21 @@ function Shell(): ReactElement {
       <UsageTab />
     );
   if (!desktop) return content;
-  const activeSchedules = data.schedules?.filter((schedule) => schedule.status === "active").length;
+  const settings = data.settings.value;
+  const skills = data.skills.value;
+  const activeSchedules = data.schedules.value?.filter(
+    (schedule) => schedule.status === "active",
+  ).length;
   return (
     <div className="desk">
       <Rail
         route={route}
-        settingsPages={data.settings === undefined ? [] : settingsRailPages(data.settings)}
+        settingsPages={settings === undefined ? [] : settingsRailPages(settings)}
         meta={{
-          skills: data.skills === undefined ? undefined : String(data.skills.length),
+          skills: skills === undefined ? undefined : String(skills.length),
           schedules: activeSchedules === undefined ? undefined : `${activeSchedules} active`,
         }}
-        version={data.settings?.wirebotVersion}
+        version={settings?.wirebotVersion}
         signOutBusy={data.signOutBusy}
         onSignOut={data.signOut}
       />

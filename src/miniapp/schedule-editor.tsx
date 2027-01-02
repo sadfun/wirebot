@@ -1,8 +1,9 @@
 /** The schedule editor: a draft, saved as a new schedule or over the one it was opened from, which it can delete too. */
 import { Trash2 } from "lucide-react";
-import { type ReactElement, useCallback, useState } from "react";
+import { type ReactElement, useState } from "react";
 import type { ManagedSchedule } from "../automations/schedules.js";
-import { call } from "./api.js";
+import { ApiError, call } from "./api.js";
+import { useAppData } from "./data.js";
 import { ConfirmDialog } from "./dialogs.js";
 import { BottomBar, ContentHeader, Screen, ScreenBody, SubpageHeader } from "./layout.js";
 import { navigate, type Route } from "./route.js";
@@ -34,12 +35,24 @@ interface ScheduleEditorProps {
   readonly onDeleted: (schedule: ManagedSchedule) => void;
 }
 
+/** What is written here, and the schedule as it was when that was begun, which it is saved over. */
+interface Edit {
+  readonly from: ManagedSchedule | undefined;
+  readonly initial: ScheduleDraft;
+  readonly draft: ScheduleDraft;
+}
+
+function editOf(from: ManagedSchedule | undefined): Edit {
+  const initial = from === undefined ? newDraft() : draftOf(from);
+  return { from, initial, draft: initial };
+}
+
 export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
   const existing = props.schedule;
-  const [initial, setInitial] = useState(() =>
-    existing === undefined ? newDraft() : draftOf(existing),
-  );
-  const [draft, setDraft] = useState(initial);
+  const { schedules } = useAppData();
+  // Until something is written here, the schedule is shown as it is now, also when it changes in a chat.
+  const [edit, setEdit] = useState<Edit>();
+  const { from, initial, draft } = edit ?? editOf(existing);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [deleting, setDeleting] = useState(false);
@@ -47,7 +60,7 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
   useUnsavedChanges(dirty);
 
-  const cancel = useCallback((): void => {
+  const cancel = (): void => {
     if (saving) return;
     if (!dirty) {
       navigate(schedulesRoute);
@@ -56,17 +69,17 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
     void confirmDiscardChanges("Discard this schedule draft?").then((confirmed) => {
       if (confirmed) navigate(schedulesRoute, { force: true });
     });
-  }, [dirty, saving]);
+  };
   useTelegramBackButton(saving || deleting ? undefined : cancel);
 
   const change = (changes: Partial<ScheduleDraft>): void => {
     setError(undefined);
-    setDraft((current) => ({ ...current, ...changes }));
+    setEdit({ from, initial, draft: { ...draft, ...changes } });
   };
   const submit = async (): Promise<void> => {
     if (saving) return;
     // Times left as they were are not sent, so what the schedule waits for stays as it is.
-    const moved = existing === undefined || !sameTimes(draft, initial);
+    const moved = from === undefined || !sameTimes(draft, initial);
     const problem = taskProblem(draft) ?? (moved ? timesProblem(draft) : undefined);
     if (problem !== undefined) {
       setError(problem);
@@ -82,22 +95,25 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
         ...(moved ? timesOf(draft) : {}),
       };
       const schedule =
-        existing === undefined
+        from === undefined
           ? await call("createSchedule", { ...values, idempotency_key: attempt })
           : await call("updateSchedule", {
-              id: existing.id,
+              id: from.id,
               ...values,
-              expected_revision: existing.revision,
+              expected_revision: from.revision,
             });
       notifyHaptic("success");
       // On a desktop the editor stays open, on what is saved now.
-      const saved = draftOf(schedule);
-      setInitial(saved);
-      setDraft(saved);
-      props.onSaved(schedule, existing === undefined);
+      setEdit(undefined);
+      props.onSaved(schedule, from === undefined);
     } catch (saveError) {
       setError(messageOf(saveError));
       notifyHaptic("error");
+      if (saveError instanceof ApiError && saveError.status === 409) {
+        // Told that it changed since, the person may save what they wrote over it all the same.
+        const now = (await schedules.load())?.find(({ id }) => id === from?.id);
+        if (now !== undefined) setEdit({ ...editOf(now), draft });
+      }
     } finally {
       setSaving(false);
     }

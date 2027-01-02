@@ -45,7 +45,8 @@ export function NewChatDefaults({ settings }: { readonly settings: SettingsView 
     setSaving({ key: field.key, choice });
     setErrors(({ [field.key]: _previous, ...others }) => others);
     try {
-      data.setSettings(await call("setField", { key: field.key, value: choice }));
+      const view = await call("setField", { key: field.key, value: choice });
+      data.settings.update(() => view);
       notifyHaptic("success");
     } catch (error) {
       setErrors((current) => ({ ...current, [field.key]: messageOf(error) }));

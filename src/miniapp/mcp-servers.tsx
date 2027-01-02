@@ -40,7 +40,8 @@ export function McpServers({
     setBusy(true);
     setError(undefined);
     try {
-      data.setSettings(await call("updateSettings", { mcpServers: next }));
+      const view = await call("updateSettings", { mcpServers: next });
+      data.settings.update(() => view);
       notifyHaptic("success");
       setNotice(done);
       setOpen(undefined);

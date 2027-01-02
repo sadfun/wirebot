@@ -6,13 +6,13 @@
  */
 import type { QuotaMeter, QuotaPool } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { Gauge, RotateCw } from "lucide-react";
-import type { ReactElement } from "react";
+import { type ReactElement, useState } from "react";
 import { cn } from "./cn.js";
 import type { AgentUsage } from "./controller.js";
-import { usePolledUsage } from "./data.js";
+import { useAppData } from "./data.js";
 import { ContentHeader, PageTitle, Screen, ScreenBody, TabBar, useDesktop } from "./layout.js";
 import { useRoute } from "./route.js";
-import { isDefined } from "./shared.js";
+import { isDefined, usePolled } from "./shared.js";
 import { Avatar, Badge, Button, Hint, LoadingState, Placeholder } from "./ui.js";
 
 type Level = "healthy" | "medium" | "low";
@@ -20,22 +20,28 @@ type Level = "healthy" | "medium" | "low";
 export function UsageTab(): ReactElement {
   const route = useRoute();
   const desktop = useDesktop();
-  const usage = usePolledUsage();
+  const { usage } = useAppData();
+  usePolled(usage);
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = (): void => {
+    setRefreshing(true);
+    void usage.load().finally(() => setRefreshing(false));
+  };
   const checked =
-    usage.checkedAt === undefined
+    usage.at === undefined
       ? undefined
-      : `Updated ${new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(usage.checkedAt)}`;
-  const refresh = (
+      : `Updated ${new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(usage.at)}`;
+  const refreshButton = (
     <Button
       variant="secondary"
       size="s"
       className="btn-icon"
       aria-label="Refresh usage"
       title="Refresh"
-      disabled={usage.refreshing}
-      onClick={() => void usage.refresh()}
+      disabled={refreshing}
+      onClick={refresh}
     >
-      <RotateCw className={cn(usage.refreshing && "spin")} aria-hidden="true" />
+      <RotateCw className={cn(refreshing && "spin")} aria-hidden="true" />
     </Button>
   );
   const body =
@@ -44,7 +50,7 @@ export function UsageTab(): ReactElement {
         header={usage.error === undefined ? "Checking usage" : "Usage unavailable"}
         description="Asking each provider for its limits…"
         error={usage.error}
-        onRetry={() => void usage.refresh()}
+        onRetry={refresh}
       />
     ) : (
       <>
@@ -75,7 +81,7 @@ export function UsageTab(): ReactElement {
           {checked === undefined ? undefined : (
             <span className="contentHeader-status">{checked}</span>
           )}
-          {refresh}
+          {refreshButton}
         </ContentHeader>
         <main className="paneBody">
           <div className="pageColumn pageColumn-wide stack">{body}</div>
@@ -85,7 +91,11 @@ export function UsageTab(): ReactElement {
   }
   return (
     <Screen>
-      <PageTitle title="Usage" subtitle={checked ?? "Each provider’s limits"} action={refresh} />
+      <PageTitle
+        title="Usage"
+        subtitle={checked ?? "Each provider’s limits"}
+        action={refreshButton}
+      />
       <ScreenBody className="stack">{body}</ScreenBody>
       <TabBar route={route} />
     </Screen>

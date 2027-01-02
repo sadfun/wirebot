@@ -22,7 +22,7 @@ import {
 } from "./layout.js";
 import { navigate, routeLink, useRoute } from "./route.js";
 import { ScheduleEditor, schedulesRoute } from "./schedule-editor.js";
-import { messageOf } from "./shared.js";
+import { messageOf, usePolled } from "./shared.js";
 import { notifyHaptic } from "./telegram.js";
 import {
   ButtonLink,
@@ -43,11 +43,15 @@ interface PageNotice {
 export function SchedulesTab(): ReactElement {
   const route = useRoute();
   const desktop = useDesktop();
-  const data = useAppData();
+  const { schedules: resource } = useAppData();
+  const { value: schedules, error, load, update } = resource;
+  usePolled(resource);
   const [notice, setNotice] = useState<PageNotice>();
   const [busyId, setBusyId] = useState<string>();
-  const schedules = data.schedules;
   const detail = route.detail;
+
+  const keep = (schedule: ManagedSchedule): void =>
+    update((current) => [...without(current, schedule), schedule]);
 
   const toggleStatus = async (schedule: ManagedSchedule): Promise<void> => {
     if (busyId !== undefined) return;
@@ -59,27 +63,23 @@ export function SchedulesTab(): ReactElement {
         expected_revision: schedule.revision,
         status,
       });
-      data.updateSchedules((current) =>
-        current.map((item) => (item.id === updated.id ? updated : item)),
-      );
+      keep(updated);
       notifyHaptic("success");
       setNotice({
         tone: "success",
         text: status === "active" ? `“${schedule.name}” resumed.` : `“${schedule.name}” paused.`,
       });
-    } catch (error) {
-      setNotice({ tone: "error", text: messageOf(error) });
+    } catch (reason) {
+      setNotice({ tone: "error", text: messageOf(reason) });
       notifyHaptic("error");
+      // It may be another schedule by now, as the next try then finds it.
+      void load();
     } finally {
       setBusyId(undefined);
     }
   };
   const onSaved = (schedule: ManagedSchedule, created: boolean): void => {
-    data.updateSchedules((current) =>
-      current.some((item) => item.id === schedule.id)
-        ? current.map((item) => (item.id === schedule.id ? schedule : item))
-        : [...current, schedule],
-    );
+    keep(schedule);
     setNotice({
       tone: "success",
       text: created ? `“${schedule.name}” scheduled.` : `“${schedule.name}” updated.`,
@@ -90,7 +90,7 @@ export function SchedulesTab(): ReactElement {
     });
   };
   const onDeleted = (schedule: ManagedSchedule): void => {
-    data.updateSchedules((current) => current.filter((item) => item.id !== schedule.id));
+    update((current) => without(current, schedule));
     setNotice({ tone: "success", text: `“${schedule.name}” deleted.` });
     navigate(schedulesRoute, { replace: true, force: true });
   };
@@ -98,10 +98,10 @@ export function SchedulesTab(): ReactElement {
   if (schedules === undefined) {
     const loading = (
       <LoadingState
-        header={data.schedulesError === undefined ? "Loading schedules" : "Couldn’t load schedules"}
+        header={error === undefined ? "Loading schedules" : "Couldn’t load schedules"}
         description="Reading your current scheduled runs…"
-        error={data.schedulesError}
-        onRetry={data.reloadSchedules}
+        error={error}
+        onRetry={() => void load()}
       />
     );
     if (desktop) return loading;
@@ -273,6 +273,13 @@ export function SchedulesTab(): ReactElement {
       <TabBar route={route} />
     </Screen>
   );
+}
+
+function without(
+  schedules: readonly ManagedSchedule[] = [],
+  { id }: ManagedSchedule,
+): readonly ManagedSchedule[] {
+  return schedules.filter((schedule) => schedule.id !== id);
 }
 
 interface ScheduleItemProps {

@@ -82,13 +82,14 @@ export function SettingsTab(): ReactElement {
   const desktop = useDesktop();
   const data = useAppData();
   const page = isSettingsPage(route.detail) ? route.detail : undefined;
-  if (data.settings === undefined) {
+  const { value: settings, error, load } = data.settings;
+  if (settings === undefined) {
     const loading = (
       <LoadingState
-        header={data.settingsError === undefined ? "Loading settings" : "Couldn’t open settings"}
+        header={error === undefined ? "Loading settings" : "Couldn’t open settings"}
         description="Asking the providers for their options…"
-        error={data.settingsError}
-        onRetry={data.reloadSettings}
+        error={error}
+        onRetry={() => void load()}
       />
     );
     if (desktop) return loading;
@@ -100,7 +101,7 @@ export function SettingsTab(): ReactElement {
     );
   }
   if (desktop) return <SettingsPageView page={page ?? settingsPages[0]} desktop />;
-  if (page === undefined) return <SettingsHome settings={data.settings} route={route} />;
+  if (page === undefined) return <SettingsHome settings={settings} route={route} />;
   return <SettingsPageView page={page} desktop={false} />;
 }
 
@@ -203,7 +204,7 @@ function SettingsPageView({
   readonly desktop: boolean;
 }): ReactElement {
   useSubpageBack(settingsRoute);
-  const settings = useAppData().settings;
+  const settings = useAppData().settings.value;
   if (settings === undefined) throw new Error("Settings pages need the loaded settings");
   const frame = (
     <PageFrame page={page} desktop={desktop}>
@@ -279,16 +280,17 @@ function RemotePage(): ReactElement {
 
 /** Saves the moment it is switched; there is no draft to keep. */
 function RemoteContextToggle({ icon }: { readonly icon?: boolean }): ReactElement {
-  const data = useAppData();
+  const { settings } = useAppData();
   const [pending, setPending] = useState<boolean>();
   const [error, setError] = useState<string>();
-  const current = data.settings?.remoteClientContext ?? true;
+  const current = settings.value?.remoteClientContext ?? true;
   const change = async (next: boolean): Promise<void> => {
     if (pending !== undefined) return;
     setPending(next);
     setError(undefined);
     try {
-      data.setSettings(await call("updateSettings", { remoteClientContext: next }));
+      const view = await call("updateSettings", { remoteClientContext: next });
+      settings.update(() => view);
       notifyHaptic("success");
     } catch (changeError) {
       setError(messageOf(changeError));
