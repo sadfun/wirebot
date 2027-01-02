@@ -12,25 +12,14 @@ import type {
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { AcpAgent } from "../acp/agent.js";
 import { findOption } from "../acp/options.js";
-import { KeyedSerialQueue } from "../shared/async.js";
+import type { AppConfig } from "../config/env.js";
 import { BridgeError } from "../shared/errors.js";
 import { ensureDirectory, readFileIfExists } from "../shared/fs.js";
 import type { Logger } from "../shared/logger.js";
 import type { VoiceTranscriber } from "../transcription/service.js";
 import { adapterCommand } from "./adapter.js";
 import { type AgentProfile, agentProfiles, fullAccess } from "./profiles.js";
-import { type SharedResources, shareWithAgent } from "./shared.js";
-
-export interface AgentsConfig {
-  readonly dataDirectory: string;
-  readonly workspace: string;
-  /** Ids of the agents to run, in order; all of them when undefined. */
-  readonly enabled: readonly string[] | undefined;
-  readonly container: boolean;
-  readonly shared: SharedResources;
-  /** What every agent's process gets besides its own: the messengers' APIs and their events. */
-  readonly environment: Readonly<Record<string, string>>;
-}
+import { type SharedResources, sharedResources, shareWithAgent } from "./shared.js";
 
 /** The end of a read-only twin's id; the rest is its provider's. */
 const readOnlyMark = ":read-only";
@@ -48,18 +37,26 @@ export class Agents {
   readonly #shared: SharedResources;
   readonly #container: boolean;
   readonly #logger: Logger;
-  readonly #sharing = new KeyedSerialQueue();
 
-  private constructor(entries: readonly Entry[], config: AgentsConfig, logger: Logger) {
+  private constructor(entries: readonly Entry[], config: AppConfig, logger: Logger) {
     this.#entries = new Map(entries.map((entry) => [entry.agent.id, entry]));
-    this.#shared = config.shared;
+    this.#shared = sharedResources(config);
     this.#container = config.container;
     this.#logger = logger;
   }
 
-  public static async create(config: AgentsConfig, logger: Logger): Promise<Agents> {
-    const profiles = selectProfiles(config.enabled);
-    const { container, dataDirectory, environment, workspace } = config;
+  /**
+   * The agents the configuration names, with their homes and shared skills in
+   * place; each one's process gets `environment` besides its own.
+   */
+  public static async create(
+    config: AppConfig,
+    environment: Readonly<Record<string, string>>,
+    logger: Logger,
+  ): Promise<Agents> {
+    const profiles = selectProfiles(config.agents);
+    const { container, dataDirectory, workspace } = config;
+    await ensureDirectory(workspace);
     const agents = await Promise.all(
       profiles.map(async (profile) => {
         // Absolute: the adapter runs in the workspace, and a relative home would move with it.
@@ -107,11 +104,7 @@ export class Agents {
   /** Link the shared skills into an agent's home again, so a new session sees ones added since. */
   public async share(id: string): Promise<void> {
     const { profile, home } = this.entry(id);
-    // One at a time for a home: sessions that open together would link the same skills.
-    await this.#sharing.run(
-      home,
-      async () => await shareWithAgent(this.#shared, profile, home, this.#logger),
-    );
+    await shareWithAgent(this.#shared, profile, home, this.#logger);
   }
 
   /** The user's instructions for every agent, as they are now; empty when there are none. */
@@ -151,7 +144,6 @@ export class Agents {
     if (this.#container) return `${provider}${readOnlyMark}`;
     throw new BridgeError(
       "Read-only works in Wirebot's Docker image alone. Here, choose one of the provider's own modes.",
-      "NO_READ_ONLY",
     );
   }
 
@@ -238,7 +230,7 @@ export class Agents {
   private entry(id: string): Entry {
     const entry = this.#entries.get(id);
     if (entry === undefined) {
-      throw new BridgeError(`Wirebot does not run a provider named ${id}.`, "UNKNOWN_AGENT");
+      throw new BridgeError(`Wirebot does not run a provider named ${id}.`);
     }
     return entry;
   }
@@ -250,10 +242,7 @@ function selectProfiles(enabled: readonly string[] | undefined): readonly AgentP
     const profile = agentProfiles.find((candidate) => candidate.id === id);
     if (profile === undefined) {
       const known = agentProfiles.map((candidate) => candidate.id).join(", ");
-      throw new BridgeError(
-        `WIREBOT_AGENTS names an unknown provider: ${id} (known: ${known}).`,
-        "UNKNOWN_AGENT",
-      );
+      throw new BridgeError(`WIREBOT_AGENTS names an unknown provider: ${id} (known: ${known}).`);
     }
     return profile;
   });

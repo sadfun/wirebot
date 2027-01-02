@@ -1,7 +1,4 @@
-/** Telegram's ids for the core: a conversation's key and a delivery target, both durable. */
-import { z } from "zod";
-import type { ProviderReference } from "../../core/channel.js";
-import { decodeBase64UrlJson, encodeBase64UrlJson } from "../../shared/text.js";
+/** The keys of Telegram's conversations, which are durable, and the places they name. */
 import type { TelegramDestination, TelegramPlace } from "./place.js";
 
 /** The conversation's key: a chat's, narrowed to a topic; "0" is the plain chat. */
@@ -35,39 +32,4 @@ export function telegramPlaceOf(key: string): TelegramPlace | undefined {
   }
   if (topic === "0") return { chatId, destination: { kind: "chat" } };
   return { chatId, destination: { kind: "topic", messageThreadId: Number(topic) } };
-}
-
-const destinationSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("chat") }),
-  z.object({ kind: z.literal("topic"), messageThreadId: z.number().int() }),
-  z.object({
-    kind: z.literal("directMessagesTopic"),
-    directMessagesTopicId: z.number().int(),
-  }),
-]);
-
-const targetSchema = z.object({
-  version: z.literal(1),
-  chatId: z.number().int().safe(),
-  destination: destinationSchema,
-});
-
-export function telegramDeliveryTarget(place: TelegramPlace): ProviderReference {
-  return {
-    provider: "telegram",
-    resource: "destination",
-    id: encodeBase64UrlJson({
-      version: 1,
-      chatId: place.chatId,
-      destination: place.destination,
-    }),
-  };
-}
-
-export function parseTelegramDeliveryTarget(reference: ProviderReference): TelegramPlace {
-  if (reference.provider !== "telegram" || reference.resource !== "destination") {
-    throw new Error("The delivery target does not belong to Telegram");
-  }
-  const { chatId, destination } = targetSchema.parse(decodeBase64UrlJson(reference.id));
-  return { chatId, destination };
 }

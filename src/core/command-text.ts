@@ -1,5 +1,5 @@
 /** How each messenger's people type a command, for texts that name one. The web app has them too. */
-import type { ConversationAddress } from "./channel.js";
+import type { ConversationAddress, InboundCommand } from "./channel.js";
 
 /** The kind of chat a command is typed in: a messenger may take it differently in a direct one. */
 export type CommandPlace = Pick<ConversationAddress, "channel" | "isPrivate">;
@@ -26,6 +26,11 @@ const commandStyles: Readonly<Record<string, CommandStyle>> = {
   // Its composer completes what begins with a slash into some bot's command.
   discord: { wirebot: slashed.wirebot, agent: (command) => `/agent ${command}` },
 };
+
+/** A command as somebody typed it, in the form all messengers have. */
+export function typedCommand({ name, args }: InboundCommand): string {
+  return args.length === 0 ? `/${name}` : `/${name} ${args}`;
+}
 
 export function commandText(place: CommandPlace, command: string): string {
   return (commandStyles[place.channel] ?? slashed).wirebot(command, place.isPrivate);

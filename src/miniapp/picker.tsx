@@ -15,21 +15,14 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { cn } from "./cn.js";
 import { Sheet } from "./dialogs.js";
 import { useDesktop } from "./layout.js";
-import { RowButton, Spinner } from "./ui.js";
-
-export interface PickerOption {
-  readonly value: string;
-  readonly label: string;
-}
+import { type ChoiceOption, RowButton, Spinner } from "./ui.js";
 
 interface ChoiceRowProps {
   readonly label: string;
   readonly description?: string | undefined;
-  readonly before?: ReactNode;
-  readonly options: readonly PickerOption[];
+  readonly options: readonly ChoiceOption<string>[];
   readonly value: string | undefined;
   readonly busy?: boolean;
   readonly disabled?: boolean;
@@ -44,7 +37,7 @@ export function ChoiceRow(props: ChoiceRowProps): ReactElement {
   const current = props.options.find((option) => option.value === props.value)?.label;
   const pick = (value: string): void => {
     setOpen(false);
-    if (value !== props.value) props.onChange(value);
+    props.onChange(value);
   };
   const list = (
     <OptionList options={props.options} value={props.value} label={props.label} onPick={pick} />
@@ -53,7 +46,6 @@ export function ChoiceRow(props: ChoiceRowProps): ReactElement {
     <>
       <RowButton
         ref={anchor}
-        before={props.before}
         label={props.label}
         detail={
           props.error === undefined ? undefined : <span className="text-danger">{props.error}</span>
@@ -84,7 +76,7 @@ export function ChoiceRow(props: ChoiceRowProps): ReactElement {
 }
 
 interface OptionListProps {
-  readonly options: readonly PickerOption[];
+  readonly options: readonly ChoiceOption<string>[];
   readonly value: string | undefined;
   readonly label: string;
   readonly onPick: (value: string) => void;
@@ -115,7 +107,7 @@ function OptionList(props: OptionListProps): ReactElement {
   return (
     <div
       ref={listRef}
-      className="options"
+      className="stack options"
       role="listbox"
       aria-label={props.label}
       tabIndex={-1}
@@ -129,7 +121,7 @@ function OptionList(props: OptionListProps): ReactElement {
             type="button"
             role="option"
             aria-selected={selected}
-            className={cn("option", selected && "option-selected")}
+            className="spread option"
             onClick={() => props.onPick(option.value)}
           >
             <span className="option-label">{option.label}</span>
@@ -196,7 +188,7 @@ function Menu({
   }, [anchor]);
 
   return createPortal(
-    <div ref={menuRef} className="menu" style={style}>
+    <div ref={menuRef} className="popup menu" style={style}>
       {children}
     </div>,
     document.body,

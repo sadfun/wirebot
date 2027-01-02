@@ -4,7 +4,8 @@
  */
 import { InputFile } from "grammy";
 import type { InputRichMessage, InputRichMessageMedia } from "grammy/types";
-import { paragraphsOf, rewriteImages, splitMarkdown } from "./markdown.js";
+import { blocksOf, splitMarkdown } from "../markdown.js";
+import { rewriteImages } from "./markdown.js";
 import type { OutboundFile, OutboundFileKind } from "./outbound-files.js";
 
 const textLimit = 32_768;
@@ -37,7 +38,8 @@ export function composeReply(text: string, files: readonly OutboundFile[]): read
   const { body, placed } = placeInText(text, linked);
   const rest = linked.filter((file) => !placed.includes(file));
   const beside = rest.slice(0, filesPerMessage - placed.length);
-  const bodies = splitMarkdown(body, textLimit - arrange(beside).length - 2);
+  const limit = textLimit - arrange(beside).length - 2;
+  const bodies = body.length === 0 ? [""] : splitMarkdown(body, limit);
   return [
     ...bodies.map((part, index) => ({
       body: part,
@@ -83,12 +85,13 @@ export function asDocument(file: OutboundFile): OutboundFile {
 
 export function richMessage(part: RichPart): InputRichMessage {
   const { body } = part;
-  const isFolded = body.length > unfoldedText || paragraphsOf(body).length > unfoldedParagraphs;
+  const paragraphs = blocksOf(body).filter(({ kind }) => kind !== "blank");
+  const isFolded = body.length > unfoldedText || paragraphs.length > unfoldedParagraphs;
   const links = arrange(part.beside);
-  const paragraphs = isFolded ? [links, body] : [body, links];
+  const inOrder = isFolded ? [links, body] : [body, links];
   const files = [...part.placed, ...part.beside];
   return {
-    markdown: paragraphs.filter((paragraph) => paragraph.length > 0).join("\n\n"),
+    markdown: inOrder.filter((part) => part.length > 0).join("\n\n"),
     ...(files.length === 0 ? {} : { media: files.map(richMedia) }),
   };
 }

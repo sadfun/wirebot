@@ -9,11 +9,10 @@ import { Trash2 } from "lucide-react";
 import { type ReactElement, useMemo, useState } from "react";
 import type { McpServerSetting } from "../core/settings-store.js";
 import { ApiError } from "./api.js";
-import { cn } from "./cn.js";
 import { ExpandableTextarea, Sheet } from "./dialogs.js";
 import { messageOf } from "./shared.js";
-import { confirmDiscardChanges, useUnsavedChanges } from "./telegram.js";
-import { Button, Field, Notice, Segmented } from "./ui.js";
+import { discardDraft, useUnsavedChanges } from "./telegram.js";
+import { Button, Field, Notice, Segmented, TextField } from "./ui.js";
 
 type Kind = McpServerSetting["type"];
 type NameValue = { name: string; value: string };
@@ -35,11 +34,16 @@ const kinds: readonly { readonly value: Kind; readonly label: string }[] = [
   { value: "stdio", label: "Command" },
 ];
 
-/** The draft's fields each kind shows; an issue about another one is shown apart. */
-const fieldsOf: Readonly<Record<Kind, readonly (keyof Draft)[]>> = {
-  http: ["type", "name", "url", "headers"],
-  stdio: ["type", "name", "command", "args", "env"],
-};
+/** An issue about one of these shows beside it, and so not while the other kind is chosen; any other is shown apart. */
+const fields: readonly (keyof Draft)[] = [
+  "type",
+  "name",
+  "url",
+  "headers",
+  "command",
+  "args",
+  "env",
+];
 
 interface Issues {
   readonly byField: Readonly<Partial<Record<keyof Draft, string>>>;
@@ -62,34 +66,28 @@ export function McpServerEditor(props: McpServerEditorProps): ReactElement {
   const [draft, setDraft] = useState(initial);
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
   useUnsavedChanges(dirty);
-  const issues = issuesOf(props.error, props.index, draft.type);
+  const issues = issuesOf(props.error, props.index);
 
   const close = (): void => {
-    if (props.busy) return;
-    if (!dirty) {
-      props.onClose();
-      return;
-    }
-    void confirmDiscardChanges().then((confirmed) => {
-      if (confirmed) props.onClose();
-    });
+    if (!props.busy) void discardDraft(dirty, props.onClose);
   };
   const update = (patch: Partial<Draft>): void => setDraft((current) => ({ ...current, ...patch }));
+  const textOf = (key: DraftText) => ({
+    id: `mcp-${key}`,
+    autoComplete: "off",
+    autoCapitalize: "none",
+    spellCheck: false,
+    disabled: props.busy,
+    value: draft[key],
+    onValueChange: (value: string): void => update({ [key]: value }),
+  });
   const text = (key: DraftText, label: string, hint: string, placeholder: string): ReactElement => (
-    <Field label={label} htmlFor={`mcp-${key}`} hint={hint} issue={issues.byField[key]}>
-      <input
-        id={`mcp-${key}`}
-        className={cn("control", issues.byField[key] !== undefined && "control-error")}
-        type={key === "url" ? "url" : "text"}
-        autoComplete="off"
-        autoCapitalize="none"
-        spellCheck={false}
-        placeholder={placeholder}
-        disabled={props.busy}
-        value={draft[key]}
-        onChange={(event) => update({ [key]: event.currentTarget.value })}
-      />
-    </Field>
+    <TextField
+      {...textOf(key)}
+      type={key === "url" ? "url" : "text"}
+      issue={issues.byField[key]}
+      {...{ label, hint, placeholder }}
+    />
   );
   const lines = (
     key: DraftText,
@@ -99,17 +97,11 @@ export function McpServerEditor(props: McpServerEditorProps): ReactElement {
   ): ReactElement => (
     <Field label={label} htmlFor={`mcp-${key}`} hint={hint} issue={issues.byField[key]}>
       <ExpandableTextarea
-        id={`mcp-${key}`}
-        label={label}
+        {...textOf(key)}
         className="control-mono"
+        aria-invalid={issues.byField[key] !== undefined || undefined}
         rows={3}
-        autoComplete="off"
-        autoCapitalize="none"
-        spellCheck={false}
-        placeholder={placeholder}
-        disabled={props.busy}
-        value={draft[key]}
-        onValueChange={(value) => update({ [key]: value })}
+        {...{ label, placeholder }}
       />
     </Field>
   );
@@ -131,10 +123,10 @@ export function McpServerEditor(props: McpServerEditorProps): ReactElement {
         </Button>
       }
     >
-      <div className="stack">
-        <Field label="Type" as="span" issue={issues.byField.type}>
+      <div className="stack sections">
+        <Field label="Type" issue={issues.byField.type}>
           <Segmented
-            aria-label="Type"
+            label="Type"
             options={kinds}
             value={draft.type}
             disabled={props.busy}
@@ -170,7 +162,7 @@ export function McpServerEditor(props: McpServerEditorProps): ReactElement {
           </>
         )}
         {issues.general.map((message) => (
-          <Notice key={message} tone="error">
+          <Notice key={message} tone="danger">
             {message}
           </Notice>
         ))}
@@ -255,22 +247,19 @@ function parsePairs(text: string, separator: string): NameValue[] {
 }
 
 /**
- * Sorts the server's issues by the field they name. Paths read
- * `mcpServers.<index>.<field>[.<line>…]`, as the whole list was saved.
+ * Sorts the server's issues by the field they name. The whole list was saved,
+ * so their paths are `["mcpServers", index, field, line, …]`.
  */
-function issuesOf(error: unknown, index: number, kind: Kind): Issues {
+function issuesOf(error: unknown, index: number): Issues {
   if (error === undefined) return { byField: {}, general: [] };
-  if (!(error instanceof ApiError) || error.issues === undefined || error.issues.length === 0) {
+  if (!(error instanceof ApiError) || error.issues.length === 0) {
     return { byField: {}, general: [messageOf(error)] };
   }
-  const prefix = `mcpServers.${index}.`;
   const byField: Partial<Record<keyof Draft, string>> = {};
   const general: string[] = [];
   for (const issue of error.issues) {
-    const [field, line] = issue.path.startsWith(prefix)
-      ? issue.path.slice(prefix.length).split(".")
-      : [];
-    const shown = fieldsOf[kind].find((candidate) => candidate === field);
+    const [, server, field, line] = issue.path;
+    const shown = server === index ? fields.find((candidate) => candidate === field) : undefined;
     if (shown === undefined) general.push(issue.message);
     // One issue per field at a time; the next save reports any other.
     else

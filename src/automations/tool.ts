@@ -4,7 +4,7 @@ import { type LiveSession, sessionKey } from "../conversation/session.js";
 import { type WirebotTool, wirebotTool } from "../mcp/server.js";
 import { truncate } from "../shared/text.js";
 import { type AutomationOperation, automationOperationSchema } from "./operations.js";
-import type { ManagedSchedule, ScheduleBinding, Schedules } from "./schedules.js";
+import type { ManagedSchedule, Schedules } from "./schedules.js";
 
 /** How much of a prompt the list shows: viewing one schedule shows it whole. */
 const listedPrompt = 300;
@@ -28,23 +28,28 @@ async function manage(
   operation: AutomationOperation,
   session: LiveSession,
 ): Promise<unknown> {
-  if (session.invocation.owner === undefined)
-    throw new Error("Scheduled runs need a user to belong to.");
+  const { owner, personChat } = session.invocation;
+  if (owner === undefined) throw new Error("Scheduled runs need a user to belong to.");
+  // The person's own, also when it is their hidden task that asks.
+  const chat = personChat ?? session.origin.conversationKey;
   switch (operation.mode) {
     case "view": {
       if (operation.id !== undefined) return schedules.find(operation.id);
-      return { schedules: schedules.list().map((each) => listed(each, session)) };
+      return { schedules: schedules.list().map((each) => listed(each, chat)) };
     }
     case "create": {
       const { mode: _, kind, ...input } = operation;
       // A hidden task's session is no chat's: revisited from the person's chat, it would be two.
-      if (kind === "heartbeat" && session.invocation.personChat !== undefined) {
+      if (kind === "heartbeat" && personChat !== undefined) {
         throw new Error(
           'A task that works out of sight cannot revisit its own session: use kind "cron".',
         );
       }
+      // It is the asking person's, and speaks in the chat they asked in.
+      const provider = session.origin.connector;
+      const conversation = { provider, resource: "conversation", id: chat } as const;
       const continued = kind === "heartbeat" ? { session: sessionKey(session.ref) } : {};
-      return { created: schedules.create(input, { ...here(session), ...continued }) };
+      return { created: schedules.create(input, { owner, conversation, ...continued }) };
     }
     case "update": {
       const { mode: _, id, ...changes } = operation;
@@ -56,29 +61,10 @@ async function manage(
   }
 }
 
-/** A new schedule is the asking person's, and speaks in the chat they asked in. */
-function here(session: LiveSession): ScheduleBinding {
-  const { owner, deliveryTarget } = session.invocation;
-  if (owner === undefined || deliveryTarget === undefined) {
-    throw new Error("Wirebot cannot write to this chat, so it can have no schedules.");
-  }
-  const conversation = {
-    provider: session.origin.connector,
-    resource: "conversation",
-    id: personChat(session),
-  } as const;
-  return { owner, conversation, deliveryTarget };
-}
-
-function listed(schedule: ManagedSchedule, session: LiveSession): unknown {
+function listed(schedule: ManagedSchedule, chat: string): unknown {
   return {
     ...schedule,
     prompt: truncate(schedule.prompt, listedPrompt),
-    ...(schedule.chat.id === personChat(session) ? { current_chat: true } : {}),
+    ...(schedule.chat.id === chat ? { current_chat: true } : {}),
   };
-}
-
-/** The chat a session works in for the person: its own, or the one its hidden task was handed over in. */
-function personChat(session: LiveSession): string {
-  return session.invocation.personChat ?? session.origin.conversationKey;
 }

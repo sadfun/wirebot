@@ -12,11 +12,10 @@ import type {
   ContentBlock,
   IdleStateUpdate,
   SessionUpdate,
-  ToolCallContent,
+  ToolCallUpdate,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { known } from "../acp/known.js";
 import type { OutboundStream, ProgressPlanStep, ProgressSnapshot } from "../core/channel.js";
-import { deferred } from "../shared/async.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { previewText, takeAttachments } from "./attachments.js";
@@ -69,17 +68,14 @@ export function cutShort(reply: Ending): string | undefined {
 export class ReplyView {
   /** Who the reply is for; follows the newest message that joined it. */
   public invocation: Invocation;
-  readonly #result = deferred<FinishedReply>();
+  readonly #result = Promise.withResolvers<FinishedReply>();
   readonly #stream: OutboundStream;
   readonly #context: RenderContext;
   readonly #directory: string;
   readonly #work = new WorkLog();
   /** Messages since the last tool call, by id: the reply so far. */
   readonly #answer = new Map<string, string>();
-  /** As much of the reply as the stream was given. */
-  #streamed = "";
   readonly #thoughts = new Map<string, string>();
-  readonly #tools = new Map<string, string>();
   /** Images by the message or tool call that holds them, replaced with it. */
   readonly #images = new Map<string, readonly ImageBlock[]>();
   #commentary = "";
@@ -116,10 +112,6 @@ export class ReplyView {
     return this.#work.soFar;
   }
 
-  public async start(): Promise<void> {
-    await this.#stream.start();
-  }
-
   public apply(update: SessionUpdate): void {
     if (this.#ended) return;
     const event = known(update, "sessionUpdate");
@@ -140,8 +132,7 @@ export class ReplyView {
         }
         return;
       case "tool_call_update":
-        this.toolCall(event.toolCallId, event.title, event.content);
-        this.#work.apply(update);
+        this.toolCall(event);
         return;
       case "plan_update":
         this.setPlan(planSteps(event.plan));
@@ -173,7 +164,7 @@ export class ReplyView {
     for (const [id, text] of this.#answer) {
       if (text.includes(question)) this.#answer.delete(id);
     }
-    this.streamAnswer();
+    this.publish();
   }
 
   /** The agent went idle: deliver what it did. Undefined when the reply had ended before. */
@@ -193,7 +184,9 @@ export class ReplyView {
     } catch (error) {
       this.#context.logger.error("Could not deliver a reply", error);
       const failure = errorMessage(error);
-      await this.#stream.fail(this.errorText(failure)).catch(() => undefined);
+      await this.#stream
+        .complete(`⚠️ The reply could not be delivered: ${failure}`)
+        .catch(() => undefined);
       return this.settled({ ended: "failed", failure, text });
     } finally {
       void this.dispose();
@@ -204,7 +197,7 @@ export class ReplyView {
   public fail(error: Error): FinishedReply | undefined {
     if (this.#ended) return undefined;
     this.#ended = true;
-    void this.#stream.fail(this.failureText(error)).catch(() => undefined);
+    void this.#stream.complete(this.failureText(error)).catch(() => undefined);
     void this.dispose();
     const text = this.unattended ? this.lastText() : this.answerText();
     return this.settled({ ended: "failed", failure: error.message, text });
@@ -277,7 +270,7 @@ export class ReplyView {
     const delta = textOf([content]);
     if (delta.length === 0) return;
     this.#answer.set(messageId, `${this.#answer.get(messageId) ?? ""}${delta}`);
-    this.streamAnswer();
+    this.publish();
   }
 
   private replaceText(messageId: string, content: readonly ContentBlock[]): void {
@@ -289,7 +282,7 @@ export class ReplyView {
       }),
     );
     this.#answer.set(messageId, textOf(content));
-    this.streamAnswer();
+    this.publish();
   }
 
   private think(messageId: string, text: string, append: boolean): void {
@@ -298,11 +291,8 @@ export class ReplyView {
   }
 
   /** A tool call ends the reply so far: what came before it was commentary. */
-  private toolCall(
-    id: string,
-    title: string | null | undefined,
-    content: ToolCallContent[] | null | undefined,
-  ): void {
+  private toolCall(update: ToolCallUpdate): void {
+    const { toolCallId: id, content } = update;
     if (content != null) {
       this.#images.set(
         `tool:${id}`,
@@ -313,15 +303,13 @@ export class ReplyView {
         }),
       );
     }
-    if (!this.#tools.has(id) && this.#answer.size > 0) {
+    if (!this.#work.tools.has(id) && this.#answer.size > 0) {
       this.#lastWords = this.lastText();
       this.#commentary = previewText(this.answerText());
       this.#work.said(this.#commentary);
       this.#answer.clear();
-      this.streamAnswer();
     }
-    if (title != null && title.length > 0) this.#tools.set(id, title);
-    else if (!this.#tools.has(id)) this.#tools.set(id, "Working");
+    this.#work.apply({ sessionUpdate: "tool_call_update", ...update });
     this.publish();
   }
 
@@ -350,30 +338,19 @@ export class ReplyView {
     return [...this.#answer.values()].map((text) => text.trim()).filter((text) => text.length > 0);
   }
 
-  /** Bring the stream to the reply as it is now, without the files it names. */
-  private streamAnswer(): void {
-    if (this.unattended) return;
-    const text = previewText(this.answerText());
-    if (text === this.#streamed) return;
-    if (!text.startsWith(this.#streamed)) {
-      this.#stream.clearFinal?.();
-      this.#streamed = "";
-    }
-    if (text.length > 0) this.#stream.appendFinal(text.slice(this.#streamed.length));
-    this.#streamed = text;
-  }
-
-  private publish(): void {
+  /** Show how far the reply is now, its text without the files it names. */
+  public publish(): void {
     if (this.unattended) return;
     const thought = [...this.#thoughts.values()].findLast((text) => text.trim().length > 0);
     const summary = this.#status ?? (thought === undefined ? undefined : lastParagraph(thought));
     const progress: ProgressSnapshot = {
       ...(summary === undefined ? {} : { summary }),
       ...(this.#commentary.length === 0 ? {} : { message: this.#commentary }),
-      actions: [...this.#tools.values()].map((label) => ({ label })),
+      actions: [...this.#work.tools.values()].map(({ title }) => ({ label: title || "Working" })),
       plan: this.#plan,
+      answer: previewText(this.answerText()),
     };
-    this.#stream.setProgress(progress);
+    this.#stream.show(progress);
   }
 
   private async writeImages(directory: string): Promise<readonly string[]> {
@@ -391,14 +368,10 @@ export class ReplyView {
 
   private failureText(error: Error): string {
     const isStopping = error instanceof BridgeError && error.code === "STOPPED";
-    if (!isStopping) return this.errorText(error.message);
+    if (!isStopping) return `${this.#context.agentName} error: ${error.message}`;
     // A guest's work goes on nowhere.
-    const goesOn = this.invocation.deliveryTarget !== undefined;
+    const goesOn = this.invocation.owner !== undefined;
     return goesOn ? `${error.message} This goes on once it runs again.` : error.message;
-  }
-
-  private errorText(message: string): string {
-    return `${this.#context.agentName} error: ${message}`;
   }
 }
 
@@ -422,9 +395,6 @@ function lastParagraph(text: string): string {
 }
 
 export const silentStream: OutboundStream = {
-  start: async () => undefined,
-  setProgress: () => undefined,
-  appendFinal: () => undefined,
+  show: () => undefined,
   complete: async () => [],
-  fail: async () => undefined,
 };

@@ -11,13 +11,11 @@ import {
   MessageFlags,
   PermissionFlagsBits,
 } from "discord.js";
-import type { Admission } from "../../core/access.js";
+import type { Access } from "../../core/access.js";
 import type { ConversationAddress } from "../../core/channel.js";
-import { ownerCommands } from "../../core/commands.js";
-import { errorMessage } from "../../shared/errors.js";
+import { isOwnerCommand } from "../../core/commands.js";
 import type { Logger } from "../../shared/logger.js";
 import { compactTruncate } from "../../shared/text.js";
-import { discordDeliveryTarget } from "./references.js";
 
 /** Where a message is answered. */
 export interface DiscordChat {
@@ -34,15 +32,15 @@ export interface DiscordPlace {
 
 /** Whether someone may use the bot there: a person by themselves anywhere, or all in a server or a channel. */
 export function isLetIn(
-  admission: Admission,
+  access: Access,
   userId: string,
   { guildId, channel }: DiscordPlace,
 ): boolean {
-  if (admission.owner === userId || admission.has("person", userId)) return true;
-  if (guildId === null) return false;
+  if (guildId === null) return access.letsIn(userId);
   // A thread goes with its channel.
   const channelId = channel?.isThread() === true ? channel.parentId : channel?.id;
-  return admission.has("server", guildId) || (!!channelId && admission.has("channel", channelId));
+  const inChannel = channelId ? [{ kind: "channel", id: channelId } as const] : [];
+  return access.letsIn(userId, [{ kind: "server", id: guildId }, ...inChannel]);
 }
 
 export const threadPermissions = [
@@ -61,7 +59,6 @@ export function discordAddress(
     key: discordChatKey(channelId),
     isPrivate,
     isGuest: false,
-    deliveryTarget: discordDeliveryTarget(channelId),
     title: isPrivate ? personName : serverChatTitle(client, channelId),
   };
 }
@@ -103,11 +100,11 @@ export async function chatFor(
     return undefined;
   }
   // These are only refused in a server, which takes no thread.
-  if (commandName !== undefined && ownerCommands.has(commandName)) return here;
+  if (commandName !== undefined && isOwnerCommand(commandName)) return here;
   const threadId = await openThread(message, text).catch((error: unknown) => {
     logger.warn("Could not create an isolated Discord thread", {
       channelId: message.channelId,
-      error: errorMessage(error),
+      error,
     });
     return undefined;
   });
@@ -167,7 +164,7 @@ async function explainThreads(message: Message, logger: Logger): Promise<void> {
   } catch (error) {
     logger.warn("Could not deliver Discord thread permission guidance", {
       channelId: message.channelId,
-      error: errorMessage(error),
+      error,
     });
   }
 }

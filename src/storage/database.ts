@@ -7,8 +7,7 @@
  * Only the stores speak SQL. What changes several of them at once has `Atomic`.
  */
 import { Database as Sqlite } from "bun:sqlite";
-import { chmodSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { chmodSync } from "node:fs";
 
 /**
  * A step of a file's schema: `user_version` in it says how many it has taken.
@@ -30,7 +29,6 @@ export class Database {
 
   /** Open a file, or make it, for this process alone; it takes the steps it lacks, all or none. */
   public constructor(path: string, migrations: readonly Migration[]) {
-    mkdirSync(dirname(path), { recursive: true });
     this.#sqlite = new Sqlite(path, { create: true, strict: true });
     try {
       // SQLite gives the files it puts beside this one the same mode.
@@ -51,12 +49,12 @@ export class Database {
   }
 
   public all<Row>(statement: string, values: Values = {}): readonly Row[] {
-    return this.#sqlite.query<Row>(statement).all(values);
+    return this.#sqlite.query<Row, [Values]>(statement).all(values);
   }
 
   /** The first row; undefined when there is none. */
   public get<Row>(statement: string, values: Values = {}): Row | undefined {
-    return this.#sqlite.query<Row>(statement).get(values) ?? undefined;
+    return this.#sqlite.query<Row, [Values]>(statement).get(values) ?? undefined;
   }
 
   /** What a statement finds that selects one column, of JSON. */

@@ -7,7 +7,6 @@
  */
 import { appendFile, mkdir, open, rename, stat } from "node:fs/promises";
 import { dirname } from "node:path";
-import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { jsonLine } from "../shared/text.js";
 
@@ -63,7 +62,7 @@ export class Journal {
       if (json !== undefined) return jsonLine(json);
       this.#logger.warn("An event was left out of the journal: it has no JSON form");
     } catch (error) {
-      this.#logger.warn("An event was left out of the journal", { error: errorMessage(error) });
+      this.#logger.warn("An event was left out of the journal", { error });
     }
     return undefined;
   }
@@ -107,7 +106,7 @@ export class Journal {
       if (!this.#failing) {
         this.#logger.warn("Could not write to the event journal", {
           file: this.#file,
-          error: errorMessage(error),
+          error,
         });
       }
       this.#failing = true;

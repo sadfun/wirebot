@@ -3,19 +3,19 @@
  * buttons, and leaving it in the chat with what became of it.
  */
 import type { Question } from "../../core/channel.js";
-import { trimInsertionOrderedMap } from "../../shared/collections.js";
-import { errorMessage } from "../../shared/errors.js";
+import { trimOldest } from "../../shared/collections.js";
 import type { Logger } from "../../shared/logger.js";
 import {
   closedQuestionText,
   notYourQuestionText,
   type OpenQuestion,
   PendingQuestions,
+  readPressValue,
 } from "../questions.js";
 import { isFormRefused, type SlackApi, type SlackBody, type SlackPlace } from "./api.js";
 import type { SlackPress } from "./interaction.js";
 import { isDirectChat } from "./message.js";
-import { closedMessage, closedQuestion, openQuestion, parsePress } from "./question-blocks.js";
+import { closedMessage, closedQuestion, openQuestion } from "./question-blocks.js";
 
 /** Where a question stands. */
 interface PostedQuestion {
@@ -51,20 +51,10 @@ export class SlackQuestions {
     }));
   }
 
-  /** Whether the person's next message in this thread answers a question, mention or not. */
-  public takesWriting(userId: string, { channel, threadTs }: SlackPlace): boolean {
-    return this.#open.takesWriting(
-      userId,
-      ({ place }) => place.channel === channel && place.threadTs === threadTs,
-    );
-  }
-
   public async press({ userId, place, message, value, ticked }: SlackPress): Promise<void> {
-    const pressed = parsePress(value);
-    if (pressed === undefined) return;
-    const { token, press } = pressed;
+    const { token = "", press } = readPressValue(value) ?? {};
     const question = await this.#open.pressed(token);
-    if (question === undefined) {
+    if (press === undefined || question === undefined) {
       const body = this.#closed.get(token) ?? closedMessage(message, closedQuestionText);
       await this.#api.updateMessage(place.channel, message.ts, body);
       return;
@@ -73,18 +63,12 @@ export class SlackQuestions {
       await this.#api.postEphemeral(place, userId, { text: notYourQuestionText });
       return;
     }
-    if (press === "skip") return await this.#open.skip(token);
-    const picked =
-      press === "done"
-        ? ticked.flatMap((option) => {
-            const own = parsePress(option);
-            return own?.token === token ? [own.press] : [];
-          })
-        : [press];
-    const ids = question.question.options
-      .filter((_option, index) => picked.includes(index))
-      .map((option) => option.id);
-    await this.#open.answer(token, ids);
+    // The message holds what was ticked, and Slack sends all of it with a press of Done.
+    for (const option of ticked) {
+      const own = readPressValue(option);
+      if (own?.token === token && typeof own.press === "number") question.picked.add(own.press);
+    }
+    await this.#open.press(question, press);
   }
 
   public async closeAll(): Promise<void> {
@@ -104,7 +88,7 @@ export class SlackQuestions {
     } catch (error) {
       if (onlyFor === undefined || !isFormRefused(error)) throw error;
       this.#logger.info("Slack refused buttons for one person; everyone sees them", {
-        error: errorMessage(error),
+        error,
       });
       return await this.#api.postMessage(place, openQuestion(question, token, undefined));
     }
@@ -116,11 +100,11 @@ export class SlackQuestions {
   ): Promise<void> {
     const body = closedQuestion(question, outcome);
     this.#closed.set(token, body);
-    trimInsertionOrderedMap(this.#closed, rememberedOutcomes);
+    trimOldest(this.#closed, rememberedOutcomes);
     try {
       await this.#api.updateMessage(place.channel, ts, body);
     } catch (error) {
-      this.#logger.warn("An answered question kept its buttons", { error: errorMessage(error) });
+      this.#logger.warn("An answered question kept its buttons", { error });
     }
   }
 }

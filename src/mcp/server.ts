@@ -4,7 +4,6 @@
  * and session it acts for. The tools themselves belong to the modules that
  * own what they touch (conversations, scheduled runs).
  */
-import { timingSafeEqual } from "node:crypto";
 import {
   type AuthInfo,
   createMcpHandler,
@@ -71,7 +70,7 @@ export class WirebotMcpServer implements ToolAccess {
       {
         // Codex's MCP client still speaks the 2025 protocol.
         legacy: "stateless",
-        onerror: (error) => logger.debug("MCP request rejected", { error: errorMessage(error) }),
+        onerror: (error) => logger.debug("MCP request rejected", { error }),
       },
     );
   }
@@ -104,8 +103,8 @@ export class WirebotMcpServer implements ToolAccess {
           originValidationResponse(request, []);
         if (rejected !== undefined) return rejected;
         if (new URL(request.url).pathname !== "/mcp") return new Response(null, { status: 404 });
-        const token = this.authorized(request.headers.get("authorization") ?? "");
-        if (token === undefined) {
+        const token = request.headers.get("authorization")?.replace(/^Bearer /u, "") ?? "";
+        if (!this.#sessions.has(token)) {
           return new Response(null, { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
         }
         const authInfo: AuthInfo = { token, clientId: "wirebot-session", scopes: [] };
@@ -118,15 +117,5 @@ export class WirebotMcpServer implements ToolAccess {
     await this.#handler.close();
     await this.#server?.stop(true);
     this.#server = undefined;
-  }
-
-  /** The session token a request carries, compared in constant time. */
-  private authorized(header: string): string | undefined {
-    const supplied = Buffer.from(header);
-    for (const token of this.#sessions.keys()) {
-      const expected = Buffer.from(`Bearer ${token}`);
-      if (supplied.length === expected.length && timingSafeEqual(supplied, expected)) return token;
-    }
-    return undefined;
   }
 }

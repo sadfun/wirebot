@@ -5,7 +5,6 @@
  * longer.
  */
 import { type ChatInputCommandInteraction, MessageFlags } from "discord.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import type { DiscordActionRow } from "./api.js";
 
@@ -71,7 +70,7 @@ export class CommandAnswer {
   public async dismiss(): Promise<void> {
     if (!this.take()) return;
     await this.#interaction.deleteReply().catch((error: unknown) => {
-      this.#logger.debug("Could not take back a command's place", { error: errorMessage(error) });
+      this.#logger.debug("Could not take back a command's place", { error });
     });
   }
 
@@ -93,7 +92,7 @@ export class CommandAnswer {
       });
       return sent.id;
     } catch (error) {
-      this.#logger.warn("Could not answer a command in its place", { error: errorMessage(error) });
+      this.#logger.warn("Could not answer a command in its place", { error });
       return undefined;
     }
   }

@@ -1,23 +1,12 @@
-/** Telegram's structured messages as text: polls, checklists, contacts, places, stickers and games. */
+/** Telegram's structured messages as text: polls, checklists, contacts, places and stickers. */
 import type { Message } from "grammy/types";
 import { capitalize, truncate } from "../../shared/text.js";
-import {
-  addLivePhoto,
-  addPhoto,
-  addStandardFile,
-  addSticker,
-  animationName,
-  audioName,
-  type CarriedFiles,
-  type ContextKind,
-} from "./carried-files.js";
+import type { TakeMedia } from "./carried-files.js";
 import { chatName, userName } from "./names.js";
 
-export function pollSummary(
-  poll: NonNullable<Message["poll"]>,
-  state: CarriedFiles,
-  context: ContextKind,
-): string[] {
+type Poll = NonNullable<Message["poll"]>;
+
+export function pollSummary(poll: Poll, take: TakeMedia): string[] {
   const status = poll.is_closed ? "closed" : "open";
   const lines = [
     `Poll: ${poll.question} (${poll.type}, ${status}, ${poll.total_voter_count} votes)`,
@@ -26,68 +15,24 @@ export function pollSummary(
   for (const [index, option] of poll.options.entries()) {
     const mark = correct.has(index) ? " [correct]" : "";
     lines.push(`- ${option.text} — ${option.voter_count} votes${mark}`);
-    if (option.media !== undefined) {
-      lines.push(...indent(describePollMedia(option.media, state, context, `option ${index + 1}`)));
-    }
+    lines.push(...indent(pollMedia(option.media, `option ${index + 1}`, take)));
   }
   if (poll.description) lines.push(`Description: ${poll.description}`);
-  if (poll.media !== undefined) {
-    lines.push(...describePollMedia(poll.media, state, context, "poll"));
-  }
+  lines.push(...pollMedia(poll.media, "poll", take));
   if (poll.explanation) lines.push(`Explanation: ${poll.explanation}`);
-  if (poll.explanation_media !== undefined) {
-    lines.push(...describePollMedia(poll.explanation_media, state, context, "explanation"));
-  }
+  lines.push(...pollMedia(poll.explanation_media, "explanation", take));
   return lines;
 }
 
-function describePollMedia(
-  media: NonNullable<NonNullable<Message["poll"]>["media"]>,
-  state: CarriedFiles,
-  context: ContextKind,
-  label: string,
-): string[] {
-  if (media.animation !== undefined) {
-    addStandardFile(
-      state,
-      context,
-      `${label} animation`,
-      media.animation,
-      animationName(media.animation),
-    );
-    return [`${capitalize(label)} media: animation`];
-  }
-  if (media.audio !== undefined) {
-    addStandardFile(state, context, `${label} audio`, media.audio, audioName(media.audio));
-    return [`${capitalize(label)} media: audio`];
-  }
-  if (media.document !== undefined) {
-    addStandardFile(state, context, `${label} document`, media.document, "poll-document.bin");
-    return [`${capitalize(label)} media: document`];
-  }
-  if (media.live_photo !== undefined) {
-    addLivePhoto(state, context, media.live_photo, `${label} live photo`);
-    return [`${capitalize(label)} media: live photo`];
-  }
-  if (media.photo !== undefined) {
-    addPhoto(state, context, `${label} photo`, media.photo);
-    return [`${capitalize(label)} media: photo`];
-  }
-  if (media.sticker !== undefined) {
-    addSticker(state, context, media.sticker, `${label} sticker`);
-    return [`${capitalize(label)} media: ${stickerSummary(media.sticker)}`];
-  }
-  if (media.video !== undefined) {
-    addStandardFile(state, context, `${label} video`, media.video, "poll-video.mp4");
-    return [`${capitalize(label)} media: video`];
-  }
-  if (media.venue !== undefined)
-    return [`${capitalize(label)} media: ${venueSummary(media.venue)}`];
-  if (media.location !== undefined) {
-    return [`${capitalize(label)} media: ${locationSummary(media.location)}`];
-  }
-  if (media.link !== undefined) return [`${capitalize(label)} link: ${media.link.url}`];
-  return [];
+/** A line on what comes with a part of a poll, where anything does. */
+function pollMedia(media: Poll["media"], part: string, take: TakeMedia): string[] {
+  if (media === undefined) return [];
+  if (media.link !== undefined) return [`${capitalize(part)} link: ${media.link.url}`];
+  const taken = take(media, part).map(({ kind }) => kind);
+  if (media.sticker !== undefined) taken.push(stickerSummary(media.sticker));
+  else if (media.venue !== undefined) taken.push(venueSummary(media.venue));
+  else if (media.location !== undefined) taken.push(locationSummary(media.location));
+  return taken.map((what) => `${capitalize(part)} media: ${what}`);
 }
 
 export function checklistSummary(checklist: NonNullable<Message["checklist"]>): string[] {
@@ -105,24 +50,6 @@ export function checklistSummary(checklist: NonNullable<Message["checklist"]>): 
     lines.push(`- [${completed ? "x" : " "}] ${task.text}${actor}`);
   }
   return lines;
-}
-
-export function gameSummary(
-  game: NonNullable<Message["game"]>,
-  state: CarriedFiles,
-  context: ContextKind,
-): string[] {
-  addPhoto(state, context, "game photo", game.photo);
-  if (game.animation !== undefined) {
-    addStandardFile(
-      state,
-      context,
-      "game animation",
-      game.animation,
-      animationName(game.animation),
-    );
-  }
-  return cleanLines([`Game: ${game.title} — ${game.description}`, game.text?.trim() || undefined]);
 }
 
 export function contactSummary(contact: NonNullable<Message["contact"]>): string {

@@ -5,7 +5,7 @@
  */
 /// <reference lib="esnext.temporal" />
 import { RRuleTemporal } from "rrule-temporal";
-import { checkedFields, RecurrenceError, ruleEnd } from "./rule.js";
+import { checkedFields, ruleEnd, wrongRule } from "./rule.js";
 import type { AutomationSchedule, RecurringSchedule } from "./types.js";
 
 /** How far the library looks for a run before it gives up: 29 February is 8 years of days away at most. */
@@ -27,7 +27,7 @@ export function nextRun(schedule: AutomationSchedule, after: Date): Date | null 
     return next === null || next.year > lastYear ? null : new Date(next.epochMilliseconds);
   } catch (error) {
     if (!(error instanceof Error)) throw error;
-    throw new RecurrenceError(
+    throw wrongRule(
       error.message.startsWith("Maximum ")
         ? "This RRULE never comes due, or reaches too far ahead to work out. Use a simpler one, or a smaller COUNT."
         : `This RRULE cannot be worked out: ${error.message}`,
@@ -66,6 +66,6 @@ function requireTimeZone(timeZone: string): void {
   try {
     Temporal.Instant.fromEpochMilliseconds(0).toZonedDateTimeISO(timeZone);
   } catch {
-    throw new RecurrenceError(`There is no time zone “${timeZone}”; give one as Europe/Berlin.`);
+    throw wrongRule(`There is no time zone “${timeZone}”; give one as Europe/Berlin.`);
   }
 }

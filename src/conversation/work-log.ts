@@ -48,7 +48,7 @@ interface ToolStep {
 export class WorkLog {
   /** What the agent wrote, and its tool calls by id, in order. */
   readonly #steps: (SaidStep | ToolStep)[] = [];
-  readonly #tools = new Map<string, ToolStep>();
+  public readonly tools = new Map<string, ToolStep>();
   readonly #terminals = new Map<string, Terminal>();
 
   /** The agent wrote this, and then went on working. */
@@ -105,7 +105,7 @@ export class WorkLog {
   }
 
   private toolCall(update: ToolCallUpdate): void {
-    const known = this.#tools.get(update.toolCallId);
+    const known = this.tools.get(update.toolCallId);
     const step = known ?? {
       at: new Date().toISOString(),
       title: "",
@@ -115,7 +115,7 @@ export class WorkLog {
       terminal: undefined,
     };
     if (known === undefined) {
-      this.#tools.set(update.toolCallId, step);
+      this.tools.set(update.toolCallId, step);
       this.#steps.push(step);
     }
     step.title = update.title ?? step.title;

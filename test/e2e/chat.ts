@@ -3,13 +3,13 @@
  * memory, so a test talks to Wirebot as a person does and reads what came back.
  */
 import { setTimeout as sleep } from "node:timers/promises";
+import type { Access } from "../../src/core/access.js";
 import {
   type InboundAttachment,
   type InboundMessage,
   type Inbox,
   type MessageResponder,
   type MessagingChannel,
-  type NamedChat,
   type OpenedChat,
   type OutboundAttachment,
   type OutboundMessage,
@@ -59,7 +59,7 @@ export function pick(label: RegExp): Chooser {
 
 /** A message Wirebot posted as the bot, and where. */
 export interface Published {
-  readonly target: ProviderReference;
+  readonly chat: string;
   readonly message: OutboundMessage;
   readonly at: number;
 }
@@ -73,6 +73,8 @@ export interface OpenedTestChat {
 
 export class TestChannel implements MessagingChannel {
   public readonly name = channelName;
+  /** Whoever writes here is the owner. */
+  public readonly access = { isOwner: () => true } as unknown as Access;
   public readonly published: Published[] = [];
   public readonly opened: OpenedTestChat[] = [];
   /** What Wirebot wrote in chats without a message to answer, by the chat's key. */
@@ -87,8 +89,8 @@ export class TestChannel implements MessagingChannel {
     this.#inbox = inbox;
   }
 
-  public responder(target: ProviderReference): MessageResponder {
-    return recordingResponder(this.exchangeIn(target.id), [], allowOnce);
+  public responder(chat: string): MessageResponder {
+    return recordingResponder(this.exchangeIn(chat), [], allowOnce);
   }
 
   /** What Wirebot wrote by itself in a chat, or answered in one it opened. */
@@ -98,14 +100,14 @@ export class TestChannel implements MessagingChannel {
     return exchange;
   }
 
-  public async publish(target: ProviderReference, message: OutboundMessage): Promise<[]> {
-    this.published.push({ target, message, at: Date.now() });
+  public async publish(chat: string, message: OutboundMessage): Promise<[]> {
+    this.published.push({ chat, message, at: Date.now() });
     return [];
   }
 
   /** A chat's key is its id here, as a messenger's API would name it. */
-  public named(id: string): NamedChat {
-    return { key: id, target: { provider: channelName, resource: "destination", id } };
+  public named(id: string): string {
+    return id;
   }
 
   /** As `named`: a chat's key is its id here; a hidden task's chat is none of the messenger's. */
@@ -114,13 +116,13 @@ export class TestChannel implements MessagingChannel {
   }
 
   public async openChat(
-    beside: ProviderReference,
+    beside: string,
     _owner: ProviderReference,
     title: string,
   ): Promise<OpenedChat | undefined> {
-    const key = `${beside.id}/${this.opened.length + 1}`;
+    const key = `${beside}/${this.opened.length + 1}`;
     this.opened.push({ key, title, exchange: this.exchangeIn(key) });
-    return { key, title, target: { provider: channelName, resource: "destination", id: key } };
+    return { key, title };
   }
 
   public async stop(): Promise<void> {}
@@ -186,7 +188,8 @@ export class Chat {
   ): { readonly exchange: Exchange; readonly done: Promise<void> } {
     const exchange = emptyExchange();
     const streams: Promise<void>[] = [];
-    const handled = this.#inbox().received(this.message(text, attachments, exchange, streams));
+    const message = this.message(text, attachments, exchange, streams);
+    const handled = this.#inbox().take(this.#key, async () => message);
     const done = handled.then(async () => {
       while (streams.length > 0 || this.#busy()) {
         await Promise.all(streams.splice(0));
@@ -214,7 +217,6 @@ export class Chat {
       context: {
         "e2e.ids": `E2E ids of this message: chat=${this.#key}, message_id=m${++nextMessage}.`,
       },
-      isOwner: true,
       acknowledge: async () => {
         exchange.reactions.push("👀");
       },
@@ -229,7 +231,6 @@ export class Chat {
       title: this.#group ? this.#key : this.#person,
       isPrivate: !this.#group,
       isGuest: false,
-      deliveryTarget: { provider: channelName, resource: "destination", id: this.#key },
     };
   }
 }
@@ -283,6 +284,9 @@ async function aborted(signal: AbortSignal | undefined): Promise<void> {
   await new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true }));
 }
 
+/** Wirebot's word for a turn that broke off, which stands in the reply's place. */
+const isFailure = /^\S+ error: |goes on once it runs again\.$/u;
+
 function recordingStream(exchange: Exchange): OutboundStream & { readonly ended: Promise<void> } {
   let end: () => void = () => {};
   const ended = new Promise<void>((resolve) => {
@@ -290,22 +294,15 @@ function recordingStream(exchange: Exchange): OutboundStream & { readonly ended:
   });
   return {
     ended,
-    start: async (initial) => {
-      if (initial !== undefined) exchange.progress.push(initial);
-    },
-    setProgress: (progress) => {
+    show: (progress) => {
       exchange.progress.push(progress);
     },
-    appendFinal: () => {},
     complete: async (text, attachments: readonly OutboundAttachment[] = []) => {
-      if (text.length > 0 || attachments.length > 0) exchange.replies.push(text);
+      if (isFailure.test(text)) exchange.failures.push(text);
+      else if (text.length > 0 || attachments.length > 0) exchange.replies.push(text);
       exchange.files.push(...attachments.map((file) => file.filename));
       end();
       return [];
-    },
-    fail: async (message) => {
-      exchange.failures.push(message);
-      end();
     },
   };
 }

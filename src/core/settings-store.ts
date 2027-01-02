@@ -31,7 +31,7 @@ const accessRuleSchema = z.strictObject({
   name: z.string().min(1).max(200),
 });
 
-const settingsSchema = z.strictObject({
+export const settingsSchema = z.strictObject({
   remoteClientContext: z.boolean(),
   /** The agent new chats start with; null means the first one Wirebot runs. */
   defaultAgent: z.string().min(1).max(64).nullable(),

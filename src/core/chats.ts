@@ -8,7 +8,6 @@ import type {
   InboundMessage,
   MessageResponder,
   MessagingChannel,
-  NamedChat,
   OpenedChat,
   ProviderReference,
 } from "./channel.js";
@@ -21,7 +20,6 @@ interface KnownChat {
   readonly channel: string;
   readonly title?: string | undefined;
   readonly direct: boolean;
-  readonly target: ProviderReference;
   readonly people: readonly string[];
   readonly lastActive: string;
 }
@@ -37,17 +35,16 @@ export class Chats {
     this.#logger = logger;
   }
 
-  /** Note the chat a message came from. A guest's mention is in a chat that is not the bot's. */
+  /** Note the chat a message came from. A guest's mention, or a command in a Slack channel itself, is in none of the bot's. */
   public seen(message: InboundMessage): void {
     const { address, sender } = message;
-    if (address.isGuest || address.deliveryTarget === undefined) return;
+    if (address.isGuest || address.isOutsideThreads === true) return;
     const known = this.known(address.key);
     const people = new Set([sender.displayName, ...(known?.people ?? [])]);
     this.keep(address.key, {
       channel: address.channel,
       title: address.title ?? known?.title,
       direct: address.isPrivate,
-      target: address.deliveryTarget,
       people: [...people].filter((name) => name.length > 0).slice(0, peopleLimit),
       lastActive: new Date().toISOString(),
     });
@@ -80,7 +77,7 @@ export class Chats {
   }
 
   /** The chat an id of a messenger's own API names there; undefined when it names none. */
-  public named(channel: string, id: string): NamedChat | undefined {
+  public named(channel: string, id: string): string | undefined {
     return this.#channels.get(channel)?.named?.(id);
   }
 
@@ -90,23 +87,21 @@ export class Chats {
    * be opened.
    */
   public async openBeside(
-    besideKey: string,
-    beside: ProviderReference,
+    beside: string,
     owner: ProviderReference,
     title: string,
   ): Promise<OpenedChat | undefined> {
-    const channel = this.#channels.get(beside.provider);
+    const channel = this.#channels.get(owner.provider);
     const opened = await channel?.openChat?.(beside, owner, title).catch((error: unknown) => {
-      this.#logger.warn("Could not open a chat beside another", { chat: besideKey, error });
+      this.#logger.warn("Could not open a chat beside another", { chat: beside, error });
       return undefined;
     });
     if (channel === undefined || opened === undefined) return undefined;
-    const known = this.known(besideKey);
+    const known = this.known(beside);
     this.keep(opened.key, {
       channel: channel.name,
       title: opened.title,
       direct: known?.direct ?? false,
-      target: opened.target,
       people: known?.people ?? [],
       lastActive: new Date().toISOString(),
     });
@@ -114,14 +109,10 @@ export class Chats {
   }
 
   /** Answer a person in a chat without a message of theirs to answer. */
-  public responder(target: ProviderReference, person: ProviderReference): MessageResponder {
-    return this.channel(target).responder(target, person);
-  }
-
-  private channel(target: ProviderReference): MessagingChannel {
-    const channel = this.#channels.get(target.provider);
-    if (channel === undefined) throw new Error(`Wirebot is not connected to ${target.provider}.`);
-    return channel;
+  public responder(chat: string, person: ProviderReference): MessageResponder {
+    const channel = this.#channels.get(person.provider);
+    if (channel === undefined) throw new Error(`Wirebot is not connected to ${person.provider}.`);
+    return channel.responder(chat, person);
   }
 
   private known(key: string): KnownChat | undefined {

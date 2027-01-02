@@ -24,7 +24,6 @@ const envSchema = z.object({
   TELEGRAM_OWNER_ID: telegramUser.optional(),
   TELEGRAM_ALLOWED_USER_IDS: z.string().min(1).optional(),
   TELEGRAM_API_BASE: z.url().default("https://api.telegram.org"),
-  TELEGRAM_POLL_TIMEOUT: z.coerce.number().int().min(1).max(50).default(30),
   SLACK_BOT_TOKEN: z.string().startsWith("xoxb-").optional(),
   SLACK_APP_TOKEN: z.string().startsWith("xapp-").optional(),
   SLACK_OWNER_ID: slackUser.optional(),
@@ -72,60 +71,42 @@ export const messengerTokenKeys = [
 ] as const;
 
 /**
- * Variables that agent, npm and cloudflared subprocesses never inherit from
- * Wirebot: its credentials and channel wiring, and what it tells agents
- * itself. Kept next to the schema so a new secret variable is scrubbed in
- * the same edit that adds it; `externalProcessEnvironment` in
- * shared/environment.ts consumes this set.
+ * Variables that agent and cloudflared subprocesses never inherit from
+ * Wirebot: its credentials and channel wiring, which are each messenger's in
+ * the schema, and what it tells agents itself.
  */
 export const bridgeOnlyEnvironmentKeys: ReadonlySet<string> = new Set([
   ...messengerTokenKeys,
+  ...Object.keys(envSchema.shape).filter((key) => /^(?:TELEGRAM|SLACK|DISCORD)_/u.test(key)),
+  "PUBLIC_URL",
   // No longer read, but an older installation's .env may still hold it.
   "CODEX_CHATGPT_ACCOUNT_ID",
-  "DISCORD_ADMIN_USER_IDS",
-  "DISCORD_ALLOWED_USER_IDS",
-  "DISCORD_OWNER_ID",
-  "PUBLIC_URL",
-  "SLACK_ADMIN_USER_IDS",
-  "SLACK_ALLOWED_USER_IDS",
-  "SLACK_OWNER_ID",
-  "TELEGRAM_ALLOWED_USER_IDS",
-  "TELEGRAM_API_BASE",
-  "TELEGRAM_OWNER_ID",
-  "TELEGRAM_POLL_TIMEOUT",
   // What src/native tells agents: inherited, they are those of the Wirebot that started this one.
-  "SVDIR",
-  "WIREBOT_DISCORD_API",
-  "WIREBOT_DISCORD_TOKEN",
-  "WIREBOT_EVENTS",
-  "WIREBOT_SLACK_API",
-  "WIREBOT_SLACK_TOKEN",
-  "WIREBOT_TELEGRAM_API",
-  "WIREBOT_TELEGRAM_TOKEN",
+  ...["SVDIR", "WIREBOT_EVENTS"],
+  ...["TELEGRAM", "SLACK", "DISCORD"].flatMap((messenger) => [
+    `WIREBOT_${messenger}_API`,
+    `WIREBOT_${messenger}_TOKEN`,
+  ]),
 ]);
 
-export interface SlackConfig {
+export interface BotConfig {
   readonly botToken: string;
+  readonly access: ConfiguredAccess;
+}
+
+export interface TelegramConfig extends BotConfig {
+  /** Where the Bot API is, with no slash at its end. */
+  readonly apiBase: string;
+}
+
+export interface SlackConfig extends BotConfig {
   readonly appToken: string;
-  readonly access: ConfiguredAccess;
-}
-
-export interface TelegramConfig {
-  readonly botToken: string;
-  readonly access: ConfiguredAccess;
-}
-
-export interface DiscordConfig {
-  readonly botToken: string;
-  readonly access: ConfiguredAccess;
 }
 
 export interface AppConfig {
   readonly telegram: TelegramConfig | undefined;
-  readonly telegramApiBase: string;
-  readonly telegramPollTimeout: number;
   readonly slack: SlackConfig | undefined;
-  readonly discord: DiscordConfig | undefined;
+  readonly discord: BotConfig | undefined;
   readonly publicUrl: string | undefined;
   readonly tunnelMode: "auto" | "off";
   readonly container: boolean;
@@ -143,16 +124,10 @@ export interface AppConfig {
 
 export function loadAppConfig(environment: NodeJS.ProcessEnv = process.env): AppConfig {
   const parsed = envSchema.parse(environment);
-  const telegram = telegramConfigFromParsed(parsed);
-  const slack = slackConfigFromParsed(parsed);
-  const discord = discordConfigFromParsed(parsed);
-
   return {
-    telegram,
-    telegramApiBase: parsed.TELEGRAM_API_BASE.replace(/\/$/, ""),
-    telegramPollTimeout: parsed.TELEGRAM_POLL_TIMEOUT,
-    slack,
-    discord,
+    telegram: telegramConfigFromParsed(parsed),
+    slack: slackConfigFromParsed(parsed),
+    discord: discordConfigFromParsed(parsed),
     publicUrl: parsed.PUBLIC_URL?.replace(/\/$/, ""),
     tunnelMode: parsed.WIREBOT_TUNNEL,
     container: parsed.WIREBOT_CONTAINER === "1",
@@ -181,7 +156,8 @@ function telegramConfigFromParsed(parsed: z.infer<typeof envSchema>): TelegramCo
   if (botToken === undefined || (owner ?? allowed) === undefined) {
     throw new Error("Telegram needs TELEGRAM_BOT_TOKEN and TELEGRAM_OWNER_ID set together");
   }
-  return { botToken, access: accessOf(telegramUser, owner, allowed) };
+  const apiBase = parsed.TELEGRAM_API_BASE.replace(/\/$/, "");
+  return { botToken, apiBase, access: accessOf(telegramUser, owner, allowed) };
 }
 
 function slackConfigFromParsed(parsed: z.infer<typeof envSchema>): SlackConfig | undefined {
@@ -194,7 +170,7 @@ function slackConfigFromParsed(parsed: z.infer<typeof envSchema>): SlackConfig |
   return { botToken, appToken, access: accessOf(slackUser, owner, allowed, admins) };
 }
 
-function discordConfigFromParsed(parsed: z.infer<typeof envSchema>): DiscordConfig | undefined {
+function discordConfigFromParsed(parsed: z.infer<typeof envSchema>): BotConfig | undefined {
   const { DISCORD_BOT_TOKEN: botToken, DISCORD_OWNER_ID: owner } = parsed;
   const { DISCORD_ALLOWED_USER_IDS: allowed, DISCORD_ADMIN_USER_IDS: admins } = parsed;
   if ([botToken, owner, allowed].every((field) => field === undefined)) return undefined;

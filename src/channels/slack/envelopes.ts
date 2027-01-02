@@ -4,10 +4,9 @@
  * journal, and to the connector when it is Wirebot's.
  */
 import type { SocketModeClient } from "@slack/socket-mode";
-import { trimInsertionOrdered } from "../../shared/collections.js";
-import { errorMessage } from "../../shared/errors.js";
+import { trimOldest } from "../../shared/collections.js";
 import type { Logger } from "../../shared/logger.js";
-import type { Decide, Journal } from "../journal.js";
+import type { Journal } from "../journal.js";
 import { wirebotSlashCommand } from "./commands.js";
 import {
   isWirebotAction,
@@ -41,10 +40,8 @@ export interface SlackSlashCommandPayload {
 
 /** What the connector does with what comes. */
 export interface SlackHandlers {
-  /** Undefined until the bot has signed in. */
-  readonly bot: () => BotIdentity | undefined;
-  /** It says through `decide` whether the event was Wirebot's, every time and once. */
-  readonly event: (event: SlackEvent, bot: BotIdentity, decide: Decide) => Promise<void>;
+  /** Resolves with whether the event is Wirebot's, as soon as that is known. */
+  readonly event: (event: SlackEvent) => Promise<boolean>;
   /** Wirebot's own command, `/wirebot`. */
   readonly slashCommand: (payload: SlackSlashCommandPayload) => Promise<void>;
   /** A press of one of Wirebot's own controls. */
@@ -59,12 +56,14 @@ export const rememberedEvents = 30_000;
 
 export class SlackEnvelopes {
   readonly #journal: Journal;
+  readonly #bot: BotIdentity;
   readonly #handlers: SlackHandlers;
   readonly #logger: Logger;
   readonly #seen = new Set<string>();
 
-  public constructor(journal: Journal, handlers: SlackHandlers, logger: Logger) {
+  public constructor(journal: Journal, bot: BotIdentity, handlers: SlackHandlers, logger: Logger) {
     this.#journal = journal;
+    this.#bot = bot;
     this.#handlers = handlers;
     this.#logger = logger;
   }
@@ -94,7 +93,7 @@ export class SlackEnvelopes {
   private acknowledge({ ack, envelope_id: envelopeId }: Envelope): void {
     if (envelopeId === undefined) return;
     void ack().catch((error: unknown) => {
-      this.#logger.debug("Slack envelope acknowledgement failed", { error: errorMessage(error) });
+      this.#logger.debug("Slack envelope acknowledgement failed", { error });
     });
   }
 
@@ -106,7 +105,7 @@ export class SlackEnvelopes {
     if (typeof eventId !== "string") return false;
     if (this.#seen.has(eventId)) return true;
     this.#seen.add(eventId);
-    trimInsertionOrdered(this.#seen, rememberedEvents);
+    trimOldest(this.#seen, rememberedEvents);
     return false;
   }
 
@@ -119,12 +118,11 @@ export class SlackEnvelopes {
       this.#journal.write(body, false);
       return;
     }
-    const bot = this.#handlers.bot();
     // The bot's own messages come back, every few seconds while one streams.
-    if (bot === undefined || isBotsOwn(event, bot)) return;
+    if (isBotsOwn(event, this.#bot)) return;
     const decide = this.#journal.hold(event);
     try {
-      await this.#handlers.event(event, bot, decide);
+      decide(await this.#handlers.event(event));
     } catch (error) {
       decide(false);
       throw error;

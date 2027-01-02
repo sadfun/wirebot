@@ -77,6 +77,8 @@ TELEGRAM_OWNER_ID=123456789
 
 `TELEGRAM_OWNER_ID` is your own numeric user ID. The bot answers you alone, until you [let others in](#who-may-use-it).
 
+Until 0.7.0 is released, `latest` is 0.6.1, which does not start without the owner's ID in `TELEGRAM_ALLOWED_USER_IDS`, `SLACK_ALLOWED_USER_IDS` or `DISCORD_ALLOWED_USER_IDS` too.
+
 For Slack instead, or as well, follow the [Slack connector setup](docs/slack.md) and set `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, and `SLACK_OWNER_ID`. For Discord, follow the [Discord connector setup](docs/discord.md) and set `DISCORD_BOT_TOKEN` and `DISCORD_OWNER_ID`.
 
 Then:
@@ -179,7 +181,7 @@ and reverse-proxy that origin to the container's port 8787 (publish it in your c
 
 Without `PUBLIC_URL`, Wirebot opens a [TryCloudflare quick tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/) with the cloudflared in the image. Quick tunnels are best-effort: Cloudflare offers no uptime guarantee, and the URL is a new one each time a tunnel opens. When a tunnel goes down, Wirebot opens another by itself, and links sent before stop working. Set `PUBLIC_URL` for an address that stays.
 
-`WIREBOT_TUNNEL=off` never opens a tunnel. With neither a tunnel nor `PUBLIC_URL` there are no browser sign-in links and no Settings button in Telegram, and `/config` in Slack and Discord opens a settings menu in the chat instead.
+`WIREBOT_TUNNEL=off` never opens a tunnel. With neither a tunnel nor `PUBLIC_URL` there are no browser sign-in links and no Settings button in Telegram, and `/config` asks in the chat which setting to change.
 
 ### Configuration reference
 
@@ -225,7 +227,7 @@ A chat belongs to no provider. The one you move it to gets, with your next messa
 
 A session is closed after ten minutes with nothing sent and nothing running, so it holds no provider process, and the provider opens it again where it was on its next use. After a restart each chat resumes its session the same way, with its model, effort and mode. If a provider has lost a session, the chat gets a new one with what was said in it.
 
-What a restart, an update or a crash of Wirebot cuts short goes on by itself: a chat's turn, a scheduled run, a handed-over task. The provider is told to go on where it left off, and to check what may have taken effect before it repeats it. What you stopped with `/stop` stays stopped, and work that three restarts in a row have cut short is left until you write again. Work goes on only with the provider it was with: if that one is no longer run here, you are told instead. Commands the provider had left running in the background are not started again.
+What a restart, an update or a crash of Wirebot cuts short goes on by itself: a chat's turn, a scheduled run, a handed-over task. The provider is told to go on where it left off, and to check what may have taken effect before it repeats it. What you stopped with `/stop` stays stopped, and work that three restarts in a row have cut short is left until you write again, which you are told. Work goes on only with the provider it was with: if that one is no longer run here, you are told instead. Commands the provider had left running in the background are not started again.
 
 Wirebot keeps all that was said in each chat. A provider that is given only a part of it gets the whole in a file, which it can read and search.
 
@@ -272,7 +274,7 @@ Skills, instructions and MCP servers are configured once, and every agent has th
 
 - **Skills** — put a skill in `/data/shared/skills/<name>/SKILL.md`. Wirebot links each into every agent's home, where it reads its own skills; a new session picks up a new skill. Wirebot's built-in skills (in the image) come first, and an agent's own skill of the same name wins over a shared one.
 - **Instructions** — what `/data/shared/AGENTS.md` says goes into every session's system prompt. Each agent reads its own files as it always did, `CLAUDE.md`, `AGENTS.md` and the workspace's, and Wirebot writes none of them. A change reaches an open chat with your next message.
-- **MCP servers** — **Settings → MCP servers** adds HTTP or stdio servers to every agent's sessions. Open chats take a change up at once, and one that is working as soon as it is done, with nothing it was told or set to lost.
+- **MCP servers** — **Settings → MCP servers** adds HTTP or stdio servers to every agent's sessions. An open chat takes a change up with its next message, and one that is working once it is done, with nothing it was told or set to lost.
 
 ## Talking to an agent
 
@@ -403,13 +405,14 @@ Development commands:
 
 ```sh
 bun run check      # typecheck + biome
+bun test           # the tests, the installer's among them
 bun run compile    # dist/wirebot and the agents' adapters beside it, for the platform they are built on
 docker build .     # the release image
 ```
 
 Source runs keep the agents' own sandboxes on — Codex's `workspace-write` and Claude's `acceptEdits` mode — and store state under `./.wirebot`. There a command that reaches a messenger's API may need an approval (Claude asks for one; Codex's Auto review grants most itself), and nobody answers a scheduled run's, so such a run may be unable to use the API, to read as to write; Wirebot still posts its last message. `bun install` brings the agents' adapters and CLIs. Compiled, `dist/wirebot` runs the adapters beside it, `dist/codex-acp` and `dist/claude-agent-acp`, and `CODEX_PATH` and `CLAUDE_CODE_EXECUTABLE` tell them where the CLIs are, as in the image. cloudflared and curl-impersonate come from PATH: without cloudflared or `PUBLIC_URL` there is no web address, and without curl-impersonate voice messages are not transcribed. `wirebot check` starts every agent and says whether it is signed in.
 
-In the image, `docker/as-agent` keeps the agents from Wirebot: the container starts Wirebot with it, and so all that Wirebot starts. `docker/sudo` is the agents' `sudo`, and `docker/start` prepares `/data` at each start. `docker/test-agents.sh <image>` tries to get through.
+In the image, `docker/as-agent` keeps the agents from Wirebot: the container starts Wirebot with it, and so all that Wirebot starts. `docker/apart` starts each agent, and keeps Wirebot's settings from it too; `docker/read-only` starts those of read-only chats. All three take their rules from `docker/landlock`. `docker/sudo` is the agents' `sudo`, and `docker/start` prepares `/data` at each start. `docker/test-agents.sh <image>` tries to get through.
 
 Messaging transports depend only on `src/core/channel.ts`; Telegram, Slack, and Discord implement the same contract. Agents depend only on ACP: `src/acp` is the client, and `src/agents/profiles.ts` says what ACP does not — which adapter runs an agent, where it keeps its home, and its defaults. Adding an ACP agent is one entry there and one dependency in `package.json`. An adapter is a program of its own, which `bun run compile` puts beside Wirebot's (`src/agents/adapter.ts`). Every session gets Wirebot's own MCP server, on localhost, with a bearer token of its own, so a tool knows which chat and session it acts for.
 
@@ -429,10 +432,10 @@ bun run e2e             # check them with the real agents
 ### Publishing a release
 
 1. Update the version in `package.json`.
-2. Run `bun run check` and `bun run compile`.
+2. Run `bun run check` and `bun test`.
 3. Push a matching tag such as `v0.2.0`.
 
-The Release workflow verifies the tag, runs the checks, builds the `linux/amd64` and `linux/arm64` images, each on a machine of its own architecture, and pushes them to `ghcr.io/sadfun/wirebot` tagged with the version and `latest` (prereleases skip `latest`).
+The Release workflow runs all that CI does, verifies the tag, builds the `linux/amd64` and `linux/arm64` images, each on a machine of its own architecture, and pushes them to `ghcr.io/sadfun/wirebot` tagged with the version and `latest` (prereleases skip `latest`).
 
 ## Uninstall
 

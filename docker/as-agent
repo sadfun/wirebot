@@ -3,7 +3,8 @@
 # root too by `sudo` (docker/sudo), except for two things: change Wirebot, which is in /wirebot, and
 # look into the container's first process, whose environment has the messengers' tokens. The kernel's
 # Landlock forbids both, and what starts here cannot shake it off. The container starts Wirebot so
-# (docker/start), and with it all that Wirebot starts; a person who enters the container does too.
+# (docker/start), and with it all that Wirebot starts; a person who enters the container does too, and
+# so do the updaters on people's servers, each as install.sh once wrote it: by `as-agent sh -c '…'`.
 #
 # What runs before Landlock is on, runs as root and with the tokens. None of it may be a program of
 # the system, which an agent can change: the shell and setpriv have all their files in /wirebot.
@@ -17,14 +18,7 @@ while read -r name value _; do
   case $name in Uid:) uid=$value ;; CapBnd:) bounding=$((0x$value)) ;; esac
 done </proc/self/status
 
-setpriv="/wirebot/boot/ld.so --library-path /wirebot/boot /wirebot/boot/setpriv --no-new-privs"
-folder=remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,make-fifo,make-block,make-sym,refer
-# Linux before 6.2 cannot forbid truncation, and before 5.19 has no use: it refuses `git mv`.
-for file in write-file,truncate write-file ''; do
-  [ "$uid" = 0 ] && [ -n "$file" ] || continue
-  ! $setpriv --landlock-access "fs:$file,$folder" /wirebot/boot/true 2>/dev/null || break
-done
-
+. /wirebot/boot/landlock
 if [ "$uid" != 0 ] || [ -z "$file" ]; then
   echo "Nothing here keeps the messengers' tokens, Wirebot itself and its settings from the agents: it needs a" \
     "container that starts as root, with Linux 5.19 and Docker 23, or newer." >&2
@@ -42,15 +36,5 @@ done
 set -- --reuid=1000 --regid=1000 --init-groups --bounding-set=$capabilities \
   --inh-caps=$capabilities --ambient-caps=$capabilities "$@"
 
-# A rule only gives, and gives for all that is beneath: each entry of / but one gets a rule, and a
-# folder made in / later has none.
-if [ -n "$file" ]; then
-  for entry in /*; do
-    [ "$entry" != /wirebot ] && [ ! -L "$entry" ] || continue
-    changes=$file
-    [ ! -d "$entry" ] || changes=$file,$folder
-    set -- --landlock-rule "path-beneath:$changes:$entry" "$@"
-  done
-  set -- --landlock-access "fs:$file,$folder" "$@"
-fi
-exec $setpriv "$@"
+[ -n "$file" ] || exec $setpriv "$@"
+only_changing "/*" /wirebot "$@"

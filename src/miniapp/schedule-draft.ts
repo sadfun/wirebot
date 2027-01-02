@@ -12,7 +12,7 @@ import {
   workdayCodes,
 } from "../automations/rule.js";
 import type { ManagedSchedule } from "../automations/schedules.js";
-import { runsOnceAt, scheduleWords } from "../automations/words.js";
+import { scheduleWords } from "../automations/words.js";
 import { messageOf } from "./shared.js";
 
 export type Cadence = "minutely" | "hourly" | "daily" | "weekdays" | "weekly" | "custom";
@@ -56,18 +56,21 @@ export function newDraft(): ScheduleDraft {
   };
 }
 
-export function draftOf(schedule: ManagedSchedule): ScheduleDraft {
+/** A schedule as a draft. What it has no use for, such as the day of a repeated one, is as in `blank`. */
+export function draftOf(schedule: ManagedSchedule, blank: ScheduleDraft): ScheduleDraft {
   const { name, prompt, time_zone: timeZone } = schedule;
-  const draft = { ...newDraft(), name, prompt, timeZone };
-  const onceAt = runsOnceAt(savedTimes(schedule));
-  if (onceAt !== undefined) return { ...draft, runs: "once", ...clockAt(onceAt, timeZone) };
-  return schedule.rrule === undefined ? draft : { ...draft, ...cadenceOf(schedule.rrule, draft) };
+  const draft = { ...blank, name, prompt, timeZone };
+  return schedule.rrule === undefined
+    ? { ...draft, runs: "once", ...clockAt(schedule.run_at, timeZone) }
+    : { ...draft, ...cadenceOf(schedule.rrule, draft) };
 }
 
-/** Whether both would run at the same times. */
-export function sameTimes(left: ScheduleDraft, right: ScheduleDraft): boolean {
-  const times = ({ name: _, prompt: __, ...rest }: ScheduleDraft): string => JSON.stringify(rest);
-  return times(left) === times(right);
+/** What of a draft is not as it was saved. The times go together: one alone means another thing among somebody else's. */
+export function changesOf(draft: ScheduleDraft, saved: ScheduleDraft): Partial<ScheduleDraft> {
+  const { name, prompt, ...times } = draft;
+  const isChanged = (part: Partial<ScheduleDraft>): boolean =>
+    JSON.stringify({ ...saved, ...part }) !== JSON.stringify(saved);
+  return Object.assign({}, ...[{ name }, { prompt }, times].filter(isChanged));
 }
 
 /** What keeps the task from being saved. */
@@ -140,13 +143,6 @@ function runsText(words: string): string {
   return /^(?:Every|Once)\b/u.test(words)
     ? `Runs ${words.charAt(0).toLowerCase()}${words.slice(1)}.`
     : `Runs by the rule ${words}.`;
-}
-
-function savedTimes(schedule: ManagedSchedule): Parameters<typeof runsOnceAt>[0] {
-  const timeZone = schedule.time_zone;
-  return schedule.rrule === undefined
-    ? { type: "once", runAt: schedule.run_at, timeZone }
-    : { type: "recurring", rrule: schedule.rrule, startAt: schedule.start_at, timeZone };
 }
 
 /** The preset a rule is written by, with what is chosen in it; the custom rule when it is none's. */

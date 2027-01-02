@@ -9,10 +9,11 @@ import { parseSessionKey } from "../conversation/session.js";
 import { type ProviderReference, sameReference } from "../core/channel.js";
 import type { Chats } from "../core/chats.js";
 import { localTimeZone } from "../shared/environment.js";
+import { BridgeError } from "../shared/errors.js";
 import { inOrder } from "./listing.js";
 import type { ScheduleChanges, ScheduleInput, ScheduleTimes } from "./operations.js";
 import { nextRun } from "./recurrence.js";
-import type { AutomationStore } from "./store.js";
+import { type AutomationStore, isDue } from "./store.js";
 import type { AutomationDefinition, AutomationSchedule } from "./types.js";
 import { momentWords, scheduleWords } from "./words.js";
 
@@ -47,21 +48,10 @@ export type ManagedSchedule = {
   | { readonly run_at: string; readonly rrule?: never; readonly start_at?: never }
 );
 
-export class ScheduleError extends Error {
-  public override readonly name = "ScheduleError";
-  public readonly code: "conflict" | "invalid" | "not_found";
-
-  public constructor(code: ScheduleError["code"], message: string) {
-    super(message);
-    this.code = code;
-  }
-}
-
 /** Whose a new schedule is, and where it speaks. */
 export interface ScheduleBinding {
   readonly owner: ProviderReference;
   readonly conversation: ProviderReference;
-  readonly deliveryTarget: ProviderReference;
   /** The session its runs continue; without one each run starts its own. */
   readonly session?: string;
 }
@@ -104,9 +94,9 @@ export class Schedules {
       .listAutomations()
       .filter((automation) => sameReference(automation.conversation, conversation));
     if (inChat.length >= maximumPerChat) {
-      throw new ScheduleError(
-        "invalid",
+      throw new BridgeError(
         `This chat already has ${maximumPerChat} schedules. Delete those that are over or no longer wanted first.`,
+        "INVALID",
       );
     }
 
@@ -116,7 +106,6 @@ export class Schedules {
       id,
       owner: binding.owner,
       conversation,
-      deliveryTarget: binding.deliveryTarget,
       name: input.name,
       prompt: input.prompt,
       status: "active",
@@ -126,7 +115,6 @@ export class Schedules {
       reasoningEffort: input.reasoning_effort ?? null,
       nextRunAt: requiredNextRun(schedule, now),
       lastRunAt: null,
-      deferredUntil: null,
       deferralReason: null,
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),
@@ -138,16 +126,16 @@ export class Schedules {
 
   /** Change what is given and leave the rest; with `expectedRevision`, only if nobody else did since. */
   public update(id: string, changes: ScheduleChanges, expectedRevision?: number): ManagedSchedule {
-    const updated = this.#store.updateAutomation(id, (current) => {
-      if (expectedRevision !== undefined && current.revision !== expectedRevision) {
-        throw new ScheduleError(
-          "conflict",
-          "This schedule changed since you opened it. Refresh and try again.",
-        );
-      }
-      return changed(current, changes, new Date());
-    });
-    if (updated === undefined) throw notFound();
+    const current = this.#store.getAutomation(id);
+    if (current === undefined) throw notFound();
+    if (expectedRevision !== undefined && current.revision !== expectedRevision) {
+      throw new BridgeError(
+        "This schedule changed since you opened it. Refresh and try again.",
+        "CONFLICT",
+      );
+    }
+    const updated = changed(current, changes, new Date());
+    this.#store.keep(updated);
     return this.described(updated);
   }
 
@@ -163,7 +151,7 @@ export class Schedules {
   ): Promise<Readonly<{ automationName: string; changed: boolean }>> {
     const found = this.#store.findRun(runId);
     if (found === undefined || !sameReference(found.automation.conversation, conversation)) {
-      throw new ScheduleError("not_found", "This scheduled run is not on record any more.");
+      throw new BridgeError("This scheduled run is not on record any more.", "NOT_FOUND");
     }
     const { run, automation } = found;
     if (run.threadId === null) throw new Error("The scheduled run has no session to continue.");
@@ -176,6 +164,7 @@ export class Schedules {
 
   private described(automation: AutomationDefinition): ManagedSchedule {
     const { schedule, conversation } = automation;
+    const running = this.#store.isRunning(automation.id);
     const title = this.#chats.titleOf(conversation.id);
     return {
       id: automation.id,
@@ -183,8 +172,8 @@ export class Schedules {
       name: automation.name,
       prompt: automation.prompt,
       status: automation.status,
-      running: this.#store.isRunning(automation.id),
-      reason: automation.deferralReason,
+      running,
+      reason: automation.deferralReason ?? (running ? null : this.waitsFor(automation)),
       when: scheduleWords(schedule),
       ...(schedule.type === "once"
         ? { run_at: schedule.runAt }
@@ -200,6 +189,13 @@ export class Schedules {
       revision: automation.revision,
     };
   }
+
+  /** What a run that is due waits for; null while none has to. */
+  private waitsFor(automation: AutomationDefinition): string | null {
+    if (!isDue(automation, new Date())) return null;
+    const { conversation, threadId } = automation;
+    return this.#conversations.holdsUpRun(conversation.id, threadId === null) ?? null;
+  }
 }
 
 function changed(
@@ -207,9 +203,11 @@ function changed(
   changes: ScheduleChanges,
   now: Date,
 ): AutomationDefinition {
+  const { status: _, ...content } = changes;
+  const isRewritten = Object.values(content).some((value) => value !== undefined);
   const schedule = requestedSchedule(changes, current.schedule, now);
   const moved = JSON.stringify(schedule) !== JSON.stringify(current.schedule);
-  // A one-off given a time is meant to run then, also one that ran and failed.
+  // A one-off given a time is meant to run then, also one that someone paused, or that ran and failed.
   const status =
     changes.status ?? (moved && changes.run_at !== undefined ? "active" : current.status);
   const next = {
@@ -222,7 +220,7 @@ function changed(
     schedule,
     status,
     updatedAt: now.toISOString(),
-    revision: current.revision + 1,
+    revision: current.revision + (isRewritten ? 1 : 0),
   };
   // Neither moved nor paused nor resumed, it stays due when it was, a run that waits included.
   if (!moved && status === current.status) return next;
@@ -231,7 +229,6 @@ function changed(
   return {
     ...next,
     nextRunAt: status === "active" ? nextRunAt : null,
-    deferredUntil: null,
     deferralReason: null,
   };
 }
@@ -289,10 +286,10 @@ function attemptId(owner: ProviderReference, attempt: string): string {
   return `auto_${hash.digest("hex").slice(0, 32)}`;
 }
 
-function invalid(message: string): ScheduleError {
-  return new ScheduleError("invalid", message);
+function invalid(message: string): BridgeError {
+  return new BridgeError(message, "INVALID");
 }
 
-function notFound(): ScheduleError {
-  return new ScheduleError("not_found", "Schedule not found");
+function notFound(): BridgeError {
+  return new BridgeError("Schedule not found", "NOT_FOUND");
 }

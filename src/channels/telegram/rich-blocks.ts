@@ -1,20 +1,10 @@
 /** Telegram's rich messages as text: their blocks as the Markdown they would be written in. */
 import type { RichBlock, RichBlockCaption, RichText } from "grammy/types";
-import {
-  addPhoto,
-  addStandardFile,
-  animationName,
-  audioName,
-  type CarriedFiles,
-  type ContextKind,
-} from "./carried-files.js";
+import { capitalize } from "../../shared/text.js";
+import type { TakeMedia } from "./carried-files.js";
 import { cleanLines, indent, locationSummary } from "./summaries.js";
 
-export function describeRichBlocks(
-  blocks: readonly RichBlock[],
-  state: CarriedFiles,
-  context: ContextKind,
-): string[] {
+export function describeRichBlocks(blocks: readonly RichBlock[], take: TakeMedia): string[] {
   const lines: string[] = [];
   for (const block of blocks) {
     switch (block.type) {
@@ -43,13 +33,13 @@ export function describeRichBlocks(
       case "list":
         for (const item of block.items) {
           const mark = item.has_checkbox ? `[${item.is_checked ? "x" : " "}] ` : "";
-          const body = describeRichBlocks(item.blocks, state, context).join(" ");
+          const body = describeRichBlocks(item.blocks, take).join(" ");
           lines.push(`- ${mark}${body}`);
         }
         break;
       case "blockquote":
       case "expandable_blockquote":
-        lines.push(...describeRichBlocks(block.blocks, state, context).map((line) => `> ${line}`));
+        lines.push(...describeRichBlocks(block.blocks, take).map((line) => `> ${line}`));
         if (block.credit !== undefined) lines.push(`> — ${flattenRichText(block.credit)}`);
         break;
       case "pullquote":
@@ -58,7 +48,7 @@ export function describeRichBlocks(
         break;
       case "collage":
       case "slideshow":
-        lines.push(...describeRichBlocks(block.blocks, state, context));
+        lines.push(...describeRichBlocks(block.blocks, take));
         lines.push(richCaption(block.caption));
         break;
       case "table":
@@ -69,48 +59,23 @@ export function describeRichBlocks(
         break;
       case "details":
         lines.push(`Details: ${flattenRichText(block.summary)}`);
-        lines.push(...indent(describeRichBlocks(block.blocks, state, context)));
+        lines.push(...indent(describeRichBlocks(block.blocks, take)));
         break;
       case "map":
         lines.push(locationSummary(block.location));
         lines.push(richCaption(block.caption));
         break;
       case "animation":
-        addStandardFile(
-          state,
-          context,
-          "rich-message animation",
-          block.animation,
-          animationName(block.animation),
-        );
-        lines.push(richCaption(block.caption) || "[Animation]");
-        break;
       case "audio":
-        addStandardFile(state, context, "rich-message audio", block.audio, audioName(block.audio));
-        lines.push(richCaption(block.caption) || "[Audio]");
-        break;
       case "document":
-        addStandardFile(state, context, "rich-message document", block.document, "document.bin");
-        lines.push(richCaption(block.caption) || "[Document]");
-        break;
       case "photo":
-        addPhoto(state, context, "rich-message photo", block.photo);
-        lines.push(richCaption(block.caption) || "[Photo]");
-        break;
       case "video":
-        addStandardFile(state, context, "rich-message video", block.video, "rich-video.mp4");
-        lines.push(richCaption(block.caption) || "[Video]");
+      case "voice_note": {
+        const carrier = block.type === "voice_note" ? { voice: block.voice_note } : block;
+        const kinds = take(carrier, "rich-message").map(({ kind }) => capitalize(kind));
+        lines.push(richCaption(block.caption) || `[${kinds.join(", ")}]`);
         break;
-      case "voice_note":
-        addStandardFile(
-          state,
-          context,
-          "rich-message voice note",
-          block.voice_note,
-          "rich-voice.ogg",
-        );
-        lines.push(richCaption(block.caption) || "[Voice message]");
-        break;
+      }
     }
   }
   return cleanLines(lines);

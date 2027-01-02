@@ -5,7 +5,7 @@
 import { type FileHandle, open } from "node:fs/promises";
 import { extname } from "node:path";
 import type { LostFile, OutboundAttachment } from "../../core/channel.js";
-import { formatBytes } from "../../shared/text.js";
+import { problemOfSize } from "../post-reply.js";
 import { safeFileName } from "./carried-files.js";
 
 export type OutboundFileKind = "photo" | "video" | "animation" | "audio" | "voice" | "document";
@@ -51,19 +51,16 @@ async function judge(
   attachment: OutboundAttachment,
   limitMegabytes: number,
 ): Promise<OutboundFile | LostFile> {
-  const { filename } = attachment;
+  const { path, filename, size } = attachment;
   const refused = (reason: string): LostFile => ({ filename, reason });
+  const problem = problemOfSize(size, limitMegabytes * megabyte);
+  if (problem !== undefined) return refused(problem);
   let file: FileHandle | undefined;
   try {
-    file = await open(attachment.path, "r");
-    const { size } = await file.stat();
-    if (size === 0) return refused("it is empty");
-    if (size > limitMegabytes * megabyte) {
-      return refused(`it is ${formatBytes(size)}, and Telegram takes ${limitMegabytes} MB at most`);
-    }
+    file = await open(path, "r");
     const kind = await kindOf(file, size, extname(filename).toLowerCase());
     const name = safeFileName(filename, "attachment");
-    return { kind, path: attachment.path, linkedAs: filename, name };
+    return { kind, path, linkedAs: filename, name };
   } catch {
     return refused("it could not be read");
   } finally {

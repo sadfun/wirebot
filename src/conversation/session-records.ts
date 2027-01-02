@@ -4,10 +4,10 @@
  * options when a session closes (Codex its model, effort and mode), so
  * opening one again gives them back.
  */
-import { createHash } from "node:crypto";
 import { isKnown, type OptionValue } from "../acp/options.js";
 import type { Database } from "../storage/database.js";
 import { type LiveSession, type SessionRef, sessionKey } from "./session.js";
+import { digest } from "./transcript.js";
 
 /** By id, in the order the agent lists them, the model first: it decides which efforts there are. */
 type Options = readonly (readonly [string, OptionValue])[];
@@ -65,8 +65,4 @@ export class SessionRecords {
 
 function isModel(option: { readonly category?: string | null | undefined }): boolean {
   return option.category === "model";
-}
-
-function digest(text: string): string {
-  return createHash("sha256").update(text).digest("hex").slice(0, 32);
 }

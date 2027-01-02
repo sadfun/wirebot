@@ -1,574 +1,247 @@
-import { access, readFile } from "node:fs/promises";
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+/** The web app's HTTP server: its page to anyone, its calls (calls.ts) to an owner who signed in. */
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ZodError, z } from "zod";
-import { SkillBrowserError } from "../agents/skill-browser.js";
-import { webCreateSchema, webUpdateSchema } from "../automations/operations.js";
-import { RecurrenceError } from "../automations/rule.js";
-import { ScheduleError, type Schedules } from "../automations/schedules.js";
-import type { TelegramPlace } from "../channels/telegram/place.js";
-import {
-  telegramConversationKey,
-  telegramDeliveryTarget,
-} from "../channels/telegram/references.js";
+import { telegramConversationKey } from "../channels/telegram/references.js";
 import { BridgeError } from "../shared/errors.js";
-import type { Logger } from "../shared/logger.js";
-import type { AccessController } from "./access.js";
-import { validateTelegramInitData } from "./auth.js";
+import { telegramUserOf } from "./auth.js";
 import { type AppPrincipal, type BrowserAuth, sessionLifetimeMs } from "./browser-auth.js";
-import type { MiniAppController } from "./controller.js";
+import { type WebCallsOptions, webCalls } from "./calls.js";
 
 const MAX_REQUEST_BYTES = 128 * 1_024;
-const MAX_AUTH_AGE_SECONDS = 60 * 60;
 /** How long the answers under way have when the server stops. */
 const lastAnswersMs = 1_000;
-const JSON_CONTENT_TYPE = "application/json; charset=utf-8";
 
-type StaticAsset = readonly ["index.html" | "app.js" | "app.css" | "favicon.ico", string];
+/** The files of the app as built, by their addresses. */
+const assets = {
+  page: ["index.html", "text/html; charset=utf-8"],
+  "/miniapp/app.js": ["app.js", "text/javascript; charset=utf-8"],
+  "/miniapp/app.css": ["app.css", "text/css; charset=utf-8"],
+  "/favicon.ico": ["favicon.ico", "image/x-icon"],
+} as const;
+/** Every address of the page itself, which alone knows its tabs: in a browser, and where Telegram opens it. */
+const pagePattern = /^\/(?:app(?:\/.*)?|miniapp\/?)?$/u;
 
-const htmlAsset: StaticAsset = ["index.html", "text/html; charset=utf-8"];
-const staticAssets = new Map<string, StaticAsset>([
-  ["/", htmlAsset],
-  ["/app", htmlAsset],
-  ["/app/", htmlAsset],
-  ["/favicon.ico", ["favicon.ico", "image/x-icon"]],
-  ["/miniapp", htmlAsset],
-  ["/miniapp/", htmlAsset],
-  ["/miniapp/app.js", ["app.js", "text/javascript; charset=utf-8"]],
-  ["/miniapp/app.css", ["app.css", "text/css; charset=utf-8"]],
-]);
-const scheduleErrorStatus: Readonly<Record<ScheduleError["code"], number>> = {
-  invalid: 400,
-  not_found: 404,
-  conflict: 409,
+const securityHeaders = {
+  "Cache-Control": "no-store",
+  "Content-Security-Policy":
+    "default-src 'none'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: https:; frame-ancestors https://web.telegram.org https://*.telegram.org",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
 };
-/** Browser deep links: a tab, optionally with a Settings page, skill name, or schedule id. */
-const appRoutePattern =
-  /^\/app\/(?:settings(?:\/[a-z-]+)?|skills(?:\/[^/]+)?|schedules(?:\/[^/]+)?|usage)\/?$/u;
 
-function staticAssetFor(pathname: string): StaticAsset | undefined {
-  return staticAssets.get(pathname) ?? (appRoutePattern.test(pathname) ? htmlAsset : undefined);
-}
+/** The status of an error by its code. Any other is an agent's refusal or failure, 422: its own words say why. */
+const errorStatus: Readonly<Record<string, number>> = {
+  INVALID: 400,
+  MINIAPP_UNAUTHORIZED: 401,
+  MINIAPP_FORBIDDEN: 403,
+  NOT_FOUND: 404,
+  CONFLICT: 409,
+  TOO_LARGE: 413,
+  WRONG_TYPE: 415,
+};
 
-export interface MiniAppServerOptions {
+export interface MiniAppServerOptions extends WebCallsOptions {
   readonly host: string;
   readonly port: number;
   readonly browserAuth: BrowserAuth;
   /** The bot whose button opens the Mini App. */
   readonly telegramBotToken: string | undefined;
-  readonly controller: MiniAppController;
-  readonly access: AccessController;
-  readonly schedules: Pick<Schedules, "list" | "create" | "update" | "delete">;
-  readonly logger: Logger;
   readonly assetDirectory?: string;
 }
 
+/** A call as the server makes it: what came is not checked yet, which each call does itself. */
+type Call = (person: AppPrincipal, input: unknown) => unknown;
+
 export class MiniAppServer {
-  private readonly options: MiniAppServerOptions;
-  readonly #server: Server;
-  readonly #assetDirectory: string;
-  readonly #assetCache = new Map<string, Buffer>();
-  #started = false;
+  readonly #options: MiniAppServerOptions;
+  readonly #calls: ReadonlyMap<string, Call>;
+  /** Each file in memory: a build never changes while the process runs. */
+  readonly #assets = new Map<
+    string,
+    { readonly contents: Uint8Array<ArrayBuffer>; readonly type: string }
+  >();
+  #server: ReturnType<typeof Bun.serve> | undefined;
 
   public constructor(options: MiniAppServerOptions) {
-    this.options = options;
-    this.#assetDirectory =
-      options.assetDirectory ??
-      fileURLToPath(new URL("../../dist/miniapp/public", import.meta.url));
-    this.#server = createServer((request, response) => {
-      void this.handle(request, response).catch((error: unknown) => {
-        this.options.logger.error("Mini App request failed", error, {
-          method: request.method,
-          path: new URL(request.url ?? "/", "http://localhost").pathname,
-        });
-        if (!response.headersSent) this.handleError(response, error);
-        else response.destroy();
-      });
-    });
+    this.#options = options;
+    this.#calls = new Map(Object.entries(webCalls(options)) as [string, Call][]);
   }
 
   public async start(): Promise<URL> {
-    if (this.#started) return this.serverUrl();
-    await Promise.all([
-      access(join(this.#assetDirectory, "index.html")),
-      access(join(this.#assetDirectory, "app.js")),
-      access(join(this.#assetDirectory, "app.css")),
-      access(join(this.#assetDirectory, "favicon.ico")),
-    ]);
-    await new Promise<void>((resolve, reject) => {
-      const onError = (error: Error): void => {
-        this.#server.off("listening", onListening);
-        reject(error);
-      };
-      const onListening = (): void => {
-        this.#server.off("error", onError);
-        resolve();
-      };
-      this.#server.once("error", onError);
-      this.#server.once("listening", onListening);
-      this.#server.listen(this.options.port, this.options.host);
+    const { host, port, logger, assetDirectory } = this.#options;
+    const directory =
+      assetDirectory ?? fileURLToPath(new URL("../../dist/miniapp/public", import.meta.url));
+    for (const [path, [name, type]] of Object.entries(assets)) {
+      this.#assets.set(path, { contents: await readFile(join(directory, name)), type });
+    }
+    const server = Bun.serve({
+      hostname: host,
+      port,
+      // The last resort; a body over the limit itself is refused in words.
+      maxRequestBodySize: 2 * MAX_REQUEST_BYTES,
+      // The most there is: an answer may wait for an agent to start, or for a messenger's list of people.
+      idleTimeout: 255,
+      fetch: async (request) => {
+        // Who names no host, as a plain health check may, sends a path alone.
+        const path = URL.parse(request.url, "http://localhost")?.pathname ?? "";
+        try {
+          return await this.answer(request, path);
+        } catch (error) {
+          logger.error("Mini App request failed", error, { method: request.method, path });
+          return refusal(error);
+        }
+      },
     });
-    this.#started = true;
-    this.options.logger.info("Wirebot HTTP server listening", {
-      host: this.options.host,
-      port: this.serverUrl().port,
-    });
-    return this.serverUrl();
-  }
-
-  private serverUrl(): URL {
-    const address = this.#server.address();
-    if (address === null || typeof address === "string")
-      throw new Error("HTTP server is not listening");
-    const host = address.address.includes(":") ? `[${address.address}]` : address.address;
-    return new URL(`http://${host}:${address.port}`);
+    this.#server = server;
+    logger.info("Wirebot HTTP server listening", { host, port: server.port });
+    return server.url;
   }
 
   public async stop(): Promise<void> {
-    if (!this.#started) return;
-    const closed = new Promise<void>((resolve, reject) => {
-      this.#server.close((error) => {
-        if (error === undefined) resolve();
-        else reject(error);
-      });
-    });
     // An open page asks again on the connection it has, which alone would never end.
-    const cut = setTimeout(() => this.#server.closeAllConnections(), lastAnswersMs);
-    this.#server.closeIdleConnections();
-    await closed.finally(() => clearTimeout(cut));
-    this.#started = false;
+    const cut = setTimeout(() => void this.#server?.stop(true), lastAnswersMs);
+    await this.#server?.stop();
+    clearTimeout(cut);
   }
 
-  private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    this.setSecurityHeaders(response);
-    const url = new URL(request.url ?? "/", "http://localhost");
+  private async answer(request: Request, path: string): Promise<Response> {
+    const { browserAuth, controller } = this.#options;
+    // The auto-updater waits for `busy` to stay false before recreating the container.
+    if (path === "/healthz") return json({ ok: true, busy: controller.busy });
+    if (!path.startsWith("/api/")) return this.file(request.method, path);
 
-    if (request.method === "GET" && url.pathname === "/healthz") {
-      // The auto-updater waits for `busy` to stay false before recreating the container.
-      this.sendJson(response, 200, { ok: true, busy: this.options.controller.busy });
-      return;
-    }
-
-    if (!url.pathname.startsWith("/api/")) {
-      if (request.method !== "GET" && request.method !== "HEAD") {
-        this.sendError(response, 405, "Method not allowed");
-        return;
-      }
-
-      const asset = staticAssetFor(url.pathname);
-      if (asset !== undefined) {
-        await this.sendAsset(response, request.method, asset[0], asset[1]);
-        return;
-      }
-
-      this.sendError(response, 404, "Not found");
-      return;
-    }
-
-    if (url.pathname === "/api/auth/exchange") {
-      this.requireBrowserRequest(request);
-      if (request.method !== "POST") {
-        this.methodNotAllowed(response, "POST");
-        return;
-      }
-      const { token } = z
-        .strictObject({ token: z.string().max(128) })
-        .parse(await this.readJson(request));
-      const session = await this.options.browserAuth.exchange(token);
-      this.options.browserAuth.revoke(this.sessionCookie(request));
-      this.setSessionCookie(response, session);
-      this.sendJson(response, 200, { authenticated: true });
-      return;
-    }
-
-    if (url.pathname === "/api/auth/logout") {
-      this.requireBrowserRequest(request);
-      if (request.method !== "POST") {
-        this.methodNotAllowed(response, "POST");
-        return;
-      }
-      this.options.browserAuth.revoke(this.sessionCookie(request));
-      this.setSessionCookie(response, "");
-      this.sendJson(response, 200, { authenticated: false });
-      return;
-    }
-
-    const scope = await this.authenticate(request);
-
-    if (url.pathname === "/api/auth/session") {
-      if (request.method !== "GET") {
-        this.methodNotAllowed(response, "GET");
-        return;
-      }
-      this.sendJson(response, 200, { provider: scope.owner.provider });
-      return;
-    }
-
-    const controller = this.options.controller;
-
-    if (url.pathname === "/api/settings") {
-      if (request.method === "GET") {
-        this.sendJson(response, 200, await controller.view());
-        return;
-      }
-      if (request.method === "PUT") {
-        this.sendJson(response, 200, await controller.updateWirebot(await this.readJson(request)));
-        return;
-      }
-      this.methodNotAllowed(response, "GET, PUT");
-      return;
-    }
-
-    if (url.pathname === "/api/settings/field") {
-      if (request.method === "PUT") {
-        this.sendJson(response, 200, await controller.setField(await this.readJson(request)));
-        return;
-      }
-      this.methodNotAllowed(response, "PUT");
-      return;
-    }
-
-    if (url.pathname === "/api/skills") {
-      if (request.method === "GET") {
-        this.sendJson(response, 200, { skills: await controller.skills() });
-        return;
-      }
-      this.methodNotAllowed(response, "GET");
-      return;
-    }
-
-    if (url.pathname === "/api/skills/resource") {
-      if (request.method === "GET") {
-        const skill = url.searchParams.get("skill");
-        if (skill === null || skill.length === 0) {
-          throw new HttpError(400, "A skill name is required.");
-        }
-        const path = url.searchParams.get("path") ?? "";
-        this.sendJson(response, 200, await controller.skillResource(skill, path));
-        return;
-      }
-      this.methodNotAllowed(response, "GET");
-      return;
-    }
-
-    if (url.pathname === "/api/usage") {
-      if (request.method === "GET") {
-        this.sendJson(response, 200, { agents: await controller.usage() });
-        return;
-      }
-      this.methodNotAllowed(response, "GET");
-      return;
-    }
-
-    if (url.pathname === "/api/schedules" || url.pathname.startsWith("/api/schedules/")) {
-      await this.handleSchedules(request, response, scope, url.pathname);
-      return;
-    }
-
-    if (url.pathname === "/api/access") {
-      const { access } = this.options;
-      if (request.method === "POST") access.letIn(await this.readJson(request));
-      else if (request.method === "DELETE") access.shutOut(await this.readJson(request));
-      else if (request.method !== "GET") {
-        this.methodNotAllowed(response, "GET, POST, DELETE");
-        return;
-      }
-      this.sendJson(response, 200, await access.view());
-      return;
-    }
-
-    if (url.pathname === "/api/access/ask") {
-      if (request.method === "POST") {
-        const ask = await this.options.access.ask(await this.readJson(request));
-        this.sendJson(response, 200, { request: ask });
-        return;
-      }
-      this.methodNotAllowed(response, "POST");
-      return;
-    }
-
-    if (url.pathname === "/api/access/search") {
-      if (request.method === "GET") {
-        const messenger = url.searchParams.get("messenger") ?? "";
-        const words = url.searchParams.get("words") ?? "";
-        const found = await this.options.access.search(messenger, words.slice(0, 200));
-        this.sendJson(response, 200, { found });
-        return;
-      }
-      this.methodNotAllowed(response, "GET");
-      return;
-    }
-
-    if (url.pathname === "/api/agents/restart") {
-      if (request.method === "POST") {
-        // Agents restart once their running turns finish, which can outlast a request.
-        void controller.restartAgents().catch((error: unknown) => {
-          this.options.logger.error("Restarting the providers failed", error);
-        });
-        this.sendJson(response, 202, { restarting: true });
-        return;
-      }
-      this.methodNotAllowed(response, "POST");
-      return;
-    }
-
-    this.sendError(response, 404, "Not found");
-  }
-
-  /** The schedules of every chat; one made here speaks in the person's own chat with the bot. */
-  private async handleSchedules(
-    request: IncomingMessage,
-    response: ServerResponse,
-    scope: AppPrincipal,
-    pathname: string,
-  ): Promise<void> {
-    const { schedules } = this.options;
-    if (pathname === "/api/schedules") {
-      if (request.method === "GET") {
-        this.sendJson(response, 200, { schedules: schedules.list() });
-        return;
-      }
-      if (request.method === "POST") {
-        const { idempotency_key: attempt, ...input } = webCreateSchema.parse(
-          await this.readJson(request),
-        );
-        this.sendJson(response, 201, { schedule: schedules.create(input, scope, attempt) });
-        return;
-      }
-      this.methodNotAllowed(response, "GET, POST");
-      return;
-    }
-
-    const id = scheduleIdFromPath(pathname);
-    if (request.method === "PATCH") {
-      const { expected_revision: revision, ...changes } = webUpdateSchema.parse(
-        await this.readJson(request),
+    // Only a page of an older version asks so, left open over the update: a browser
+    // is led to its sign-in by this, and Telegram shows the words.
+    if (request.method !== "POST") {
+      throw new BridgeError(
+        "Wirebot was updated. Close this page and open it again.",
+        "MINIAPP_UNAUTHORIZED",
       );
-      const schedule = schedules.update(id, changes, revision);
-      this.sendJson(response, 200, { schedule });
-      return;
     }
-    if (request.method === "DELETE") {
-      schedules.delete(id);
-      this.sendJson(response, 200, { deleted: true, id });
-      return;
+    const name = path.slice("/api/".length);
+    if (name === "login") {
+      requireOwnPage(request);
+      const { token } = z.strictObject({ token: z.string() }).parse(await inputOf(request));
+      const session = browserAuth.exchange(token);
+      browserAuth.revoke(sessionOf(request));
+      return json(null, 200, sessionCookie(session, sessionLifetimeMs / 1_000));
     }
-    this.methodNotAllowed(response, "PATCH, DELETE");
+    if (name === "logout") {
+      requireOwnPage(request);
+      browserAuth.revoke(sessionOf(request));
+      return json(null, 200, sessionCookie("", 0));
+    }
+    const person = this.authenticate(request);
+    // After the sign-in, so that nobody else learns which calls there are.
+    const call = this.#calls.get(name);
+    if (call === undefined) return json({ error: "Not found" }, 404);
+    return json(await call(person, await inputOf(request)));
   }
 
-  private async authenticate(request: IncomingMessage): Promise<AppPrincipal> {
-    const { browserAuth, telegramBotToken } = this.options;
-    const { authorization } = request.headers;
-    if (authorization !== undefined) {
-      if (telegramBotToken === undefined || !authorization.toLowerCase().startsWith("tma ")) {
-        throw new BridgeError("Invalid authorization", "MINIAPP_UNAUTHORIZED");
-      }
-      const user = validateTelegramInitData(authorization.slice(4), {
-        botToken: telegramBotToken,
-        maxAgeSeconds: MAX_AUTH_AGE_SECONDS,
-      });
-      const scope = telegramScheduleScope(user.id);
-      await browserAuth.requireOwner(scope);
-      return scope;
+  private file(method: string, path: string): Response {
+    if (method !== "GET" && method !== "HEAD") {
+      return json({ error: "Method not allowed" }, 405, { Allow: "GET, HEAD" });
     }
-    this.requireBrowserRequest(request);
-    return await browserAuth.authenticate(this.sessionCookie(request));
-  }
-
-  private requireBrowserRequest(request: IncomingMessage): void {
-    // A custom header requires a CORS preflight. This server never grants CORS,
-    // so another site cannot exchange credentials or mutate a cookie session.
-    if (
-      request.headers["x-wirebot-request"] !== "1" ||
-      request.headers["sec-fetch-site"] === "cross-site"
-    ) {
-      throw new BridgeError("Open Wirebot to continue", "MINIAPP_UNAUTHORIZED");
-    }
-  }
-
-  private sessionCookie(request: IncomingMessage): string {
-    const prefix = "__Host-wirebot_session=";
-    return (
-      request.headers.cookie
-        ?.split(";")
-        .map((part) => part.trim())
-        .find((part) => part.startsWith(prefix))
-        ?.slice(prefix.length) ?? ""
-    );
-  }
-
-  private setSessionCookie(response: ServerResponse, token: string): void {
-    response.setHeader(
-      "Set-Cookie",
-      `__Host-wirebot_session=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${token === "" ? 0 : sessionLifetimeMs / 1_000}`,
-    );
-  }
-
-  private methodNotAllowed(response: ServerResponse, allow: string): void {
-    response.setHeader("Allow", allow);
-    this.sendError(response, 405, "Method not allowed");
-  }
-
-  private async readJson(request: IncomingMessage): Promise<unknown> {
-    const contentType = request.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
-    if (contentType !== "application/json") {
-      throw new HttpError(415, "Content-Type must be application/json");
-    }
-    const chunks: Buffer[] = [];
-    let size = 0;
-    for await (const chunk of request) {
-      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
-      size += buffer.byteLength;
-      if (size > MAX_REQUEST_BYTES) throw new HttpError(413, "Request body is too large");
-      chunks.push(buffer);
-    }
-    try {
-      return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    } catch {
-      throw new HttpError(400, "Invalid JSON body");
-    }
-  }
-
-  private async sendAsset(
-    response: ServerResponse,
-    method: string,
-    name: "index.html" | "app.js" | "app.css" | "favicon.ico",
-    contentType: string,
-  ): Promise<void> {
-    // Build outputs never change while the process runs; serve them from memory.
-    let contents = this.#assetCache.get(name);
-    if (contents === undefined) {
-      contents = await readFile(join(this.#assetDirectory, name));
-      this.#assetCache.set(name, contents);
-    }
-    response.writeHead(200, {
+    const asset = this.#assets.get(pagePattern.test(path) ? "page" : path);
+    if (asset === undefined) return json({ error: "Not found" }, 404);
+    const headers = {
+      ...securityHeaders,
       "Cache-Control": "no-cache",
-      "Content-Length": String(contents.byteLength),
-      "Content-Type": contentType,
-    });
-    if (method === "HEAD") response.end();
-    else response.end(contents);
+      "Content-Type": asset.type,
+    };
+    return new Response(asset.contents, { headers });
   }
 
-  private setSecurityHeaders(response: ServerResponse): void {
-    response.setHeader("Cache-Control", "no-store");
-    response.setHeader(
-      "Content-Security-Policy",
-      "default-src 'none'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: https:; frame-ancestors https://web.telegram.org https://*.telegram.org",
-    );
-    response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
-    response.setHeader("Referrer-Policy", "no-referrer");
-    response.setHeader("X-Content-Type-Options", "nosniff");
-  }
-
-  private sendJson(response: ServerResponse, status: number, value: unknown): void {
-    const body = Buffer.from(JSON.stringify(value));
-    response.writeHead(status, {
-      "Content-Length": String(body.byteLength),
-      "Content-Type": JSON_CONTENT_TYPE,
-    });
-    response.end(body);
-  }
-
-  private sendError(response: ServerResponse, status: number, message: string): void {
-    this.sendJson(response, status, { error: message });
-  }
-
-  private handleError(response: ServerResponse, error: unknown): void {
-    if (error instanceof HttpError) {
-      this.sendError(response, error.status, error.message);
-      return;
+  private authenticate(request: Request): AppPrincipal {
+    const { browserAuth, telegramBotToken } = this.#options;
+    const authorization = request.headers.get("authorization");
+    if (authorization === null) {
+      requireOwnPage(request);
+      return browserAuth.authenticate(sessionOf(request));
     }
-    if (error instanceof SkillBrowserError) {
-      const status = error.code === "forbidden" ? 403 : error.code === "not_found" ? 404 : 413;
-      this.sendError(response, status, error.message);
-      return;
+    if (telegramBotToken === undefined || !authorization.toLowerCase().startsWith("tma ")) {
+      throw new BridgeError("Invalid authorization", "MINIAPP_UNAUTHORIZED");
     }
-    if (error instanceof ZodError) {
-      this.sendJson(response, 400, {
-        error: "Invalid request",
-        issues: normalizeZodIssues(error),
-      });
-      return;
-    }
-    if (error instanceof RecurrenceError) {
-      this.sendError(response, 400, error.message);
-      return;
-    }
-    if (error instanceof ScheduleError) {
-      this.sendError(response, scheduleErrorStatus[error.code], error.message);
-      return;
-    }
-    if (error instanceof BridgeError) {
-      if (error.code === "MINIAPP_UNAUTHORIZED") {
-        response.setHeader("WWW-Authenticate", "tma");
-        this.sendJson(response, 401, { error: error.message, code: error.code });
-        return;
-      }
-      if (error.code === "MINIAPP_FORBIDDEN") {
-        this.sendJson(response, 403, { error: error.message, code: error.code });
-        return;
-      }
-      if (error.code === "SKILL_NOT_FOUND") {
-        this.sendError(response, 404, error.message);
-        return;
-      }
-      // The agent refused a value or failed; its own words say why.
-      this.sendError(response, 422, error.message);
-      return;
-    }
-    this.sendError(response, 500, "Internal server error");
+    const person = telegramPerson(telegramUserOf(authorization.slice(4), telegramBotToken));
+    browserAuth.requireOwner(person);
+    return person;
   }
 }
 
-function telegramScheduleScope(userId: number): AppPrincipal {
-  // A person's own chat with the bot has the person's id.
-  const place: TelegramPlace = { chatId: userId, destination: { kind: "chat" } };
+/**
+ * A custom header requires a CORS preflight. This server never grants CORS,
+ * so another site cannot exchange credentials or mutate a cookie session.
+ */
+function requireOwnPage({ headers }: Request): void {
+  if (headers.get("x-wirebot-request") !== "1" || headers.get("sec-fetch-site") === "cross-site") {
+    throw new BridgeError("Open Wirebot to continue", "MINIAPP_UNAUTHORIZED");
+  }
+}
+
+function sessionOf({ headers }: Request): string {
+  const cookies = headers.get("cookie") ?? "";
+  return /(?:^|;)\s*__Host-wirebot_session=([^;]*)/u.exec(cookies)?.[1]?.trim() ?? "";
+}
+
+function sessionCookie(token: string, seconds: number): Readonly<Record<string, string>> {
   return {
-    owner: { provider: "telegram", resource: "user", id: String(userId) },
-    conversation: {
-      provider: "telegram",
-      resource: "conversation",
-      id: telegramConversationKey(place),
-    },
-    deliveryTarget: telegramDeliveryTarget(place),
+    "Set-Cookie": `__Host-wirebot_session=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${seconds}`,
   };
 }
 
-function scheduleIdFromPath(pathname: string): string {
-  const encoded = pathname.slice("/api/schedules/".length);
-  if (encoded.length === 0 || encoded.includes("/")) {
-    throw new HttpError(404, "Schedule not found");
+async function inputOf(request: Request): Promise<unknown> {
+  const type = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  if (type !== "application/json") {
+    throw new BridgeError("Content-Type must be application/json", "WRONG_TYPE");
   }
-  let decoded: string;
+  const body = await request.text();
+  if (Buffer.byteLength(body) > MAX_REQUEST_BYTES) {
+    throw new BridgeError("Request body is too large", "TOO_LARGE");
+  }
   try {
-    decoded = decodeURIComponent(encoded);
+    return JSON.parse(body);
   } catch {
-    throw new HttpError(400, "Invalid schedule ID");
+    throw new BridgeError("Invalid JSON body", "INVALID");
   }
-  return z.string().trim().min(1).max(256).parse(decoded);
+}
+
+function json(
+  value: unknown,
+  status = 200,
+  headers: Readonly<Record<string, string>> = {},
+): Response {
+  return Response.json(value ?? null, { status, headers: { ...securityHeaders, ...headers } });
+}
+
+function refusal(error: unknown): Response {
+  if (error instanceof ZodError) {
+    const issues: ValidationIssue[] = error.issues.map(({ path, message }) => ({ path, message }));
+    return json({ error: "Invalid request", issues }, 400);
+  }
+  if (!(error instanceof BridgeError)) return json({ error: "Internal server error" }, 500);
+  const { message, code } = error;
+  const status = errorStatus[code ?? ""] ?? 422;
+  return json(
+    { error: message, code },
+    status,
+    status === 401 ? { "WWW-Authenticate": "tma" } : {},
+  );
+}
+
+function telegramPerson(userId: number): AppPrincipal {
+  // A person's own chat with the bot has the person's id.
+  const chat = telegramConversationKey({ chatId: userId, destination: { kind: "chat" } });
+  return {
+    owner: { provider: "telegram", resource: "user", id: String(userId) },
+    conversation: { provider: "telegram", resource: "conversation", id: chat },
+  };
 }
 
 /** A rejected field, as the Mini App shows it beside the field. */
 export interface ValidationIssue {
-  readonly path: string;
+  readonly path: readonly PropertyKey[];
   readonly message: string;
-}
-
-function normalizeZodIssues(error: ZodError): ValidationIssue[] {
-  return error.issues.map((issue) => ({
-    path: issue.path.map((segment) => String(segment)).join("."),
-    message: issue.message,
-  }));
-}
-
-class HttpError extends Error {
-  public readonly status: number;
-
-  public constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-    this.name = "HttpError";
-  }
 }

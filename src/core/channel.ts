@@ -1,21 +1,19 @@
-import type { Directory } from "./access.js";
+import type { Access, Directory } from "./access.js";
 
 export interface ConversationAddress {
   readonly channel: string;
+  /**
+   * The chat's one name, kept with all that is of the chat. Its connector alone
+   * reads from it where to write, also after an update: those of before stay
+   * readable. A guest's names no place.
+   */
   readonly key: string;
   readonly isPrivate: boolean;
   readonly isGuest: boolean;
-  /** Provider-owned destination for messages sent without an inbound request. */
-  readonly deliveryTarget?: ProviderReference;
+  /** In a Slack channel itself, which is no chat of the bot's: each of its threads is one. */
+  readonly isOutsideThreads?: boolean;
   /** What people call the chat: a person's name for a direct chat, a group's, channel's or thread's otherwise. */
   readonly title?: string | undefined;
-}
-
-/** A chat as the messenger's own id names it: where a chat can be opened beside it. */
-export interface NamedChat {
-  /** Its id among the chats, as `ConversationAddress.key` names a chat. */
-  readonly key: string;
-  readonly target: ProviderReference;
 }
 
 /**
@@ -26,7 +24,7 @@ export interface NamedChat {
  */
 export interface ProviderReference {
   readonly provider: string;
-  readonly resource: "conversation" | "destination" | "user";
+  readonly resource: "conversation" | "user";
   readonly id: string;
 }
 
@@ -55,9 +53,11 @@ export interface InboundCommand {
 export interface OutboundAttachment {
   readonly path: string;
   readonly filename: string;
+  /** In bytes. */
+  readonly size: number;
 }
 
-/** A file that did not go with its message, which names it in the chat. */
+/** A file that did not go with its message; the chat is told of it. */
 export interface LostFile {
   readonly filename: string;
   /** Why, when the messenger or the connector can say. */
@@ -84,7 +84,8 @@ export interface MessageCommandAction {
 export interface OutboundMessage {
   readonly text: string;
   readonly attachments?: readonly OutboundAttachment[];
-  readonly actions?: readonly MessageCommandAction[];
+  /** A button under its end. */
+  readonly action?: MessageCommandAction;
 }
 
 export interface ChoiceOption {
@@ -113,7 +114,9 @@ export interface Question {
   readonly skippable?: boolean;
   /** What is written is a secret, which the prompt does not repeat. */
   readonly secret?: boolean;
-  /** Called once the prompt is in the chat: only what is written after that can answer it. */
+  /** What to send to be asked again, for a question of one of Wirebot's commands. */
+  readonly command?: string;
+  /** Called once the prompt is in the chat: only a message that comes after that can answer it. */
   readonly shown?: () => void;
 }
 
@@ -140,23 +143,26 @@ export interface ProgressSnapshot {
   readonly message?: string;
   readonly actions: readonly ProgressAction[];
   readonly plan: readonly ProgressPlanStep[];
+  /** What is written of the answer so far, for a preview that the answer itself takes the place of. */
+  readonly answer?: string;
 }
 
+/** A reply in the making, in one place of a chat. */
 export interface OutboundStream {
-  start(initialProgress?: ProgressSnapshot): Promise<void>;
-  setProgress(progress: ProgressSnapshot): void;
-  appendFinal(delta: string): void;
-  /** Discard buffered answer text before the next progress update on transports that preview it. */
-  clearFinal?(): void;
+  /**
+   * Show how far the work is, in place of what was shown before, as soon as
+   * the messenger allows. What cannot be shown is passed over: the next may be.
+   */
+  show(progress: ProgressSnapshot): void;
   /**
    * Deliver the reply. Its text and its files are one reply: one message where
    * the messenger's messages carry both, and as few as it allows otherwise. A
    * file that cannot go is named in the chat and holds up nothing else: those
    * it resolves with, for the agent to know of. An empty reply shows nothing.
+   * Either way the progress goes. It rejects when nothing at all could be
+   * posted, and may then be tried again.
    */
   complete(text: string, attachments?: readonly OutboundAttachment[]): Promise<readonly LostFile[]>;
-  /** End with an error; `message` is shown as written, naming its source. */
-  fail(message: string): Promise<void>;
 }
 
 export interface MessageResponder {
@@ -175,11 +181,10 @@ export interface MessageResponder {
 /** Ask for one of the options; undefined when none was picked. */
 export async function askChoice(
   responder: Pick<MessageResponder, "ask">,
-  prompt: string,
-  options: readonly ChoiceOption[],
+  question: Question,
   signal?: AbortSignal,
 ): Promise<string | undefined> {
-  return (await responder.ask({ prompt, options }, signal))?.[0];
+  return (await responder.ask(question, signal))?.[0];
 }
 
 /** Named texts the agent receives beside a message's own words. */
@@ -204,16 +209,14 @@ export interface InboundMessage {
   readonly attachments: readonly InboundAttachment[];
   /** What the agent should know with the message that the sender did not write, such as the message it replies to. */
   readonly context?: MessageContext;
-  /**
-   * Whether the sender is the messenger's owner, who alone runs the owner's
-   * commands. The connector says so; the bridge enforces it once.
-   */
-  readonly isOwner: boolean;
   readonly responder: MessageResponder;
-  /** The message's own, from a connector that took a while to read it: the core ends it. */
-  readonly arrival?: Arrival;
   /** Mark this message 👀: the agent took it into the work under way. */
   readonly acknowledge?: () => Promise<void>;
+}
+
+/** Whoever sent a message, as all of Wirebot names a person. */
+export function senderOf({ address, sender }: InboundMessage): ProviderReference {
+  return { provider: address.channel, resource: "user", id: sender.id };
 }
 
 /**
@@ -233,15 +236,37 @@ export interface Suggestion {
   readonly value: string;
 }
 
+/** What a message or a command reads as, its files saved; undefined when there is nothing in it for the core. */
+export type Read = () => Promise<InboundMessage | undefined>;
+
+/** Which messages one waits for, when it is not all that came to its chat before it. */
+export interface TakeOptions {
+  /** It waits for none of them: it takes them back, or is an answer. What comes after it waits for it all the same. */
+  readonly isUrgent?: boolean;
+  /** It waits only for those with the same word here, such as its sender's. */
+  readonly turn?: string;
+}
+
 /** What a connector brings to the core. */
 export interface Inbox {
   /**
-   * A message has come to the chat with this key and takes a while to read, its
-   * files among it. Called at once, in the order messages come.
+   * Take a message or a command that came to the chat with this key. Called
+   * in the order they come, before anything is awaited: a stop takes back what
+   * came before it, and each is read in its turn, however long that takes. It
+   * is read even when it was taken back. Resolves once the core is done with
+   * it, and rejects when `read` does.
    */
-  arriving(chat: string): Arrival;
-  /** A message or a command to the bot. */
-  received(message: InboundMessage): Promise<void>;
+  take(chat: string, read: Read, options?: TakeOptions): Promise<void>;
+  /**
+   * Whether a question in the chat may be answered with the person's next
+   * message there: that one is to the bot, mention or not.
+   */
+  awaits(chat: string, personId: string): boolean;
+  /**
+   * Settles once the messages that came so far are with the core, or after a
+   * few seconds. A connector waits for it as it stops.
+   */
+  settled(): Promise<void>;
   /**
    * Values for a command's argument, best first: for `model`, the models; for
    * `login` and `logout`, the providers; for `agentCommandName`, the
@@ -257,29 +282,27 @@ export interface Inbox {
 
 /** A chat a messenger opened beside another, for work that runs apart from it. */
 export interface OpenedChat {
-  /** Its id among the chats, as `ConversationAddress.key` names a chat. */
   readonly key: string;
   readonly title: string;
-  readonly target: ProviderReference;
 }
 
+/** A messenger. Each `chat` here is a `ConversationAddress.key`, also one of before the connector last started. */
 export interface MessagingChannel {
   readonly name: string;
-  /** Whom the owner may let in there; undefined where there is nobody to choose from. */
+  /** Whom it lets in, and whom the owner may; undefined where there is nobody to choose from. */
+  readonly access?: Access;
   readonly directory?: Directory;
-  /** Whether a person is let in where `target` leads, before unattended work goes on for them there. */
-  letsIn(person: ProviderReference, target: ProviderReference): boolean | Promise<boolean>;
+  /** Whether a person is let in to a chat, before unattended work goes on for them there. */
+  letsIn(person: ProviderReference, chat: string): boolean | Promise<boolean>;
   /** Connect, however long the network takes to come up, unless `ending` is aborted before. */
   start(inbox: Inbox, ending: AbortSignal): Promise<void>;
   /** Post a message as the bot, its text and files as one reply's (see `OutboundStream.complete`). */
-  publish(target: ProviderReference, message: OutboundMessage): Promise<readonly LostFile[]>;
+  publish(chat: string, message: OutboundMessage): Promise<readonly LostFile[]>;
   /**
    * Answer in a chat without a message to answer: streams, texts and questions
-   * go to `target`, a `ConversationAddress.deliveryTarget` or an opened chat's,
-   * and only `person` may answer the questions. It works for a chat of before
-   * the connector last started.
+   * go there, and only `person` may answer the questions.
    */
-  responder(target: ProviderReference, person: ProviderReference): MessageResponder;
+  responder(chat: string, person: ProviderReference): MessageResponder;
   /**
    * The web app's address, for a messenger that keeps a button to it; undefined
    * where there is none. Called after `start`, and again when a quick tunnel
@@ -288,26 +311,30 @@ export interface MessagingChannel {
   webAppAt?(url: string | undefined): Promise<void>;
   /**
    * The chat an id of the messenger's own API names (Telegram's chat_id, a
-   * Slack channel, a Discord channel); undefined when it is no such id.
+   * Slack channel, a Discord channel), to open one beside it; undefined when
+   * it is no such id.
    */
-  named?(id: string): NamedChat | undefined;
+  named?(id: string): string | undefined;
   /**
-   * The ids in the messenger's own API of the chat a `ConversationAddress.key`
-   * names, as "chat_id=-100123, message_thread_id=7": what an agent is told of
-   * the chat its session began in. Undefined for a key of no chat there, such
-   * as a guest's.
+   * The ids of a chat in the messenger's own API, as "chat_id=-100123,
+   * message_thread_id=7": what an agent is told of the chat its session began
+   * in. Undefined for a key of no chat there, such as a guest's.
    */
-  idsOf?(key: string): string | undefined;
+  idsOf?(chat: string): string | undefined;
   /**
-   * Open a chat beside the one `beside` names, for `owner` to follow and
-   * answer: a topic in Telegram, a thread in a Slack or Discord channel.
-   * Undefined where there is no room for one, as in a direct chat without
-   * topics.
+   * Open a chat beside another, for `owner` to follow and answer: a topic in
+   * Telegram, a thread in a Slack or Discord channel. Undefined where there is
+   * no room for one, as in a direct chat without topics.
    */
   openChat?(
-    beside: ProviderReference,
+    beside: string,
     owner: ProviderReference,
     title: string,
   ): Promise<OpenedChat | undefined>;
+  /**
+   * Wait until what came is with the core. The agents stop after it, and what
+   * they were at is told so in its chat: a connector can write there until the
+   * process ends.
+   */
   stop(): Promise<void>;
 }

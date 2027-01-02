@@ -96,14 +96,11 @@ function speaker(entry: IndexedEntry, agentName: (id: string) => string): string
   switch (entry.role) {
     case "user":
       return person(entry.name) ?? "The person";
-    case "chat":
-      return `${person(entry.name) ?? "Someone"}, in the chat though not to you`;
     case "wirebot":
       return "Wirebot";
     case "agent": {
       const name = entry.agent === undefined ? "The agent" : agentName(entry.agent);
-      const from = entry.from === undefined ? "" : ", sent here from another chat";
-      return `${name}${entry.model === undefined ? "" : ` (${entry.model})`}${from}`;
+      return entry.model === undefined ? name : `${name} (${entry.model})`;
     }
   }
 }

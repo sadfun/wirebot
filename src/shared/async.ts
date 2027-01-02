@@ -1,24 +1,5 @@
+import { trimOldest } from "./collections.js";
 import { BridgeError } from "./errors.js";
-
-export interface Deferred<T> {
-  readonly promise: Promise<T>;
-  readonly resolve: (value: T | PromiseLike<T>) => void;
-  readonly reject: (reason?: unknown) => void;
-}
-
-export function deferred<T>(): Deferred<T> {
-  let resolve: Deferred<T>["resolve"] | undefined;
-  let reject: Deferred<T>["reject"] | undefined;
-  const promise = new Promise<T>((promiseResolve, promiseReject) => {
-    resolve = promiseResolve;
-    reject = promiseReject;
-  });
-
-  if (resolve === undefined || reject === undefined) {
-    throw new BridgeError("Failed to create deferred promise", "DEFERRED_INIT_FAILED");
-  }
-  return { promise, resolve, reject };
-}
 
 export async function withTimeout<T>(
   promise: Promise<T>,
@@ -27,7 +8,7 @@ export async function withTimeout<T>(
 ): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new BridgeError(message, "TIMEOUT")), timeoutMs);
+    timer = setTimeout(() => reject(new BridgeError(message)), timeoutMs);
     timer.unref();
   });
 
@@ -80,38 +61,61 @@ export class KeyedSerialQueue {
    * this succeeds waits until the returned lease is released.
    */
   public tryAcquire(key: string): Readonly<{ release: () => void }> | undefined {
-    if (this.#tails.has(key)) return undefined;
-    let releasePromise: (() => void) | undefined;
-    const current = new Promise<void>((resolve) => {
-      releasePromise = resolve;
-    });
-    this.#tails.set(key, current);
-    let released = false;
-    return {
-      release: () => {
-        if (released) return;
-        released = true;
-        releasePromise?.();
-        if (this.#tails.get(key) === current) this.#tails.delete(key);
-      },
-    };
+    return this.#tails.has(key) ? undefined : this.lease(key);
   }
 
   public async run<T>(key: string, task: () => Promise<T>): Promise<T> {
-    const previous = this.#tails.get(key) ?? Promise.resolve();
-    let release: (() => void) | undefined;
-    const current = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    this.#tails.set(key, current);
-
-    await previous.catch(() => undefined);
+    const previous = this.#tails.get(key);
+    const { release } = this.lease(key);
+    await previous;
     try {
       return await task();
     } finally {
-      release?.();
-      if (this.#tails.get(key) === current) this.#tails.delete(key);
+      release();
     }
+  }
+
+  private lease(key: string): Readonly<{ release: () => void }> {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.#tails.set(key, promise);
+    return {
+      release: () => {
+        resolve();
+        if (this.#tails.get(key) === promise) this.#tails.delete(key);
+      },
+    };
+  }
+}
+
+/** Room for so many at once. */
+export class Places {
+  #free: number;
+  #freed = Promise.withResolvers<void>();
+
+  public constructor(count: number) {
+    this.#free = count;
+  }
+
+  /** Take a place if there is one. */
+  public tryTake(): boolean {
+    if (this.#free === 0) return false;
+    this.#free -= 1;
+    return true;
+  }
+
+  /** Take a place once there is one; false when the signal is aborted before. */
+  public async take(signal: AbortSignal): Promise<boolean> {
+    while (!signal.aborted) {
+      if (this.tryTake()) return true;
+      await Promise.race([this.#freed.promise, aborted(signal)]);
+    }
+    return false;
+  }
+
+  public release(): void {
+    this.#free += 1;
+    this.#freed.resolve();
+    this.#freed = Promise.withResolvers();
   }
 }
 
@@ -127,5 +131,20 @@ export function kept<T>(ms: number, ask: () => Promise<T>): () => Promise<T> {
       });
     }
     return await last.answer;
+  };
+}
+
+/** `kept` for each of many things by its id, the latest `limit` of them. */
+export function keptEach<T>(
+  ms: number,
+  limit: number,
+  ask: (id: string) => Promise<T>,
+): (id: string) => Promise<T> {
+  const each = new Map<string, () => Promise<T>>();
+  return async (id) => {
+    const answer = each.get(id) ?? kept(ms, async () => await ask(id));
+    each.set(id, answer);
+    trimOldest(each, limit);
+    return await answer();
   };
 }

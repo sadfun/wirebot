@@ -37,7 +37,7 @@ export function sessionKey(ref: SessionRef): string {
 }
 
 /** The agent of records Wirebot wrote before ACP, when it ran Codex alone. */
-export const preAcpAgent = "codex";
+const preAcpAgent = "codex";
 
 /** A session as kept in records outside the agent; a bare id is from before ACP. */
 export function parseSessionKey(key: string): SessionRef {
@@ -51,6 +51,8 @@ export function parseSessionKey(key: string): SessionRef {
 export interface SessionOrigin {
   readonly conversationKey: string;
   readonly connector: string;
+  /** Nobody can be asked: a scheduled run's session, or a task's it hands on. */
+  readonly unattended?: boolean;
 }
 
 export interface SessionEvents {
@@ -98,13 +100,16 @@ export interface Sent {
   readonly taken: Promise<boolean>;
 }
 
-/** How long an agent may take to begin telling how what it ran in the background ended. */
-const reportingMs = 30_000;
-
 export class LiveSession implements SessionListener {
   public readonly ref: SessionRef;
   public readonly agent: AcpAgent;
   public readonly origin: SessionOrigin;
+  /** Its bearer token to Wirebot's tools. */
+  public readonly token: string;
+  /** The settings it was opened with, which take opening it anew to change; undefined until it is open. */
+  public settings: string | undefined;
+  /** Stop hearing of the session from its agent. */
+  public readonly unlisten: () => void;
   public availableCommands: readonly AvailableCommand[] = [];
   /** Whether the session has its title; a new one gets it from its first message. */
   public titled = true;
@@ -123,7 +128,6 @@ export class LiveSession implements SessionListener {
   /** The agent's questions the chat has open, each with what withdraws it. */
   readonly #questions = new Set<AbortController>();
   readonly #idleWaiters: (() => void)[] = [];
-  readonly #freeWaiters: (() => void)[] = [];
   #state: StateUpdate["state"] = "idle";
   #view: ReplyView | undefined;
   /** Replies the agent has finished, still being delivered. */
@@ -134,20 +138,13 @@ export class LiveSession implements SessionListener {
   #last: Invocation = {};
   /** Since when nothing has been sent here and no work has run. */
   #quietSince = Date.now();
-  /** Work has begun that `#quietSince` does not know the end of. */
-  #worked = false;
   #background = false;
-  /** What ran in the background has ended, and the agent may be about to tell of it. */
-  #owesReport = false;
-  /** Until when it may, once it is idle. */
-  #reporting: NodeJS.Timeout | undefined;
-  /** The session is being opened anew: what is sent meanwhile waits for it. */
-  #reopening: Promise<void> | undefined;
 
   public constructor(
     agent: AcpAgent,
     sessionId: string,
     origin: SessionOrigin,
+    token: string,
     render: RenderContext,
     events: SessionEvents,
     ownCheckAnswer: OwnCheckAnswer,
@@ -155,9 +152,11 @@ export class LiveSession implements SessionListener {
     this.agent = agent;
     this.ref = { agent: agent.id, sessionId };
     this.origin = origin;
+    this.token = token;
     this.#render = render;
     this.#events = events;
     this.#ownCheckAnswer = ownCheckAnswer;
+    this.unlisten = agent.listen(sessionId, this);
   }
 
   /** Whether the agent's process ended in the middle of something. */
@@ -174,9 +173,7 @@ export class LiveSession implements SessionListener {
    * open to the person.
    */
   public get free(): boolean {
-    return (
-      !this.busy && !this.#background && this.#questions.size === 0 && this.#reopening === undefined
-    );
+    return !this.busy && !this.#background && this.#questions.size === 0;
   }
 
   /** Whether its work waits for the person: a permission, an answer. */
@@ -208,9 +205,9 @@ export class LiveSession implements SessionListener {
     this.#events.configured();
   }
 
-  /** How long the session has been quiet; zero while it is busy. */
+  /** How long ago it was last used, or seen to end its work. */
   public get quietFor(): number {
-    return this.busy ? 0 : Date.now() - this.#quietSince;
+    return Date.now() - this.#quietSince;
   }
 
   /** The session is about to be used. */
@@ -221,8 +218,8 @@ export class LiveSession implements SessionListener {
   /**
    * Send a message. It opens a reply when the agent is not working;
    * otherwise the agent takes it into its work, or after it, and the reply
-   * follows it. Resolves once the message is on its way: messages sent one
-   * after another reach the agent in that order.
+   * follows it. Resolves once the message is on its way, or has failed on it:
+   * messages sent one after another reach the agent in that order.
    */
   public async prompt(
     prompt: readonly ContentBlock[],
@@ -231,10 +228,8 @@ export class LiveSession implements SessionListener {
   ): Promise<Sent> {
     const pending: Pending = { invocation, said };
     this.#pending.push(pending);
-    this.#worked = true;
     const view = this.#view === undefined ? this.open(invocation) : undefined;
     try {
-      await this.#reopening;
       const context = await this.agent.context();
       // ACP answers a prompt once the agent has taken the message in.
       const response = context.request("session/prompt", {
@@ -250,7 +245,7 @@ export class LiveSession implements SessionListener {
       );
       return { view, taken };
     } catch (error) {
-      return this.refused(pending, view, error);
+      return { view, taken: this.refused(pending, view, error) };
     }
   }
 
@@ -276,30 +271,6 @@ export class LiveSession implements SessionListener {
   public async idle(): Promise<void> {
     if (!this.busy) return;
     await new Promise<void>((resolve) => this.#idleWaiters.push(resolve));
-  }
-
-  /**
-   * Open the session anew with `opening` as soon as it is free: at once, or
-   * when what it works on, runs or asks has ended and been told of. Whatever is
-   * sent while it opens waits, and goes to the session as it then is.
-   */
-  public async reopen(opening: () => Promise<void>): Promise<void> {
-    while (!this.free || this.#owesReport) {
-      await new Promise<void>((resolve) => this.#freeWaiters.push(resolve));
-    }
-    const reopening = opening();
-    this.#reopening = reopening;
-    try {
-      await reopening;
-    } finally {
-      this.#reopening = undefined;
-      this.settle();
-    }
-  }
-
-  /** Settles once the session is open, for what is asked of it beside prompts. */
-  public async opened(): Promise<void> {
-    await this.#reopening;
   }
 
   public update(update: SessionUpdate): void {
@@ -349,7 +320,6 @@ export class LiveSession implements SessionListener {
   public disconnected(error: Error): void {
     this.#state = "unknown";
     this.#background = false;
-    this.#owesReport = false;
     this.cutShort = this.#view !== undefined || this.#pending.length > 0;
     const view = this.#view;
     this.#view = undefined;
@@ -383,7 +353,11 @@ export class LiveSession implements SessionListener {
    * The message did not reach the agent: the reply it opened shows why (unless
    * it already ended, as when the agent's process did), or else the caller.
    */
-  private refused(pending: Pending, view: ReplyView | undefined, error: unknown): never {
+  private async refused(
+    pending: Pending,
+    view: ReplyView | undefined,
+    error: unknown,
+  ): Promise<never> {
     this.forget(pending);
     if (this.#view === view) this.#view = undefined;
     view?.fail(error instanceof Error ? error : new Error(errorMessage(error)));
@@ -436,18 +410,10 @@ export class LiveSession implements SessionListener {
   }
 
   private state(received: StateUpdate): void {
-    // One that opens anew tells where it stands, which is nowhere: it was free.
-    if (this.#reopening !== undefined) return;
     const update = known(received, "state");
     const previous = this.#state;
     this.#state = update.state;
-    const ranOn = this.#background;
     this.#background = Array.isArray(update.background) && update.background.length > 0;
-    if (ranOn && !this.#background) {
-      this.#owesReport = true;
-      this.touch();
-    }
-    this.awaitReport(update.state === "idle");
     if (update.state === "running" && this.#view === undefined) {
       // Work the agent started without a message of ours, or before taking it in.
       this.open(this.#pending[0]?.invocation ?? this.#last);
@@ -466,17 +432,6 @@ export class LiveSession implements SessionListener {
     this.settle();
   }
 
-  /** Give an agent that is idle again its time to tell how its background work ended. */
-  private awaitReport(isIdle: boolean): void {
-    clearTimeout(this.#reporting);
-    if (!this.#owesReport || !isIdle) return;
-    this.#reporting = setTimeout(() => {
-      this.#owesReport = false;
-      this.settle();
-    }, reportingMs);
-    this.#reporting.unref();
-  }
-
   /** Show the agent's work in a new reply; the reply keeps what arrives before it is up. */
   private open(invocation: Invocation): ReplyView {
     const view = new ReplyView(
@@ -485,10 +440,7 @@ export class LiveSession implements SessionListener {
       this.#render,
     );
     this.#view = view;
-    this.#worked = true;
-    void view
-      .start()
-      .catch((error: unknown) => this.#render.logger.warn("Could not show a reply", { error }));
+    view.publish();
     return view;
   }
 
@@ -521,15 +473,11 @@ export class LiveSession implements SessionListener {
     if (index >= 0) this.#pending.splice(index, 1);
   }
 
-  /** Let go on whoever waits for the session to end its work, or all it holds. */
+  /** Let go on whoever waits for the session to end its work. */
   private settle(): void {
-    if (!this.busy) {
-      if (this.#worked) this.#quietSince = Date.now();
-      this.#worked = false;
-      for (const resolve of this.#idleWaiters.splice(0)) resolve();
-    }
-    if (!this.free || this.#owesReport) return;
-    for (const resolve of this.#freeWaiters.splice(0)) resolve();
+    if (this.busy) return;
+    this.#quietSince = Date.now();
+    for (const resolve of this.#idleWaiters.splice(0)) resolve();
   }
 }
 

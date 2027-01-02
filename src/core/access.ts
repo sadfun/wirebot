@@ -1,6 +1,5 @@
 /** Each messenger has one owner. A rule grants access to a person anywhere or to everyone in a place. */
 import type { Database } from "../storage/database.js";
-import type { ProviderReference } from "./channel.js";
 import type { AccessRule, WirebotSettingsStore } from "./settings-store.js";
 
 export const ruleKinds = ["person", "chat", "channel", "server", "workspace"] as const;
@@ -39,112 +38,107 @@ export interface Directory {
   askOwner?(kind: RuleKind): Promise<string>;
 }
 
-/** One messenger's rules, as its connector asks about them. */
-export interface Admission {
-  readonly owner: string | undefined;
-  has(kind: RuleKind, id: string): boolean;
-  met(known: Known): void;
-  /** Let in whom the owner chose in the messenger itself. */
-  letIn(known: Known): void;
-}
-
 const metLimit = 500;
+/** How long somebody who was noted is not noted again. */
+const notedForMs = 24 * 60 * 60_000;
 
+/** One messenger's owner, whom it lets in, and whom its bot met. */
 export class Access {
-  readonly #database: Database;
+  public readonly owner: string | undefined;
+  /** Whom the configuration lets in, whatever the rules are. */
+  public readonly fixed: readonly Subject[];
+  readonly #messenger: string;
   readonly #settings: WirebotSettingsStore;
-  readonly #configured: ReadonlyMap<string, ConfiguredAccess>;
-  /** Who was noted since the start, so that it is not done at their every message. */
-  readonly #noted = new Set<string>();
+  readonly #database: Database;
 
   public constructor(
-    database: Database,
+    messenger: string,
+    { owner, letIn }: ConfiguredAccess,
     settings: WirebotSettingsStore,
-    configured: ReadonlyMap<string, ConfiguredAccess>,
+    database: Database,
   ) {
-    this.#database = database;
+    this.owner = owner;
+    this.fixed = letIn;
+    this.#messenger = messenger;
     this.#settings = settings;
-    this.#configured = configured;
+    this.#database = database;
   }
 
-  public ownerOf(messenger: string): string | undefined {
-    return this.#configured.get(messenger)?.owner;
+  public isOwner(personId: string): boolean {
+    return this.owner === personId;
   }
 
-  public isOwner({ provider, resource, id }: ProviderReference): boolean {
-    return resource === "user" && this.ownerOf(provider) === id;
+  /** Whether someone may use the bot: a person by themselves anywhere, or all who are in one of `places`. */
+  public letsIn(personId: string, places: readonly Subject[] = []): boolean {
+    return (
+      this.isOwner(personId) ||
+      [{ kind: "person" as const, id: personId }, ...places].some(({ kind, id }) =>
+        this.has(kind, id),
+      )
+    );
   }
 
-  public configured(messenger: string): readonly Subject[] {
-    return this.#configured.get(messenger)?.letIn ?? [];
+  public rules(): readonly AccessRule[] {
+    return this.#settings.read().access[this.#messenger] ?? [];
   }
 
-  public rules(messenger: string): readonly AccessRule[] {
-    return this.#settings.read().access[messenger] ?? [];
+  public letIn({ kind, id, name }: Known): void {
+    if (this.has(kind, id)) return;
+    this.change((rules) => [...rules, { kind, id, name: name.slice(0, 200) || id }]);
   }
 
-  public letIn(messenger: string, known: Known): void {
-    const { kind, id, name } = known;
-    if (this.has(messenger, known)) return;
-    this.change(messenger, (rules) => [...rules, { kind, id, name: name.slice(0, 200) || id }]);
-  }
-
-  public shutOut(messenger: string, subject: Subject): void {
-    this.change(messenger, (rules) => rules.filter((rule) => !isSame(rule, subject)));
+  public shutOut(subject: Subject): void {
+    this.change((rules) => rules.filter((rule) => !isSame(rule, subject)));
   }
 
   /** Search passes one snapshot for the whole directory. Connectors always read the current rules. */
-  public has(messenger: string, subject: Subject, rules = this.rules(messenger)): boolean {
+  public has(kind: RuleKind, id: string, rules = this.rules()): boolean {
     const matches = (rule: Subject) =>
-      isSame(rule, subject) ||
-      (subject.kind === "workspace" && rule.kind === "workspace" && rule.id === wholeWorkspace);
-    return this.configured(messenger).some(matches) || rules.some(matches);
+      rule.kind === kind &&
+      (rule.id === id || (kind === "workspace" && rule.id === wholeWorkspace));
+    return this.fixed.some(matches) || rules.some(matches);
   }
 
   /** Those the bot met, the latest first. */
-  public met(messenger: string): readonly Known[] {
+  public met(): readonly Known[] {
     return this.#database
       .all<{ kind: RuleKind; id: string; name: string; detail: string | null }>(
         "select kind, id, name, detail from met where messenger = $messenger order by at desc",
-        { messenger },
+        { messenger: this.#messenger },
       )
       .map(({ detail, ...known }) => ({ ...known, detail: detail ?? undefined }));
   }
 
-  public for(messenger: string): Admission {
-    return {
-      owner: this.ownerOf(messenger),
-      has: (kind, id) => this.has(messenger, { kind, id }),
-      met: (known) => this.note(messenger, known),
-      letIn: (known) => this.letIn(messenger, known),
-    };
-  }
-
-  private change(
-    messenger: string,
-    next: (rules: readonly AccessRule[]) => readonly AccessRule[],
-  ): void {
-    this.#settings.update((settings) => {
-      const rules = next(settings.access[messenger] ?? []);
-      return { ...settings, access: { ...settings.access, [messenger]: rules } };
-    });
-  }
-
-  private note(messenger: string, { kind, id, name, detail }: Known): void {
-    const key = JSON.stringify([messenger, kind, id, name, detail]);
-    if (this.#noted.has(key)) return;
-    if (this.#noted.size >= metLimit) this.#noted.clear();
-    const at = new Date().toISOString();
-    this.#database.run(
-      "insert or replace into met values ($messenger, $kind, $id, $name, $detail, $at)",
-      { messenger, kind, id, name: name || id, detail: detail ?? null, at },
+  /** The bot met them. At their every message that changes nothing, and so costs no write to the disk. */
+  public note({ kind, id, name, detail }: Known): void {
+    const messenger = this.#messenger;
+    const now = Date.now();
+    const isNews = this.#database.run(
+      `insert into met values ($messenger, $kind, $id, $name, $detail, $at)
+       on conflict do update set name = $name, detail = $detail, at = $at
+       where name <> $name or detail is not $detail or at < $before`,
+      {
+        ...{ messenger, kind, id, name: name || id, detail: detail ?? null },
+        at: new Date(now).toISOString(),
+        before: new Date(now - notedForMs).toISOString(),
+      },
     );
+    if (!isNews) return;
     this.#database.run(
       `delete from met where messenger = $messenger and rowid not in
        (select rowid from met where messenger = $messenger order by at desc limit ${metLimit})`,
       { messenger },
     );
-    this.#noted.add(key);
+  }
+
+  private change(next: (rules: readonly AccessRule[]) => readonly AccessRule[]): void {
+    this.#settings.update((settings) => ({
+      ...settings,
+      access: {
+        ...settings.access,
+        [this.#messenger]: next(settings.access[this.#messenger] ?? []),
+      },
+    }));
   }
 }
 

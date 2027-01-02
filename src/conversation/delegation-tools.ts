@@ -7,6 +7,68 @@ import { recordFormat } from "./transcript.js";
 
 const taskId = z.string().trim().min(1).max(64).describe("A task's id from delegate_task.");
 
+/** What an agent hands a task over with, or writes to one with. */
+function taskInput(agentIds: [string, ...string[]]) {
+  return z
+    .strictObject({
+      agent: z.enum(agentIds).optional().describe("Needed for a new task."),
+      task: z
+        .string()
+        .trim()
+        .min(1)
+        .max(120_000)
+        .describe(
+          "Everything the task needs: it does not see your context. With task_id, your next message to it.",
+        ),
+      task_id: taskId
+        .optional()
+        .describe("Write to this task instead of starting one; leave out everything but task."),
+      title: z.string().trim().min(1).optional().describe("A few words naming the task."),
+      model: z
+        .string()
+        .trim()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe("A model the agents tool lists; the person's for that agent when omitted."),
+      mode: z
+        .string()
+        .trim()
+        .min(1)
+        .max(100)
+        .optional()
+        .describe(
+          "A mode the agents tool lists for the agent; the person's for that agent when omitted, or the next that allows no more than yours.",
+        ),
+      read_only: z
+        .boolean()
+        .optional()
+        .describe(
+          "true when the task has nothing to change, as for a review, a question or a second opinion: it reads and runs what it likes, but the system lets it change no file, not even with sudo, except temporary ones. Any agent takes such a task, in any of its modes. What you hand over is always so when you are read-only yourself. Works in Wirebot's Docker image; elsewhere choose a mode.",
+        ),
+      options: z
+        .record(z.string().trim().min(1).max(100), z.union([z.string().max(200), z.boolean()]))
+        .optional()
+        .describe(
+          "Other options by id or category, such as thought_level, with values the agents tool lists.",
+        ),
+      start_in_chat: z
+        .string()
+        .trim()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe(
+          "Only when the person says outright that they want to watch the task work, or to talk to its agent themselves. Usually they do not: asking what another agent thinks, or for its review or help, is not that, so leave this out. A chat on this messenger, by the id its API gives it (Telegram's chat_id, a Slack or Discord channel id), this one's or another's: the task then runs in a new topic (Telegram) or thread (Slack, Discord) opened there, where the person sees it and can go on with it.",
+        ),
+    })
+    .refine((input) => (input.agent === undefined) !== (input.task_id === undefined), {
+      message: "Name the agent of a new task, or the task_id of one to write to, not both.",
+    });
+}
+
+export type TaskRequest = z.infer<ReturnType<typeof taskInput>> & { readonly agent: string };
+
 export function delegationTools(delegations: Delegations, agents: Agents): readonly WirebotTool[] {
   const agentIds = agents.list().map((agent) => agent.id) as [string, ...string[]];
   return [
@@ -25,76 +87,12 @@ export function delegationTools(delegations: Delegations, agents: Agents): reado
         .join(
           ", ",
         )}. It runs as a session of its own, out of the person's sight, with every tool that agent has (files, commands, its MCP servers). Use it for another agent, or for yours on another model or effort; for work your own model can do as it is, use your own subagents instead. The task sees only \`task\`, not this conversation, so say everything it needs. This returns at once. When the task ends, its last message comes to you as a message in this chat: do not wait for it or poll it, go on with other work, and end your turn when none is left. Then tell the person what matters of it: they see nothing of the task but its questions. To write to a task again, while it works or after, give its \`task_id\`: it goes on in the same session, with all it knows.`,
-      inputSchema: z
-        .strictObject({
-          agent: z.enum(agentIds).optional().describe("Needed for a new task."),
-          task: z
-            .string()
-            .trim()
-            .min(1)
-            .max(120_000)
-            .describe(
-              "Everything the task needs: it does not see your context. With task_id, your next message to it.",
-            ),
-          task_id: taskId
-            .optional()
-            .describe("Write to this task instead of starting one; leave out everything but task."),
-          title: z.string().trim().min(1).optional().describe("A few words naming the task."),
-          model: z
-            .string()
-            .trim()
-            .min(1)
-            .max(200)
-            .optional()
-            .describe("A model the agents tool lists; the person's for that agent when omitted."),
-          mode: z
-            .string()
-            .trim()
-            .min(1)
-            .max(100)
-            .optional()
-            .describe(
-              "A mode the agents tool lists for the agent; the person's for that agent when omitted, or the next that allows no more than yours.",
-            ),
-          read_only: z
-            .boolean()
-            .optional()
-            .describe(
-              "true when the task has nothing to change, as for a review, a question or a second opinion: it reads and runs what it likes, but the system lets it change no file, not even with sudo, except temporary ones. Any agent takes such a task, in any of its modes. What you hand over is always so when you are read-only yourself. Works in Wirebot's Docker image; elsewhere choose a mode.",
-            ),
-          options: z
-            .record(z.string().trim().min(1).max(100), z.union([z.string().max(200), z.boolean()]))
-            .optional()
-            .describe(
-              "Other options by id or category, such as thought_level, with values the agents tool lists.",
-            ),
-          start_in_chat: z
-            .string()
-            .trim()
-            .min(1)
-            .max(200)
-            .optional()
-            .describe(
-              "Only when the person says outright that they want to watch the task work, or to talk to its agent themselves. Usually they do not: asking what another agent thinks, or for its review or help, is not that, so leave this out. A chat on this messenger, by the id its API gives it (Telegram's chat_id, a Slack or Discord channel id), this one's or another's: the task then runs in a new topic (Telegram) or thread (Slack, Discord) opened there, where the person sees it and can go on with it.",
-            ),
-        })
-        .refine((input) => (input.agent === undefined) !== (input.task_id === undefined), {
-          message: "Name the agent of a new task, or the task_id of one to write to, not both.",
-        }),
+      inputSchema: taskInput(agentIds),
       execute: async (input, session) => {
         if (input.task_id !== undefined) {
           return await delegations.followUp(session, input.task_id, input.task);
         }
-        return await delegations.begin(session, {
-          agent: input.agent ?? "",
-          task: input.task,
-          title: input.title,
-          model: input.model,
-          mode: input.mode,
-          readOnly: input.read_only,
-          options: input.options,
-          startInChat: input.start_in_chat,
-        });
+        return await delegations.begin(session, { ...input, agent: input.agent ?? "" });
       },
     }),
     wirebotTool({

@@ -1,17 +1,7 @@
-/** Evict the oldest entries (insertion order) until the set fits the limit. */
-export function trimInsertionOrdered(set: Set<string>, limit: number): void {
-  while (set.size > limit) {
-    const oldest = set.values().next().value;
-    if (oldest === undefined) return;
-    set.delete(oldest);
-  }
-}
-
-/** Evict the oldest entries (insertion order) until the map fits the limit. */
-export function trimInsertionOrderedMap(map: Map<string, unknown>, limit: number): void {
-  while (map.size > limit) {
-    const oldest = map.keys().next().value;
-    if (oldest === undefined) return;
-    map.delete(oldest);
+/** Let go of the oldest entries, in the order they were put in, until no more than `limit` are kept. */
+export function trimOldest(kept: Map<string, unknown> | Set<string>, limit: number): void {
+  for (const key of kept.keys()) {
+    if (kept.size <= limit) return;
+    kept.delete(key);
   }
 }

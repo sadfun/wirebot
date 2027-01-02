@@ -1,5 +1,6 @@
 import { type FileHandle, readdir, realpath, stat } from "node:fs/promises";
-import { extname, isAbsolute, relative, resolve } from "node:path";
+import { extname, relative, resolve } from "node:path";
+import { BridgeError } from "../shared/errors.js";
 import { isPathWithin, openWithin } from "../shared/fs.js";
 
 const MAX_SKILL_FILE_BYTES = 2 * 1_024 * 1_024;
@@ -29,33 +30,18 @@ export interface SkillFile {
 
 export type SkillResource = SkillDirectory | SkillFile;
 
-export class SkillBrowserError extends Error {
-  public readonly code: "forbidden" | "not_found" | "too_large";
-
-  public constructor(
-    message: string,
-    code: "forbidden" | "not_found" | "too_large",
-    options?: ErrorOptions,
-  ) {
-    super(message, options);
-    this.name = "SkillBrowserError";
-    this.code = code;
-  }
-}
-
 /** Read a file or folder of a skill, whose own folder is given by its true path. */
 export async function readSkillResource(
   root: string,
   requestedPath: string,
 ): Promise<SkillResource> {
-  validateRequestedPath(requestedPath);
   const resource = await openWithin(
     resolve(root, requestedPath || "."),
     [root],
     async (handle, real) => await readOpened(root, handle, real, requestedPath),
   );
   if (resource === undefined) {
-    throw new SkillBrowserError("The requested skill file was not found.", "not_found");
+    throw new BridgeError("The requested skill file was not found.", "NOT_FOUND");
   }
   return resource;
 }
@@ -69,18 +55,18 @@ async function readOpened(
   const details = await handle.stat();
   if (details.isDirectory()) return await readDirectory(root, real, requestedPath);
   if (!details.isFile()) {
-    throw new SkillBrowserError("The requested skill resource is unavailable.", "not_found");
+    throw new BridgeError("The requested skill resource is unavailable.", "NOT_FOUND");
   }
   if (details.size > MAX_SKILL_FILE_BYTES) {
-    throw new SkillBrowserError(
+    throw new BridgeError(
       `This file is larger than the ${MAX_SKILL_FILE_BYTES / 1_024 / 1_024} MB preview limit.`,
-      "too_large",
+      "TOO_LARGE",
     );
   }
 
   const contents = await handle.readFile();
   const mediaType = mediaTypeFor(real);
-  const encoding = isTextFile(real, contents) ? "utf8" : "base64";
+  const encoding = isText(mediaType, contents) ? "utf8" : "base64";
   return {
     type: "file",
     path: normalizeRelativePath(requestedPath),
@@ -98,9 +84,9 @@ async function readDirectory(
 ): Promise<SkillDirectory> {
   const children = await readdir(directory, { withFileTypes: true });
   if (children.length > MAX_DIRECTORY_ENTRIES) {
-    throw new SkillBrowserError(
+    throw new BridgeError(
       `This directory has more than ${MAX_DIRECTORY_ENTRIES} entries and cannot be previewed.`,
-      "too_large",
+      "TOO_LARGE",
     );
   }
   const entries = (
@@ -122,7 +108,7 @@ async function readDirectory(
       }),
     )
   )
-    .filter(isDefined)
+    .filter((entry) => entry !== undefined)
     .sort(
       (left, right) =>
         Number(left.type === "file") - Number(right.type === "file") ||
@@ -135,27 +121,20 @@ async function readDirectory(
   };
 }
 
-function validateRequestedPath(requestedPath: string): void {
-  if (
-    requestedPath.includes("\0") ||
-    isAbsolute(requestedPath) ||
-    requestedPath.split(/[\\/]/u).includes("..")
-  ) {
-    throw new SkillBrowserError("The requested path is outside this skill.", "forbidden");
-  }
-}
-
 function normalizeRelativePath(path: string): string {
   return path.replaceAll("\\", "/").replace(/^\.\/+/u, "");
 }
 
-function isTextFile(path: string, contents: Buffer): boolean {
-  if (contents.includes(0)) return false;
-  return textExtensions.has(extname(path).toLowerCase());
+/** Shown as text: what is known here, unless it is a picture of pixels. */
+function isText(mediaType: string, contents: Buffer): boolean {
+  const isPicture = mediaType.startsWith("image/") && mediaType !== "image/svg+xml";
+  return mediaType !== unknownType && !isPicture && !contents.includes(0);
 }
 
+const unknownType = "application/octet-stream";
+
 function mediaTypeFor(path: string): string {
-  return mediaTypes.get(extname(path).toLowerCase()) ?? "application/octet-stream";
+  return mediaTypes.get(extname(path).toLowerCase()) ?? unknownType;
 }
 
 const mediaTypes = new Map<string, string>([
@@ -177,22 +156,3 @@ const mediaTypes = new Map<string, string>([
   [".yaml", "application/yaml"],
   [".yml", "application/yaml"],
 ]);
-
-const textExtensions = new Set([
-  ".js",
-  ".json",
-  ".md",
-  ".py",
-  ".sh",
-  ".svg",
-  ".toml",
-  ".ts",
-  ".tsx",
-  ".txt",
-  ".yaml",
-  ".yml",
-]);
-
-function isDefined<Value>(value: Value | undefined): value is Value {
-  return value !== undefined;
-}

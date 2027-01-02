@@ -3,26 +3,25 @@
  * Wirebot takes in them. What the rule means is the business of recurrence.ts,
  * how it is said that of words.ts; the web app reads rules with this too.
  */
+import { BridgeError } from "../shared/errors.js";
 
 /** A rule Wirebot does not take. Its message says why, to a person or a model. */
-export class RecurrenceError extends Error {
-  public override readonly name = "RecurrenceError";
-}
+export const wrongRule = (message: string): BridgeError => new BridgeError(message, "INVALID");
 
 /** The fields of an RRULE line, in its order and in capitals, whatever they hold. */
 export function ruleFields(rule: string): ReadonlyMap<string, string> {
   const line = rule.trim().replace(/^RRULE:/iu, "");
   if (/[\r\n]/u.test(line)) {
-    throw new RecurrenceError("Use one RRULE line, without DTSTART.");
+    throw wrongRule("Use one RRULE line, without DTSTART.");
   }
   const fields = new Map<string, string>();
   for (const part of line.split(";")) {
     const [key = "", value = "", ...rest] = part.split("=").map((half) => half.trim());
     if (key.length === 0 || value.length === 0 || rest.length > 0) {
-      throw new RecurrenceError(`An RRULE is FIELD=value;FIELD=value, which “${part}” is not.`);
+      throw wrongRule(`An RRULE is FIELD=value;FIELD=value, which “${part}” is not.`);
     }
     const name = key.toUpperCase();
-    if (fields.has(name)) throw new RecurrenceError(`The RRULE has ${name} twice.`);
+    if (fields.has(name)) throw wrongRule(`The RRULE has ${name} twice.`);
     fields.set(name, value.toUpperCase());
   }
   return fields;
@@ -93,7 +92,7 @@ const fieldValues: Readonly<Record<string, FieldValues>> = {
 /** The fields of a rule, once every one is there that must be and is one Wirebot takes. */
 export function checkedFields(rule: string): ReadonlyMap<string, string> {
   const fields = ruleFields(rule);
-  if (!fields.has("FREQ")) throw new RecurrenceError("The RRULE has no FREQ.");
+  if (!fields.has("FREQ")) throw wrongRule("The RRULE has no FREQ.");
   for (const [name, value] of fields) checkField(name, value);
   return fields;
 }
@@ -101,13 +100,13 @@ export function checkedFields(rule: string): ReadonlyMap<string, string> {
 function checkField(name: string, value: string): void {
   const values = fieldValues[name];
   if (values === undefined) {
-    throw new RecurrenceError(
+    throw wrongRule(
       `Wirebot does not take ${name} in an RRULE, only ${Object.keys(fieldValues).join(", ")}.`,
     );
   }
   for (const item of name.startsWith("BY") ? value.split(",") : [value]) {
     if (!values.takes(item)) {
-      throw new RecurrenceError(`${name} takes ${values.are}, not ${item}.`);
+      throw wrongRule(`${name} takes ${values.are}, not ${item}.`);
     }
   }
 }

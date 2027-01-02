@@ -83,9 +83,6 @@ const personSubtypes: ReadonlySet<string | undefined> = new Set([
   "thread_broadcast",
 ]);
 
-/** A mention, with the name some clients write beside the id. */
-const mention = /<@([A-Z0-9]+)(?:\|[^>]*)?>/gu;
-
 /** Where a message is, a new one of a channel being the start of its thread. */
 export function conversationOf(event: SlackMessageEvent): SlackPlace {
   const threadTs = event.channel_type === "im" ? undefined : (event.thread_ts ?? event.ts);
@@ -127,21 +124,17 @@ function isFromPerson(message: SlackMessage, botUserId: string): boolean {
 }
 
 function mentions(message: SlackMessage, userId: string): boolean {
-  return mentionedIn(message.text ?? "").includes(userId);
+  return new RegExp(mentionOf(userId), "u").test(message.text ?? "");
 }
 
 /** A text without the mentions that call the bot. */
 export function withoutMentionOf(userId: string, text: string): string {
-  return text.replaceAll(new RegExp(`[ \\t]*<@${userId}(?:\\|[^>]*)?>[ \\t]*`, "gu"), " ").trim();
+  return text.replaceAll(new RegExp(`[ \\t]*${mentionOf(userId)}[ \\t]*`, "gu"), " ").trim();
 }
 
-/** The people a text mentions, by id. */
-export function mentionedIn(text: string): readonly string[] {
-  return [...text.matchAll(mention)].flatMap(([, id]) => (id === undefined ? [] : [id]));
-}
-
-export function replaceMentions(text: string, name: (userId: string) => string): string {
-  return text.replaceAll(mention, (_match, id: string) => name(id));
+/** The pattern of a mention, with the name some clients write beside the id. */
+function mentionOf(userId: string): string {
+  return `<@${userId}(?:\\|[^>]*)?>`;
 }
 
 /**

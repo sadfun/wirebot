@@ -41,15 +41,11 @@ export async function modelCommand(
     }
     return;
   }
-  if (choice.model === undefined && choice.agent === chatAgent) {
-    const picked = await ask(
-      message,
-      models.filter((model) => model.agent === chatAgent),
-    );
-    if (picked !== undefined) await apply(conversations, message, picked);
-    return;
-  }
-  await apply(conversations, message, choice);
+  // The chat's own provider by its name: which model of it is the question.
+  const own = models.filter((model) => model.agent === chatAgent);
+  const isOpen = choice.model === undefined && choice.agent === chatAgent;
+  const picked = isOpen ? await ask(message, own) : choice;
+  if (picked !== undefined) await apply(conversations, message, picked);
 }
 
 async function apply(
@@ -132,11 +128,11 @@ async function ask(message: InboundMessage, models: readonly Model[]): Promise<C
     await message.responder.sendText("No provider offers a model to choose right now.");
     return undefined;
   }
-  const picked = await askChoice(
-    message.responder,
-    "Which model should this chat use?",
-    models.map((model, index) => ({ id: String(index), label: labelOf(model) })),
-  );
+  const picked = await askChoice(message.responder, {
+    prompt: "Which model should this chat use?",
+    options: models.map((model, index) => ({ id: String(index), label: labelOf(model) })),
+    command: commandText(message.address, "model"),
+  });
   const model = models[Number(picked)];
   return model === undefined ? undefined : { agent: model.agent, model };
 }

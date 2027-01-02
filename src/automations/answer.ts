@@ -8,35 +8,46 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { takeAttachments } from "../conversation/attachments.js";
+import type { ScheduledRunName } from "../conversation/invocation.js";
 import { delivered, stageFiles } from "../conversation/output-files.js";
 import { cutShort } from "../conversation/reply.js";
-import { type RunAnswer, runStopped, wasStopped } from "../conversation/service.js";
-import type { Transcripts } from "../conversation/transcript.js";
-import type {
-  LostFile,
-  MessagingChannel,
-  OutboundMessage,
-  ProviderReference,
-} from "../core/channel.js";
+import {
+  type Conversations,
+  type RunAnswer,
+  runStopped,
+  wasStopped,
+} from "../conversation/service.js";
+import type { TranscriptEntry, Transcripts } from "../conversation/transcript.js";
+import { cutByRestart, type Turns } from "../conversation/turns.js";
+import type { LostFile, MessagingChannel, OutboundMessage } from "../core/channel.js";
+import { KeyedSerialQueue, sleep } from "../shared/async.js";
 import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { truncate } from "../shared/text.js";
+import type { Atomic } from "../storage/database.js";
 import { nothingToSay } from "./prompt.js";
+import type { AutomationStore } from "./store.js";
 
 /** A failure's words are the agent's or the system's, which can run long. */
 const failureLength = 4_000;
 
+/** How long until a run's end that could not be kept, as on a full disk, is tried again. */
+const keptAgainMs = 30_000;
+
 /** The run a message is of, and where it goes. */
 export interface RunPlace {
-  readonly runId: string;
-  /** The schedule's name, which each of its messages begins with. */
-  readonly name: string;
-  readonly target: ProviderReference;
-  /** The chat whose record keeps the answer. */
+  /** Each of its messages begins with its name, the schedule's. */
+  readonly run: Pick<ScheduledRunName, "id" | "name">;
+  /** The schedule's chat, whose record keeps the answer. */
   readonly chat: string;
+  readonly connector: string;
 }
 
 export interface RunMessagesOptions {
+  readonly storage: Atomic;
+  readonly store: AutomationStore;
+  readonly turns: Turns;
+  readonly conversations: Conversations;
   readonly channels: readonly MessagingChannel[];
   readonly transcripts: Transcripts;
   /** The workspace, which paths of attached files start from. */
@@ -47,45 +58,109 @@ export interface RunMessagesOptions {
 
 export class RunMessages {
   readonly #options: RunMessagesOptions;
+  /** What is on its way to each chat. */
+  readonly #posting = new KeyedSerialQueue();
 
   public constructor(options: RunMessagesOptions) {
     this.#options = options;
   }
 
   /**
-   * Post a run's answer, once its turn has ended by itself. Returns what puts
-   * it in the chat's record, for whoever keeps with it that the run is over: a
-   * run whose answer is there is not worked again. A run that did
-   * not get to its end throws: its turn was stopped or cut short, `signal`
-   * stopped it before the answer went, or the answer could not go.
+   * See a turn of a run's (`key`, among the turns) to its end: what it answers
+   * is posted, or why there is no answer. With that its turn is over, and the
+   * run too when the turn is its own: one whose answer is on record is not
+   * worked again. One that the shutdown cuts short stays under way, for the
+   * next start to go on with.
    */
-  public async answer(
+  public async finish(
     place: RunPlace,
-    answer: RunAnswer,
+    key: string,
     signal: AbortSignal,
-  ): Promise<() => void> {
-    const { reply } = answer;
+    answer: Promise<RunAnswer>,
+  ): Promise<void> {
+    const { transcripts, turns, store, conversations } = this.#options;
+    let posted: TranscriptEntry | undefined;
+    let error: string | undefined;
+    try {
+      posted = await this.post(place, await answer, signal);
+    } catch (failure) {
+      if (conversations.hasCutShort(signal)) return;
+      // An answer that could not be posted is a run that failed: nobody heard of it.
+      error = errorMessage(failure);
+      await this.failed(place, failure, signal);
+    }
+    void this.keep(() => {
+      if (posted !== undefined) transcripts.append(place.chat, posted);
+      turns.close(key);
+      store.completeRun(key, error);
+    });
+  }
+
+  /** End a run, or a further turn of one's, that a restart cut short and that does not go on. */
+  public async giveUp(place: RunPlace, key: string): Promise<void> {
+    const { turns, store } = this.#options;
+    const found = store.findRun(place.run.id);
+    void this.keep(() => {
+      turns.close(key);
+      store.completeRun(key, cutByRestart);
+    });
+    // One with more runs to come does its work in the next, but none has what a further turn was told.
+    if (key !== place.run.id || found?.automation.nextRunAt === null)
+      await this.failure(place, cutByRestart);
+  }
+
+  /** Settles once all on its way is posted: one that is kept as posted is not worked again. */
+  public async posted(): Promise<void> {
+    await this.#posting.settled();
+  }
+
+  /** Keep how a run ended: at once, or when there is room again, as its schedule waits for that. */
+  private async keep(write: () => void): Promise<void> {
+    const { storage, conversations, logger } = this.#options;
+    do {
+      try {
+        storage.transaction(write);
+        return;
+      } catch (error) {
+        logger.error("Could not record how a scheduled run ended", error);
+        await sleep(keptAgainMs);
+      }
+    } while (!conversations.isStopping);
+  }
+
+  /** Post a run's answer, once its turn has ended by itself. Resolves with what its chat's record keeps of it. */
+  private async post(
+    place: RunPlace,
+    { reply, agent, model, sessionId }: RunAnswer,
+    signal: AbortSignal,
+  ): Promise<TranscriptEntry | undefined> {
+    const { run } = place;
     if (reply.ended === "stopped") throw runStopped();
     // Cut short, it may not have said what it had to: it fails, which its chat is told.
     const reason = cutShort(reply);
     if (reason !== undefined) throw new Error(reason);
     const words = reply.text.trim();
-    if (words.length === 0 || words === nothingToSay) return () => undefined;
+    if (words.length === 0 || words === nothingToSay) return undefined;
     const { text, paths } = takeAttachments(words);
     const staging = join(this.#options.outboundDirectory, crypto.randomUUID());
     try {
       const { workspace } = this.#options;
       const { files, unattached } = await stageFiles({ workspace, attached: paths }, staging);
       const message: OutboundMessage = {
-        text: [`⏱ ${place.name}`, text, unattached && `⚠️ ${unattached}`]
-          .filter(Boolean)
-          .join("\n\n"),
+        text: [`⏱ ${run.name}`, text, unattached && `⚠️ ${unattached}`].filter(Boolean).join("\n\n"),
         ...(files.length === 0 ? {} : { attachments: files }),
-        actions: [{ label: "Continue this run", command: { name: "continue", args: place.runId } }],
+        action: { label: "Continue this run", command: { name: "continue", args: run.id } },
       };
-      if (signal.aborted) throw runStopped();
-      const lost = await this.publish(place.target, message);
-      return () => this.record(place, answer, message.text, delivered(files, lost));
+      const sent = delivered(files, await this.publish(place, message, signal));
+      return {
+        at: new Date().toISOString(),
+        role: "agent",
+        agent,
+        ...(model === undefined ? {} : { model }),
+        session: sessionId,
+        ...(sent.length === 0 ? {} : { files: sent }),
+        text: message.text,
+      };
     } finally {
       void rm(staging, { recursive: true, force: true }).catch(() => undefined);
     }
@@ -94,51 +169,38 @@ export class RunMessages {
   /**
    * A run that did not get to its end: its chat is told why, unless someone
    * stopped it (`signal`, or a stop that cancelled its turn), whose people need
-   * not hear of it. Returns the reason, for the run's record.
+   * not hear of it.
    */
-  public async failed(place: RunPlace, error: unknown, signal: AbortSignal): Promise<string> {
-    const reason = errorMessage(error);
-    if (signal.aborted || wasStopped(error)) return reason;
-    this.#options.logger.error("Scheduled run failed", error, { runId: place.runId });
-    await this.failure(place, reason);
-    return reason;
+  private async failed(place: RunPlace, error: unknown, signal: AbortSignal): Promise<void> {
+    if (signal.aborted || wasStopped(error)) return;
+    this.#options.logger.error("Scheduled run failed", error, { runId: place.run.id });
+    await this.failure(place, errorMessage(error));
   }
 
   /** Tell the schedule's chat that a run failed: the run itself may have said nothing. */
-  public async failure(place: RunPlace, error: string): Promise<void> {
+  private async failure(place: RunPlace, error: string): Promise<void> {
+    const { run } = place;
     const failure = truncate(`Scheduled run failed: ${error}`, failureLength);
     try {
-      await this.publish(place.target, { text: `⏱ ${place.name}\n\n${failure}` });
+      await this.publish(place, { text: `⏱ ${run.name}\n\n${failure}` });
     } catch (deliveryError) {
       this.#options.logger.error("Could not deliver scheduled-run failure", deliveryError, {
-        runId: place.runId,
+        runId: run.id,
       });
     }
   }
 
-  private record(
-    place: RunPlace,
-    { agent, model, sessionId }: RunAnswer,
-    text: string,
-    files: readonly string[],
-  ): void {
-    this.#options.transcripts.append(place.chat, {
-      at: new Date().toISOString(),
-      role: "agent",
-      agent,
-      ...(model === undefined ? {} : { model }),
-      session: sessionId,
-      ...(files.length === 0 ? {} : { files }),
-      text,
-    });
-  }
-
   private async publish(
-    target: ProviderReference,
+    { chat, connector }: RunPlace,
     message: OutboundMessage,
+    signal?: AbortSignal,
   ): Promise<readonly LostFile[]> {
-    const channel = this.#options.channels.find((candidate) => candidate.name === target.provider);
-    if (channel === undefined) throw new Error(`No messaging provider for ${target.provider}`);
-    return await channel.publish(target, message);
+    const channel = this.#options.channels.find(({ name }) => name === connector);
+    if (channel === undefined) throw new Error(`No messaging provider for ${connector}`);
+    return await this.#posting.run(chat, async () => {
+      // Its run may have been stopped while another's answer went out.
+      if (signal?.aborted === true) throw runStopped();
+      return await channel.publish(chat, message);
+    });
   }
 }

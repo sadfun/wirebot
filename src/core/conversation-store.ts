@@ -64,7 +64,7 @@ export class ConversationStore {
   /** Start the chat over at `start` in its record, in a new session or in none yet. */
   public restart(chat: string, ref: SessionRef | undefined, start: number): void {
     this.#database.transaction(() => {
-      this.forget(chat);
+      this.#database.run("delete from conversations where chat = $chat", { chat });
       this.#database.run("insert into conversations values ($chat, $active, $start)", {
         chat,
         active: ref?.agent ?? null,
@@ -84,11 +84,6 @@ export class ConversationStore {
        where chat = $chat and agent = $agent and session = $sessionId and seen < $seen`,
       { chat, agent, sessionId, seen },
     );
-  }
-
-  /** Let go of a chat that never began. */
-  public forget(chat: string): void {
-    this.#database.run("delete from conversations where chat = $chat", { chat });
   }
 
   private keep(chat: string, { agent, sessionId }: SessionRef, seen: number): void {

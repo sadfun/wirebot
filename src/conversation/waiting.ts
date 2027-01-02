@@ -4,7 +4,7 @@
  * session to open. The agent's reply takes the note over where it stands; a
  * message that joins running work, whose reply is up already, leaves none.
  */
-import type { MessageResponder, OutboundStream, ProgressSnapshot } from "../core/channel.js";
+import type { MessageResponder, OutboundStream } from "../core/channel.js";
 import type { Invocation } from "./invocation.js";
 
 export const queuedNote = "Queued behind earlier work…";
@@ -12,6 +12,8 @@ export const answerNote =
   "Your message waits until the question above is answered, or the work that asks it is stopped.";
 export const restartingNote = "Waiting for the providers to restart…";
 export const transcribingNote = "Transcribing…";
+/** Nothing of it had reached the agent as Wirebot stopped. */
+export const sendAgain = "Wirebot is stopping. Send this again once it runs.";
 
 export class WaitingNote {
   /** The message's, whose reply starts as the note. */
@@ -37,13 +39,12 @@ export class WaitingNote {
 
   /** Without a summary the note is the "Thinking…" a reply starts with. */
   public show(summary?: string): void {
-    const progress = progressOf(summary);
-    if (this.#stream !== undefined) {
-      this.#stream.setProgress(progress);
-      return;
-    }
-    this.#stream = this.#responder?.createStream();
-    void this.#stream?.start(progress).catch(() => undefined);
+    this.#stream ??= this.#responder?.createStream();
+    this.#stream?.show({
+      ...(summary === undefined ? {} : { summary }),
+      actions: [],
+      plan: [],
+    });
   }
 
   /** The message waits no more: a note no reply took over says `word`, or goes without one. */
@@ -53,22 +54,10 @@ export class WaitingNote {
     void stream?.complete(word).catch(() => undefined);
   }
 
-  /** The note's stream as a reply's, which is up already. */
+  /** The note's stream, as a reply's. */
   private takeOver(): OutboundStream | undefined {
     const stream = this.#stream;
-    if (stream === undefined) return undefined;
     this.#stream = undefined;
-    return {
-      start: async (progress) => stream.setProgress(progress ?? progressOf()),
-      setProgress: (progress) => stream.setProgress(progress),
-      appendFinal: (delta) => stream.appendFinal(delta),
-      clearFinal: () => stream.clearFinal?.(),
-      complete: async (text, attachments) => await stream.complete(text, attachments),
-      fail: async (message) => await stream.fail(message),
-    };
+    return stream;
   }
-}
-
-function progressOf(summary?: string): ProgressSnapshot {
-  return { ...(summary === undefined ? {} : { summary }), actions: [], plan: [] };
 }

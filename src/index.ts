@@ -1,8 +1,6 @@
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { Agents } from "./agents/registry.js";
 import { AgentSettings } from "./agents/settings.js";
-import type { SharedResources } from "./agents/shared.js";
 import { RunMessages } from "./automations/answer.js";
 import { ScheduledRunsEngine } from "./automations/engine.js";
 import { Schedules } from "./automations/schedules.js";
@@ -11,9 +9,10 @@ import { automationTool } from "./automations/tool.js";
 import { untilAnswered } from "./channels/connect.js";
 import { DiscordChannel } from "./channels/discord/channel.js";
 import { Journal } from "./channels/journal.js";
+import type { ChannelParts } from "./channels/parts.js";
 import { SlackChannel } from "./channels/slack/channel.js";
 import { TelegramChannel } from "./channels/telegram/channel.js";
-import { type AppConfig, loadAppConfig } from "./config/env.js";
+import { type AppConfig, type BotConfig, loadAppConfig } from "./config/env.js";
 import { Delegations } from "./conversation/delegation.js";
 import { delegationTools } from "./conversation/delegation-tools.js";
 import { Conversations } from "./conversation/service.js";
@@ -22,7 +21,7 @@ import { Sessions } from "./conversation/sessions.js";
 import { Tasks } from "./conversation/tasks.js";
 import { Transcripts } from "./conversation/transcript.js";
 import { Turns } from "./conversation/turns.js";
-import { Access, type ConfiguredAccess } from "./core/access.js";
+import { Access } from "./core/access.js";
 import { Bridge } from "./core/bridge.js";
 import type { MessagingChannel, ProviderReference } from "./core/channel.js";
 import { Chats } from "./core/chats.js";
@@ -37,9 +36,8 @@ import { BrowserAuth } from "./miniapp/browser-auth.js";
 import { MiniAppController } from "./miniapp/controller.js";
 import { MiniAppServer } from "./miniapp/server.js";
 import { QuickTunnel } from "./miniapp/tunnel.js";
-import { agentEnvironment, eventsDirectory, nativeApis } from "./native/apis.js";
-import { serveNativeApis } from "./native/server.js";
-import { Services } from "./native/services.js";
+import { eventsDirectory, startNativeApis } from "./native/apis.js";
+import { startServices } from "./native/services.js";
 import { aborted, unlessAborted } from "./shared/async.js";
 import { ensureDirectory } from "./shared/fs.js";
 import { Logger } from "./shared/logger.js";
@@ -61,13 +59,11 @@ export interface Wirebot {
   stop(): Promise<void>;
 }
 
-/** The chats' connectors; where there is no web app, they show the settings in the chat. */
+/** The chats' connectors, each of the parts that `parts` makes for it. */
 export type ChannelFactory = (
   config: AppConfig,
-  access: Access,
-  chatSettings: AgentSettings | undefined,
-  logger: Logger,
-) => MessagingChannel[];
+  parts: (messenger: (typeof connectorNames)[number], config: BotConfig) => ChannelParts,
+) => readonly MessagingChannel[];
 
 /** How long a stop may take: a messenger that does not answer must not hold up the next start. */
 const longestStopMs = 30_000;
@@ -124,21 +120,44 @@ export async function startWirebot(
     await Promise.all([outboundDirectory, eventsDirectory(data)].map(ensureDirectory));
     // Closed by the end of the process: an answer on its way to a messenger is kept after the last stop.
     const storage = openStorage(data, logger.child({ component: "storage" }));
-    const environment = await startNativeAccess(config, logger, resources);
-    const agents = await createAgents(config, logger, environment);
+    // Before any agent starts: what agents are told of them, each one's process gets at its start.
+    const apis = startNativeApis(config, logger.child({ component: "native-api" }));
+    resources.push(apis);
+    const services = await startServices(
+      config,
+      apis.environment,
+      logger.child({ component: "services" }),
+    );
+    if (services !== undefined) resources.push(services);
+    const agents = await Agents.create(
+      config,
+      { ...apis.environment, ...(services && { SVDIR: services.directory }) },
+      logger.child({ component: "agents" }),
+    );
     resources.push(agents);
 
     const store = new ConversationStore(storage);
     const settings = new WirebotSettingsStore(storage);
-    const configured = new Map<string, ConfiguredAccess>();
-    for (const name of connectorNames) {
-      const policy = config[name]?.access;
-      if (policy === undefined) continue;
-      configured.set(name, policy);
-      if (!policy.owner)
+    const agentSettings = new AgentSettings(agents, settings);
+    const tunnel = quickTunnel(config, logger);
+    const publicUrl = (): string | undefined => config.publicUrl ?? tunnel?.url;
+    const hasPublicUrl = config.publicUrl !== undefined || tunnel !== undefined;
+    const channels = channelsFor(config, (name, { access }) => {
+      if (!access.owner)
         logger.warn(`Set ${name.toUpperCase()}_OWNER_ID to manage Wirebot from ${name}`);
-    }
-    const access = new Access(storage, settings, configured);
+      return {
+        access: new Access(name, access, settings, storage),
+        attachmentDirectory: join(config.workspace, ".wirebot", "attachments"),
+        journal: new Journal(
+          join(eventsDirectory(data), `${name}.jsonl`),
+          logger.child({ component: `${name}-journal` }),
+        ),
+        logger: logger.child({ component: name }),
+      };
+    });
+    const connectors = new Map(channels.map((channel) => [channel.name, channel]));
+    const chats = new Chats(storage, channels, logger.child({ component: "chats" }));
+
     const automations = new AutomationStore(storage);
     const records = new SessionRecords(storage);
     const tasks = new Tasks(storage);
@@ -147,8 +166,6 @@ export async function startWirebot(
 
     const mcp = new WirebotMcpServer(logger.child({ component: "mcp" }));
     resources.push(mcp);
-    // The connectors, by name, once they are made below.
-    const connectors = new Map<string, MessagingChannel>();
     const sessions = new Sessions({
       storage,
       agents,
@@ -174,41 +191,34 @@ export async function startWirebot(
       logger: logger.child({ component: "conversations" }),
     });
 
-    const agentSettings = new AgentSettings(agents, settings);
     const controller = new MiniAppController({
       agents,
       settings: agentSettings,
       store: settings,
       conversations,
-      sessions,
     });
-    const tunnel = quickTunnel(config, logger);
-    const publicUrl = (): string | undefined => config.publicUrl ?? tunnel?.url;
-    const hasPublicUrl = config.publicUrl !== undefined || tunnel !== undefined;
-    // Without the web app, Slack and Discord show the settings in the chat.
-    const channels = channelsFor(config, access, hasPublicUrl ? undefined : agentSettings, logger);
-    for (const channel of channels) connectors.set(channel.name, channel);
-    const chats = new Chats(storage, channels, logger.child({ component: "chats" }));
 
     const runMessages = new RunMessages({
+      storage,
+      store: automations,
+      turns,
+      conversations,
       channels,
       transcripts,
       workspace: config.workspace,
       outboundDirectory,
       logger: logger.child({ component: "scheduled-runs" }),
     });
-    const mayGoOn = (person: ProviderReference, target: ProviderReference) =>
+    const mayGoOn = (person: ProviderReference, chat: string) =>
       untilAnswered(
-        async () => connectors.get(person.provider)?.letsIn(person, target) ?? false,
+        async () => connectors.get(person.provider)?.letsIn(person, chat) ?? false,
         () => false,
         ending,
         logger,
       );
     const scheduledRuns = new ScheduledRunsEngine({
-      storage,
       store: automations,
       conversations,
-      turns,
       mayGoOn,
       messages: runMessages,
       workspace: config.workspace,
@@ -219,7 +229,6 @@ export async function startWirebot(
     const delegations = new Delegations({
       storage,
       agents,
-      sessions,
       conversations,
       transcripts,
       tasks,
@@ -238,7 +247,9 @@ export async function startWirebot(
     ]);
 
     const connected = new Map<string, MessagingChannel>();
-    const browserAuth = new BrowserAuth((person) => access.isOwner(person));
+    const isOwner = ({ provider, id }: ProviderReference): boolean =>
+      connectors.get(provider)?.access?.isOwner(id) === true;
+    const browserAuth = new BrowserAuth(isOwner);
     // The same HTTP application serves browsers and the Telegram Mini App.
     const miniApp = new MiniAppServer({
       host: config.host,
@@ -246,7 +257,7 @@ export async function startWirebot(
       browserAuth,
       telegramBotToken: config.telegram?.botToken,
       controller,
-      access: new AccessController(access, channels, config.container),
+      access: new AccessController(channels, config.container),
       schedules,
       logger: logger.child({ component: "miniapp" }),
       ...(config.assetsDirectory === undefined ? {} : { assetDirectory: config.assetsDirectory }),
@@ -254,10 +265,13 @@ export async function startWirebot(
     const bridge = new Bridge({
       conversations,
       agents,
+      settings: agentSettings,
+      isOwner,
       signIn: new SignIn({
         agents,
         conversations,
         settings: agentSettings,
+        isOwner,
         logger: logger.child({ component: "sign-in" }),
       }),
       schedules,
@@ -268,12 +282,11 @@ export async function startWirebot(
       browserAuth,
       logger: logger.child({ component: "bridge" }),
     });
-    // Schedules and tasks are stopped first, so that what a stop cuts short goes on after it.
+    // Schedules are stopped first, so that what a stop cuts short goes on after it.
     resources.push(miniApp, ...(tunnel === undefined ? [] : [tunnel]), ...channels);
-    resources.push(scheduledRuns, delegations);
+    resources.push(scheduledRuns);
 
     await miniApp.start();
-    if (tunnel !== undefined) await unlessAborted(ending, tunnel.start());
     // One after another, each with the address of its own time, so that none puts an older one back.
     let announced = Promise.resolve();
     const announce = (): void => {
@@ -284,11 +297,11 @@ export async function startWirebot(
         for (const channel of connected.values()) await channel.webAppAt?.(url);
       });
     };
-    tunnel?.onChange(announce);
-    /** What the last stop cut short in a messenger's chats goes on: scheduled runs first, and then all the rest. */
+    if (tunnel !== undefined) await unlessAborted(ending, tunnel.start(announce));
+    /** What the last stop cut short in a messenger's chats goes on, and its schedules run. */
     const goOn = (connector: string): void => {
-      const cutShort = turns.cutShort.filter((turn) => turn.connector === connector);
-      delegations.start(connector, scheduledRuns.start(connector, cutShort));
+      delegations.start(connector);
+      scheduledRuns.start(connector);
     };
     const connect = async (channel: MessagingChannel): Promise<void> => {
       try {
@@ -328,123 +341,15 @@ export async function startWirebot(
 
 const connectorNames = ["telegram", "slack", "discord"] satisfies (keyof AppConfig)[];
 
-/**
- * The messengers' own APIs and the supervisor of the agents' services, before
- * any agent starts: what agents are told of them, each one's process gets at
- * its start. A messenger whose API could not listen is left out of it.
- */
-async function startNativeAccess(
-  config: AppConfig,
-  logger: Logger,
-  resources: Stoppable[],
-): Promise<Readonly<Record<string, string>>> {
-  const apiLogger = logger.child({ component: "native-api" });
-  const apis = serveNativeApis(nativeApis(config), config.port, apiLogger);
-  resources.push(apis);
-  const environment = agentEnvironment(config, apis.listening);
-  const services = await Services.start(
-    config.dataDirectory,
-    environment,
-    config.container,
-    logger.child({ component: "services" }),
-  );
-  if (services === undefined) return environment;
-  resources.push(services);
-  return { ...environment, SVDIR: services.directory };
-}
-
-/**
- * The agents this Wirebot runs, with their homes and shared skills in place;
- * each one's process gets `environment` besides its own.
- */
-export async function createAgents(
-  config: AppConfig,
-  logger: Logger,
-  environment: Readonly<Record<string, string>>,
-): Promise<Agents> {
-  const data = config.dataDirectory;
-  await Promise.all([data, config.workspace, join(data, "shared")].map(ensureDirectory));
-  return await Agents.create(
-    {
-      dataDirectory: data,
-      workspace: config.workspace,
-      enabled: config.agents,
-      container: config.container,
-      shared: sharedResources(config),
-      environment,
-    },
-    logger.child({ component: "agents" }),
-  );
-}
-
-/**
- * The skills and instructions every agent shares. Wirebot's own skills come
- * with the image or the source checkout; a compiled binary has none.
- */
-function sharedResources(config: AppConfig): SharedResources {
-  const builtIn =
-    config.skillsDirectory ??
-    (typeof WIREBOT_COMPILED === "undefined"
-      ? fileURLToPath(new URL("../capabilities/skills", import.meta.url))
-      : undefined);
-  return {
-    builtInSkills: builtIn,
-    skills: join(config.dataDirectory, "shared", "skills"),
-    instructions: join(config.dataDirectory, "shared", "AGENTS.md"),
-  };
-}
-
 function createChannels(
-  config: AppConfig,
-  access: Access,
-  chatSettings: AgentSettings | undefined,
-  logger: Logger,
-): MessagingChannel[] {
-  const attachments = join(config.workspace, ".wirebot", "attachments");
-  const journal = (name: string): Journal =>
-    new Journal(
-      join(eventsDirectory(config.dataDirectory), `${name}.jsonl`),
-      logger.child({ component: `${name}-journal` }),
-    );
-  const channels: MessagingChannel[] = [];
-  if (config.telegram !== undefined) {
-    channels.push(
-      new TelegramChannel(
-        config.telegram.botToken,
-        config.telegramApiBase,
-        access.for("telegram"),
-        config.telegramPollTimeout,
-        attachments,
-        journal("telegram"),
-        logger.child({ component: "telegram" }),
-      ),
-    );
-  }
-  if (config.slack !== undefined) {
-    channels.push(
-      new SlackChannel(
-        config.slack,
-        access.for("slack"),
-        attachments,
-        journal("slack"),
-        logger.child({ component: "slack" }),
-        chatSettings,
-      ),
-    );
-  }
-  if (config.discord !== undefined) {
-    channels.push(
-      new DiscordChannel(
-        config.discord.botToken,
-        access.for("discord"),
-        attachments,
-        journal("discord"),
-        logger.child({ component: "discord" }),
-        chatSettings,
-      ),
-    );
-  }
-  return channels;
+  { telegram, slack, discord }: AppConfig,
+  parts: Parameters<ChannelFactory>[1],
+): readonly MessagingChannel[] {
+  return [
+    telegram && new TelegramChannel(telegram, parts("telegram", telegram)),
+    slack && new SlackChannel(slack, parts("slack", slack)),
+    discord && new DiscordChannel(discord, parts("discord", discord)),
+  ].filter((channel) => channel !== undefined);
 }
 
 /** A quick tunnel to the web app, where it has no address of its own; one that is down is opened again. */

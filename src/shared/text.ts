@@ -13,14 +13,6 @@ export function compactTruncate(text: string, limit: number): string {
   return truncate(text.replaceAll(/\s+/g, " ").trim(), limit);
 }
 
-export function decodeBase64UrlJson(value: string): unknown {
-  return JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
-}
-
-export function encodeBase64UrlJson(value: unknown): string {
-  return Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
-}
-
 /**
  * JSON text as one line of a JSON-lines file. JSON leaves U+0085, U+2028 and
  * U+2029 as they are, and readers of lines end one at them: Python's
@@ -39,14 +31,4 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1_024) return `${bytes} B`;
   if (bytes < 1_024 * 1_024) return `${Math.round(bytes / 1_024)} KB`;
   return `${Math.round((bytes / (1_024 * 1_024)) * 10) / 10} MB`;
-}
-
-/** Decoded (unverified) JWT payload claims, or undefined for malformed tokens. */
-export function jwtPayload(token: string): unknown {
-  try {
-    const payload = token.split(".")[1];
-    return payload === undefined ? undefined : decodeBase64UrlJson(payload);
-  } catch {
-    return undefined;
-  }
 }

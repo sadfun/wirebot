@@ -3,17 +3,9 @@
  * and how it stands. Its conversation is kept as any chat's is, in the record
  * of its chat, and only pointed at from here.
  */
-import type { ProviderReference } from "../core/channel.js";
+import type { OpenedChat, ProviderReference } from "../core/channel.js";
 import type { Database } from "../storage/database.js";
-import type { SessionRef } from "./session.js";
-
-/** The scheduled run a task was handed over in: its session hears how the task ended, not its chat's. */
-export interface TaskRun extends SessionRef {
-  readonly id: string;
-  readonly name: string;
-  /** Its session was its own, not the chat's: once it is the chat's, the person has continued the run. */
-  readonly apart: boolean;
-}
+import type { RunSession } from "./turns.js";
 
 export interface Task {
   readonly id: string;
@@ -21,18 +13,16 @@ export interface Task {
   readonly agent: string;
   readonly model?: string | undefined;
   /** The chat opened for the person to follow it in; without one it works hidden. */
-  readonly opened?:
-    | { readonly key: string; readonly title: string; readonly target: ProviderReference }
-    | undefined;
+  readonly opened?: OpenedChat | undefined;
   readonly from: {
     /** The chat of the session that handed it over: a person's, or another task's. */
     readonly chat: string;
     readonly connector: string;
-    /** The person's chat all of it is for, and where in it the bot writes. */
+    /** The person's chat all of it is for. */
     readonly personChat: string;
-    readonly target?: ProviderReference | undefined;
     readonly owner: ProviderReference;
-    readonly run?: TaskRun | undefined;
+    /** The scheduled run it was handed over in: its session hears how the task ended, not its chat's. */
+    readonly run?: RunSession | undefined;
     /** Nobody can be asked there: a scheduled run, or a task of one. */
     readonly unattended: boolean;
   };
@@ -58,10 +48,14 @@ export class Tasks {
     this.#database = database;
   }
 
-  /** Those that work, or whose end the session that handed them over has not been told. */
-  public unsettled(): readonly Task[] {
+  public working(): readonly Task[] {
+    return this.#database.documents("select task from tasks where state = 'working'");
+  }
+
+  /** Those that have ended, which the session that handed them over has yet to be told. */
+  public untold(): readonly Task[] {
     return this.#database.documents(
-      "select task from tasks where state = 'working' or not task ->> 'reported' order by number",
+      "select task from tasks where state <> 'working' and not task ->> 'reported' order by number",
     );
   }
 
@@ -74,6 +68,12 @@ export class Tasks {
     return this.#database.documents<Task>("select task from tasks where chat = $chat", { chat })[0];
   }
 
+  /** The person's chat that work in a chat is for: that one itself, unless it is a hidden task's. */
+  public personChat(chat: string): string {
+    const task = this.at(chat);
+    return task === undefined || task.opened !== undefined ? chat : task.from.personChat;
+  }
+
   /** The tasks handed over in a chat. */
   public from(chat: string): readonly Task[] {
     return this.#database.documents("select task from tasks where giver = $chat order by number", {
@@ -81,31 +81,21 @@ export class Tasks {
     });
   }
 
-  /** Those of them that are still working. */
-  public workingFrom(chat: string): readonly Task[] {
-    return this.#database.documents(
-      "select task from tasks where giver = $chat and state = 'working' order by number",
-      { chat },
-    );
+  /** Those of them that work, or have ended and are not told of yet: what the chat is still to hear. */
+  public unsettledFrom(chat: string): readonly Task[] {
+    return this.from(chat).filter((task) => task.state === "working" || !task.reported);
   }
 
   public add(task: Task): void {
     this.#database.run("insert into tasks (task) values ($task)", { task: JSON.stringify(task) });
   }
 
-  /** Change a task, and return it as it then is; undefined when it is not there. */
-  public change(id: string, change: Partial<Task>): Task | undefined {
+  public change(id: string, change: Partial<Task>): void {
     const known = this.find(id);
-    if (known === undefined) return undefined;
-    const task = { ...known, ...change };
+    if (known === undefined) return;
     this.#database.run("update tasks set task = $task where id = $id", {
       id,
-      task: JSON.stringify(task),
+      task: JSON.stringify({ ...known, ...change }),
     });
-    return task;
-  }
-
-  public remove(id: string): void {
-    this.#database.run("delete from tasks where id = $id", { id });
   }
 }

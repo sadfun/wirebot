@@ -7,108 +7,80 @@ import { CalendarClock, Clock, HeartPulse, Hourglass, MessageSquare, Plus } from
 import { type ReactElement, useState } from "react";
 import { chatWords, inOrder } from "../automations/listing.js";
 import type { ManagedSchedule } from "../automations/schedules.js";
-import { requestUpdateSchedule } from "./api.js";
+import { call } from "./api.js";
 import { cn } from "./cn.js";
 import { useAppData } from "./data.js";
-import {
-  ListColHeader,
-  PageTitle,
-  Screen,
-  ScreenBody,
-  SplitView,
-  SubpageHeader,
-  TabBar,
-  useDesktop,
-} from "./layout.js";
+import { LoadingTab, Page, SplitView, useDesktop } from "./layout.js";
 import { navigate, routeLink, useRoute } from "./route.js";
-import { ScheduleEditor, schedulesRoute } from "./schedule-editor.js";
-import { messageOf } from "./shared.js";
-import { notifyHaptic } from "./telegram.js";
-import {
-  ButtonLink,
-  Group,
-  Hint,
-  IconTile,
-  LoadingState,
-  Notice,
-  Placeholder,
-  Switch,
-} from "./ui.js";
+import { ScheduleEditor, schedulesPage } from "./schedule-editor.js";
+import { messageOf, useAction, usePolled } from "./shared.js";
+import { ButtonLink, Group, Hint, IconTile, Notice, Placeholder, Section, Switch } from "./ui.js";
 
 interface PageNotice {
-  readonly tone: "success" | "error";
+  readonly tone: "success" | "danger";
   readonly text: string;
 }
 
 export function SchedulesTab(): ReactElement {
   const route = useRoute();
   const desktop = useDesktop();
-  const data = useAppData();
+  const { schedules: resource } = useAppData();
+  const { value: schedules, error, load, update } = resource;
+  usePolled(resource);
   const [notice, setNotice] = useState<PageNotice>();
-  const [busyId, setBusyId] = useState<string>();
-  const schedules = data.schedules;
   const detail = route.detail;
 
-  const toggleStatus = async (schedule: ManagedSchedule): Promise<void> => {
-    if (busyId !== undefined) return;
+  const keep = (schedule: ManagedSchedule): void =>
+    update((current) => [...without(current, schedule), schedule]);
+
+  const toggling = useAction(async (schedule: ManagedSchedule) => {
     const status = schedule.status === "active" ? "paused" : "active";
-    setBusyId(schedule.id);
+    // A refusal goes with the next try, so that another one comes into sight again.
+    setNotice((current) => (current?.tone === "danger" ? undefined : current));
     try {
-      const updated = await requestUpdateSchedule(schedule.id, {
+      const updated = await call("updateSchedule", {
+        id: schedule.id,
         expected_revision: schedule.revision,
         status,
       });
-      data.updateSchedules((current) =>
-        current.map((item) => (item.id === updated.id ? updated : item)),
-      );
-      notifyHaptic("success");
+      keep(updated);
       setNotice({
         tone: "success",
         text: status === "active" ? `“${schedule.name}” resumed.` : `“${schedule.name}” paused.`,
       });
-    } catch (error) {
-      setNotice({ tone: "error", text: messageOf(error) });
-      notifyHaptic("error");
-    } finally {
-      setBusyId(undefined);
+    } catch (reason) {
+      setNotice({ tone: "danger", text: messageOf(reason) });
+      // It may be another schedule by now, as the next try then finds it.
+      void load();
+      throw reason;
     }
-  };
+  });
   const onSaved = (schedule: ManagedSchedule, created: boolean): void => {
-    data.updateSchedules((current) =>
-      current.some((item) => item.id === schedule.id)
-        ? current.map((item) => (item.id === schedule.id ? schedule : item))
-        : [...current, schedule],
-    );
+    keep(schedule);
     setNotice({
       tone: "success",
       text: created ? `“${schedule.name}” scheduled.` : `“${schedule.name}” updated.`,
     });
-    navigate(desktop ? { tab: "schedules", detail: schedule.id } : schedulesRoute, {
+    navigate(desktop ? { tab: "schedules", detail: schedule.id } : schedulesPage.route, {
       replace: true,
       force: true,
     });
   };
   const onDeleted = (schedule: ManagedSchedule): void => {
-    data.updateSchedules((current) => current.filter((item) => item.id !== schedule.id));
+    update((current) => without(current, schedule));
     setNotice({ tone: "success", text: `“${schedule.name}” deleted.` });
-    navigate(schedulesRoute, { replace: true, force: true });
+    navigate(schedulesPage.route, { replace: true, force: true });
   };
 
   if (schedules === undefined) {
-    const loading = (
-      <LoadingState
-        header={data.schedulesError === undefined ? "Loading schedules" : "Couldn’t load schedules"}
-        description="Reading your current scheduled runs…"
-        error={data.schedulesError}
-        onRetry={data.reloadSchedules}
-      />
-    );
-    if (desktop) return loading;
     return (
-      <Screen>
-        {loading}
-        <TabBar route={route} />
-      </Screen>
+      <LoadingTab
+        loading="Loading schedules"
+        description="Reading your current scheduled runs…"
+        error={error}
+        failed="Couldn’t load schedules"
+        onRetry={() => void load()}
+      />
     );
   }
 
@@ -118,186 +90,130 @@ export function SchedulesTab(): ReactElement {
     ordered.length === 0
       ? undefined
       : `${activeCount} active · ${ordered.length - activeCount} paused`;
-  const editing =
-    detail === undefined || detail === "new"
-      ? undefined
-      : ordered.find((schedule) => schedule.id === detail);
+  const opened = ordered.find((schedule) => schedule.id === detail);
   const noticeLine =
     notice === undefined ? undefined : <Notice tone={notice.tone}>{notice.text}</Notice>;
+  const newRoute = { tab: "schedules", detail: "new" } as const;
   const newLink = (
-    <ButtonLink size="s" {...routeLink({ tab: "schedules", detail: "new" })}>
+    <ButtonLink size="s" {...routeLink(newRoute)}>
       <Plus aria-hidden="true" />
       New
     </ButtonLink>
   );
   const createLink = (
-    <ButtonLink {...routeLink({ tab: "schedules", detail: "new" })}>
+    <ButtonLink {...routeLink(newRoute)}>
       <Plus aria-hidden="true" />
       Create a schedule
     </ButtonLink>
+  );
+  const rows = ordered.map((schedule) => (
+    <ScheduleRow
+      key={schedule.id}
+      schedule={schedule}
+      selected={schedule === opened}
+      busy={toggling.doing?.id === schedule.id}
+      onToggle={() => void toggling.run(schedule)}
+    />
+  ));
+  const editor =
+    detail === undefined ? undefined : (
+      <ScheduleEditor
+        key={detail}
+        schedule={opened}
+        isNew={detail === "new"}
+        onSaved={onSaved}
+        onDeleted={onDeleted}
+      />
+    );
+  const empty = (
+    <Placeholder
+      className={desktop ? undefined : "placeholder-page"}
+      icon={CalendarClock}
+      header="Nothing scheduled yet"
+      description="Create a task and Wirebot will run it even when the chat is quiet."
+      action={createLink}
+    />
   );
 
   if (desktop) {
     return (
       <SplitView
         wide
+        header={
+          <>
+            <span className="listCol-summary">{summary}</span>
+            {newLink}
+          </>
+        }
         list={
           <>
-            <ListColHeader>
-              <span className="listCol-summary">{summary}</span>
-              {newLink}
-            </ListColHeader>
-            <div className="listCol-body">
-              {noticeLine}
-              {ordered.length === 0 ? (
-                <Hint>
-                  Nothing scheduled yet. Create a task and Wirebot will run it even when the chat is
-                  quiet.
-                </Hint>
-              ) : (
-                ordered.map((schedule) => (
-                  <ScheduleItem
-                    key={schedule.id}
-                    schedule={schedule}
-                    selected={detail === schedule.id}
-                    busy={busyId === schedule.id}
-                    compact
-                    onToggle={() => void toggleStatus(schedule)}
-                  />
-                ))
-              )}
-            </div>
+            {noticeLine}
+            {rows.length === 0 ? (
+              <Hint>
+                Nothing scheduled yet. Create a task and Wirebot will run it even when the chat is
+                quiet.
+              </Hint>
+            ) : (
+              rows
+            )}
           </>
         }
       >
-        {detail === "new" ? (
-          <ScheduleEditor
-            key="new"
-            schedule={undefined}
-            desktop
-            onSaved={onSaved}
-            onDeleted={onDeleted}
-          />
-        ) : editing !== undefined ? (
-          <ScheduleEditor
-            key={editing.id}
-            schedule={editing}
-            desktop
-            onSaved={onSaved}
-            onDeleted={onDeleted}
-          />
-        ) : detail !== undefined ? (
+        {editor ?? (
           <div className="paneBody">
-            <Placeholder
-              icon={CalendarClock}
-              header="Schedule not found"
-              description="It may have been deleted."
-            />
-          </div>
-        ) : (
-          <div className="paneBody">
-            <Placeholder
-              icon={CalendarClock}
-              header={ordered.length === 0 ? "Nothing scheduled yet" : "Select a schedule"}
-              description={
-                ordered.length === 0
-                  ? "Create a task and Wirebot will run it even when the chat is quiet."
-                  : "Open a schedule from the list to edit it, or create a new one."
-              }
-              action={createLink}
-            />
+            {rows.length === 0 ? (
+              empty
+            ) : (
+              <Placeholder
+                icon={CalendarClock}
+                header="Select a schedule"
+                description="Open a schedule from the list to edit it, or create a new one."
+                action={createLink}
+              />
+            )}
           </div>
         )}
       </SplitView>
     );
   }
-
-  if (detail === "new" || editing !== undefined) {
-    return (
-      <ScheduleEditor
-        key={editing?.id ?? "new"}
-        schedule={editing}
-        desktop={false}
-        onSaved={onSaved}
-        onDeleted={onDeleted}
-      />
-    );
-  }
-  if (detail !== undefined) {
-    return (
-      <Screen className="screen-subpage">
-        <SubpageHeader back={{ label: "Schedules", route: schedulesRoute }} title="Schedule" />
-        <ScreenBody>
-          <Placeholder
-            icon={CalendarClock}
-            header="Schedule not found"
-            description="It may have been deleted."
-          />
-        </ScreenBody>
-      </Screen>
-    );
-  }
+  if (editor !== undefined) return editor;
   return (
-    <Screen>
-      <PageTitle title="Schedules" subtitle={summary} action={newLink} />
-      <ScreenBody className="stack">
-        {noticeLine}
-        {ordered.length === 0 ? (
-          <Placeholder
-            className="placeholder-page"
-            icon={CalendarClock}
-            header="Nothing scheduled yet"
-            description="Create a task and Wirebot will run it even when the chat is quiet."
-            action={createLink}
-          />
-        ) : (
-          <section className="section">
-            <Group>
-              {ordered.map((schedule) => (
-                <ScheduleItem
-                  key={schedule.id}
-                  schedule={schedule}
-                  selected={false}
-                  busy={busyId === schedule.id}
-                  onToggle={() => void toggleStatus(schedule)}
-                />
-              ))}
-            </Group>
-            <Hint>
-              Tap a schedule to edit it. Switch it off to pause without losing the schedule.
-            </Hint>
-          </section>
-        )}
-      </ScreenBody>
-      <TabBar route={route} />
-    </Screen>
+    <Page title="Schedules" subtitle={summary} action={newLink}>
+      {noticeLine}
+      {rows.length === 0 ? (
+        empty
+      ) : (
+        <Section>
+          <Group>{rows}</Group>
+          <Hint>
+            Tap a schedule to edit it. Switch it off to pause without losing the schedule.
+          </Hint>
+        </Section>
+      )}
+    </Page>
   );
 }
 
-interface ScheduleItemProps {
+function without(
+  schedules: readonly ManagedSchedule[] = [],
+  { id }: ManagedSchedule,
+): readonly ManagedSchedule[] {
+  return schedules.filter((schedule) => schedule.id !== id);
+}
+
+interface ScheduleRowProps {
   readonly schedule: ManagedSchedule;
   readonly selected: boolean;
   readonly busy: boolean;
-  readonly compact?: boolean;
   readonly onToggle: () => void;
 }
 
-function ScheduleItem({
-  schedule,
-  selected,
-  busy,
-  compact,
-  onToggle,
-}: ScheduleItemProps): ReactElement {
+/** A list row whose copy opens the schedule, and whose switch pauses it. */
+function ScheduleRow({ schedule, selected, busy, onToggle }: ScheduleRowProps): ReactElement {
   const active = schedule.status === "active";
   return (
     <div
-      className={cn(
-        "row row-schedule row-withIcon",
-        !active && "row-paused",
-        compact && "schedItem",
-        selected && "schedItem-selected",
-      )}
+      className={cn("row row-withIcon", !active && "row-muted")}
       aria-current={selected ? "page" : undefined}
     >
       <span className="row-before">
@@ -306,7 +222,7 @@ function ScheduleItem({
           tone={active ? (schedule.kind === "heartbeat" ? "coral" : "green") : "gray"}
         />
       </span>
-      <a className="row-copy" {...routeLink({ tab: "schedules", detail: schedule.id })}>
+      <a className="stack row-copy" {...routeLink({ tab: "schedules", detail: schedule.id })}>
         <span className="row-label">{schedule.name}</span>
         <span className="row-detail">{schedule.when}</span>
         <span className="row-meta">
@@ -316,11 +232,10 @@ function ScheduleItem({
         <ScheduleState schedule={schedule} />
       </a>
       <Switch
-        size={compact ? "s" : "m"}
         checked={active}
         disabled={busy}
         aria-label={`${schedule.name}: ${active ? "active" : "paused"}`}
-        onCheckedChange={onToggle}
+        onChange={onToggle}
       />
     </div>
   );

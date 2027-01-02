@@ -62,11 +62,11 @@ export async function seedFile(path: string, contents: string): Promise<void> {
 }
 
 /** Replace a file at once or not at all. In place, so that nothing else runs meanwhile. */
-export function atomicWriteFile(path: string, contents: string, mode: number = 0o600): void {
+export function atomicWriteFile(path: string, contents: string): void {
   mkdirSync(dirname(path), { recursive: true });
   const temporaryPath = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
   try {
-    writeFileSync(temporaryPath, contents, { flag: "wx", mode, flush: true });
+    writeFileSync(temporaryPath, contents, { flag: "wx", mode: 0o600, flush: true });
     renameSync(temporaryPath, path);
   } catch (error) {
     // As on a full disk, which what is left behind would keep full.

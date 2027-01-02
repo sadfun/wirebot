@@ -8,13 +8,11 @@ import type {
   AuthStatusResponse,
   QuotaPool,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
-import { z } from "zod";
 import type { Agents } from "../agents/registry.js";
 import type { AgentSettings, SettingField } from "../agents/settings.js";
 import { type SharedSkill, sharedSkills } from "../agents/shared.js";
 import { readSkillResource, type SkillResource } from "../agents/skill-browser.js";
 import type { Conversations } from "../conversation/service.js";
-import type { Sessions } from "../conversation/sessions.js";
 import type { McpServerSetting, WirebotSettingsStore } from "../core/settings-store.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import { wirebotVersion } from "../shared/version.js";
@@ -43,36 +41,28 @@ export interface AgentUsage {
   readonly error?: string;
 }
 
-const fieldUpdateSchema = z.strictObject({
-  key: z.string().min(1).max(200),
-  value: z.string().min(1).max(200).nullable(),
-});
-
 /** The parts of Wirebot's settings the Mini App edits directly. */
-const wirebotUpdateSchema = z.strictObject({
-  remoteClientContext: z.boolean().optional(),
-  mcpServers: z.array(z.unknown()).optional(),
-});
+interface WirebotUpdate {
+  readonly remoteClientContext?: boolean | undefined;
+  readonly mcpServers?: readonly McpServerSetting[] | undefined;
+}
 
 export class MiniAppController {
   readonly #agents: Agents;
   readonly #settings: AgentSettings;
   readonly #store: WirebotSettingsStore;
   readonly #conversations: Conversations;
-  readonly #sessions: Sessions;
 
   public constructor(options: {
     readonly agents: Agents;
     readonly settings: AgentSettings;
     readonly store: WirebotSettingsStore;
     readonly conversations: Conversations;
-    readonly sessions: Sessions;
   }) {
     this.#agents = options.agents;
     this.#settings = options.settings;
     this.#store = options.store;
     this.#conversations = options.conversations;
-    this.#sessions = options.sessions;
   }
 
   /** Whether an update has to wait for what the agents do. */
@@ -93,17 +83,19 @@ export class MiniAppController {
     };
   }
 
-  public async setField(input: unknown): Promise<SettingsView> {
-    const { key, value } = fieldUpdateSchema.parse(input);
+  public async setField({
+    key,
+    value,
+  }: {
+    readonly key: string;
+    readonly value: string | null;
+  }): Promise<SettingsView> {
     await this.#settings.set(key, value ?? undefined);
     return await this.view();
   }
 
-  public async updateWirebot(input: unknown): Promise<SettingsView> {
-    const update = wirebotUpdateSchema.parse(input);
+  public async updateWirebot(update: WirebotUpdate): Promise<SettingsView> {
     this.#store.update((current) => ({ ...current, ...update }));
-    // Open chats take up MCP servers that changed, those at work once they are done.
-    this.#sessions.refresh();
     return await this.view();
   }
 
@@ -125,7 +117,7 @@ export class MiniAppController {
 
   public async skillResource(name: string, path: string): Promise<SkillResource> {
     const skill = (await this.skills()).find((candidate) => candidate.name === name);
-    if (skill === undefined) throw new BridgeError("That skill was not found.", "SKILL_NOT_FOUND");
+    if (skill === undefined) throw new BridgeError("That skill was not found.", "NOT_FOUND");
     return await readSkillResource(skill.folder, path);
   }
 

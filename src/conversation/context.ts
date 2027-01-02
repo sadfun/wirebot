@@ -99,12 +99,5 @@ function readOnlyContext(isChat: boolean): string {
 }
 
 export function connectorDisplayName(connector: string): string {
-  const words = connector
-    .trim()
-    .split(/[-_\s]+/u)
-    .filter((word) => word.length > 0);
-  if (words.length === 0) return "a remote messaging connector";
-  return words
-    .map((word) => `${word.slice(0, 1).toUpperCase()}${word.slice(1).toLowerCase()}`)
-    .join(" ");
+  return `${connector.slice(0, 1).toUpperCase()}${connector.slice(1)}`;
 }

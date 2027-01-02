@@ -1,6 +1,6 @@
 /**
  * End to end with the real agents and your own subscriptions: Wirebot as it
- * runs, with the ACP adapters `agents/` pins and a chat kept in memory in
+ * runs, with the ACP adapters package.json pins and a chat kept in memory in
  * place of a messenger. Run it with `bun run e2e`, signed in to Claude and
  * Codex on this computer. It spends a few minutes of each subscription.
  */
@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { AutomationStore } from "../../src/automations/store.js";
 import type { AutomationDefinition } from "../../src/automations/types.js";
-import type { AppConfig } from "../../src/config/env.js";
+import { type AppConfig, loadAppConfig } from "../../src/config/env.js";
 import { Tasks } from "../../src/conversation/tasks.js";
 import { startWirebot, type Wirebot } from "../../src/index.js";
 import type { LogLevel } from "../../src/shared/logger.js";
@@ -55,26 +55,13 @@ async function start(): Promise<void> {
 }
 
 function config(directory: string): AppConfig {
-  return {
-    telegram: undefined,
-    telegramApiBase: "https://api.telegram.org",
-    telegramPollTimeout: 30,
-    slack: undefined,
-    discord: undefined,
-    publicUrl: undefined,
-    tunnelMode: "off",
-    container: false,
-    dataDirectory: directory,
-    assetsDirectory: undefined,
-    skillsDirectory: undefined,
-    agents: undefined,
-    workspace: join(directory, "workspace"),
-    host: "127.0.0.1",
-    port: 0,
-    // No messenger is connected here, so nothing listens on it.
-    apiPort: 28788,
-    logLevel: "warn",
-  };
+  const configured = loadAppConfig({
+    WIREBOT_TUNNEL: "off",
+    WIREBOT_DATA_DIR: directory,
+    WIREBOT_WORKSPACE: join(directory, "workspace"),
+  });
+  // No messenger is connected here, so nothing listens on the port of their APIs.
+  return { ...configured, port: 0, apiPort: 28788 };
 }
 
 /** Set a Wirebot setting to the first of its choices whose name matches. */
@@ -645,7 +632,7 @@ describe("Wirebot with the real agents", () => {
       expect(due - asked).toBeGreaterThan(minute);
       const sent = () => channel.published.filter((p) => p.message.text.includes("SCHEDULED-OK"));
       await until(() => sent().length > 0, due - Date.now() + 4 * minute);
-      expect(sent().map((p) => p.target.id)).toEqual(["scheduled"]);
+      expect(sent().map((p) => p.chat)).toEqual(["scheduled"]);
       expect(sent()[0]?.at).toBeGreaterThanOrEqual(due);
       // Both rules end at their one run, or the runs deleted their schedules.
       const ended = () => automations().every((each) => each.nextRunAt === null);
@@ -656,7 +643,7 @@ describe("Wirebot with the real agents", () => {
         4 * minute,
       );
       expect(runs().filter((status) => status !== "succeeded")).toEqual([]);
-      expect(channel.published.filter((p) => p.target.id === "quiet")).toEqual([]);
+      expect(channel.published.filter((p) => p.chat === "quiet")).toEqual([]);
     },
     9 * minute,
   );
@@ -673,7 +660,7 @@ describe("Wirebot with the real agents", () => {
       console.log(report(exchange));
       const told = () =>
         channel.published.filter(
-          (p) => p.target.id === "scheduled-task" && p.message.text.includes("PAPAYA"),
+          (p) => p.chat === "scheduled-task" && p.message.text.includes("PAPAYA"),
         );
       await until(() => told().length > 0, 7 * minute);
       expect(told()[0]?.message.text.startsWith("⏱")).toBe(true);

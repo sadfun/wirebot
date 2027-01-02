@@ -13,46 +13,20 @@ import {
   Plug,
   UsersRound,
 } from "lucide-react";
-import { type ReactElement, type ReactNode, useState } from "react";
+import type { ReactElement } from "react";
 import { AccessPage } from "./access-page.js";
-import { requestSettingsUpdate } from "./api.js";
+import { call } from "./api.js";
 import type { SettingsView } from "./controller.js";
 import { useAppData } from "./data.js";
-import {
-  ContentHeader,
-  PageTitle,
-  type RailSettingsPage,
-  Screen,
-  ScreenBody,
-  SubpageHeader,
-  TabBar,
-  useDesktop,
-  useSubpageBack,
-} from "./layout.js";
+import { LoadingTab, Page, useDesktop } from "./layout.js";
 import { WirebotLogo } from "./logo.js";
 import { McpServers } from "./mcp-servers.js";
 import { NewChatDefaults } from "./new-chats.js";
 import { ProvidersPage } from "./providers.js";
-import {
-  isSettingsPage,
-  type Route,
-  routeLink,
-  type SettingsPage,
-  settingsPages,
-  useRoute,
-} from "./route.js";
-import { messageOf } from "./shared.js";
-import { notifyHaptic, telegramReady } from "./telegram.js";
-import {
-  Group,
-  Hint,
-  IconTile,
-  LoadingState,
-  Notice,
-  RowLink,
-  ToggleRow,
-  type Tone,
-} from "./ui.js";
+import { isSettingsPage, routeLink, type SettingsPage, settingsPages, useRoute } from "./route.js";
+import { messageOf, useAction } from "./shared.js";
+import { webApp } from "./telegram.js";
+import { Failure, Group, Hint, IconTile, RowLink, Section, ToggleRow, type Tone } from "./ui.js";
 
 const pageTitles: Readonly<Record<SettingsPage, string>> = {
   "new-chats": "New chats",
@@ -75,37 +49,38 @@ function PageIcon({ page }: { readonly page: SettingsPage }): ReactElement {
   return <IconTile icon={icon} tone={tone} />;
 }
 
-const settingsRoute: Route = { tab: "settings" };
-
 export function SettingsTab(): ReactElement {
   const route = useRoute();
   const desktop = useDesktop();
-  const data = useAppData();
-  const page = isSettingsPage(route.detail) ? route.detail : undefined;
-  if (data.settings === undefined) {
-    const loading = (
-      <LoadingState
-        header={data.settingsError === undefined ? "Loading settings" : "Couldn’t open settings"}
+  const { value: settings, error, load } = useAppData().settings;
+  if (settings === undefined) {
+    return (
+      <LoadingTab
+        loading="Loading settings"
         description="Asking the providers for their options…"
-        error={data.settingsError}
-        onRetry={data.reloadSettings}
+        error={error}
+        failed="Couldn’t open settings"
+        onRetry={() => void load()}
       />
     );
-    if (desktop) return loading;
-    return (
-      <Screen>
-        {loading}
-        <TabBar route={route} />
-      </Screen>
-    );
   }
-  if (desktop) return <SettingsPageView page={page ?? settingsPages[0]} desktop />;
-  if (page === undefined) return <SettingsHome settings={data.settings} route={route} />;
-  return <SettingsPageView page={page} desktop={false} />;
+  const page = isSettingsPage(route.detail) ? route.detail : desktop ? settingsPages[0] : undefined;
+  if (page === undefined) return <SettingsHome settings={settings} />;
+  return (
+    <Page title={pageTitles[page]} back={{ label: "Settings", route: { tab: "settings" } }}>
+      <PageBody page={page} settings={settings} />
+    </Page>
+  );
 }
 
-/** Labels and current values for the desktop rail and the phone home list. */
-export function settingsRailPages(settings: SettingsView): readonly RailSettingsPage[] {
+interface SettingsPageValue {
+  readonly page: SettingsPage;
+  readonly label: string;
+  readonly value: string;
+}
+
+/** The pages with their current values, for the desktop's rail and the phone's home. */
+export function settingsPageValues(settings: SettingsView): readonly SettingsPageValue[] {
   const values: Readonly<Record<SettingsPage, string>> = {
     "new-chats": settings.fields.find((field) => field.agent === undefined)?.value ?? "None",
     access: "",
@@ -131,91 +106,55 @@ function countLabel(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-function SettingsHome({
-  settings,
-  route,
-}: {
-  readonly settings: SettingsView;
-  readonly route: Route;
-}): ReactElement {
-  const data = useAppData();
+function SettingsHome({ settings }: { readonly settings: SettingsView }): ReactElement {
+  const { signOut } = useAppData();
   // The remote toggle sits on the home itself; a page for one switch is a needless tap.
-  const rows = settingsRailPages(settings).filter((entry) => entry.page !== "remote");
+  const rows = settingsPageValues(settings).filter((entry) => entry.page !== "remote");
   return (
-    <Screen>
-      <PageTitle title="Settings" />
-      <ScreenBody className="stack">
-        <section className="section">
-          <Group>
-            {rows.map((entry) => (
-              <RowLink
-                key={entry.page}
-                before={<PageIcon page={entry.page} />}
-                label={entry.label}
-                value={
-                  entry.page === "providers" && notSignedIn(settings) > 0 ? (
-                    <span className="text-warning">{entry.value}</span>
-                  ) : (
-                    entry.value
-                  )
-                }
-                chevron
-                {...routeLink({ tab: "settings", detail: entry.page })}
-              />
-            ))}
-          </Group>
-          <Hint>Changes save at once and apply to sessions started after them.</Hint>
-        </section>
-        <section className="section">
-          <Group>
-            <RemoteContextToggle icon />
-          </Group>
-        </section>
-        <footer className="appFooter">
-          <WirebotLogo className="appFooter-logo" />
-          <span>{settings.wirebotVersion}</span>
-          {telegramReady ? undefined : (
-            <button
-              type="button"
-              className="linkButton"
-              disabled={data.signOutBusy}
-              onClick={data.signOut}
-            >
-              <LogOut aria-hidden="true" />
-              Sign out
-            </button>
-          )}
-        </footer>
-        {data.signOutError === undefined ? undefined : (
-          <Notice tone="error">{data.signOutError}</Notice>
-        )}
-      </ScreenBody>
-      <TabBar route={route} />
-    </Screen>
-  );
-}
-
-function SettingsPageView({
-  page,
-  desktop,
-}: {
-  readonly page: SettingsPage;
-  readonly desktop: boolean;
-}): ReactElement {
-  useSubpageBack(settingsRoute);
-  const settings = useAppData().settings;
-  if (settings === undefined) throw new Error("Settings pages need the loaded settings");
-  const frame = (
-    <PageFrame page={page} desktop={desktop}>
-      <PageBody page={page} settings={settings} />
-    </PageFrame>
-  );
-  if (desktop) return frame;
-  return (
-    <Screen className="screen-subpage">
-      <SubpageHeader back={{ label: "Settings", route: settingsRoute }} title={pageTitles[page]} />
-      {frame}
-    </Screen>
+    <Page title="Settings">
+      <Section>
+        <Group>
+          {rows.map((entry) => (
+            <RowLink
+              key={entry.page}
+              before={<PageIcon page={entry.page} />}
+              label={entry.label}
+              value={
+                entry.page === "providers" && notSignedIn(settings) > 0 ? (
+                  <span className="text-warning">{entry.value}</span>
+                ) : (
+                  entry.value
+                )
+              }
+              chevron
+              {...routeLink({ tab: "settings", detail: entry.page })}
+            />
+          ))}
+        </Group>
+        <Hint>Changes save at once and apply to sessions started after them.</Hint>
+      </Section>
+      <Section>
+        <Group>
+          <RemoteContextToggle />
+        </Group>
+      </Section>
+      <footer className="stack appFooter">
+        <WirebotLogo />
+        <span>{settings.wirebotVersion}</span>
+        {webApp === undefined ? (
+          <button
+            type="button"
+            className="linkButton"
+            disabled={signOut.busy}
+            onClick={() => void signOut.run()}
+          >
+            <LogOut aria-hidden="true" />
+            Sign out
+          </button>
+        ) : undefined}
+      </footer>
+      <Failure error={signOut.error} />
+    </Page>
   );
 }
 
@@ -240,73 +179,41 @@ function PageBody({
   }
 }
 
-/** The desktop content header and pane, or the phone sub-page body. */
-function PageFrame({
-  page,
-  desktop,
-  children,
-}: {
-  readonly page: SettingsPage;
-  readonly desktop: boolean;
-  readonly children: ReactNode;
-}): ReactElement {
-  if (desktop) {
-    return (
-      <>
-        <ContentHeader crumbs={["Settings", pageTitles[page]]} />
-        <main className="paneBody">
-          <div className="pageColumn stack">{children}</div>
-        </main>
-      </>
-    );
-  }
-  return <ScreenBody className="stack">{children}</ScreenBody>;
-}
-
 function RemotePage(): ReactElement {
   return (
-    <section className="section">
+    <Section>
       <Group>
-        <RemoteContextToggle icon />
+        <RemoteContextToggle />
       </Group>
       <Hint>
         On by default. Each new session is told that you work through a chat app, not at the machine
         it runs on, and how files reach you there.
       </Hint>
-    </section>
+    </Section>
   );
 }
 
 /** Saves the moment it is switched; there is no draft to keep. */
-function RemoteContextToggle({ icon }: { readonly icon?: boolean }): ReactElement {
-  const data = useAppData();
-  const [pending, setPending] = useState<boolean>();
-  const [error, setError] = useState<string>();
-  const current = data.settings?.remoteClientContext ?? true;
-  const change = async (next: boolean): Promise<void> => {
-    if (pending !== undefined) return;
-    setPending(next);
-    setError(undefined);
-    try {
-      data.setSettings(await requestSettingsUpdate({ remoteClientContext: next }));
-      notifyHaptic("success");
-    } catch (changeError) {
-      setError(messageOf(changeError));
-      notifyHaptic("error");
-    } finally {
-      setPending(undefined);
-    }
-  };
+function RemoteContextToggle(): ReactElement {
+  const { settings } = useAppData();
+  const { busy, doing, error, run } = useAction(async (next: boolean) => {
+    const view = await call("updateSettings", { remoteClientContext: next });
+    settings.update(() => view);
+  });
   return (
     <ToggleRow
       id="wirebot-remote-client-context"
-      before={icon ? <PageIcon page="remote" /> : undefined}
+      before={<PageIcon page="remote" />}
       label="Remote session context"
-      detail={error ?? "Wirebot avoids host-local UI and localhost handoffs."}
+      detail={
+        error === undefined
+          ? "Wirebot avoids host-local UI and localhost handoffs."
+          : messageOf(error)
+      }
       error={error !== undefined}
-      checked={pending ?? current}
-      busy={pending !== undefined}
-      onChange={(next) => void change(next)}
+      checked={doing ?? settings.value?.remoteClientContext ?? true}
+      busy={busy}
+      onChange={(next) => void run(next)}
     />
   );
 }

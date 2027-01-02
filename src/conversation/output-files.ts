@@ -66,9 +66,10 @@ export async function stageFiles(outgoing: OutgoingFiles, directory: string): Pr
       if (seen.has(real)) return true;
       const number = String(files.length + 1).padStart(2, "0");
       const copy = join(directory, `${number}-${filename}`);
-      if (!(await copied(handle, copy))) return false;
+      const size = await copied(handle, copy);
+      if (size === undefined) return false;
       seen.add(real);
-      files.push({ path: copy, filename });
+      files.push({ path: copy, filename, size });
       return true;
     }).catch(() => false);
     if (isStaged !== true) unavailable.add(filename);
@@ -82,18 +83,16 @@ export async function stageFiles(outgoing: OutgoingFiles, directory: string): Pr
   return { files, unattached };
 }
 
-/** Copy a regular file; anything else, or a file that cannot be read, is not copied. */
-async function copied(source: FileHandle, destination: string): Promise<boolean> {
+/** Copy a regular file, and tell the copy's size; anything else, or a file that cannot be read, is not copied. */
+async function copied(source: FileHandle, destination: string): Promise<number | undefined> {
   try {
-    if (!(await source.stat()).isFile()) return false;
-    await pipeline(
-      source.createReadStream({ autoClose: false }),
-      createWriteStream(destination, { flags: "wx", mode: 0o600 }),
-    );
-    return true;
+    if (!(await source.stat()).isFile()) return undefined;
+    const copy = createWriteStream(destination, { flags: "wx", mode: 0o600 });
+    await pipeline(source.createReadStream({ autoClose: false }), copy);
+    return copy.bytesWritten;
   } catch {
     await rm(destination, { force: true }).catch(() => undefined);
-    return false;
+    return undefined;
   }
 }
 

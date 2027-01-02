@@ -24,8 +24,12 @@ export interface BotCommand {
   readonly command: string;
   readonly menuDescription: string;
   readonly help: string;
-  /** `private`: it answers in a direct chat with the bot alone, so only the menus of those list it. */
-  readonly where: "anywhere" | "private";
+  /**
+   * `chat`: it acts on the chat it is sent in. `wirebot`: it tells about
+   * Wirebot as a whole. `owner`: it changes that, for its owner alone and in a
+   * direct chat with the bot alone, so only the menus of those list it.
+   */
+  readonly scope: "chat" | "wirebot" | "owner";
   /** What may follow it. Every command works without; `Inbox.suggest` completes it, unless it is `free` text. */
   readonly argument?: {
     readonly name: string;
@@ -39,79 +43,79 @@ export const botCommands: readonly BotCommand[] = [
     command: "new",
     menuDescription: "Start a new session",
     help: "start a fresh session with the same provider",
-    where: "anywhere",
+    scope: "chat",
     argument: { name: "message", description: "What to work on in it", free: true },
   },
   {
     command: "stop",
     menuDescription: "Stop everything running in this chat",
     help: "stop everything running in this chat",
-    where: "anywhere",
+    scope: "chat",
   },
   {
     command: "model",
     menuDescription: "Choose the provider and model",
     help: "choose this chat's provider and model",
-    where: "anywhere",
+    scope: "chat",
     argument: { name: "model", description: "A provider, a model, or both" },
   },
   {
     command: "readonly",
     menuDescription: "Let the agent look but change no file",
     help: "let this chat's agent look but change no file, or change files again",
-    where: "anywhere",
+    scope: "chat",
     argument: { name: "state", description: "on or off" },
   },
   {
     command: "schedules",
     menuDescription: "List scheduled runs",
     help: "list the scheduled runs of every chat",
-    where: "anywhere",
+    scope: "chat",
   },
   {
     command: "status",
     menuDescription: "Show providers and sign-in",
     help: "check the providers and their sign-in",
-    where: "anywhere",
+    scope: "wirebot",
   },
   {
     command: "login",
     menuDescription: "Sign in to a provider",
     help: "sign a provider in",
-    where: "private",
+    scope: "owner",
     argument: { name: "provider", description: "Which provider" },
   },
   {
     command: "logout",
     menuDescription: "Sign out of a provider",
     help: "sign a provider out",
-    where: "private",
+    scope: "owner",
     argument: { name: "provider", description: "Which provider" },
   },
   {
     command: "config",
     menuDescription: "Open Wirebot settings",
     help: "open Wirebot settings",
-    where: "private",
+    scope: "owner",
   },
   {
     command: "web",
     menuDescription: "Open Wirebot in a browser",
     help: "get a temporary browser sign-in link",
-    where: "private",
+    scope: "owner",
   },
   {
     command: "restart",
     menuDescription: "Restart the providers",
     help: "restart the providers once they finish",
-    where: "private",
+    scope: "owner",
   },
-  { command: "help", menuDescription: "Show commands", help: "show this help", where: "anywhere" },
+  { command: "help", menuDescription: "Show commands", help: "show this help", scope: "wirebot" },
   {
     command: "start",
     menuDescription: "Set up Wirebot",
     help: "show setup and sign-in help",
-    where: "anywhere",
+    scope: "wirebot",
   },
 ];
 
@@ -148,28 +152,7 @@ export function takesBack(command: InboundCommand): boolean {
   return command.name === "new" || command.name === "stop";
 }
 
-/** Commands about Wirebot as a whole; every other one acts on the chat it is sent in. */
-const instanceCommands: ReadonlySet<string> = new Set([
-  "start",
-  "help",
-  "status",
-  "login",
-  "logout",
-  "web",
-  "config",
-  "restart",
-]);
-
-/** Commands that change what everyone shares, for the owner only. */
-export const ownerCommands: ReadonlySet<string> = new Set([
-  "config",
-  "web",
-  "login",
-  "logout",
-  "restart",
-]);
-
-/** Denial for the owner's commands; connectors reuse it where they intercept /config. */
+/** Denial for the owner's commands. */
 export const ownerOnlyText =
   "This command changes Wirebot for everyone using it: only its owner can run it.";
 
@@ -177,16 +160,20 @@ export const ownerOnlyText =
 export const notLetInText =
   "I answer only my owner and those they let in. If you know them, ask them to add you under Settings → Access.";
 
-/** Refusal of a command that answers in a direct chat alone; connectors reuse it where they intercept one. */
+/** Refusal of a command that answers in a direct chat alone. */
 export const privateChatOnlyText = "This command is available in a private bot chat only.";
 
 /** Whether a command needs to know which chat it is for (agent commands do too). */
 export function isConversationCommand(name: string): boolean {
-  return !instanceCommands.has(name);
+  return (scopeOf(name) ?? "chat") === "chat";
 }
 
-export function isPrivateCommand(name: string): boolean {
-  return botCommands.some((entry) => entry.command === name && entry.where === "private");
+export function isOwnerCommand(name: string): boolean {
+  return scopeOf(name) === "owner";
+}
+
+function scopeOf(name: string): BotCommand["scope"] | undefined {
+  return botCommands.find((entry) => entry.command === name)?.scope;
 }
 
 export function isWirebotCommand(name: string): boolean {
@@ -208,7 +195,7 @@ export function helpText(
     "Send me a message and I'll work on it with this chat's provider.",
     "",
     ...botCommands
-      .filter(({ command }) => isOwner || !ownerCommands.has(command))
+      .filter(({ scope }) => isOwner || scope !== "owner")
       .map((entry) => `${typedWhereItWorks(place, entry)} — ${entry.help}`),
     "",
     agentLine,
@@ -217,6 +204,6 @@ export function helpText(
 
 /** A command as people type it: one for a direct chat alone, as they type it there. */
 function typedWhereItWorks(place: CommandPlace, entry: BotCommand): string {
-  if (entry.where === "anywhere" || place.isPrivate) return commandText(place, entry.command);
+  if (entry.scope !== "owner" || place.isPrivate) return commandText(place, entry.command);
   return `${commandText({ ...place, isPrivate: true }, entry.command)} (in a direct chat with me)`;
 }
