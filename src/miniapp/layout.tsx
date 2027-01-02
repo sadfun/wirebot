@@ -14,7 +14,7 @@ import { type ReactElement, type ReactNode, useSyncExternalStore } from "react";
 import { cn } from "./cn.js";
 import { WirebotLogo } from "./logo.js";
 import { navigate, type Route, routeLink, type SettingsPage, settingsPages } from "./route.js";
-import { nativeTelegramNavigation, telegramReady, useTelegramBackButton } from "./telegram.js";
+import { useTelegramBackButton, webApp } from "./telegram.js";
 
 const desktopQuery = window.matchMedia("(min-width: 900px)");
 
@@ -26,7 +26,7 @@ function subscribeDesktop(listener: () => void): () => void {
 /** Wide browsers get the rail layout; Telegram always uses the phone layout. */
 export function useDesktop(): boolean {
   const wide = useSyncExternalStore(subscribeDesktop, () => desktopQuery.matches);
-  return wide && !telegramReady;
+  return wide && webApp === undefined;
 }
 
 export const tabItems = [
@@ -113,12 +113,12 @@ export function useSubpageBack(route: Route): void {
 export function SubpageHeader({ back, ...title }: SubpageHeaderProps): ReactElement {
   return (
     <>
-      {nativeTelegramNavigation ? undefined : (
+      {webApp === undefined ? (
         <a className="backLink" {...routeLink(back.route)}>
           <ChevronLeft aria-hidden="true" />
           {back.label}
         </a>
-      )}
+      ) : undefined}
       <PageTitle {...title} />
     </>
   );

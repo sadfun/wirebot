@@ -42,7 +42,7 @@ import {
   useRoute,
 } from "./route.js";
 import { messageOf } from "./shared.js";
-import { notifyHaptic, telegramReady } from "./telegram.js";
+import { notifyHaptic, webApp } from "./telegram.js";
 import {
   Group,
   Hint,
@@ -175,7 +175,7 @@ function SettingsHome({
         <footer className="appFooter">
           <WirebotLogo className="appFooter-logo" />
           <span>{settings.wirebotVersion}</span>
-          {telegramReady ? undefined : (
+          {webApp === undefined ? (
             <button
               type="button"
               className="linkButton"
@@ -185,7 +185,7 @@ function SettingsHome({
               <LogOut aria-hidden="true" />
               Sign out
             </button>
-          )}
+          ) : undefined}
         </footer>
         {data.signOutError === undefined ? undefined : (
           <Notice tone="error">{data.signOutError}</Notice>

@@ -6,7 +6,7 @@
 import type { AppPrincipal } from "./browser-auth.js";
 import type { WebCalls } from "./calls.js";
 import type { ValidationIssue } from "./server.js";
-import { telegramReady, webApp } from "./telegram.js";
+import { webApp } from "./telegram.js";
 
 export class ApiError extends Error {
   public readonly status: number;
@@ -33,7 +33,7 @@ export async function call<Name extends keyof WebCalls>(
     return (await post(name, input[0])) as Awaited<ReturnType<WebCalls[Name]>>;
   } catch (error) {
     const isOut = error instanceof ApiError && (error.status === 401 || error.status === 403);
-    if (isOut && !telegramReady) window.dispatchEvent(new Event("wirebot:session-expired"));
+    if (isOut && webApp === undefined) window.dispatchEvent(new Event("wirebot:session-expired"));
     throw error;
   }
 }
@@ -53,9 +53,9 @@ async function post(name: string, input: unknown = null): Promise<unknown> {
     credentials: "same-origin",
     headers: {
       "Content-Type": "application/json",
-      ...(telegramReady
-        ? { Authorization: `tma ${webApp?.initData}` }
-        : { "X-Wirebot-Request": "1" }),
+      ...(webApp === undefined
+        ? { "X-Wirebot-Request": "1" }
+        : { Authorization: `tma ${webApp.initData}` }),
     },
     body: JSON.stringify(input),
   });
