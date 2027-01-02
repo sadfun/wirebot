@@ -6,7 +6,7 @@
 import { openAsBlob } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { KnownBlock } from "@slack/types";
-import { ErrorCode, LogLevel, WebClient } from "@slack/web-api";
+import { LogLevel, WebClient } from "@slack/web-api";
 import type { OutboundAttachment } from "../../core/channel.js";
 import { errorMessage } from "../../shared/errors.js";
 import { neverLeft } from "../patience.js";
@@ -151,42 +151,40 @@ export function slackErrorCode(error: unknown): string | undefined {
   return typeof data?.error === "string" ? data.error : undefined;
 }
 
-/** What Slack answers in a trouble of its own, which passes. */
-const troubles: ReadonlySet<string> = new Set([
-  "fatal_error",
-  "internal_error",
-  "request_timeout",
-  "service_unavailable",
-]);
+/** What Slack answers in a trouble of its own before it has taken a message. */
+const untaken: ReadonlySet<unknown> = new Set(["request_timeout", "service_unavailable"]);
+/** The same when it may have taken it. */
+const unsure: ReadonlySet<unknown> = new Set(["fatal_error", "internal_error"]);
 
 /** Whether Slack said no, and would again. */
 export function isRefusal(error: unknown): boolean {
   const code = slackErrorCode(error);
-  return code !== undefined && !troubles.has(code);
+  return code !== undefined && !untaken.has(code) && !unsure.has(code);
 }
 
 /**
  * Whether Slack surely did not take a message, and may later. Where it may have
- * taken it, the client's own tries were enough: each one more may be a copy.
+ * taken it, a few tries were enough: each one more may be a copy.
  */
 export function isAway(error: unknown): boolean {
-  const answer = slackErrorCode(error);
-  if (answer !== undefined) return troubles.has(answer);
-  const { code, cause } = error as { readonly code?: unknown; readonly cause?: unknown };
-  const isBusy = /rate limit/u.test(errorMessage(error));
-  return code === ErrorCode.HTTPError || isBusy || neverLeft(cause);
+  const { statusCode, cause } = error as {
+    readonly statusCode?: unknown;
+    readonly cause?: unknown;
+  };
+  const isBusy = statusCode === 503 || /rate limit/u.test(errorMessage(error));
+  return isBusy || untaken.has(slackErrorCode(error)) || neverLeft(cause);
 }
 
 /** Post as often as the client tries its other calls. Of several failures, one after which the message may be there counts. */
 async function tried<T>(post: () => Promise<T>): Promise<T> {
-  let unsure: unknown;
+  let doubtful: unknown;
   for (let left = callRetries, pauseMs = 1_000; ; left -= 1, pauseMs *= 2) {
     try {
       return await post();
     } catch (error) {
-      if (!isAway(error)) unsure ??= error;
+      if (!isAway(error)) doubtful ??= error;
       if (isRefusal(error)) throw error;
-      if (left === 0) throw unsure ?? error;
+      if (left === 0) throw doubtful ?? error;
     }
     await sleep(pauseMs);
   }
