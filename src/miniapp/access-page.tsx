@@ -6,6 +6,7 @@ import { sleep } from "../shared/async.js";
 import { capitalize } from "../shared/text.js";
 import type { AccessView, MessengerAccess } from "./access.js";
 import { call } from "./api.js";
+import { cn } from "./cn.js";
 import { ConfirmDialog } from "./dialogs.js";
 import { useDesktop } from "./layout.js";
 import { messageOf, useAction, useAsync } from "./shared.js";
@@ -23,7 +24,7 @@ import {
   Row,
   RowButton,
   SearchField,
-  SectionLabel,
+  Section,
   Spinner,
 } from "./ui.js";
 
@@ -106,8 +107,7 @@ function MessengerSection({ access, busy, change }: MessengerSectionProps): Reac
     void change(() => call("shutOut", ruleOf(messenger, rule)));
   };
   return (
-    <section className="section">
-      <SectionLabel>{capitalize(messenger)}</SectionLabel>
+    <Section label={capitalize(messenger)}>
       <Finder access={access} busy={busy} change={change} />
       {canAskInTelegram && messenger === "telegram" ? (
         <TelegramWindow access={access} busy={busy} change={change} />
@@ -166,7 +166,7 @@ function MessengerSection({ access, busy, change }: MessengerSectionProps): Reac
           );
         })}
       </Group>
-    </section>
+    </Section>
   );
 }
 
@@ -345,7 +345,7 @@ const placeIcons = { chat: MessagesSquare, channel: Hash, server: Server, worksp
 function Face({ known: { kind, id, name, picture } }: { readonly known: Known }): ReactElement {
   const [lost, setLost] = useState<string>();
   if (picture !== undefined && picture !== lost) {
-    const shape = kind === "person" ? "avatar avatar-person" : "avatar";
+    const shape = cn("tile avatar", kind === "person" && "avatar-person");
     return <img className={shape} src={picture} alt="" onError={() => setLost(picture)} />;
   }
   if (kind === "person") return <Avatar id={id} name={name} className="avatar-person" />;

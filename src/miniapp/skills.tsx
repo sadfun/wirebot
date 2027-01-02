@@ -34,6 +34,7 @@ import {
   RowButton,
   RowLink,
   SearchField,
+  Section,
   Segmented,
   Spinner,
 } from "./ui.js";
@@ -237,7 +238,7 @@ function SkillDetailMobile({ skill }: { readonly skill: SharedSkill }): ReactEle
           directoryPath === "" ? undefined : () => openDirectory(parentDirectory(directoryPath))
         }
         intro={
-          <div className="skillIntro">
+          <div className="stack skillIntro">
             <p className="skillIntro-description">{skill.description}</p>
             <Segmented
               label="Skill content"
@@ -260,7 +261,7 @@ function SkillDetailMobile({ skill }: { readonly skill: SharedSkill }): ReactEle
           </>
         ) : (
           <>
-            <section className="section">
+            <Section>
               {crumbParts.length === 0 ? undefined : (
                 <div className="crumbsSmall">
                   <button type="button" className="linkButton" onClick={() => openDirectory("")}>
@@ -293,7 +294,7 @@ function SkillDetailMobile({ skill }: { readonly skill: SharedSkill }): ReactEle
                 onDirectory={openDirectory}
                 onFile={setPreviewPath}
               />
-            </section>
+            </Section>
             <Hint>
               Tap a file to preview it. Text and images open in a sheet; other files show their size
               and type.
@@ -409,7 +410,7 @@ function SkillDetailDesktop({ skill }: { readonly skill: SharedSkill }): ReactEl
               </>
             ) : (
               <>
-                <div className="skillDesk-fileHead">
+                <div className="spread skillDesk-fileHead">
                   <span className="mono">{selectedPath}</span>
                   {file.value === undefined ? undefined : <span>{sizeAndType(file.value)}</span>}
                 </div>
@@ -486,7 +487,7 @@ function TreeLevel(props: TreeLevelProps): ReactElement {
             >
               <ChevronRight className="tree-chevron" aria-hidden="true" />
               <Icon className="tree-icon" aria-hidden="true" />
-              <span className="tree-name">{entry.name}</span>
+              <span className="oneLine tree-name">{entry.name}</span>
               {entry.type === "file" && entry.size !== null ? (
                 <span className="tree-size">{formatBytes(entry.size)}</span>
               ) : undefined}

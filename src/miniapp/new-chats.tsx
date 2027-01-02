@@ -17,7 +17,7 @@ import type { SettingsView } from "./controller.js";
 import { useAppData } from "./data.js";
 import { ChoiceRow } from "./picker.js";
 import { messageOf, useAction } from "./shared.js";
-import { Avatar, Group, Hint, Notice, SectionLabel, ToggleRow } from "./ui.js";
+import { Avatar, Group, Hint, Notice, Section, SectionLabel, ToggleRow } from "./ui.js";
 
 interface AgentFields {
   readonly id: string;
@@ -83,8 +83,7 @@ export function NewChatDefaults({ settings }: { readonly settings: SettingsView 
         </Notice>
       ))}
       {agentField === undefined ? undefined : (
-        <section className="section">
-          <SectionLabel>{agentField.label}</SectionLabel>
+        <Section label={agentField.label}>
           <AgentPicker
             field={agentField}
             settings={settings}
@@ -101,30 +100,26 @@ export function NewChatDefaults({ settings }: { readonly settings: SettingsView 
               : `New chats start with ${starting.name} and the options below.`}{" "}
             Send {modelCommand} in a chat to change that chat’s own.
           </Hint>
-        </section>
+        </Section>
       )}
       {starting === undefined ? undefined : (
-        <section className="section">
-          <SectionLabel>{`${starting.name} options`}</SectionLabel>
-          {options(starting)}
-        </section>
+        <Section label={`${starting.name} options`}>{options(starting)}</Section>
       )}
       {others.length === 0 ? undefined : starting === undefined ? (
         others.map((agent) => (
-          <section key={agent.id} className="section">
-            <SectionLabel>{`${agent.name} options`}</SectionLabel>
+          <Section key={agent.id} label={`${agent.name} options`}>
             {options(agent)}
-          </section>
+          </Section>
         ))
       ) : (
-        <section className="section">
+        <Section>
           <button
             type="button"
-            className="disclosure"
+            className="card disclosure"
             aria-expanded={othersOpen}
             onClick={() => setOthersOpen((open) => !open)}
           >
-            <span className="disclosure-copy">
+            <span className="stack disclosure-copy">
               <span className="disclosure-title">
                 {`${others.map((agent) => agent.name).join(", ")} options`}
               </span>
@@ -136,13 +131,13 @@ export function NewChatDefaults({ settings }: { readonly settings: SettingsView 
           </button>
           {othersOpen
             ? others.map((agent) => (
-                <div key={agent.id} className="section">
+                <div key={agent.id} className="stack section">
                   {others.length > 1 ? <SectionLabel>{agent.name}</SectionLabel> : undefined}
                   {options(agent)}
                 </div>
               ))
             : undefined}
-        </section>
+        </Section>
       )}
     </>
   );
@@ -170,13 +165,13 @@ function AgentPicker(props: AgentPickerProps): ReactElement {
             type="button"
             role="radio"
             aria-checked={selected}
-            className="agentCard"
+            className="card agentCard"
             disabled={props.disabled}
             onClick={() => props.onChange(choice.value)}
           >
-            <Avatar id={choice.value} name={choice.label} size="l" />
-            <span className="agentCard-copy">
-              <span className="agentCard-name">{choice.label}</span>
+            <Avatar id={choice.value} name={choice.label} className="avatar-l" />
+            <span className="stack agentCard-copy">
+              <span className="oneLine agentCard-name">{choice.label}</span>
               {agent === undefined ? undefined : (
                 <span className={cn("agentCard-status", !agent.signedIn && "text-warning")}>
                   {agent.signedIn ? "Signed in" : "Not signed in"}

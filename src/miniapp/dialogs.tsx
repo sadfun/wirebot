@@ -47,7 +47,6 @@ function useModalChrome(onClose: () => void, enabled = true): void {
 interface ConfirmDialogProps {
   readonly title: string;
   readonly description: string;
-  readonly facts?: readonly (readonly [label: string, value: string])[] | undefined;
   readonly error?: unknown;
   readonly busy: boolean;
   readonly confirmLabel: string;
@@ -72,22 +71,12 @@ export function ConfirmDialog(props: ConfirmDialogProps): ReactElement {
         aria-labelledby={`${dialogId}-title`}
         aria-describedby={`${dialogId}-description`}
       >
-        <h2 id={`${dialogId}-title`} className="modal-title">
+        <h2 id={`${dialogId}-title`} className="title">
           {props.title}
         </h2>
         <p id={`${dialogId}-description`} className="modal-description">
           {props.description}
         </p>
-        {props.facts === undefined || props.facts.length === 0 ? undefined : (
-          <dl className="modal-facts">
-            {props.facts.map(([label, value]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
-        )}
         {props.error === undefined ? undefined : (
           <Caption className="modal-error" role="alert">
             {messageOf(props.error)}
@@ -131,20 +120,27 @@ export function Sheet(props: SheetProps): ReactElement {
     // biome-ignore lint/a11y/noStaticElementInteractions: the backdrop dismisses on click; Escape is handled while the sheet is open.
     <div className="modalBackdrop modalBackdrop-sheet" onMouseDown={dismissBackdrop}>
       <section
-        className={cn("sheet", props.className)}
+        className={cn("stack sheet", props.className)}
         role="dialog"
         aria-modal="true"
         aria-labelledby={`${sheetId}-title`}
       >
         <span className="sheet-grabber" aria-hidden="true" />
         <header className="sheet-header">
-          <div className="sheet-heading">
-            <strong id={`${sheetId}-title`}>{props.title}</strong>
+          <div className="stack sheet-heading">
+            <strong id={`${sheetId}-title`} className="title">
+              {props.title}
+            </strong>
             {props.description === undefined ? undefined : (
               <Caption className="sheet-description">{props.description}</Caption>
             )}
           </div>
-          <button type="button" className="sheet-close" aria-label="Close" onClick={props.onClose}>
+          <button
+            type="button"
+            className="tile tone-neutral sheet-close"
+            aria-label="Close"
+            onClick={props.onClose}
+          >
             <X aria-hidden="true" />
           </button>
         </header>
@@ -189,7 +185,7 @@ export function ExpandableTextarea({
         />
         <button
           type="button"
-          className="expandable-button"
+          className="tile tone-neutral expandable-button"
           aria-label={`Edit ${label} full screen`}
           title="Edit full screen"
           disabled={disabled}
@@ -254,8 +250,10 @@ function FullscreenTextEditor(props: FullscreenTextEditorProps): ReactElement {
           <X aria-hidden="true" />
           <span className="editor-closeLabel">Cancel</span>
         </Button>
-        <div className="editor-heading">
-          <strong id={`${textareaId}-title`}>{props.label}</strong>
+        <div className="stack editor-heading">
+          <strong id={`${textareaId}-title`} className="oneLine">
+            {props.label}
+          </strong>
           <Caption>{dirty ? "Draft not applied" : "Editing draft"}</Caption>
         </div>
         <Button size="s" className="editor-apply" onClick={() => props.onApply(value)}>

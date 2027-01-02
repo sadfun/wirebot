@@ -125,7 +125,7 @@ export function McpServerEditor(props: McpServerEditorProps): ReactElement {
         </Button>
       }
     >
-      <div className="stack">
+      <div className="stack sections">
         <Field label="Type" issue={issues.byField.type}>
           <Segmented
             label="Type"

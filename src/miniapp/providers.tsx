@@ -23,7 +23,7 @@ import {
   Notice,
   Row,
   RowButton,
-  SectionLabel,
+  Section,
   Spinner,
 } from "./ui.js";
 
@@ -32,7 +32,7 @@ export function ProvidersPage({ agents }: { readonly agents: readonly AgentView[
   const waiting = agents.filter((agent) => !agent.signedIn);
   return (
     <>
-      <section className="section">
+      <Section>
         {agents.length === 0 ? (
           <Hint>Wirebot runs no providers.</Hint>
         ) : (
@@ -53,14 +53,14 @@ export function ProvidersPage({ agents }: { readonly agents: readonly AgentView[
           </Group>
         )}
         {waiting.map((agent) => (
-          <div key={agent.id} className="callout">
+          <div key={agent.id} className="stack callout">
             <span>To sign in to {agent.name}, send this to the bot in a private chat:</span>
             <CommandChip
               command={commandText({ channel: provider, isPrivate: true }, `login ${agent.id}`)}
             />
           </div>
         ))}
-      </section>
+      </Section>
       <RestartAgents />
     </>
   );
@@ -74,8 +74,7 @@ function RestartAgents(): ReactElement {
     setStep("done");
   });
   return (
-    <section className="section">
-      <SectionLabel>Restart</SectionLabel>
+    <Section label="Restart">
       {step === "done" ? (
         <Notice tone="success">The providers restart as soon as their running turns finish.</Notice>
       ) : undefined}
@@ -105,6 +104,6 @@ function RestartAgents(): ReactElement {
           onConfirm={() => void run()}
         />
       ) : undefined}
-    </section>
+    </Section>
   );
 }

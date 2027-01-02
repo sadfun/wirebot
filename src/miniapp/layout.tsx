@@ -54,7 +54,7 @@ function TabBar(): ReactElement {
         return (
           <a
             key={id}
-            className="tabBar-item"
+            className="stack tabBar-item"
             aria-current={selected ? "page" : undefined}
             {...routeLink({ tab: id })}
           >
@@ -85,14 +85,14 @@ interface PageProps {
   readonly intro?: ReactNode;
   /** The one action docked at the bottom; phones only. */
   readonly bottomBar?: ReactNode;
-  readonly body?: "stack" | "form";
+  readonly body?: "sections" | "form";
   readonly wide?: boolean;
   readonly children: ReactNode;
 }
 
 /** A page: under a header with breadcrumbs on a desktop, under its large title on a phone. */
 export function Page(props: PageProps): ReactElement {
-  const { title, back, action, bottomBar, body = "stack" } = props;
+  const { title, back, action, bottomBar, body = "sections" } = props;
   const desktop = useDesktop();
   const goBack = props.onBack ?? (back === undefined ? undefined : () => navigate(back.route));
   useTelegramBackButton(props.busy ? undefined : goBack);
@@ -105,7 +105,7 @@ export function Page(props: PageProps): ReactElement {
           {action}
         </ContentHeader>
         <main className="paneBody">
-          <div className={cn("pageColumn", props.wide && "pageColumn-wide", body)}>
+          <div className={cn("pageColumn", props.wide && "pageColumn-wide", "stack", body)}>
             {props.children}
           </div>
         </main>
@@ -113,14 +113,14 @@ export function Page(props: PageProps): ReactElement {
     );
   }
   return (
-    <div className={cn("screen", back !== undefined && "screen-subpage")}>
+    <div className={cn("stack screen", back !== undefined && "screen-subpage")}>
       {back !== undefined && webApp === undefined ? (
         <a className="backLink" {...routeLink(back.route)}>
           <ChevronLeft aria-hidden="true" />
           {back.label}
         </a>
       ) : undefined}
-      <header className="pageTitle">
+      <header className="spread pageTitle">
         <div className="pageTitle-copy">
           <h1>{title}</h1>
           {props.subtitle === undefined ? undefined : (
@@ -130,7 +130,9 @@ export function Page(props: PageProps): ReactElement {
         {action === undefined ? undefined : <div className="pageTitle-action">{action}</div>}
       </header>
       {props.intro}
-      <main className={cn("screenBody", body, bottomBar !== undefined && "screenBody-withBar")}>
+      <main
+        className={cn("stack screenBody", body, bottomBar !== undefined && "screenBody-withBar")}
+      >
         {props.children}
       </main>
       {bottomBar === undefined ? undefined : <div className="bottomBar">{bottomBar}</div>}
@@ -144,7 +146,7 @@ export function LoadingTab(props: LoadingStateProps): ReactElement {
   const loading = <LoadingState {...props} />;
   if (useDesktop()) return loading;
   return (
-    <div className="screen">
+    <div className="stack screen">
       {loading}
       <TabBar />
     </div>
@@ -171,16 +173,16 @@ export function Rail(props: RailProps): ReactElement {
   const activePage =
     props.route.tab === "settings" ? (props.route.detail ?? settingsPages[0]) : undefined;
   return (
-    <aside className="rail">
+    <aside className="stack rail">
       <div className="rail-brand">
         <WirebotLogo />
       </div>
-      <nav className="rail-nav" aria-label="Main navigation">
+      <nav className="stack rail-nav" aria-label="Main navigation">
         {tabItems.map(({ id, label, icon: Icon }) => {
           const selected = props.route.tab === id;
           const meta = props.meta[id];
           return (
-            <div key={id} className="rail-group">
+            <div key={id}>
               <a
                 className="rail-item"
                 aria-current={selected ? "page" : undefined}
@@ -191,16 +193,16 @@ export function Rail(props: RailProps): ReactElement {
                 {meta === undefined ? undefined : <span className="rail-meta">{meta}</span>}
               </a>
               {id === "settings" && selected ? (
-                <div className="rail-pages">
+                <div className="stack rail-pages">
                   {props.settingsPages.map((entry) => (
                     <a
                       key={entry.page}
-                      className="rail-page"
+                      className="spread rail-page"
                       aria-current={activePage === entry.page ? "page" : undefined}
                       {...routeLink({ tab: "settings", detail: entry.page })}
                     >
                       <span className="rail-pageLabel">{entry.label}</span>
-                      <span className="rail-pageValue">{entry.value}</span>
+                      <span className="oneLine rail-pageValue">{entry.value}</span>
                     </a>
                   ))}
                 </div>
@@ -209,7 +211,7 @@ export function Rail(props: RailProps): ReactElement {
           );
         })}
       </nav>
-      <div className="rail-footer">
+      <div className="spread rail-footer">
         <span className="rail-version">
           {props.version === undefined ? "Wirebot" : `Wirebot ${props.version}`}
         </span>
@@ -235,7 +237,7 @@ interface ContentHeaderProps {
 /** The desktop content header: breadcrumb on the left, actions on the right. */
 export function ContentHeader({ crumbs, children }: ContentHeaderProps): ReactElement {
   return (
-    <header className="contentHeader">
+    <header className="spread contentHeader">
       <div className="crumbs">
         {crumbs.map((crumb, index) => (
           <span key={index} className="crumb">
@@ -244,7 +246,7 @@ export function ContentHeader({ crumbs, children }: ContentHeaderProps): ReactEl
                 /
               </span>
             ) : undefined}
-            <span className={index === crumbs.length - 1 ? "crumb-current" : undefined}>
+            <span className={index === crumbs.length - 1 ? "oneLine crumb-current" : undefined}>
               {crumb}
             </span>
           </span>
@@ -267,12 +269,12 @@ interface SplitViewProps {
 export function SplitView(props: SplitViewProps): ReactElement {
   return (
     <div className={cn("split", props.wide && "split-wide")}>
-      <aside className="listCol">
-        <div className="listCol-header">{props.header}</div>
-        <div className="listCol-body">{props.list}</div>
+      <aside className="stack listCol">
+        <div className="spread listCol-header">{props.header}</div>
+        <div className="stack listCol-body">{props.list}</div>
         {props.footer}
       </aside>
-      <div className="pane">{props.children}</div>
+      <div className="stack pane">{props.children}</div>
     </div>
   );
 }

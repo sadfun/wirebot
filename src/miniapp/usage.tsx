@@ -90,10 +90,10 @@ function AgentCard({ agent }: { readonly agent: AgentUsage }): ReactElement {
   const note =
     agent.error ?? (agent.pools.length === 0 ? "This provider reports no usage." : undefined);
   return (
-    <section className="usageCard" aria-label={`${agent.name} usage`}>
+    <section className="card stack usageCard" aria-label={`${agent.name} usage`}>
       <header className="usageCard-head">
         <Avatar id={agent.id} name={agent.name} />
-        <div className="usageCard-title">
+        <div className="stack usageCard-title">
           <strong>{agent.name}</strong>
           {note === undefined ? undefined : (
             <span className={cn(agent.error !== undefined && "text-danger")}>{note}</span>
@@ -101,9 +101,9 @@ function AgentCard({ agent }: { readonly agent: AgentUsage }): ReactElement {
         </div>
       </header>
       {agent.pools.map((pool) => (
-        <div key={pool.poolId} className="usagePool">
+        <div key={pool.poolId} className="stack usagePool">
           {showsPoolHeader(agent, pool) ? (
-            <div className="usagePool-head">
+            <div className="spread usagePool-head">
               <span>{pool.label ?? "Usage"}</span>
               {poolStateLabel(pool) === undefined ? undefined : (
                 <Badge tone="danger">{poolStateLabel(pool)}</Badge>
@@ -128,8 +128,8 @@ function Meter({ meter }: { readonly meter: QuotaMeter }): ReactElement {
   const reset = resetText(meter.resetsAt ?? undefined);
   const foot = [percent === undefined ? undefined : amount, reset].filter(isDefined);
   return (
-    <div className="meter">
-      <div className="meter-head">
+    <div className="stack meter">
+      <div className="spread meter-head">
         <span className="meter-name">{label}</span>
         {percent === undefined ? (
           <span className={`meter-value meter-${level}`}>{amount ?? statusLabel(meter)}</span>
@@ -156,7 +156,7 @@ function Meter({ meter }: { readonly meter: QuotaMeter }): ReactElement {
         </div>
       )}
       {foot.length === 0 ? undefined : (
-        <div className="meter-foot">
+        <div className="spread meter-foot">
           {foot.map((part) => (
             <span key={part}>{part}</span>
           ))}

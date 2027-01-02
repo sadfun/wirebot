@@ -57,7 +57,7 @@ function Shell(): ReactElement {
         signOutBusy={data.signOut.busy}
         onSignOut={() => void data.signOut.run()}
       />
-      <div className="deskContent">
+      <div className="stack deskContent">
         {data.signOut.error === undefined ? undefined : (
           <div className="deskNotice">
             <Failure error={data.signOut.error} />
@@ -72,11 +72,11 @@ function Shell(): ReactElement {
 export function SignIn({ error }: { readonly error: string | undefined }): ReactElement {
   return (
     <main className="signIn">
-      <div className="signIn-card">
+      <div className="card signIn-card">
         <WirebotLogo />
         <h1>Sign in to Wirebot</h1>
         <p className="signIn-lead">Manage your providers, skills, schedules and usage.</p>
-        <ol className="signIn-steps">
+        <ol className="stack signIn-steps">
           <li className="signIn-step">
             Send <code>/web</code> to your bot in Telegram or in a direct message in Discord, or{" "}
             <code>/wirebot web</code> in a direct message in Slack.

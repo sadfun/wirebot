@@ -12,7 +12,7 @@ import { useAppData } from "./data.js";
 import { ConfirmDialog } from "./dialogs.js";
 import { McpServerEditor } from "./mcp-editor.js";
 import { useAction } from "./shared.js";
-import { Group, Hint, IconTile, Notice, RowButton } from "./ui.js";
+import { Group, Hint, IconTile, Notice, RowButton, Section } from "./ui.js";
 
 /** What is open over the list: the editor (with no index for a new server) or a removal. */
 type Open =
@@ -70,7 +70,7 @@ export function McpServers({
   );
 
   return (
-    <section className="section">
+    <Section>
       {notice === undefined ? undefined : <Notice tone="success">{notice}</Notice>}
       <Group>
         {servers.map((server, index) => (
@@ -122,6 +122,6 @@ export function McpServers({
           onConfirm={() => remove(open.index)}
         />
       ) : undefined}
-    </section>
+    </Section>
   );
 }

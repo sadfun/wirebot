@@ -107,7 +107,7 @@ function OptionList(props: OptionListProps): ReactElement {
   return (
     <div
       ref={listRef}
-      className="options"
+      className="stack options"
       role="listbox"
       aria-label={props.label}
       tabIndex={-1}
@@ -121,7 +121,7 @@ function OptionList(props: OptionListProps): ReactElement {
             type="button"
             role="option"
             aria-selected={selected}
-            className="option"
+            className="spread option"
             onClick={() => props.onPick(option.value)}
           >
             <span className="option-label">{option.label}</span>

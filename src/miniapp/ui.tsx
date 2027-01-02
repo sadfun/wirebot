@@ -90,7 +90,7 @@ export function Group({
   ...props
 }: HTMLAttributes<HTMLDivElement>): ReactElement {
   return (
-    <div className={cn("group", className)} {...props}>
+    <div className={cn("card group", className)} {...props}>
       {children}
     </div>
   );
@@ -124,33 +124,25 @@ const avatarTones: readonly Tone[] = ["blue", "violet", "amber", "green", "coral
 export function Avatar({
   id,
   name,
-  size,
   className,
 }: {
   readonly id: string;
   readonly name: string;
-  readonly size?: "m" | "l";
   readonly className?: string;
 }): ReactElement {
   const Mark = providerMarks[id];
-  if (Mark !== undefined) {
-    return (
-      <span className={cn("avatar", "avatar-mark", size === "l" && "avatar-l")} aria-hidden="true">
-        <Mark />
-      </span>
-    );
-  }
-  let sum = 0;
-  for (const character of id) sum += character.charCodeAt(0);
-  const tone = avatarTones[sum % avatarTones.length] ?? "blue";
+  const look = Mark === undefined ? `tone-${toneOf(id)}` : "avatar-mark";
   return (
-    <span
-      className={cn("avatar", `tone-${tone}`, size === "l" && "avatar-l", className)}
-      aria-hidden="true"
-    >
-      {monogram(name)}
+    <span className={cn("tile avatar", look, className)} aria-hidden="true">
+      {Mark === undefined ? monogram(name) : <Mark />}
     </span>
   );
+}
+
+function toneOf(id: string): Tone {
+  let sum = 0;
+  for (const character of id) sum += character.charCodeAt(0);
+  return avatarTones[sum % avatarTones.length] ?? "blue";
 }
 
 /** Two letters, since providers' names often share the first one. */
@@ -185,11 +177,11 @@ function rowProps<Props extends RowContent>(props: Props, isInteractive = false)
     children: (
       <>
         {before === undefined ? undefined : <span className="row-before">{before}</span>}
-        <span className="row-copy">
+        <span className="stack row-copy">
           <span className="row-label">{label}</span>
           {detail === undefined ? undefined : <span className="row-detail">{detail}</span>}
         </span>
-        {value === undefined ? undefined : <span className="row-value">{value}</span>}
+        {value === undefined ? undefined : <span className="oneLine row-value">{value}</span>}
         {after}
         {chevron ? <ChevronRight className="row-chevron" aria-hidden="true" /> : undefined}
       </>
@@ -258,7 +250,7 @@ export function ToggleRow(props: ToggleRowProps): ReactElement {
   return (
     <div className={cn("row", props.before !== undefined && "row-withIcon")}>
       {props.before === undefined ? undefined : <span className="row-before">{props.before}</span>}
-      <label className="row-copy" htmlFor={props.id}>
+      <label className="stack row-copy" htmlFor={props.id}>
         <span className="row-label">{props.label}</span>
         {props.detail === undefined ? undefined : (
           <span className={cn("row-detail", props.error && "text-danger")}>{props.detail}</span>
@@ -326,7 +318,7 @@ interface FieldProps {
 /** A labelled control with a hint below it. */
 export function Field(props: FieldProps): ReactElement {
   return (
-    <div className={cn("field", props.className)}>
+    <div className={cn("stack field", props.className)}>
       {props.htmlFor === undefined ? (
         <span className="field-label">{props.label}</span>
       ) : (
@@ -418,18 +410,23 @@ export function SearchField(props: InputHTMLAttributes<HTMLInputElement>): React
   );
 }
 
-interface SectionLabelProps {
-  readonly children: ReactNode;
-  readonly action?: ReactNode;
+/** A small caption above a part of a page. */
+export function SectionLabel({ children }: { readonly children: ReactNode }): ReactElement {
+  return <div className="sectionLabel">{children}</div>;
 }
 
-/** A small caption above a group, optionally with a trailing action. */
-export function SectionLabel({ children, action }: SectionLabelProps): ReactElement {
+interface SectionProps {
+  readonly label?: string;
+  readonly children: ReactNode;
+}
+
+/** A part of a page: a group, and what there is to say about it. */
+export function Section({ label, children }: SectionProps): ReactElement {
   return (
-    <div className="sectionLabel">
-      <span>{children}</span>
-      {action}
-    </div>
+    <section className="stack section">
+      {label === undefined ? undefined : <SectionLabel>{label}</SectionLabel>}
+      {children}
+    </section>
   );
 }
 
@@ -506,14 +503,14 @@ export function Placeholder({
   ...props
 }: PlaceholderProps): ReactElement {
   return (
-    <div className={cn("placeholder", className)} {...props}>
+    <div className={cn("stack placeholder", className)} {...props}>
       {Icon === undefined ? undefined : (
-        <span className={`placeholder-icon tone-${tone}`} aria-hidden="true">
+        <span className={`tile placeholder-icon tone-${tone}`} aria-hidden="true">
           <Icon />
         </span>
       )}
       {children}
-      <div className="placeholder-header">{header}</div>
+      <div className="title">{header}</div>
       {description === undefined ? undefined : (
         <div className="placeholder-description">{description}</div>
       )}

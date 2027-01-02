@@ -26,7 +26,7 @@ import { ProvidersPage } from "./providers.js";
 import { isSettingsPage, routeLink, type SettingsPage, settingsPages, useRoute } from "./route.js";
 import { messageOf, useAction } from "./shared.js";
 import { webApp } from "./telegram.js";
-import { Failure, Group, Hint, IconTile, RowLink, ToggleRow, type Tone } from "./ui.js";
+import { Failure, Group, Hint, IconTile, RowLink, Section, ToggleRow, type Tone } from "./ui.js";
 
 const pageTitles: Readonly<Record<SettingsPage, string>> = {
   "new-chats": "New chats",
@@ -106,7 +106,7 @@ function SettingsHome({ settings }: { readonly settings: SettingsView }): ReactE
   const rows = settingsRailPages(settings).filter((entry) => entry.page !== "remote");
   return (
     <Page title="Settings">
-      <section className="section">
+      <Section>
         <Group>
           {rows.map((entry) => (
             <RowLink
@@ -126,13 +126,13 @@ function SettingsHome({ settings }: { readonly settings: SettingsView }): ReactE
           ))}
         </Group>
         <Hint>Changes save at once and apply to sessions started after them.</Hint>
-      </section>
-      <section className="section">
+      </Section>
+      <Section>
         <Group>
           <RemoteContextToggle />
         </Group>
-      </section>
-      <footer className="appFooter">
+      </Section>
+      <footer className="stack appFooter">
         <WirebotLogo />
         <span>{settings.wirebotVersion}</span>
         {webApp === undefined ? (
@@ -175,7 +175,7 @@ function PageBody({
 
 function RemotePage(): ReactElement {
   return (
-    <section className="section">
+    <Section>
       <Group>
         <RemoteContextToggle />
       </Group>
@@ -183,7 +183,7 @@ function RemotePage(): ReactElement {
         On by default. Each new session is told that you work through a chat app, not at the machine
         it runs on, and how files reach you there.
       </Hint>
-    </section>
+    </Section>
   );
 }
 

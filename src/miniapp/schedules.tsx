@@ -14,7 +14,7 @@ import { LoadingTab, Page, SplitView, useDesktop } from "./layout.js";
 import { navigate, routeLink, useRoute } from "./route.js";
 import { ScheduleEditor, schedulesPage } from "./schedule-editor.js";
 import { messageOf, useAction, usePolled } from "./shared.js";
-import { ButtonLink, Group, Hint, IconTile, Notice, Placeholder, Switch } from "./ui.js";
+import { ButtonLink, Group, Hint, IconTile, Notice, Placeholder, Section, Switch } from "./ui.js";
 
 interface PageNotice {
   readonly tone: "success" | "danger";
@@ -191,12 +191,12 @@ export function SchedulesTab(): ReactElement {
       {rows.length === 0 ? (
         empty
       ) : (
-        <section className="section">
+        <Section>
           <Group>{rows}</Group>
           <Hint>
             Tap a schedule to edit it. Switch it off to pause without losing the schedule.
           </Hint>
-        </section>
+        </Section>
       )}
     </Page>
   );
@@ -230,7 +230,7 @@ function ScheduleRow({ schedule, selected, busy, onToggle }: ScheduleRowProps): 
           tone={active ? (schedule.kind === "heartbeat" ? "coral" : "green") : "gray"}
         />
       </span>
-      <a className="row-copy" {...routeLink({ tab: "schedules", detail: schedule.id })}>
+      <a className="stack row-copy" {...routeLink({ tab: "schedules", detail: schedule.id })}>
         <span className="row-label">{schedule.name}</span>
         <span className="row-detail">{schedule.when}</span>
         <span className="row-meta">
