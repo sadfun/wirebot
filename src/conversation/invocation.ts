@@ -27,4 +27,6 @@ export interface ScheduledRunName {
   readonly name: string;
   /** It has a session of its own; otherwise it goes on in one of the chat's. */
   readonly apart: boolean;
+  /** The schedule's own model and effort, by their categories. */
+  readonly options?: Readonly<Record<string, string | undefined>> | undefined;
 }

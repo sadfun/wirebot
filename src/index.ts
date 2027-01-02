@@ -201,6 +201,10 @@ export async function startWirebot(
     });
 
     const runMessages = new RunMessages({
+      storage,
+      store: automations,
+      turns,
+      conversations,
       channels,
       transcripts,
       workspace: config.workspace,
@@ -215,10 +219,8 @@ export async function startWirebot(
         logger,
       );
     const scheduledRuns = new ScheduledRunsEngine({
-      storage,
       store: automations,
       conversations,
-      turns,
       mayGoOn,
       messages: runMessages,
       workspace: config.workspace,
@@ -296,10 +298,10 @@ export async function startWirebot(
       });
     };
     tunnel?.onChange(announce);
-    /** What the last stop cut short in a messenger's chats goes on: scheduled runs first, and then all the rest. */
+    /** What the last stop cut short in a messenger's chats goes on, and its schedules run. */
     const goOn = (connector: string): void => {
-      const cutShort = turns.cutShort.filter((turn) => turn.connector === connector);
-      delegations.start(connector, scheduledRuns.start(connector, cutShort));
+      delegations.start(connector);
+      scheduledRuns.start(connector);
     };
     const connect = async (channel: MessagingChannel): Promise<void> => {
       try {

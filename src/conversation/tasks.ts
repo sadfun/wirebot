@@ -5,15 +5,7 @@
  */
 import type { ProviderReference } from "../core/channel.js";
 import type { Database } from "../storage/database.js";
-import type { SessionRef } from "./session.js";
-
-/** The scheduled run a task was handed over in: its session hears how the task ended, not its chat's. */
-export interface TaskRun extends SessionRef {
-  readonly id: string;
-  readonly name: string;
-  /** Its session was its own, not the chat's: once it is the chat's, the person has continued the run. */
-  readonly apart: boolean;
-}
+import type { RunSession } from "./turns.js";
 
 export interface Task {
   readonly id: string;
@@ -32,7 +24,8 @@ export interface Task {
     readonly personChat: string;
     readonly target?: ProviderReference | undefined;
     readonly owner: ProviderReference;
-    readonly run?: TaskRun | undefined;
+    /** The scheduled run it was handed over in: its session hears how the task ended, not its chat's. */
+    readonly run?: RunSession | undefined;
     /** Nobody can be asked there: a scheduled run, or a task of one. */
     readonly unattended: boolean;
   };

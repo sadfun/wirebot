@@ -128,16 +128,16 @@ export class Schedules {
 
   /** Change what is given and leave the rest; with `expectedRevision`, only if nobody else did since. */
   public update(id: string, changes: ScheduleChanges, expectedRevision?: number): ManagedSchedule {
-    const updated = this.#store.updateAutomation(id, (current) => {
-      if (expectedRevision !== undefined && current.revision !== expectedRevision) {
-        throw new BridgeError(
-          "This schedule changed since you opened it. Refresh and try again.",
-          "CONFLICT",
-        );
-      }
-      return changed(current, changes, new Date());
-    });
-    if (updated === undefined) throw notFound();
+    const current = this.#store.getAutomation(id);
+    if (current === undefined) throw notFound();
+    if (expectedRevision !== undefined && current.revision !== expectedRevision) {
+      throw new BridgeError(
+        "This schedule changed since you opened it. Refresh and try again.",
+        "CONFLICT",
+      );
+    }
+    const updated = changed(current, changes, new Date());
+    this.#store.keep(updated);
     return this.described(updated);
   }
 

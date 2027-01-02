@@ -34,7 +34,7 @@ import type { Atomic } from "../storage/database.js";
 import type { VoiceTranscriber } from "../transcription/service.js";
 import { changedInstructions } from "./context.js";
 import { handedHistory } from "./history.js";
-import type { Invocation } from "./invocation.js";
+import type { Invocation, ScheduledRunName } from "./invocation.js";
 import { isInlineImage, messageText, promptBlocks, type Said, withTranscripts } from "./prompt.js";
 import type { Ending, FinishedReply } from "./reply.js";
 import {
@@ -91,7 +91,7 @@ export interface OnRecord {
    * Writes something with them, once a restart would bring them again. False
    * when they are not to be sent: what they are of was stopped while they waited.
    */
-  readonly kept?: (() => boolean) | undefined;
+  readonly kept?: ((session: LiveSession) => boolean) | undefined;
   /** The waiting turn that they are of: they go only to the agent it is with, unless it was stopped. */
   readonly goesOn?: WaitingTurn | undefined;
 }
@@ -103,23 +103,21 @@ interface Prompt extends OnRecord {
   readonly briefed: Briefed | undefined;
 }
 
-export interface ScheduledTurn {
-  readonly conversationKey: string;
-  readonly connector: string;
-  readonly prompt: string;
+/** Words for a scheduled run's session, which begin a turn there. */
+export interface RunWords extends OnRecord {
+  /** The schedule's chat. */
+  readonly chat: ChatRequest;
+  readonly said: Incoming;
+  readonly invocation: Invocation & { readonly run: ScheduledRunName };
+  /** Ends the turn: a stop of the chat. */
+  readonly signal: AbortSignal;
+}
+
+export interface ScheduledRun extends RunWords {
+  /** The session a heartbeat continues; a cron run starts a new one. */
+  readonly session: SessionRef | undefined;
   /** A new session's title. */
   readonly title: string;
-  /** The session a heartbeat continues, or a run that a restart cut short; a cron run starts a new one. */
-  readonly session: SessionRef | undefined;
-  readonly invocation: Invocation;
-  readonly model?: string | undefined;
-  readonly effort?: string | undefined;
-  /** The turn of a run that a restart cut short. */
-  readonly goesOn: WaitingTurn | undefined;
-  /** The lease's signal: a stop of the chat ends the run. */
-  readonly signal: AbortSignal;
-  /** Keeps the run's session, with what is sent to it: it can be continued however it ends. */
-  started(session: SessionRef): void;
 }
 
 /** How a scheduled run's turn finished, and who wrote it, as its chat's record keeps it. */
@@ -187,6 +185,11 @@ function turnIn(
   const key = turnKey(owner, chat, agent, invocation);
   const own = run === undefined ? {} : { run: { ...run, ...ref } };
   return { key, agent, chat, connector, owner, target, ...own };
+}
+
+/** A session's for a scheduled run: nobody can be asked in one of its own. */
+function runRequest({ chat, invocation }: RunWords): ChatRequest {
+  return { ...chat, unattended: invocation.run.apart };
 }
 
 /** Taken as the turn ends: a heartbeat's session gets its own model back after. */
@@ -319,6 +322,11 @@ export class Conversations {
   /** Whether Wirebot is shutting down: what ends now was cut short, and goes on after it. */
   public get isStopping(): boolean {
     return this.#stopping;
+  }
+
+  /** Whether the shutdown ended a scheduled run, and not a stop of its chat (`signal`): the next start goes on with it. */
+  public hasCutShort(signal: AbortSignal): boolean {
+    return this.#stopping && !signal.aborted;
   }
 
   public defaultAgent(): string {
@@ -608,41 +616,66 @@ export class Conversations {
     };
   }
 
-  /** Work a scheduled run; resolves with how it finished, for its answer to be posted. */
-  public async runScheduled(turn: ScheduledTurn): Promise<RunAnswer> {
-    const request: OpenRequest = {
-      conversationKey: turn.conversationKey,
-      connector: turn.connector,
-      ...(turn.invocation.run?.apart === true ? { unattended: true } : {}),
-    };
-    const options = { model: turn.model, thought_level: turn.effort };
-    if (turn.session === undefined) {
-      const agent = this.current(turn.conversationKey)?.agent ?? this.defaultAgent();
-      return await this.runIn(await this.#sessions.create(agent, { ...request, options }), turn);
-    }
-    const ref = turn.session;
-    const session = await this.#sessions.resume(ref, request);
-    if (turn.model === undefined && turn.effort === undefined) {
-      return await this.runIn(session, turn);
-    }
-    // A heartbeat's model and effort are its run's: the session it revisits gets
-    // its own back, which stay on record meanwhile.
-    session.lent = true;
+  /** Work a scheduled run in the lane taken for it; resolves with how it finished, for its answer to be posted. */
+  public async runScheduled({ session: ref, title, ...words }: ScheduledRun): Promise<RunAnswer> {
+    const { chat, invocation } = words;
+    const request = { ...runRequest(words), options: invocation.run.options ?? {} };
+    const agent = this.current(chat.conversationKey)?.agent ?? this.defaultAgent();
+    const session = await (ref === undefined
+      ? this.#sessions.create(agent, request)
+      : this.#sessions.resume(ref, request));
     try {
-      await this.#sessions.applyOptions(session, options);
-      return await this.runIn(session, turn);
-    } finally {
-      // A turn that failed let the session go, so it is opened again to take them.
-      await this.#sessions
-        .resume(ref, request)
-        .then(async (again) => await this.#sessions.takeOptions(again, ref))
-        .catch((error: unknown) => {
-          this.#logger.warn("Could not give a session its options back after a scheduled run", {
-            error,
-          });
-        });
-      session.lent = false;
+      await this.#sessions.title(session, title);
+      const told = await this.tellIn(session, words);
+      if (told?.answer !== undefined) return told.answer;
+      // The agent may have started work of its own, which would take the prompt in and answer someone else.
+      throw told === undefined ? new BridgeError("The session was busy.") : runStopped();
+    } catch (error) {
+      // Nothing was said: a cron run's new session is not kept.
+      if (ref === undefined && session.unused) await this.#sessions.discard(session);
+      throw error;
     }
+  }
+
+  /**
+   * Words in a scheduled run's session, and how the turn they begin ends;
+   * undefined while the session works, or is let go. A heartbeat's model and
+   * effort are its schedule's: the chat's session gets its own back after,
+   * which stay on record meanwhile.
+   */
+  private async tellIn(session: LiveSession, words: RunWords): Promise<RunTold | undefined> {
+    const { said, invocation, signal, kept, goesOn } = words;
+    const { apart, options = {} } = invocation.run;
+    const isFree = (): boolean => !session.busy && this.#sessions.keeps(session);
+    if (!isFree()) return undefined;
+    const isLent = !apart && Object.values(options).some((value) => value !== undefined);
+    session.lent = isLent;
+    try {
+      if (isLent) await this.#sessions.applyOptions(session, options);
+      const prompt = await this.promptOf(session, said);
+      if (signal.aborted || this.#stopping) return { taken: false };
+      if (!isFree()) return undefined;
+      const sent = await this.dispatch(session, { ...prompt, kept, goesOn }, invocation);
+      const taken = await sent.taken;
+      // Nobody watches it work: its last message is posted once it is done, or why it is not.
+      const reply = await sent.view?.result;
+      return { taken, answer: reply && answerOf(session, reply) };
+    } finally {
+      if (isLent) await this.giveBack(session, words);
+    }
+  }
+
+  /** A turn that failed let the session go, so it is opened again to take its own options. */
+  private async giveBack(session: LiveSession, words: RunWords): Promise<void> {
+    try {
+      const again = await this.#sessions.resume(session.ref, runRequest(words));
+      await this.#sessions.takeOptions(again, session.ref);
+    } catch (error) {
+      this.#logger.warn("Could not give a session its options back after a scheduled run", {
+        error,
+      });
+    }
+    session.lent = false;
   }
 
   /** Cut every scheduled run short, and keep new ones from starting, for shutdown. */
@@ -733,36 +766,23 @@ export class Conversations {
    * The same for a session that may not be the chat's: a scheduled run's. It
    * gets the words once it is idle, in a turn that holds its lane to the end,
    * so that nothing joins work nobody watches, and whose end is the run's to
-   * post. `signal` is that of the caller's `sideWork`, kept until it has
+   * post. The signal is that of the caller's `sideWork`, kept until it has
    * posted the end, so that a stop of the chat ends both.
    */
-  public async tellRun(
-    ref: SessionRef,
-    request: ChatRequest,
-    said: Incoming,
-    invocation: Invocation,
-    signal: AbortSignal,
-    onRecord: OnRecord,
-  ): Promise<RunTold> {
-    const key = request.conversationKey;
+  public async tellRun(ref: SessionRef, words: RunWords): Promise<RunTold> {
+    const key = words.chat.conversationKey;
     for (;;) {
       if (this.#restart !== undefined) await this.#restart;
       // A heartbeat holds its chat's lane, whichever session the chat is in by now.
-      const isChats = invocation.run?.apart === false || this.isCurrent(key, ref);
+      const isChats = !words.invocation.run.apart || this.isCurrent(key, ref);
       const lane = isChats ? key : sessionKey(ref);
       const { told, behind } = await this.#lanes.run(lane, async () => {
-        const session = await this.#sessions.resume(ref, request);
-        const prompt = await this.promptOf(session, said);
-        if (signal.aborted || this.#stopping) return { told: { taken: false } };
-        // Let go meanwhile, as when the person moves the chat to it: once more.
-        if (session.busy || !this.#sessions.keeps(session)) return { behind: session };
-        const sent = await this.dispatch(session, { ...prompt, ...onRecord }, invocation);
-        const taken = await sent.taken;
-        const reply = await sent.view?.result;
-        return { told: { taken, answer: reply && answerOf(session, reply) } };
+        const session = await this.#sessions.resume(ref, runRequest(words));
+        return { told: await this.tellIn(session, words), behind: session };
       });
-      if (behind === undefined) return told;
-      // Outside the lane, where the person's messages still reach the work.
+      if (told !== undefined) return told;
+      // Outside the lane, where the person's messages still reach the work. Let go
+      // meanwhile, as when the person moves the chat to it, it is looked up again.
       await behind.idle();
     }
   }
@@ -793,31 +813,6 @@ export class Conversations {
       await sleep(drainingMs);
     }
     await this.#agents.restart();
-  }
-
-  private async runIn(session: LiveSession, turn: ScheduledTurn): Promise<RunAnswer> {
-    await this.#sessions.title(session, turn.title);
-    const prompt = await this.promptOf(session, { role: "wirebot", text: turn.prompt });
-    // On record before the agent hears of it: whatever it may have done, no restart begins it anew.
-    const kept = (): boolean => {
-      turn.started(session.ref);
-      return true;
-    };
-    const { goesOn, invocation } = turn;
-    // The agent may have started work of its own, which would take the prompt in and answer someone else.
-    if (session.busy) throw new BridgeError("The session was busy.");
-    const isOver = turn.signal.aborted || this.#stopping;
-    const sent = isOver
-      ? undefined
-      : await this.dispatch(session, { ...prompt, kept, goesOn }, invocation);
-    if (sent?.view === undefined) {
-      // Nothing was said: a cron run's new session is not kept.
-      if (turn.session === undefined) await this.#sessions.discard(session);
-      throw runStopped();
-    }
-    await sent.taken;
-    // Nobody watches it work: its last message is posted once it is done, or why it is not.
-    return answerOf(session, await sent.view.result);
   }
 
   /** Stop what the chat's sessions do, for someone: from now on none of it goes on after a restart. */
@@ -1045,7 +1040,7 @@ export class Conversations {
   private underWay(session: LiveSession, prompt: Prompt, invocation: Invocation): boolean {
     const turn = turnIn(session.origin, session.ref, invocation);
     return this.#storage.transaction(() => {
-      if (prompt.kept?.() === false) return false;
+      if (prompt.kept?.(session) === false) return false;
       if (turn === undefined) return true;
       if (prompt.goesOn !== undefined) return this.#turns.goesOn(prompt.goesOn);
       this.#turns.sent(turn, prompt.said.text);

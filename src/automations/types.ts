@@ -57,7 +57,7 @@ export interface AutomationRun {
   readonly id: string;
   readonly automationId: string;
   readonly scheduledFor: string;
-  readonly status: "running" | "succeeded" | "failed" | "interrupted";
+  readonly status: "running" | "succeeded" | "failed";
   readonly startedAt: string;
   readonly finishedAt: string | null;
   readonly threadId: string | null;

@@ -6,7 +6,11 @@
  */
 import type { ProviderReference } from "../core/channel.js";
 import type { Database } from "../storage/database.js";
+import type { ScheduledRunName } from "./invocation.js";
 import type { SessionRef } from "./session.js";
+
+/** A scheduled run and the session it works in, which may not be its chat's. */
+export type RunSession = ScheduledRunName & SessionRef;
 
 export interface Turn {
   /** `turnOf` the person, the run's id, or one of its own. */
@@ -18,8 +22,8 @@ export interface Turn {
   readonly target: ProviderReference;
   /** Whom it was with, and alone goes on with it. */
   readonly agent: string;
-  /** The scheduled run whose turn it is, and its session, which may not be the chat's. */
-  readonly run?: (SessionRef & { id: string; name: string; apart: boolean }) | undefined;
+  /** The scheduled run whose turn it is. */
+  readonly run?: RunSession | undefined;
   /** What was sent to it: its agent may not have it all. */
   readonly words: readonly string[];
   /** How many restarts in a row have cut it short. */
@@ -36,6 +40,9 @@ export interface WaitingTurn extends Turn {
 
 /** A turn that restarts cut short this often in a row does not go on: it may be what stops Wirebot. */
 export const restartLimit = 3;
+
+/** Why such a one, a task's or a scheduled run's, did not get to its end. */
+export const cutByRestart = "Wirebot restarted before it was done.";
 
 const goOn =
   "[Wirebot] Wirebot restarted and cut your turn short: go on where you left off. A command or other action you had started may have finished or may still be running, so before you repeat one that changes state, confirm that it did not. If you were done already, only give your last message again. This is what you were sent for that turn, some of which may not have reached you:";
@@ -120,6 +127,11 @@ export class Turns {
   /** A turn has ended; false when it had before. One that waits still goes on: a message came before it. */
   public end(key: string): boolean {
     return this.#database.run("delete from turns where key = $key and state = 'working'", { key });
+  }
+
+  /** A turn is over, whether it works or still waits: one of a run's, which no other is beside. */
+  public close(key: string): void {
+    this.#database.run("delete from turns where key = $key", { key });
   }
 
   /** Someone stopped all turns of a chat; false when there were none. */
