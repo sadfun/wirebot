@@ -36,6 +36,15 @@ export class AutomationStore {
         this.keep({ ...automation, nextRunAt: run.scheduledFor });
       });
     }
+    // Nor was the model and effort of one under way with its turn.
+    database.run(
+      `update turns set turn = json_set(turn, '$.run.options', json_patch('{}', json_object(
+         'model', schedules.schedule ->> 'model',
+         'thought_level', schedules.schedule ->> 'reasoningEffort'
+       )))
+       from runs join schedules on schedules.id = runs.schedule
+       where runs.id = turn ->> '$.run.id' and turn -> '$.run.options' is null`,
+    );
   }
 
   public getAutomation(id: string): AutomationDefinition | undefined {
