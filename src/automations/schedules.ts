@@ -9,6 +9,7 @@ import { parseSessionKey } from "../conversation/session.js";
 import { type ProviderReference, sameReference } from "../core/channel.js";
 import type { Chats } from "../core/chats.js";
 import { localTimeZone } from "../shared/environment.js";
+import { BridgeError } from "../shared/errors.js";
 import { inOrder } from "./listing.js";
 import type { ScheduleChanges, ScheduleInput, ScheduleTimes } from "./operations.js";
 import { nextRun } from "./recurrence.js";
@@ -46,16 +47,6 @@ export type ManagedSchedule = {
   | { readonly rrule: string; readonly start_at: string; readonly run_at?: never }
   | { readonly run_at: string; readonly rrule?: never; readonly start_at?: never }
 );
-
-export class ScheduleError extends Error {
-  public override readonly name = "ScheduleError";
-  public readonly code: "conflict" | "invalid" | "not_found";
-
-  public constructor(code: ScheduleError["code"], message: string) {
-    super(message);
-    this.code = code;
-  }
-}
 
 /** Whose a new schedule is, and where it speaks. */
 export interface ScheduleBinding {
@@ -104,9 +95,9 @@ export class Schedules {
       .listAutomations()
       .filter((automation) => sameReference(automation.conversation, conversation));
     if (inChat.length >= maximumPerChat) {
-      throw new ScheduleError(
-        "invalid",
+      throw new BridgeError(
         `This chat already has ${maximumPerChat} schedules. Delete those that are over or no longer wanted first.`,
+        "INVALID",
       );
     }
 
@@ -140,9 +131,9 @@ export class Schedules {
   public update(id: string, changes: ScheduleChanges, expectedRevision?: number): ManagedSchedule {
     const updated = this.#store.updateAutomation(id, (current) => {
       if (expectedRevision !== undefined && current.revision !== expectedRevision) {
-        throw new ScheduleError(
-          "conflict",
+        throw new BridgeError(
           "This schedule changed since you opened it. Refresh and try again.",
+          "CONFLICT",
         );
       }
       return changed(current, changes, new Date());
@@ -163,7 +154,7 @@ export class Schedules {
   ): Promise<Readonly<{ automationName: string; changed: boolean }>> {
     const found = this.#store.findRun(runId);
     if (found === undefined || !sameReference(found.automation.conversation, conversation)) {
-      throw new ScheduleError("not_found", "This scheduled run is not on record any more.");
+      throw new BridgeError("This scheduled run is not on record any more.", "NOT_FOUND");
     }
     const { run, automation } = found;
     if (run.threadId === null) throw new Error("The scheduled run has no session to continue.");
@@ -289,10 +280,10 @@ function attemptId(owner: ProviderReference, attempt: string): string {
   return `auto_${hash.digest("hex").slice(0, 32)}`;
 }
 
-function invalid(message: string): ScheduleError {
-  return new ScheduleError("invalid", message);
+function invalid(message: string): BridgeError {
+  return new BridgeError(message, "INVALID");
 }
 
-function notFound(): ScheduleError {
-  return new ScheduleError("not_found", "Schedule not found");
+function notFound(): BridgeError {
+  return new BridgeError("Schedule not found", "NOT_FOUND");
 }

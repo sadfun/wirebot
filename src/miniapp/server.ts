@@ -3,10 +3,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ZodError, z } from "zod";
-import { SkillBrowserError } from "../agents/skill-browser.js";
 import { webCreateSchema, webUpdateSchema } from "../automations/operations.js";
-import { RecurrenceError } from "../automations/rule.js";
-import { ScheduleError, type Schedules } from "../automations/schedules.js";
+import type { Schedules } from "../automations/schedules.js";
 import type { TelegramPlace } from "../channels/telegram/place.js";
 import {
   telegramConversationKey,
@@ -38,10 +36,15 @@ const staticAssets = new Map<string, StaticAsset>([
   ["/miniapp/app.js", ["app.js", "text/javascript; charset=utf-8"]],
   ["/miniapp/app.css", ["app.css", "text/css; charset=utf-8"]],
 ]);
-const scheduleErrorStatus: Readonly<Record<ScheduleError["code"], number>> = {
-  invalid: 400,
-  not_found: 404,
-  conflict: 409,
+/** The status of an error by its code. Any other is an agent's refusal or failure, 422: its own words say why. */
+const errorStatus: Readonly<Record<string, number>> = {
+  INVALID: 400,
+  MINIAPP_UNAUTHORIZED: 401,
+  MINIAPP_FORBIDDEN: 403,
+  NOT_FOUND: 404,
+  CONFLICT: 409,
+  TOO_LARGE: 413,
+  WRONG_TYPE: 415,
 };
 /** Browser deep links: a tab, optionally with a Settings page, skill name, or schedule id. */
 const appRoutePattern =
@@ -242,7 +245,7 @@ export class MiniAppServer {
       if (request.method === "GET") {
         const skill = url.searchParams.get("skill");
         if (skill === null || skill.length === 0) {
-          throw new HttpError(400, "A skill name is required.");
+          throw new BridgeError("A skill name is required.", "INVALID");
         }
         const path = url.searchParams.get("path") ?? "";
         this.sendJson(response, 200, await controller.skillResource(skill, path));
@@ -413,20 +416,20 @@ export class MiniAppServer {
   private async readJson(request: IncomingMessage): Promise<unknown> {
     const contentType = request.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
     if (contentType !== "application/json") {
-      throw new HttpError(415, "Content-Type must be application/json");
+      throw new BridgeError("Content-Type must be application/json", "WRONG_TYPE");
     }
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of request) {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
       size += buffer.byteLength;
-      if (size > MAX_REQUEST_BYTES) throw new HttpError(413, "Request body is too large");
+      if (size > MAX_REQUEST_BYTES) throw new BridgeError("Request body is too large", "TOO_LARGE");
       chunks.push(buffer);
     }
     try {
       return JSON.parse(Buffer.concat(chunks).toString("utf8"));
     } catch {
-      throw new HttpError(400, "Invalid JSON body");
+      throw new BridgeError("Invalid JSON body", "INVALID");
     }
   }
 
@@ -476,48 +479,19 @@ export class MiniAppServer {
   }
 
   private handleError(response: ServerResponse, error: unknown): void {
-    if (error instanceof HttpError) {
-      this.sendError(response, error.status, error.message);
-      return;
-    }
-    if (error instanceof SkillBrowserError) {
-      this.sendError(response, error.code === "not_found" ? 404 : 413, error.message);
-      return;
-    }
     if (error instanceof ZodError) {
-      this.sendJson(response, 400, {
-        error: "Invalid request",
-        issues: normalizeZodIssues(error),
-      });
+      const issues = normalizeZodIssues(error);
+      this.sendJson(response, 400, { error: "Invalid request", issues });
       return;
     }
-    if (error instanceof RecurrenceError) {
-      this.sendError(response, 400, error.message);
+    if (!(error instanceof BridgeError)) {
+      this.sendError(response, 500, "Internal server error");
       return;
     }
-    if (error instanceof ScheduleError) {
-      this.sendError(response, scheduleErrorStatus[error.code], error.message);
-      return;
-    }
-    if (error instanceof BridgeError) {
-      if (error.code === "MINIAPP_UNAUTHORIZED") {
-        response.setHeader("WWW-Authenticate", "tma");
-        this.sendJson(response, 401, { error: error.message, code: error.code });
-        return;
-      }
-      if (error.code === "MINIAPP_FORBIDDEN") {
-        this.sendJson(response, 403, { error: error.message, code: error.code });
-        return;
-      }
-      if (error.code === "SKILL_NOT_FOUND") {
-        this.sendError(response, 404, error.message);
-        return;
-      }
-      // The agent refused a value or failed; its own words say why.
-      this.sendError(response, 422, error.message);
-      return;
-    }
-    this.sendError(response, 500, "Internal server error");
+    const { message, code = "" } = error;
+    const status = errorStatus[code] ?? 422;
+    if (status === 401) response.setHeader("WWW-Authenticate", "tma");
+    this.sendJson(response, status, { error: message, code });
   }
 }
 
@@ -538,13 +512,13 @@ function telegramScheduleScope(userId: number): AppPrincipal {
 function scheduleIdFromPath(pathname: string): string {
   const encoded = pathname.slice("/api/schedules/".length);
   if (encoded.length === 0 || encoded.includes("/")) {
-    throw new HttpError(404, "Schedule not found");
+    throw new BridgeError("Schedule not found", "NOT_FOUND");
   }
   let decoded: string;
   try {
     decoded = decodeURIComponent(encoded);
   } catch {
-    throw new HttpError(400, "Invalid schedule ID");
+    throw new BridgeError("Invalid schedule ID", "INVALID");
   }
   return z.string().trim().min(1).max(256).parse(decoded);
 }
@@ -560,14 +534,4 @@ function normalizeZodIssues(error: ZodError): ValidationIssue[] {
     path: issue.path.map((segment) => String(segment)).join("."),
     message: issue.message,
   }));
-}
-
-class HttpError extends Error {
-  public readonly status: number;
-
-  public constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-    this.name = "HttpError";
-  }
 }

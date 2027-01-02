@@ -1,5 +1,6 @@
 import { type FileHandle, readdir, realpath, stat } from "node:fs/promises";
 import { extname, relative, resolve } from "node:path";
+import { BridgeError } from "../shared/errors.js";
 import { isPathWithin, openWithin } from "../shared/fs.js";
 
 const MAX_SKILL_FILE_BYTES = 2 * 1_024 * 1_024;
@@ -29,16 +30,6 @@ export interface SkillFile {
 
 export type SkillResource = SkillDirectory | SkillFile;
 
-export class SkillBrowserError extends Error {
-  public readonly code: "not_found" | "too_large";
-
-  public constructor(message: string, code: "not_found" | "too_large", options?: ErrorOptions) {
-    super(message, options);
-    this.name = "SkillBrowserError";
-    this.code = code;
-  }
-}
-
 /** Read a file or folder of a skill, whose own folder is given by its true path. */
 export async function readSkillResource(
   root: string,
@@ -50,7 +41,7 @@ export async function readSkillResource(
     async (handle, real) => await readOpened(root, handle, real, requestedPath),
   );
   if (resource === undefined) {
-    throw new SkillBrowserError("The requested skill file was not found.", "not_found");
+    throw new BridgeError("The requested skill file was not found.", "NOT_FOUND");
   }
   return resource;
 }
@@ -64,12 +55,12 @@ async function readOpened(
   const details = await handle.stat();
   if (details.isDirectory()) return await readDirectory(root, real, requestedPath);
   if (!details.isFile()) {
-    throw new SkillBrowserError("The requested skill resource is unavailable.", "not_found");
+    throw new BridgeError("The requested skill resource is unavailable.", "NOT_FOUND");
   }
   if (details.size > MAX_SKILL_FILE_BYTES) {
-    throw new SkillBrowserError(
+    throw new BridgeError(
       `This file is larger than the ${MAX_SKILL_FILE_BYTES / 1_024 / 1_024} MB preview limit.`,
-      "too_large",
+      "TOO_LARGE",
     );
   }
 
@@ -93,9 +84,9 @@ async function readDirectory(
 ): Promise<SkillDirectory> {
   const children = await readdir(directory, { withFileTypes: true });
   if (children.length > MAX_DIRECTORY_ENTRIES) {
-    throw new SkillBrowserError(
+    throw new BridgeError(
       `This directory has more than ${MAX_DIRECTORY_ENTRIES} entries and cannot be previewed.`,
-      "too_large",
+      "TOO_LARGE",
     );
   }
   const entries = (

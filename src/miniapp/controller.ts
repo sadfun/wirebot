@@ -125,7 +125,7 @@ export class MiniAppController {
 
   public async skillResource(name: string, path: string): Promise<SkillResource> {
     const skill = (await this.skills()).find((candidate) => candidate.name === name);
-    if (skill === undefined) throw new BridgeError("That skill was not found.", "SKILL_NOT_FOUND");
+    if (skill === undefined) throw new BridgeError("That skill was not found.", "NOT_FOUND");
     return await readSkillResource(skill.folder, path);
   }
 

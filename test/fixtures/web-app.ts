@@ -2,11 +2,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ZodError } from "zod";
-import { ScheduleError } from "../../src/automations/schedules.js";
 import type { AccessController } from "../../src/miniapp/access.js";
 import { type AppPrincipal, BrowserAuth } from "../../src/miniapp/browser-auth.js";
 import type { MiniAppController, SettingsView } from "../../src/miniapp/controller.js";
 import { MiniAppServer, type MiniAppServerOptions } from "../../src/miniapp/server.js";
+import { BridgeError } from "../../src/shared/errors.js";
 import { Logger } from "../../src/shared/logger.js";
 
 export const testPrincipal: AppPrincipal = {
@@ -140,13 +140,13 @@ export async function startTestApp(assetDirectory?: string, includeTelegram = fa
       list: () => [],
       create: (_input, binding) => {
         scheduleBindings.push(binding);
-        throw new ScheduleError("invalid", "Captured binding");
+        throw new BridgeError("Captured binding", "INVALID");
       },
       update: () => {
-        throw new ScheduleError("not_found", "Schedule not found");
+        throw new BridgeError("Schedule not found", "NOT_FOUND");
       },
       delete: () => {
-        throw new ScheduleError("not_found", "Schedule not found");
+        throw new BridgeError("Schedule not found", "NOT_FOUND");
       },
     },
     logger: new Logger("error"),
