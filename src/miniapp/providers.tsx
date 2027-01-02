@@ -11,11 +11,11 @@ import { call } from "./api.js";
 import type { AgentView } from "./controller.js";
 import { useAppData } from "./data.js";
 import { ConfirmDialog } from "./dialogs.js";
-import { messageOf } from "./shared.js";
-import { notifyHaptic } from "./telegram.js";
+import { useAction } from "./shared.js";
 import {
   Avatar,
   CommandChip,
+  Failure,
   Group,
   Hint,
   IconTile,
@@ -66,54 +66,42 @@ export function ProvidersPage({ agents }: { readonly agents: readonly AgentView[
   );
 }
 
-type Restart =
-  | { readonly state: "idle" }
-  | { readonly state: "confirming" }
-  | { readonly state: "restarting" }
-  | { readonly state: "done" }
-  | { readonly state: "failed"; readonly error: string };
-
 function RestartAgents(): ReactElement {
-  const [restart, setRestart] = useState<Restart>({ state: "idle" });
-  const run = async (): Promise<void> => {
-    setRestart({ state: "restarting" });
-    try {
-      await call("restartAgents");
-      setRestart({ state: "done" });
-      notifyHaptic("success");
-    } catch (error) {
-      setRestart({ state: "failed", error: messageOf(error) });
-      notifyHaptic("error");
-    }
-  };
-  const restarting = restart.state === "restarting";
+  const [step, setStep] = useState<"confirming" | "done">();
+  const { busy, error, run, clear } = useAction(async () => {
+    setStep(undefined);
+    await call("restartAgents");
+    setStep("done");
+  });
   return (
     <section className="section">
       <SectionLabel>Restart</SectionLabel>
-      {restart.state === "done" ? (
+      {step === "done" ? (
         <Notice tone="success">The providers restart as soon as their running turns finish.</Notice>
       ) : undefined}
-      {restart.state === "failed" ? <Notice tone="error">{restart.error}</Notice> : undefined}
+      <Failure error={error} />
       <Group>
         <RowButton
           tone="primary"
           before={<IconTile icon={RotateCw} tone="blue" />}
           label="Restart providers"
-          after={restarting ? <Spinner /> : undefined}
-          disabled={restarting}
-          onClick={() => setRestart({ state: "confirming" })}
+          after={busy ? <Spinner /> : undefined}
+          disabled={busy}
+          onClick={() => {
+            clear();
+            setStep("confirming");
+          }}
         />
       </Group>
       <Hint>Open chats load new and changed skills when their provider restarts.</Hint>
-      {restart.state === "confirming" ? (
+      {step === "confirming" ? (
         <ConfirmDialog
           title="Restart the providers?"
           description="Each provider restarts once its running turns finish, so nothing running is cut off."
-          error={undefined}
           busy={false}
           variant="primary"
           confirmLabel="Restart"
-          onCancel={() => setRestart({ state: "idle" })}
+          onCancel={() => setStep(undefined)}
           onConfirm={() => void run()}
         />
       ) : undefined}

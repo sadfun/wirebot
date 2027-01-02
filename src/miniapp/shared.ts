@@ -1,5 +1,6 @@
 /** Small helpers shared by the Mini App screens. */
 import { useEffect, useState } from "react";
+import { notifyHaptic } from "./telegram.js";
 
 export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
@@ -11,7 +12,7 @@ export function isDefined<Value>(value: Value | undefined): value is Value {
 
 export interface AsyncState<Value> {
   readonly value?: Value | undefined;
-  readonly error?: string | undefined;
+  readonly error?: unknown;
 }
 
 /**
@@ -33,7 +34,7 @@ export function useAsync<Value>(
         if (active) setState({ value });
       })
       .catch((error: unknown) => {
-        if (active) setState({ error: messageOf(error) });
+        if (active) setState({ error });
       });
     return () => {
       active = false;
@@ -71,7 +72,7 @@ export function useResource<Value>(ask: () => Promise<Value>): Resource<Value> {
         if (newest === own) update(() => value);
         return value;
       } catch (error) {
-        if (newest === own) setState((current) => ({ ...current, error: messageOf(error) }));
+        if (newest === own) setState((current) => ({ ...current, error }));
         return undefined;
       }
     };
@@ -87,4 +88,37 @@ export function usePolled({ load }: Pick<Resource<unknown>, "load">): void {
     const timer = window.setInterval(() => void load(), 60_000);
     return () => window.clearInterval(timer);
   }, [load]);
+}
+
+export interface Action<Input> {
+  readonly busy: boolean;
+  /** What is being done, such as the choice that is saved. */
+  readonly doing?: Input;
+  /** Why the last one failed, until the next begins. */
+  readonly error?: unknown;
+  readonly run: (input: Input) => Promise<void>;
+  readonly clear: () => void;
+}
+
+/** What a button or a switch has Wirebot do, one at a time. The phone buzzes at its end; a quiet one's only if it failed. */
+export function useAction<Input = void>(
+  act: (input: Input) => Promise<void>,
+  { quiet = false }: { readonly quiet?: boolean } = {},
+): Action<Input> {
+  const [state, setState] = useState<Pick<Action<Input>, "busy" | "doing" | "error">>({
+    busy: false,
+  });
+  const run = async (input: Input): Promise<void> => {
+    if (state.busy) return;
+    setState({ busy: true, doing: input });
+    try {
+      await act(input);
+      setState({ busy: false });
+      if (!quiet) notifyHaptic("success");
+    } catch (error) {
+      setState({ busy: false, error });
+      notifyHaptic("error");
+    }
+  };
+  return { ...state, run, clear: () => setState(({ error: _, ...current }) => current) };
 }

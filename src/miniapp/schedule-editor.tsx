@@ -17,14 +17,14 @@ import {
   timesProblem,
 } from "./schedule-draft.js";
 import { ScheduleFields } from "./schedule-fields.js";
-import { messageOf } from "./shared.js";
+import { useAction } from "./shared.js";
 import {
   confirmDiscardChanges,
   notifyHaptic,
   useTelegramBackButton,
   useUnsavedChanges,
 } from "./telegram.js";
-import { Button, Notice } from "./ui.js";
+import { Button, Failure, Notice } from "./ui.js";
 
 export const schedulesRoute: Route = { tab: "schedules" };
 
@@ -53,11 +53,44 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
   // Until something is written here, the schedule is shown as it is now, also when it changes in a chat.
   const [edit, setEdit] = useState<Edit>();
   const { from, initial, draft } = edit ?? editOf(existing);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string>();
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  // Times left as they were are not sent, so what the schedule waits for stays as it is.
+  const moved = from === undefined || !sameTimes(draft, initial);
+  const [problem, setProblem] = useState<string>();
   const [deleting, setDeleting] = useState(false);
   const [attempt] = useState(attemptKey);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const {
+    busy: saving,
+    error,
+    run: save,
+    clear,
+  } = useAction(async () => {
+    const values = {
+      name: draft.name.trim(),
+      prompt: draft.prompt.trim(),
+      ...(moved ? timesOf(draft) : {}),
+    };
+    try {
+      const schedule =
+        from === undefined
+          ? await call("createSchedule", { ...values, idempotency_key: attempt })
+          : await call("updateSchedule", {
+              id: from.id,
+              ...values,
+              expected_revision: from.revision,
+            });
+      // On a desktop the editor stays open, on what is saved now.
+      setEdit(undefined);
+      props.onSaved(schedule, from === undefined);
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 409) {
+        // Told that it changed since, the person may save what they wrote over it all the same.
+        const now = (await schedules.load())?.find(({ id }) => id === from?.id);
+        if (now !== undefined) setEdit({ ...editOf(now), draft });
+      }
+      throw reason;
+    }
+  });
   useUnsavedChanges(dirty);
 
   const cancel = (): void => {
@@ -73,50 +106,15 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
   useTelegramBackButton(saving || deleting ? undefined : cancel);
 
   const change = (changes: Partial<ScheduleDraft>): void => {
-    setError(undefined);
+    setProblem(undefined);
+    clear();
     setEdit({ from, initial, draft: { ...draft, ...changes } });
   };
-  const submit = async (): Promise<void> => {
-    if (saving) return;
-    // Times left as they were are not sent, so what the schedule waits for stays as it is.
-    const moved = from === undefined || !sameTimes(draft, initial);
-    const problem = taskProblem(draft) ?? (moved ? timesProblem(draft) : undefined);
-    if (problem !== undefined) {
-      setError(problem);
-      notifyHaptic("warning");
-      return;
-    }
-    setSaving(true);
-    setError(undefined);
-    try {
-      const values = {
-        name: draft.name.trim(),
-        prompt: draft.prompt.trim(),
-        ...(moved ? timesOf(draft) : {}),
-      };
-      const schedule =
-        from === undefined
-          ? await call("createSchedule", { ...values, idempotency_key: attempt })
-          : await call("updateSchedule", {
-              id: from.id,
-              ...values,
-              expected_revision: from.revision,
-            });
-      notifyHaptic("success");
-      // On a desktop the editor stays open, on what is saved now.
-      setEdit(undefined);
-      props.onSaved(schedule, from === undefined);
-    } catch (saveError) {
-      setError(messageOf(saveError));
-      notifyHaptic("error");
-      if (saveError instanceof ApiError && saveError.status === 409) {
-        // Told that it changed since, the person may save what they wrote over it all the same.
-        const now = (await schedules.load())?.find(({ id }) => id === from?.id);
-        if (now !== undefined) setEdit({ ...editOf(now), draft });
-      }
-    } finally {
-      setSaving(false);
-    }
+  const submit = (): void => {
+    const found = taskProblem(draft) ?? (moved ? timesProblem(draft) : undefined);
+    setProblem(found);
+    if (found === undefined) void save();
+    else notifyHaptic("warning");
   };
 
   const deleteDialog =
@@ -129,7 +127,8 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
     ) : undefined;
   const fields = (
     <>
-      {error === undefined ? undefined : <Notice tone="error">{error}</Notice>}
+      {problem === undefined ? undefined : <Notice tone="error">{problem}</Notice>}
+      <Failure error={error} />
       {existing === undefined || existing.reason === null ? undefined : (
         <Notice tone="warning">
           {existing.status === "paused" ? "Paused" : "Waiting"}: {existing.reason}
@@ -162,7 +161,7 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
             size="s"
             loading={saving}
             disabled={existing !== undefined && !dirty}
-            onClick={() => void submit()}
+            onClick={submit}
           >
             {existing === undefined ? "Create" : "Save"}
           </Button>
@@ -203,7 +202,7 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
           stretched
           loading={saving}
           disabled={existing !== undefined && !dirty}
-          onClick={() => void submit()}
+          onClick={submit}
         >
           {existing === undefined ? "Create schedule" : "Save changes"}
         </Button>
@@ -220,23 +219,11 @@ interface DeleteDialogProps {
 }
 
 function DeleteDialog({ schedule, onClose, onDeleted }: DeleteDialogProps): ReactElement {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const remove = async (): Promise<void> => {
-    if (busy) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      await call("deleteSchedule", { id: schedule.id });
-      notifyHaptic("success");
-      onClose();
-      onDeleted(schedule);
-    } catch (removeError) {
-      setError(messageOf(removeError));
-      setBusy(false);
-      notifyHaptic("error");
-    }
-  };
+  const { busy, error, run } = useAction(async () => {
+    await call("deleteSchedule", { id: schedule.id });
+    onClose();
+    onDeleted(schedule);
+  });
   return (
     <ConfirmDialog
       title={`Delete “${schedule.name}”?`}
@@ -247,7 +234,7 @@ function DeleteDialog({ schedule, onClose, onDeleted }: DeleteDialogProps): Reac
       onCancel={() => {
         if (!busy) onClose();
       }}
-      onConfirm={() => void remove()}
+      onConfirm={() => void run()}
     />
   );
 }

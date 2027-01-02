@@ -13,7 +13,7 @@ import {
   Plug,
   UsersRound,
 } from "lucide-react";
-import { type ReactElement, type ReactNode, useState } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { AccessPage } from "./access-page.js";
 import { call } from "./api.js";
 import type { SettingsView } from "./controller.js";
@@ -41,14 +41,14 @@ import {
   settingsPages,
   useRoute,
 } from "./route.js";
-import { messageOf } from "./shared.js";
-import { notifyHaptic, webApp } from "./telegram.js";
+import { messageOf, useAction } from "./shared.js";
+import { webApp } from "./telegram.js";
 import {
+  Failure,
   Group,
   Hint,
   IconTile,
   LoadingState,
-  Notice,
   RowLink,
   ToggleRow,
   type Tone,
@@ -169,7 +169,7 @@ function SettingsHome({
         </section>
         <section className="section">
           <Group>
-            <RemoteContextToggle icon />
+            <RemoteContextToggle />
           </Group>
         </section>
         <footer className="appFooter">
@@ -179,17 +179,15 @@ function SettingsHome({
             <button
               type="button"
               className="linkButton"
-              disabled={data.signOutBusy}
-              onClick={data.signOut}
+              disabled={data.signOut.busy}
+              onClick={() => void data.signOut.run()}
             >
               <LogOut aria-hidden="true" />
               Sign out
             </button>
           ) : undefined}
         </footer>
-        {data.signOutError === undefined ? undefined : (
-          <Notice tone="error">{data.signOutError}</Notice>
-        )}
+        <Failure error={data.signOut.error} />
       </ScreenBody>
       <TabBar route={route} />
     </Screen>
@@ -268,7 +266,7 @@ function RemotePage(): ReactElement {
   return (
     <section className="section">
       <Group>
-        <RemoteContextToggle icon />
+        <RemoteContextToggle />
       </Group>
       <Hint>
         On by default. Each new session is told that you work through a chat app, not at the machine
@@ -279,36 +277,26 @@ function RemotePage(): ReactElement {
 }
 
 /** Saves the moment it is switched; there is no draft to keep. */
-function RemoteContextToggle({ icon }: { readonly icon?: boolean }): ReactElement {
+function RemoteContextToggle(): ReactElement {
   const { settings } = useAppData();
-  const [pending, setPending] = useState<boolean>();
-  const [error, setError] = useState<string>();
-  const current = settings.value?.remoteClientContext ?? true;
-  const change = async (next: boolean): Promise<void> => {
-    if (pending !== undefined) return;
-    setPending(next);
-    setError(undefined);
-    try {
-      const view = await call("updateSettings", { remoteClientContext: next });
-      settings.update(() => view);
-      notifyHaptic("success");
-    } catch (changeError) {
-      setError(messageOf(changeError));
-      notifyHaptic("error");
-    } finally {
-      setPending(undefined);
-    }
-  };
+  const { busy, doing, error, run } = useAction(async (next: boolean) => {
+    const view = await call("updateSettings", { remoteClientContext: next });
+    settings.update(() => view);
+  });
   return (
     <ToggleRow
       id="wirebot-remote-client-context"
-      before={icon ? <PageIcon page="remote" /> : undefined}
+      before={<PageIcon page="remote" />}
       label="Remote session context"
-      detail={error ?? "Wirebot avoids host-local UI and localhost handoffs."}
+      detail={
+        error === undefined
+          ? "Wirebot avoids host-local UI and localhost handoffs."
+          : messageOf(error)
+      }
       error={error !== undefined}
-      checked={pending ?? current}
-      busy={pending !== undefined}
-      onChange={(next) => void change(next)}
+      checked={doing ?? settings.value?.remoteClientContext ?? true}
+      busy={busy}
+      onChange={(next) => void run(next)}
     />
   );
 }

@@ -28,6 +28,7 @@ import {
 } from "react";
 import { cn } from "./cn.js";
 import { providerMarks } from "./provider-marks.js";
+import { messageOf } from "./shared.js";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   readonly variant?: "primary" | "secondary" | "plain" | "destructive" | "danger";
@@ -539,6 +540,11 @@ export function Notice({ tone, children }: NoticeProps): ReactElement {
   );
 }
 
+/** Why something asked of Wirebot did not work, if it did not. */
+export function Failure({ error }: { readonly error: unknown }): ReactElement | undefined {
+  return error === undefined ? undefined : <Notice tone="error">{messageOf(error)}</Notice>;
+}
+
 interface BannerProps extends HTMLAttributes<HTMLDivElement> {
   readonly header: ReactNode;
   readonly subheader?: ReactNode;
@@ -620,7 +626,7 @@ export function LoadingState({
 }: {
   readonly header: string;
   readonly description?: string;
-  readonly error?: string | undefined;
+  readonly error?: unknown;
   readonly onRetry?: () => void;
 }): ReactElement {
   return (
@@ -630,7 +636,7 @@ export function LoadingState({
           icon={CircleAlert}
           className="placeholder-error"
           header={header}
-          description={error}
+          description={messageOf(error)}
           action={
             onRetry === undefined ? undefined : (
               <Button variant="secondary" onClick={onRetry}>

@@ -16,6 +16,7 @@ import {
   useState,
 } from "react";
 import { cn } from "./cn.js";
+import { messageOf } from "./shared.js";
 import { confirmDiscardChanges, useTelegramBackButton, useUnsavedChanges } from "./telegram.js";
 import { Button, Caption } from "./ui.js";
 
@@ -48,7 +49,7 @@ interface ConfirmDialogProps {
   readonly title: string;
   readonly description: string;
   readonly facts?: readonly (readonly [label: string, value: string])[] | undefined;
-  readonly error: string | undefined;
+  readonly error?: unknown;
   readonly busy: boolean;
   readonly confirmLabel: string;
   readonly variant?: "primary" | "destructive";
@@ -90,7 +91,7 @@ export function ConfirmDialog(props: ConfirmDialogProps): ReactElement {
         )}
         {props.error === undefined ? undefined : (
           <Caption className="modal-error" role="alert">
-            {props.error}
+            {messageOf(props.error)}
           </Caption>
         )}
         <div className="modal-actions">

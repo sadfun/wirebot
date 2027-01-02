@@ -7,7 +7,7 @@ import { useRoute } from "./route.js";
 import { SchedulesTab } from "./schedules.js";
 import { SettingsTab, settingsRailPages } from "./settings.js";
 import { SkillsTab } from "./skills.js";
-import { Notice } from "./ui.js";
+import { Failure } from "./ui.js";
 import { UsageTab } from "./usage.js";
 
 export function SettingsApp({
@@ -54,13 +54,13 @@ function Shell(): ReactElement {
           schedules: activeSchedules === undefined ? undefined : `${activeSchedules} active`,
         }}
         version={settings?.wirebotVersion}
-        signOutBusy={data.signOutBusy}
-        onSignOut={data.signOut}
+        signOutBusy={data.signOut.busy}
+        onSignOut={() => void data.signOut.run()}
       />
       <div className="deskContent">
-        {data.signOutError === undefined ? undefined : (
+        {data.signOut.error === undefined ? undefined : (
           <div className="deskNotice">
-            <Notice tone="error">{data.signOutError}</Notice>
+            <Failure error={data.signOut.error} />
           </div>
         )}
         {content}

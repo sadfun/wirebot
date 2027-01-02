@@ -246,7 +246,7 @@ function useDirectoryCache(skill: string): {
         })
         .catch((error: unknown) => {
           if (skillRef.current !== skill) return;
-          setDirectories((current) => new Map(current).set(path, { error: messageOf(error) }));
+          setDirectories((current) => new Map(current).set(path, { error }));
         });
     },
     [skill],
@@ -398,7 +398,7 @@ function DirectoryList({
   readonly onFile: (path: string) => void;
 }): ReactElement {
   if (listing?.error !== undefined) {
-    return <Banner header="Couldn’t open this folder" subheader={listing.error} />;
+    return <Banner header="Couldn’t open this folder" subheader={messageOf(listing.error)} />;
   }
   if (listing?.value === undefined) {
     return (
@@ -498,7 +498,7 @@ function SkillDetailDesktop({ skill }: { readonly skill: SharedSkill }): ReactEl
         <aside className="tree" aria-label="Skill files">
           <div className="tree-label">Files</div>
           {root?.error !== undefined ? (
-            <div className="tree-note">{root.error}</div>
+            <div className="tree-note">{messageOf(root.error)}</div>
           ) : root?.value === undefined ? (
             <div className="tree-note">
               <Spinner />
@@ -571,7 +571,7 @@ function TreeLevel(props: TreeLevelProps): ReactElement {
             {open ? (
               listing?.error !== undefined ? (
                 <div className="tree-note" style={{ paddingLeft: `${20 + props.depth * 14}px` }}>
-                  {listing.error}
+                  {messageOf(listing.error)}
                 </div>
               ) : listing?.value === undefined ? (
                 <div className="tree-note" style={{ paddingLeft: `${20 + props.depth * 14}px` }}>
@@ -594,7 +594,7 @@ function TreeLevel(props: TreeLevelProps): ReactElement {
 
 function Instructions({ document }: { readonly document: AsyncState<SkillFile> }): ReactElement {
   if (document.error !== undefined) {
-    return <Banner header="Couldn’t read SKILL.md" subheader={document.error} />;
+    return <Banner header="Couldn’t read SKILL.md" subheader={messageOf(document.error)} />;
   }
   if (document.value === undefined) {
     return (
@@ -608,7 +608,7 @@ function Instructions({ document }: { readonly document: AsyncState<SkillFile> }
 
 function FilePreview({ file }: { readonly file: AsyncState<SkillFile> }): ReactNode {
   if (file.error !== undefined) {
-    return <Banner header="Couldn’t preview this file" subheader={file.error} />;
+    return <Banner header="Couldn’t preview this file" subheader={messageOf(file.error)} />;
   }
   const value = file.value;
   if (value === undefined) {

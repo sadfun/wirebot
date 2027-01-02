@@ -12,7 +12,7 @@ import type { AgentUsage } from "./controller.js";
 import { useAppData } from "./data.js";
 import { ContentHeader, PageTitle, Screen, ScreenBody, TabBar, useDesktop } from "./layout.js";
 import { useRoute } from "./route.js";
-import { isDefined, usePolled } from "./shared.js";
+import { isDefined, messageOf, usePolled } from "./shared.js";
 import { Avatar, Badge, Button, Hint, LoadingState, Placeholder } from "./ui.js";
 
 type Level = "healthy" | "medium" | "low";
@@ -68,7 +68,7 @@ export function UsageTab(): ReactElement {
           </div>
         )}
         {usage.error === undefined ? undefined : (
-          <Hint className="text-danger">{`Could not refresh: ${usage.error}`}</Hint>
+          <Hint className="text-danger">{`Could not refresh: ${messageOf(usage.error)}`}</Hint>
         )}
         <Hint>As each provider reports it, checked every minute while this page is open.</Hint>
       </>

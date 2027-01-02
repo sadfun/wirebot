@@ -22,8 +22,7 @@ import {
 } from "./layout.js";
 import { navigate, routeLink, useRoute } from "./route.js";
 import { ScheduleEditor, schedulesRoute } from "./schedule-editor.js";
-import { messageOf, usePolled } from "./shared.js";
-import { notifyHaptic } from "./telegram.js";
+import { messageOf, useAction, usePolled } from "./shared.js";
 import {
   ButtonLink,
   Group,
@@ -47,16 +46,13 @@ export function SchedulesTab(): ReactElement {
   const { value: schedules, error, load, update } = resource;
   usePolled(resource);
   const [notice, setNotice] = useState<PageNotice>();
-  const [busyId, setBusyId] = useState<string>();
   const detail = route.detail;
 
   const keep = (schedule: ManagedSchedule): void =>
     update((current) => [...without(current, schedule), schedule]);
 
-  const toggleStatus = async (schedule: ManagedSchedule): Promise<void> => {
-    if (busyId !== undefined) return;
+  const toggling = useAction(async (schedule: ManagedSchedule) => {
     const status = schedule.status === "active" ? "paused" : "active";
-    setBusyId(schedule.id);
     try {
       const updated = await call("updateSchedule", {
         id: schedule.id,
@@ -64,20 +60,17 @@ export function SchedulesTab(): ReactElement {
         status,
       });
       keep(updated);
-      notifyHaptic("success");
       setNotice({
         tone: "success",
         text: status === "active" ? `“${schedule.name}” resumed.` : `“${schedule.name}” paused.`,
       });
     } catch (reason) {
       setNotice({ tone: "error", text: messageOf(reason) });
-      notifyHaptic("error");
       // It may be another schedule by now, as the next try then finds it.
       void load();
-    } finally {
-      setBusyId(undefined);
+      throw reason;
     }
-  };
+  });
   const onSaved = (schedule: ManagedSchedule, created: boolean): void => {
     keep(schedule);
     setNotice({
@@ -161,9 +154,9 @@ export function SchedulesTab(): ReactElement {
                     key={schedule.id}
                     schedule={schedule}
                     selected={detail === schedule.id}
-                    busy={busyId === schedule.id}
+                    busy={toggling.doing?.id === schedule.id}
                     compact
-                    onToggle={() => void toggleStatus(schedule)}
+                    onToggle={() => void toggling.run(schedule)}
                   />
                 ))
               )}
@@ -259,8 +252,8 @@ export function SchedulesTab(): ReactElement {
                   key={schedule.id}
                   schedule={schedule}
                   selected={false}
-                  busy={busyId === schedule.id}
-                  onToggle={() => void toggleStatus(schedule)}
+                  busy={toggling.doing?.id === schedule.id}
+                  onToggle={() => void toggling.run(schedule)}
                 />
               ))}
             </Group>

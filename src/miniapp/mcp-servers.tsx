@@ -11,14 +11,19 @@ import { call } from "./api.js";
 import { useAppData } from "./data.js";
 import { ConfirmDialog } from "./dialogs.js";
 import { McpServerEditor } from "./mcp-editor.js";
-import { messageOf } from "./shared.js";
-import { notifyHaptic } from "./telegram.js";
+import { useAction } from "./shared.js";
 import { Group, Hint, IconTile, Notice, RowButton } from "./ui.js";
 
 /** What is open over the list: the editor (with no index for a new server) or a removal. */
 type Open =
   | { readonly kind: "edit"; readonly index: number | undefined }
   | { readonly kind: "remove"; readonly index: number };
+
+/** The list as it is to be, and what the page then says. */
+interface Change {
+  readonly mcpServers: McpServerSetting[];
+  readonly done: string;
+}
 
 export function McpServers({
   servers,
@@ -27,44 +32,29 @@ export function McpServers({
 }): ReactElement {
   const data = useAppData();
   const [open, setOpen] = useState<Open>();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>();
   const [notice, setNotice] = useState<string>();
 
+  /** Saves the whole list; the open editor or dialog closes once the server takes it. */
+  const { busy, error, run, clear } = useAction(async ({ mcpServers, done }: Change) => {
+    const view = await call("updateSettings", { mcpServers });
+    data.settings.update(() => view);
+    setNotice(done);
+    setOpen(undefined);
+  });
   const show = (next: Open | undefined): void => {
     setOpen(next);
-    setError(undefined);
-  };
-  /** Saves the whole list; the open editor or dialog closes once the server takes it. */
-  const save = async (next: McpServerSetting[], done: string): Promise<void> => {
-    setBusy(true);
-    setError(undefined);
-    try {
-      const view = await call("updateSettings", { mcpServers: next });
-      data.settings.update(() => view);
-      notifyHaptic("success");
-      setNotice(done);
-      setOpen(undefined);
-    } catch (reason) {
-      setError(reason);
-      notifyHaptic("error");
-    } finally {
-      setBusy(false);
-    }
+    clear();
   };
   const write = (index: number | undefined, server: McpServerSetting): void => {
-    const next =
+    void run(
       index === undefined
-        ? [...servers, server]
-        : servers.map((entry, position) => (position === index ? server : entry));
-    void save(next, index === undefined ? `${server.name} added.` : `${server.name} saved.`);
+        ? { mcpServers: [...servers, server], done: `${server.name} added.` }
+        : { mcpServers: servers.with(index, server), done: `${server.name} saved.` },
+    );
   };
   const remove = (index: number): void => {
     const name = servers[index]?.name ?? "The server";
-    void save(
-      servers.filter((_entry, position) => position !== index),
-      `${name} removed.`,
-    );
+    void run({ mcpServers: servers.toSpliced(index, 1), done: `${name} removed.` });
   };
 
   const editor = (index: number | undefined): ReactElement => (
@@ -125,7 +115,7 @@ export function McpServers({
         <ConfirmDialog
           title={`Remove ${servers[open.index]?.name ?? "this server"}?`}
           description="Wirebot stops getting its tools, in open chats too."
-          error={error === undefined ? undefined : messageOf(error)}
+          error={error}
           busy={busy}
           confirmLabel="Remove"
           onCancel={() => show(undefined)}

@@ -16,8 +16,7 @@ import { cn } from "./cn.js";
 import type { SettingsView } from "./controller.js";
 import { useAppData } from "./data.js";
 import { ChoiceRow } from "./picker.js";
-import { messageOf } from "./shared.js";
-import { notifyHaptic } from "./telegram.js";
+import { messageOf, useAction } from "./shared.js";
 import { Avatar, Group, Hint, Notice, SectionLabel, ToggleRow } from "./ui.js";
 
 interface AgentFields {
@@ -26,46 +25,44 @@ interface AgentFields {
   readonly fields: readonly SettingField[];
 }
 
-interface Saving {
+/** A value chosen for the field of this key. */
+interface Choice {
   readonly key: string;
-  readonly choice: string;
+  readonly value: string;
 }
 
 export function NewChatDefaults({ settings }: { readonly settings: SettingsView }): ReactElement {
   const data = useAppData();
   const modelCommand = commandText({ channel: data.provider, isPrivate: true }, "model");
-  const [saving, setSaving] = useState<Saving>();
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
   const [othersOpen, setOthersOpen] = useState(false);
   // Wirebot's own field picks the agent; every other belongs to an agent.
   const agentField = settings.fields.find((field) => field.agent === undefined);
 
-  const save = async (field: SettingField, choice: string): Promise<void> => {
-    if (saving !== undefined || choice === field.selected) return;
-    setSaving({ key: field.key, choice });
-    setErrors(({ [field.key]: _previous, ...others }) => others);
+  const saving = useAction(async (choice: Choice) => {
+    setErrors(({ [choice.key]: _previous, ...others }) => others);
     try {
-      const view = await call("setField", { key: field.key, value: choice });
+      const view = await call("setField", choice);
       data.settings.update(() => view);
-      notifyHaptic("success");
     } catch (error) {
-      setErrors((current) => ({ ...current, [field.key]: messageOf(error) }));
-      notifyHaptic("error");
-    } finally {
-      setSaving(undefined);
+      setErrors((current) => ({ ...current, [choice.key]: messageOf(error) }));
+      throw error;
     }
+  });
+  const save = ({ key, selected }: SettingField, value: string): void => {
+    if (value !== selected) void saving.run({ key, value });
   };
   const selectedOf = (field: SettingField): string | undefined =>
-    saving?.key === field.key ? saving.choice : field.selected;
+    saving.doing?.key === field.key ? saving.doing.value : field.selected;
   const control = (field: SettingField): ReactElement => (
     <SettingControl
       key={field.key}
       field={field}
       selected={selectedOf(field)}
-      busy={saving?.key === field.key}
-      disabled={saving !== undefined}
+      busy={saving.doing?.key === field.key}
+      disabled={saving.busy}
       error={errors[field.key]}
-      onChange={(choice) => void save(field, choice)}
+      onChange={(value) => save(field, value)}
     />
   );
 
@@ -92,8 +89,8 @@ export function NewChatDefaults({ settings }: { readonly settings: SettingsView 
             field={agentField}
             settings={settings}
             selected={startingId}
-            disabled={saving !== undefined}
-            onChange={(choice) => void save(agentField, choice)}
+            disabled={saving.busy}
+            onChange={(value) => save(agentField, value)}
           />
           {errors[agentField.key] === undefined ? undefined : (
             <Hint className="text-danger">{errors[agentField.key]}</Hint>
