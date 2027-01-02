@@ -1,0 +1,25 @@
+# What as-agent, apart and read-only share: the kernel's Landlock, which keeps a command and all it starts from
+# changing files, with sudo too.
+setpriv="/wirebot/boot/ld.so --library-path /wirebot/boot /wirebot/boot/setpriv --no-new-privs"
+folder=remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,make-fifo,make-block,make-sym,refer
+# What the kernel can forbid: Linux before 6.2 not truncation, and before 5.19 nothing of use: it refuses `git mv`.
+for file in write-file,truncate write-file ''; do
+  [ -n "$file" ] || continue
+  ! $setpriv --landlock-access "fs:$file,$folder" /wirebot/boot/true 2>/dev/null || break
+done
+
+# only_changing <places> <except> <command>: becomes the command, which can change only what is beneath the places.
+# A rule only gives, and gives for all that is beneath: an excepted place gets none, nor does a folder made beside
+# them later, nor a link, which an agent may have put there.
+only_changing() {
+  places=$1 except=" $2 "
+  shift 2
+  for entry in $places; do
+    case $except in *" $entry "*) continue ;; esac
+    [ -e "$entry" ] && [ ! -L "$entry" ] || continue
+    changes=$file
+    [ ! -d "$entry" ] || changes=$file,$folder
+    set -- --landlock-rule "path-beneath:$changes:$entry" "$@"
+  done
+  exec $setpriv --landlock-access "fs:$file,$folder" "$@"
+}

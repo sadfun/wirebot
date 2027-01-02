@@ -103,11 +103,11 @@ COPY --from=build /app/dist/miniapp/public /wirebot/miniapp
 COPY --from=build /app/agents /wirebot/agents
 COPY capabilities/skills /wirebot/skills
 COPY --from=boot /boot /wirebot/boot
-COPY docker/start /wirebot/boot/start
+COPY docker/start docker/landlock /wirebot/boot/
 COPY docker/as-agent docker/apart docker/read-only docker/sudo /wirebot/bin/
 RUN chmod 0755 /wirebot/bin/* /wirebot/boot/start \
     # The build runs as root; the agents' user only needs to read and execute.
-    && chmod -R a+rX /wirebot/agents /wirebot/skills /wirebot/miniapp /wirebot/seed
+    && chmod -R a+rX /wirebot/boot /wirebot/agents /wirebot/skills /wirebot/miniapp /wirebot/seed
 # Wirebot's own loader and libraries: the agents may change the system's. Where these would look
 # for more code in the system, they have a folder that does not exist, and that no agent can make:
 # files left out of Wirebot's reach would not do, since an agent may put links in their place.

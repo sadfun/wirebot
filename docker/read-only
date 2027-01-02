@@ -3,20 +3,14 @@
 # /var/tmp and /dev, with sudo neither. What starts here cannot shake it off. Wirebot starts the
 # providers of read-only chats so, each with its own home as the folder (src/agents/registry.ts).
 set -eu
-folder=$1
-shift
-
-setpriv="/wirebot/boot/ld.so --library-path /wirebot/boot /wirebot/boot/setpriv --no-new-privs"
-file=write-file,truncate
-change=remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,make-fifo,make-block,make-sym,refer
-# Linux before 6.2 cannot forbid truncation: there a file can still be emptied by its path alone.
-$setpriv --landlock-access "fs:$file" /wirebot/boot/true 2>/dev/null || file=write-file
-if ! $setpriv --landlock-access "fs:$file,$change" /wirebot/boot/true 2>/dev/null; then
+. /wirebot/boot/landlock
+if [ -z "$file" ]; then
   echo "A read-only chat needs Linux 5.19 and Docker 23, or newer." >&2
   exit 1
 fi
 
-for place in "$folder" /tmp /var/tmp /dev; do
-  set -- --landlock-rule "path-beneath:$file,$change:$place" "$@"
-done
-exec $setpriv --landlock-access "fs:$file,$change" "$@"
+# The folder is the owner's to name: it may be a link, or have spaces in its name.
+own=$1
+shift
+set -- --landlock-rule "path-beneath:$file,$folder:$own" "$@"
+only_changing "/tmp /var/tmp /dev" "" "$@"
