@@ -22,6 +22,7 @@ import type { Logger } from "../shared/logger.js";
 import { compactTruncate } from "../shared/text.js";
 import type { Atomic } from "../storage/database.js";
 import { connectorDisplayName } from "./context.js";
+import type { TaskRequest } from "./delegation-tools.js";
 import type { Invocation } from "./invocation.js";
 import { cutShort, type Ending } from "./reply.js";
 import {
@@ -62,21 +63,6 @@ import {
 const forNobody = "This work is for nobody, so it hands no task over.";
 /** How many ended tasks a list shows. */
 const listedEnded = 10;
-
-export interface TaskRequest {
-  readonly agent: string;
-  readonly task: string;
-  readonly title?: string | undefined;
-  readonly model?: string | undefined;
-  /** The mode it runs in; the person's for its agent, or the widest its giver may allow, when omitted. */
-  readonly mode?: string | undefined;
-  /** It may change no file; so it is for whoever may change none itself. */
-  readonly readOnly?: boolean | undefined;
-  /** Other options by id or category, such as `thought_level`. */
-  readonly options?: Readonly<Record<string, OptionValue>> | undefined;
-  /** The chat to open the task's own chat in, for the person to follow it there; hidden when omitted. */
-  readonly startInChat?: string | undefined;
-}
 
 /** Where a session works, for whom, and for which scheduled run. */
 type Address = Pick<Task["from"], "chat" | "connector" | "target" | "owner" | "run">;
@@ -260,13 +246,13 @@ export class Delegations {
   ): Promise<object> {
     const { agents } = this.#options;
     await this.signedIn(agents.get(request.agent), from);
-    const agent = this.takes(request.agent, from, request.readOnly);
+    const agent = this.takes(request.agent, from, request.read_only);
     const options = await this.optionsFor(from, agent, request);
     const title = compactTruncate(request.title ?? request.task.split("\n", 1)[0] ?? "", 80);
     const opened =
-      request.startInChat === undefined
+      request.start_in_chat === undefined
         ? undefined
-        : await this.openChat(from, owner, request.startInChat, `${agent.name}: ${title}`);
+        : await this.openChat(from, owner, request.start_in_chat, `${agent.name}: ${title}`);
     const task: Task = {
       id: crypto.randomUUID().slice(0, 8),
       title,
