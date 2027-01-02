@@ -68,6 +68,16 @@ export class Access {
     return this.owner === personId;
   }
 
+  /** Whether someone may use the bot: a person by themselves anywhere, or all who are in one of `places`. */
+  public letsIn(personId: string, places: readonly Subject[] = []): boolean {
+    return (
+      this.isOwner(personId) ||
+      [{ kind: "person" as const, id: personId }, ...places].some(({ kind, id }) =>
+        this.has(kind, id),
+      )
+    );
+  }
+
   public rules(): readonly AccessRule[] {
     return this.#settings.read().access[this.#messenger] ?? [];
   }

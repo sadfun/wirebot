@@ -384,12 +384,8 @@ type PersonNamed = Parameters<typeof personName>[0];
 
 /** Whether someone may use the bot in a chat: a person by themselves anywhere, or all in a group. */
 export function isLetIn(access: Access, userId: number, chatId: number | undefined): boolean {
-  const person = String(userId);
-  return (
-    access.owner === person ||
-    access.has("person", person) ||
-    (chatId !== undefined && chatId < 0 && access.has("chat", String(chatId)))
-  );
+  const isGroup = chatId !== undefined && chatId < 0;
+  return access.letsIn(String(userId), isGroup ? [{ kind: "chat", id: String(chatId) }] : []);
 }
 
 function placeAddress(

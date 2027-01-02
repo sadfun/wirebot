@@ -38,11 +38,11 @@ export function isLetIn(
   userId: string,
   { guildId, channel }: DiscordPlace,
 ): boolean {
-  if (access.owner === userId || access.has("person", userId)) return true;
-  if (guildId === null) return false;
+  if (guildId === null) return access.letsIn(userId);
   // A thread goes with its channel.
   const channelId = channel?.isThread() === true ? channel.parentId : channel?.id;
-  return access.has("server", guildId) || (!!channelId && access.has("channel", channelId));
+  const inChannel = channelId ? [{ kind: "channel", id: channelId } as const] : [];
+  return access.letsIn(userId, [{ kind: "server", id: guildId }, ...inChannel]);
 }
 
 export const threadPermissions = [

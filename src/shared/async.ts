@@ -1,3 +1,4 @@
+import { trimOldest } from "./collections.js";
 import { BridgeError } from "./errors.js";
 
 export async function withTimeout<T>(
@@ -98,5 +99,20 @@ export function kept<T>(ms: number, ask: () => Promise<T>): () => Promise<T> {
       });
     }
     return await last.answer;
+  };
+}
+
+/** `kept` for each of many things by its id, the latest `limit` of them. */
+export function keptEach<T>(
+  ms: number,
+  limit: number,
+  ask: (id: string) => Promise<T>,
+): (id: string) => Promise<T> {
+  const each = new Map<string, () => Promise<T>>();
+  return async (id) => {
+    const answer = each.get(id) ?? kept(ms, async () => await ask(id));
+    each.set(id, answer);
+    trimOldest(each, limit);
+    return await answer();
   };
 }
