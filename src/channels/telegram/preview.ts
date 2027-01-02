@@ -1,16 +1,24 @@
 /**
- * The preview of a reply in the making. A person's own chat shows drafts, which
- * Telegram drops 30 seconds after the last one or once a message comes; any
- * other chat shows that the bot is typing.
+ * A reply as it is made: its preview while the agent works, then the reply
+ * itself. A person's own chat shows drafts, which Telegram drops 30 seconds
+ * after the last one or once a message comes; any other chat shows that the bot
+ * is typing.
  */
 import { setTimeout as sleep } from "node:timers/promises";
 import { type Api, GrammyError } from "grammy";
-import type { ProgressSnapshot } from "../../core/channel.js";
+import type {
+  LostFile,
+  OutboundAttachment,
+  OutboundStream,
+  ProgressSnapshot,
+} from "../../core/channel.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { formatThinkingBlock } from "../progress.js";
 import type { DraftBudget, DraftTraffic, HeldPreview } from "./draft-traffic.js";
 import { isPersonalChat, type TelegramPlace, telegramActivityParameters } from "./place.js";
+import type { TelegramPoster } from "./poster.js";
+import type { TelegramAnswering } from "./responder.js";
 
 const draftLifeMs = 30_000;
 /** Soon enough to keep a draft on the screen. */
@@ -29,9 +37,10 @@ interface Draft {
 
 const nothingShown = { heading: "", text: "", at: -draftLifeMs };
 
-export class ReplyPreview implements HeldPreview {
+export class TelegramReplyStream implements OutboundStream, HeldPreview {
   readonly #draftId = Math.floor(Math.random() * 2_000_000_000) + 1;
   readonly #api: Api;
+  readonly #poster: TelegramPoster;
   readonly #place: TelegramPlace;
   readonly #traffic: DraftTraffic;
   readonly #budget: DraftBudget;
@@ -39,7 +48,6 @@ export class ReplyPreview implements HeldPreview {
   readonly #ended = new AbortController();
   #mode: "rich" | "plain" | "typing" | "none";
   #progress: ProgressSnapshot = { actions: [], plan: [] };
-  #text = "";
   /** There is more to show than was sent. */
   #stale = false;
   #isDrawing = false;
@@ -48,8 +56,9 @@ export class ReplyPreview implements HeldPreview {
   #leave: (() => void) | undefined;
   #typing: NodeJS.Timeout | undefined;
 
-  public constructor(api: Api, place: TelegramPlace, traffic: DraftTraffic, logger: Logger) {
+  public constructor({ api, poster, traffic, logger }: TelegramAnswering, place: TelegramPlace) {
     this.#api = api;
+    this.#poster = poster;
     this.#place = place;
     this.#traffic = traffic;
     this.#budget = traffic.budget(place.chatId);
@@ -59,34 +68,40 @@ export class ReplyPreview implements HeldPreview {
     else this.#mode = isPersonalChat(place) ? "rich" : "typing";
   }
 
-  public start(): void {
-    if (this.#leave !== undefined || this.#ended.signal.aborted) return;
-    this.#leave = this.#traffic.join(this.#place, this);
-    if (this.#mode === "typing") this.startTyping();
-    else this.draw();
-  }
-
-  public showProgress(progress: ProgressSnapshot): void {
+  /** The agent need not wait for a draft, which Telegram's limits may hold back. */
+  public show(progress: ProgressSnapshot): void {
+    if (this.#ended.signal.aborted) return;
     this.#progress = progress;
+    if (this.#leave === undefined) {
+      this.#leave = this.#traffic.join(this.#place, this);
+      if (this.#mode === "typing") this.startTyping();
+    }
     this.draw();
   }
 
-  /** Show more of the reply's text. */
-  public appendText(delta: string): void {
-    this.#text += delta;
-    this.draw();
-  }
-
-  /** Forget the text so far: what is shown next goes without it. */
-  public clearText(): void {
-    this.#text = "";
+  public async complete(
+    text: string,
+    attachments: readonly OutboundAttachment[] = [],
+  ): Promise<readonly LostFile[]> {
+    await this.end();
+    const post = async (): Promise<readonly LostFile[]> =>
+      await this.#poster.post(this.#place, { text, attachments }, this);
+    try {
+      return await (attachments.length === 0
+        ? post()
+        : this.whileSending(attachments.length, text, post));
+    } catch (error) {
+      this.#logger.warn("Telegram reply could not be delivered", { error: errorMessage(error) });
+      return attachments.map(({ filename }) => ({ filename }));
+    }
   }
 
   /** End the preview, with no draft left that could reach Telegram after the reply. */
-  public async stop(): Promise<void> {
+  private async end(): Promise<void> {
     this.#ended.abort();
     clearInterval(this.#typing);
     this.#leave?.();
+    this.#leave = undefined;
     await this.settled();
   }
 
@@ -105,8 +120,8 @@ export class ReplyPreview implements HeldPreview {
     return this.showsDrafts && performance.now() - this.#shown.at < draftLifeMs;
   }
 
-  /** With the preview stopped, keep something in its place while the reply's files go up. */
-  public async whileSending<T>(count: number, text: string, send: () => Promise<T>): Promise<T> {
+  /** With the preview ended, keep something in its place while the reply's files go up. */
+  private async whileSending<T>(count: number, text: string, send: () => Promise<T>): Promise<T> {
     const draft = { heading: `Sending ${count === 1 ? "a file" : `${count} files`}…`, text };
     // Before the files, and not beside them: a draft that comes after the reply stands under it.
     await this.showSending(draft);
@@ -157,7 +172,8 @@ export class ReplyPreview implements HeldPreview {
         continue;
       }
       this.#stale = false;
-      const draft = { heading: formatThinkingBlock(this.#progress), text: this.#text };
+      const { answer = "" } = this.#progress;
+      const draft = { heading: formatThinkingBlock(this.#progress), text: answer };
       if (this.isShowing(draft)) continue;
       this.#inFlight = this.send(draft);
       await this.#inFlight;

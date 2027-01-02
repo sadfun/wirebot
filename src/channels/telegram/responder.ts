@@ -15,9 +15,8 @@ import { plainTextLimit } from "./classic.js";
 import type { DraftTraffic } from "./draft-traffic.js";
 import { telegramSendParameters } from "./place.js";
 import type { TelegramPoster } from "./poster.js";
-import { ReplyPreview } from "./preview.js";
+import { TelegramReplyStream } from "./preview.js";
 import type { AskedPerson, TelegramQuestions } from "./questions.js";
-import { TelegramReplyStream } from "./stream.js";
 
 /** What answering takes, the same for every chat. */
 export interface TelegramAnswering {
@@ -38,10 +37,7 @@ export class TelegramResponder implements MessageResponder {
   }
 
   public createStream(): OutboundStream {
-    const { api, poster, traffic, logger } = this.#answering;
-    const { place } = this.#person;
-    const preview = new ReplyPreview(api, place, traffic, logger);
-    return new TelegramReplyStream(place, preview, poster, logger);
+    return new TelegramReplyStream(this.#answering, this.#person.place);
   }
 
   public async sendText(text: string, options?: SendOptions): Promise<void> {

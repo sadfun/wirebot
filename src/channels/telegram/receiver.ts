@@ -171,7 +171,7 @@ export class TelegramReceiver {
       },
       sender: { id: String(from.id), displayName: personName(from) },
       isOwner: this.isOwner(from),
-      responder: new TelegramGuestResponder(answering.api, queryId),
+      responder: new TelegramGuestResponder(answering.api, queryId, this.#logger),
     });
   }
 

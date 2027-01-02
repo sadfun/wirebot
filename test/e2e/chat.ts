@@ -283,6 +283,9 @@ async function aborted(signal: AbortSignal | undefined): Promise<void> {
   await new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true }));
 }
 
+/** Wirebot's word for a turn that broke off, which stands in the reply's place. */
+const isFailure = /^\S+ error: |goes on once it runs again\.$/u;
+
 function recordingStream(exchange: Exchange): OutboundStream & { readonly ended: Promise<void> } {
   let end: () => void = () => {};
   const ended = new Promise<void>((resolve) => {
@@ -290,22 +293,15 @@ function recordingStream(exchange: Exchange): OutboundStream & { readonly ended:
   });
   return {
     ended,
-    start: async (initial) => {
-      if (initial !== undefined) exchange.progress.push(initial);
-    },
-    setProgress: (progress) => {
+    show: (progress) => {
       exchange.progress.push(progress);
     },
-    appendFinal: () => {},
     complete: async (text, attachments: readonly OutboundAttachment[] = []) => {
-      if (text.length > 0 || attachments.length > 0) exchange.replies.push(text);
+      if (isFailure.test(text)) exchange.failures.push(text);
+      else if (text.length > 0 || attachments.length > 0) exchange.replies.push(text);
       exchange.files.push(...attachments.map((file) => file.filename));
       end();
       return [];
-    },
-    fail: async (message) => {
-      exchange.failures.push(message);
-      end();
     },
   };
 }

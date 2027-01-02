@@ -7,7 +7,6 @@ import type {
 import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { truncate } from "../shared/text.js";
-import { CompletionGuard } from "./completion-guard.js";
 import { DraftThrottle } from "./draft-throttle.js";
 import { postReply } from "./post-reply.js";
 import { formatThinkingBlock, splitMessageText } from "./progress.js";
@@ -16,17 +15,16 @@ import { formatThinkingBlock, splitMessageText } from "./progress.js";
  * Channel-agnostic streaming reply: one editable progress message, deleted once
  * the final answer has been posted as a new message, because edits don't notify
  * anyone and the answer belongs below any follow-ups sent during the turn. Edits
- * are throttled to one per `editIntervalMs`. Connectors supply the transport
- * (post/update/delete) and the channel-specific text rendering; all
- * draft/lifecycle state lives here.
+ * are throttled to one per `editIntervalMs`. It shows the work alone and not the
+ * answer so far, which would stand beside the whole one where the message could
+ * not be deleted. Connectors supply the transport (post/update/delete) and the
+ * channel-specific text rendering; all draft/lifecycle state lives here.
  */
 export abstract class DraftReplyStream implements OutboundStream {
-  #progress: ProgressSnapshot = { actions: [], plan: [] };
+  /** What the progress message is to say. */
+  #progress = "";
   #messageId: string | undefined;
-  #starting: Promise<void> | undefined;
-  #lastPublishedText = "";
-  readonly #lifecycle = new CompletionGuard();
-  readonly #throttle: DraftThrottle;
+  readonly #drafts: DraftThrottle;
   #loggedActions = 0;
   #lastReasoning = "";
   readonly #channelLabel: string;
@@ -46,13 +44,15 @@ export abstract class DraftReplyStream implements OutboundStream {
     }>,
   ) {
     this.logger = logger;
-    this.#throttle = new DraftThrottle(limits.editIntervalMs, async () => await this.flushDraft(), {
-      onError: (error: unknown) => {
-        this.logger.debug(`${channelLabel} draft update failed`, {
+    this.#drafts = new DraftThrottle(
+      limits.editIntervalMs,
+      async () => await this.draw(),
+      (error) => {
+        this.logger.debug(`${channelLabel} progress could not be shown`, {
           error: errorMessage(error),
         });
       },
-    });
+    );
     this.#channelLabel = channelLabel;
     this.#textLimit = limits.text;
     this.#filesPerMessage = limits.filesPerMessage;
@@ -89,39 +89,7 @@ export abstract class DraftReplyStream implements OutboundStream {
     return splitMessageText(text, limit);
   }
 
-  /** Runs once the initial post is in flight, before it is awaited. */
-  protected afterStartInitiated(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  public async start(initialProgress?: ProgressSnapshot): Promise<void> {
-    if (this.#lifecycle.closed || this.#messageId !== undefined) return;
-    if (this.#starting !== undefined) return await this.#starting;
-    if (initialProgress !== undefined) this.#progress = initialProgress;
-    const preview = this.preview();
-    const post = this.postInitial(preview)
-      .then((messageId) => {
-        this.#messageId = messageId;
-        this.#throttle.touch();
-        this.#lastPublishedText = preview;
-        if (this.#throttle.dirty) this.scheduleDraft(true);
-      })
-      .catch((error: unknown) => {
-        this.logger.debug(`${this.#channelLabel} progress message could not be posted`, {
-          error: errorMessage(error),
-        });
-      });
-    this.#starting = post;
-    await this.afterStartInitiated();
-    try {
-      await post;
-    } finally {
-      this.#starting = undefined;
-    }
-  }
-
-  public setProgress(progress: ProgressSnapshot): void {
-    if (this.#lifecycle.closed) return;
+  public show(progress: ProgressSnapshot): void {
     // Mirror the run into stdout: every tool call once, and reasoning
     // summaries as they change.
     for (const action of progress.actions.slice(this.#loggedActions)) {
@@ -133,35 +101,17 @@ export abstract class DraftReplyStream implements OutboundStream {
       this.#lastReasoning = reasoning;
       this.logger.debug("Agent reasoning", { text: truncate(reasoning, 600) });
     }
-    this.#progress = progress;
-    this.scheduleDraft();
-  }
-
-  public appendFinal(_delta: string): void {
-    // Keep the editable message as an unambiguous progress placeholder until
-    // complete() can post the authoritative final text. If a streamed preview
-    // were published first and the final delete failed, that stale preview
-    // would stay beside the full answer.
+    const block = this.renderProgress(formatThinkingBlock(progress)).slice(0, this.#textLimit);
+    if (block === this.#progress) return;
+    this.#progress = block;
+    this.#drafts.schedule();
   }
 
   public async complete(
     text: string,
-    attachments: readonly OutboundAttachment[] = [],
+    files: readonly OutboundAttachment[] = [],
   ): Promise<readonly LostFile[]> {
-    return await this.#lifecycle.run(async () => await this.finish(text, attachments));
-  }
-
-  public async fail(message: string): Promise<void> {
-    await this.complete(message);
-  }
-
-  private async finish(
-    text: string,
-    files: readonly OutboundAttachment[],
-  ): Promise<readonly LostFile[]> {
-    this.#throttle.clear();
-    await this.#starting?.catch(() => undefined);
-    await this.#throttle.settle();
+    await this.#drafts.stop();
     if (text.length > 0) this.logger.info("Answer delivered", { chars: text.length });
     const texts = text.length === 0 ? [] : this.splitFinal(this.renderFinal(text), this.#textLimit);
     const lost = await postReply(
@@ -173,13 +123,15 @@ export abstract class DraftReplyStream implements OutboundStream {
         logger: this.logger,
       },
     );
-    if (this.#messageId !== undefined) await this.removeProgress(this.#messageId);
+    await this.removeProgress();
     return lost;
   }
 
-  private async removeProgress(messageId: string): Promise<void> {
+  private async removeProgress(): Promise<void> {
+    if (this.#messageId === undefined) return;
     try {
-      await this.remove(messageId);
+      await this.remove(this.#messageId);
+      this.#messageId = undefined;
     } catch (error) {
       this.logger.warn(`${this.#channelLabel} progress message could not be deleted`, {
         error: errorMessage(error),
@@ -187,26 +139,9 @@ export abstract class DraftReplyStream implements OutboundStream {
     }
   }
 
-  private scheduleDraft(immediate = false): void {
-    if (this.#lifecycle.closed) return;
-    if (this.#messageId === undefined) {
-      // No progress message yet; start() re-schedules once it is posted.
-      this.#throttle.markDirty();
-      return;
-    }
-    this.#throttle.schedule(immediate);
-  }
-
-  private async flushDraft(): Promise<void> {
-    const messageId = this.#messageId;
-    if (this.#lifecycle.closed || messageId === undefined) return;
-    const preview = this.preview();
-    if (preview === this.#lastPublishedText) return;
-    await this.update(messageId, preview);
-    this.#lastPublishedText = preview;
-  }
-
-  private preview(): string {
-    return this.renderProgress(formatThinkingBlock(this.#progress)).slice(0, this.#textLimit);
+  /** The first progress is posted, and what follows edits it. */
+  private async draw(): Promise<void> {
+    if (this.#messageId === undefined) this.#messageId = await this.postInitial(this.#progress);
+    else await this.update(this.#messageId, this.#progress);
   }
 }

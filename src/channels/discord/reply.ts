@@ -175,11 +175,13 @@ class DiscordReplyStream extends DraftReplyStream {
   }
 
   protected async postInitial(content: string): Promise<string> {
-    return await this.#api.postMessage({
+    const posting = this.#api.postMessage({
       channelId: this.#channelId,
       content,
       replyToMessageId: this.#replyToMessageId,
     });
+    void this.#api.sendTyping(this.#channelId).catch(() => undefined);
+    return await posting;
   }
 
   protected async post(
@@ -210,10 +212,6 @@ class DiscordReplyStream extends DraftReplyStream {
 
   protected renderFinal(text: string): string {
     return text;
-  }
-
-  protected override async afterStartInitiated(): Promise<void> {
-    await this.#api.sendTyping(this.#channelId).catch(() => undefined);
   }
 }
 

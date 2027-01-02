@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { DraftReplyStream } from "../src/channels/draft-stream.js";
-import type { OutboundAttachment } from "../src/core/channel.js";
+import type { OutboundAttachment, ProgressSnapshot } from "../src/core/channel.js";
 import { Logger } from "../src/shared/logger.js";
 
 class RecordingDraftStream extends DraftReplyStream {
@@ -48,6 +48,9 @@ class RecordingDraftStream extends DraftReplyStream {
   }
 }
 
+/** What a reply shows first. */
+const thinking: ProgressSnapshot = { actions: [], plan: [] };
+
 function attachments(...names: readonly string[]): readonly OutboundAttachment[] {
   return names.map((filename) => ({ path: `/tmp/${filename}`, filename }));
 }
@@ -56,7 +59,7 @@ describe("DraftReplyStream", () => {
   it("posts the final answer as a new message and deletes the thinking block", async () => {
     const stream = new RecordingDraftStream();
 
-    await stream.start({ summary: "Thinking…", actions: [], plan: [] });
+    stream.show(thinking);
     expect(stream.posts).toEqual(["▌ Thinking…"]);
 
     await stream.complete("Finished");
@@ -68,17 +71,31 @@ describe("DraftReplyStream", () => {
   it("keeps the thinking placeholder until the complete answer is available", async () => {
     const stream = new RecordingDraftStream();
 
-    await stream.start();
-    stream.appendFinal("Working answer");
+    stream.show(thinking);
+    stream.show({ ...thinking, answer: "Working answer" });
 
     expect(stream.posts).toEqual(["▌ Thinking…"]);
     expect(stream.updates).toEqual([]);
   });
 
+  it("shows the next progress when the first could not be posted", async () => {
+    const stream = new RecordingDraftStream();
+    stream.initialPost = Promise.reject(new Error("no answer"));
+
+    stream.show(thinking);
+    await Bun.sleep(1);
+    stream.initialPost = Promise.resolve("message-2");
+    stream.show({ ...thinking, summary: "Reading" });
+    await stream.complete("Finished");
+
+    expect(stream.posts).toEqual(["▌ Thinking…", "▌ Reading", "Finished"]);
+    expect(stream.deletions).toEqual(["message-2"]);
+  });
+
   it("posts every chunk of a long answer as a new message", async () => {
     const stream = new RecordingDraftStream(10);
 
-    await stream.start();
+    stream.show(thinking);
     await stream.complete("1234567890abcdefghij");
 
     expect(stream.updates).toEqual([]);
@@ -89,8 +106,7 @@ describe("DraftReplyStream", () => {
   it("still delivers the answer when the thinking message can't be deleted", async () => {
     const stream = new RecordingDraftStream();
 
-    await stream.start();
-    stream.appendFinal("Partial preview");
+    stream.show(thinking);
     stream.failDeletion = true;
     await stream.complete("Finished");
 
@@ -102,11 +118,11 @@ describe("DraftReplyStream", () => {
   it("deletes progress when a turn ends without an answer", async () => {
     const stream = new RecordingDraftStream();
 
-    await stream.start({ summary: "Thinking…", actions: [], plan: [] });
-    stream.setProgress({ summary: "Waiting for input", actions: [], plan: [] });
+    stream.show(thinking);
+    stream.show({ ...thinking, summary: "Waiting for input" });
     await stream.complete("");
     await stream.complete("");
-    stream.setProgress({ summary: "Late progress", actions: [], plan: [] });
+    stream.show({ ...thinking, summary: "Late progress" });
 
     expect(stream.deletions).toEqual(["message-1"]);
     expect(stream.updates).toEqual([]);
@@ -119,11 +135,11 @@ describe("DraftReplyStream", () => {
     stream.initialPost = initialPost.promise;
     stream.failDeletion = true;
 
-    const starting = stream.start();
+    stream.show(thinking);
     const completing = stream.complete("", attachments("report.pdf"));
     expect(stream.deletions).toEqual([]);
     initialPost.resolve("late-message");
-    await Promise.all([starting, completing]);
+    await completing;
 
     expect(stream.deletions).toEqual(["late-message"]);
     expect(stream.files).toEqual([["", ["report.pdf"]]]);

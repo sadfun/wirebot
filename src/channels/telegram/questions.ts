@@ -173,20 +173,16 @@ export class TelegramQuestions {
       const markup = questionButtons(open, token);
       await this.#api.editMessageReplyMarkup(chatId, messageId, { reply_markup: markup });
     };
-    return new DraftThrottle(0, update, {
+    return new DraftThrottle(0, update, (error) => {
       // Two presses that undo each other change nothing, which Telegram calls an error.
-      onError: (error) =>
-        this.#logger.debug("Could not update a question's buttons", {
-          error: errorMessage(error),
-        }),
+      this.#logger.debug("Could not update a question's buttons", { error: errorMessage(error) });
     });
   }
 
   /** Take the buttons away, and say under the question what became of it. */
   private async close(posted: PostedQuestion, outcome: string): Promise<void> {
     const { chatId } = posted.place;
-    posted.buttons.clear();
-    await posted.buttons.settle();
+    await posted.buttons.stop();
     const separator = "\n\n";
     const { isRich, text } = posted;
     const closed = isRich

@@ -140,23 +140,25 @@ export interface ProgressSnapshot {
   readonly message?: string;
   readonly actions: readonly ProgressAction[];
   readonly plan: readonly ProgressPlanStep[];
+  /** What is written of the answer so far, for a preview that the answer itself takes the place of. */
+  readonly answer?: string;
 }
 
+/** A reply in the making, in one place of a chat. */
 export interface OutboundStream {
-  start(initialProgress?: ProgressSnapshot): Promise<void>;
-  setProgress(progress: ProgressSnapshot): void;
-  appendFinal(delta: string): void;
-  /** Discard buffered answer text before the next progress update on transports that preview it. */
-  clearFinal?(): void;
+  /**
+   * Show how far the work is, in place of what was shown before, as soon as
+   * the messenger allows. What cannot be shown is passed over: the next may be.
+   */
+  show(progress: ProgressSnapshot): void;
   /**
    * Deliver the reply. Its text and its files are one reply: one message where
    * the messenger's messages carry both, and as few as it allows otherwise. A
    * file that cannot go is named in the chat and holds up nothing else: those
    * it resolves with, for the agent to know of. An empty reply shows nothing.
+   * Either way the progress goes. One that failed may be tried again.
    */
   complete(text: string, attachments?: readonly OutboundAttachment[]): Promise<readonly LostFile[]>;
-  /** End with an error; `message` is shown as written, naming its source. */
-  fail(message: string): Promise<void>;
 }
 
 export interface MessageResponder {
