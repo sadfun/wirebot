@@ -2,6 +2,49 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [Unreleased]
+
+Wirebot is simpler inside: about a seventh less code for the same features. To go back to 0.7.0-beta6 or older after the update, copy the data first: schedules made since would not run there, and work that was cut short would not go on.
+
+### Added
+
+- `/config` asks in the chat which setting to change whenever the web app has no address, in Telegram too.
+
+### Changed
+
+- What you write while Wirebot is stopping or while your message waits for its turn goes on after the restart, with its files, its voice and what it replied to. It used to end with "Stopped." or an error, and was lost.
+- An answer waits for a messenger that is away, for about a minute. One that could not be delivered at all is recorded as failed, and the chat is told once the messenger answers.
+- **Telegram**: a message sent after a file waits until that file is downloaded, as in Slack and Discord; in groups nobody waits for another's file. `/stop` and `/new` do not wait.
+- **Telegram**: the draft and its **Stop** button stay on the screen while a tool runs for long. They used to vanish after 30 seconds.
+- Files that could not be attached are named in the same words in Telegram, Slack and Discord. In Slack the line comes after the answer, and when Slack refuses one file of several, all of them do.
+- A changed MCP server reaches an open chat with its next message.
+- **Web app**: **Schedules** follows what changes in a chat. While you edit a schedule, whatever you did not touch follows too, and if it was changed meanwhile, saving again puts only your changes over it.
+- **Web app**: about a sixth smaller to load. A page left open in Telegram over this update has to be closed and opened again.
+- **Schedules**: to pause or resume one no longer makes another's open edit of it be refused.
+- When restarts keep cutting work short, its chat is told that it no longer goes on by itself.
+- `.env.example` works with Docker as it is copied.
+
+### Removed
+
+- **Installer**: `--telegram-user-ids`, `--slack-user-ids` and `--discord-user-ids`. Name the owner with `--telegram-owner-id`, `--slack-owner-id` or `--discord-owner-id`; an `.env` of 0.6 is still understood.
+- `TELEGRAM_POLL_TIMEOUT`, which no document named.
+
+### Fixed
+
+- A schedule changed, paused or deleted just as it comes due no longer runs as it was, and a run is not worked twice when its end could not be recorded.
+- A heartbeat with a model or effort of its own keeps it also when a task it handed over comes back, and the chat then gets all its own options back.
+- A task that two people in a group wrote to ends and is reported. A stopped task keeps its last words, and one whose follow-up is refused keeps its earlier answer.
+- A file sent before the agent asked something is no longer taken as the answer when its download ends later, and a large file on a slow connection is no longer given up while it is still coming.
+- Progress appears even when its first message could not be posted, and **Continue this run** always stands under the end of a run's message.
+- **Telegram** and **Discord**: names of files in Cyrillic, Chinese and other scripts reach the agent whole. In every messenger a name keeps nothing that a shell would run.
+- **Discord**: when Wirebot stops, its chats are told, and no progress message stays behind. Long code blocks and tables stay whole when an answer takes several messages.
+- **Slack**: an answer can no longer call `@channel`, a group or a person from text that only looks like code. A channel named in a message reaches the agent by its name.
+- **Web app**: a malformed request no longer ends Wirebot, sign-in or not. A refusal by a proxy in front of it is said as one.
+- **Web app**: what you wrote stays when the schedule it is for ends, when the sign-in does, and when Escape closes the full-screen editor by mistake. A refused save is shown where you can see it, on a phone too.
+- **Web app**: a value too long for its row ends in "…" instead of losing its beginning, long text no longer runs under the button that opens a field full screen, and refused headers, arguments and environment of an MCP server are marked red.
+- **Read-only chats**: an agent can no longer write to other folders through a link in place of `/var/tmp`.
+- **Installer**: a run that stops half-way leaves your installation as it was; the next start could be without HTTPS. Changing the owner no longer leaves the former one let in by a line of `.env`. With Slack open to the whole workspace and no admins named, it asks who the owner is.
+
 ## [0.7.0-beta6] - 2027-01-02
 
 ### Added
