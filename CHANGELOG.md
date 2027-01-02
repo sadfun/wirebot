@@ -2,6 +2,17 @@
 
 All notable changes to Wirebot are documented in this file.
 
+## [0.7.0-beta6] - 2027-01-02
+
+### Added
+
+- **Telegram**: **Choose people…** and **Choose a group…** under **Settings → Access** open Telegram's own window with your contacts and groups, and let in whom you choose there, up to 10 people at once. They need a Telegram app with Bot API 9.6; in an older one, and in the browser, the buttons are not there. They were in 0.7.0-beta4, and beta5 went without.
+
+### Changed
+
+- The search under **Settings → Access** shows whom it finds right below the field, people, channels and servers apart, and says whom each lets in. The arrow keys and Enter work in it.
+- Whoever you take off the list stays in sight, with **Undo**, until you leave the page. A Telegram group shows how many members it has.
+
 ## [0.7.0-beta5] - 2027-01-02
 
 ### Added

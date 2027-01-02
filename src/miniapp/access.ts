@@ -35,6 +35,8 @@ const ruleSchema = z.strictObject({
   name: z.string().max(500),
 });
 
+const askSchema = z.strictObject({ messenger: z.string(), kind: z.enum(ruleKinds) });
+
 const shownAtOnce = 20;
 const searchTimeoutMs = 20_000;
 const lookUpTimeoutMs = 4_000;
@@ -118,6 +120,16 @@ export class AccessController {
   public shutOut(input: unknown): void {
     const { messenger, ...known } = ruleSchema.parse(input);
     this.#access.shutOut(messenger, known);
+  }
+
+  /** What opens the messenger's own window, where the owner chooses whom to let in. */
+  public async ask(input: unknown): Promise<string> {
+    const { messenger, kind } = askSchema.parse(input);
+    const directory = this.directory(messenger);
+    if (directory.askOwner === undefined || !directory.kinds.includes(kind)) {
+      throw new BridgeError(`${messenger} has no window to choose in.`, "INVALID_ACCESS_RULE");
+    }
+    return await directory.askOwner(kind);
   }
 
   private directory(messenger: string): Directory {

@@ -278,6 +278,16 @@ export class MiniAppServer {
       return;
     }
 
+    if (url.pathname === "/api/access/ask") {
+      if (request.method === "POST") {
+        const ask = await this.options.access.ask(await this.readJson(request));
+        this.sendJson(response, 200, { request: ask });
+        return;
+      }
+      this.methodNotAllowed(response, "POST");
+      return;
+    }
+
     if (url.pathname === "/api/access/search") {
       if (request.method === "GET") {
         const messenger = url.searchParams.get("messenger") ?? "";

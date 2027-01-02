@@ -110,7 +110,7 @@ Under **Settings → Access**, search by name to grant access. Removing a rule a
 | Discord   | A person, everyone on a server, or everyone in one of its channels, threads included                   |
 
 - A person let in by themselves may write to the bot anywhere; those let in with a place, only there.
-- A Telegram bot cannot search Telegram. The page finds the people who wrote to the bot, who are told that they are not let in, and the groups the bot is in; anyone else by their numeric ID. When Telegram makes a group a supergroup, it is a new one: let it in again.
+- A Telegram bot cannot search Telegram. In the Mini App, **Choose people…** and **Choose a group…** open Telegram's own window with your contacts and the groups the bot is in; they need a Telegram app with Bot API 9.6. The search finds the people who wrote to the bot, who are told that they are not let in, and the groups the bot is in; anyone else by their numeric ID. When Telegram makes a group a supergroup, it is a new one: let it in again.
 - Everyone let in shares everything with you: the chats' history, MCP servers, skills, schedules, files, and the agents' accounts and rights. Whoever is to be kept apart gets [a Wirebot of their own](#several-wirebots).
 - In the container, nobody you let in can have an agent change the settings or this list (see [What the agents cannot reach](#what-the-agents-cannot-reach)). That holds against asking an agent for it. It is no wall against somebody who works at breaking out: let in people you trust. Outside the container, nothing keeps the agents from it.
 - What people who are not let in say in a group or a channel, the agents can read there.

@@ -16,6 +16,9 @@ export interface TelegramWebApp {
   };
   ready(): void;
   expand(): void;
+  isVersionAtLeast(version: string): boolean;
+  /** Bot API 9.6+; an older client throws. */
+  requestChat?(request: string, callback: (sent: boolean) => void): void;
   /** Bot API 6.1+; older clients warn and ignore it. */
   setHeaderColor?(color: string): void;
   setBackgroundColor?(color: string): void;
@@ -41,6 +44,16 @@ const telegramApp = window.Telegram?.WebApp;
 export const webApp = telegramApp?.initData ? telegramApp : undefined;
 export const telegramReady = webApp !== undefined && webApp.initData.length > 0;
 export const nativeTelegramNavigation = telegramReady && webApp?.BackButton !== undefined;
+
+/** Whether Telegram can show its user their own people and groups to choose from. */
+export const canAskInTelegram = webApp?.requestChat !== undefined && webApp.isVersionAtLeast("9.6");
+
+/** Open the window the bot prepared as `request`. Not to be waited for: some clients never answer. */
+export function askInTelegram(request: string, onChosen: () => void): void {
+  webApp?.requestChat?.(request, (isChosen) => {
+    if (isChosen) onChosen();
+  });
+}
 
 /** Paints Telegram's own header and bars in the app's background, which the stylesheet owns. */
 export function paintTelegramChrome(cssColor: string): void {

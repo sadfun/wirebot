@@ -10,6 +10,8 @@ import { isLetIn as isLetInToDiscord } from "../src/channels/discord/chat.js";
 import { DiscordInteractions, type InteractionHost } from "../src/channels/discord/interactions.js";
 import { DiscordResponder } from "../src/channels/discord/reply.js";
 import { SlackAuthorization, type SlackStanding } from "../src/channels/slack/authorization.js";
+import { TelegramDirectory } from "../src/channels/telegram/directory.js";
+import type { FileSource } from "../src/channels/telegram/inbound-files.js";
 import { TelegramReceiver } from "../src/channels/telegram/receiver.js";
 import type { TelegramAnswering } from "../src/channels/telegram/responder.js";
 import { loadAppConfig } from "../src/config/env.js";
@@ -142,6 +144,41 @@ test("Telegram takes the owner, those let in, and everyone in a group that is le
   access.shutOut("telegram", person("2"));
   await receiver.press(button);
   expect(press).toHaveBeenCalledTimes(1);
+});
+
+test("Telegram's own window lets in whom the owner chooses, once, and no one an agent asked for", async () => {
+  const access = accessTo("telegram");
+  const savePreparedKeyboardButton = mock(async (_user: number, _button: object) => ({ id: "w" }));
+  const source = { api: { savePreparedKeyboardButton } } as unknown as FileSource;
+  const directory = new TelegramDirectory(source, access.for("telegram"));
+  const ask = async (kind: "person" | "chat"): Promise<number> => {
+    expect(await directory.askOwner(kind)).toBe("w");
+    const [user, button] = savePreparedKeyboardButton.mock.lastCall ?? [];
+    expect(user).toBe(1);
+    return Number(/"request_id":(\d+)/u.exec(JSON.stringify(button))?.[1]);
+  };
+  const answer = (from: number, shared: object): boolean =>
+    directory.take({ from: { id: from }, chat: { id: from }, ...shared } as Message);
+  const people = (request_id: number) => ({
+    users_shared: {
+      request_id,
+      users: [{ user_id: 1 }, { user_id: 2, first_name: "Anna", last_name: "K" }, { user_id: 3 }],
+    },
+  });
+  const requestId = await ask("person");
+  const group = { request_id: await ask("chat"), chat_id: -100, title: "Team" };
+  expect(answer(1, people(requestId + 1))).toBe(false);
+  expect(answer(2, people(requestId))).toBe(false);
+  expect(answer(1, { text: "hello" })).toBe(false);
+  expect(access.rules("telegram")).toEqual([]);
+  expect(answer(1, people(requestId))).toBe(true);
+  expect(answer(1, people(requestId))).toBe(false);
+  expect(answer(1, { chat_shared: group })).toBe(true);
+  expect(access.rules("telegram")).toEqual([
+    { kind: "person", id: "2", name: "Anna K" },
+    { kind: "person", id: "3", name: "3" },
+    { kind: "chat", id: "-100", name: "Team" },
+  ]);
 });
 
 test("Slack asks what someone is to the workspace before a place lets them in", async () => {

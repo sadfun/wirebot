@@ -76,7 +76,7 @@ export class TelegramChannel implements MessagingChannel {
     const { api } = this.#bot;
     api.config.use(waitingOutRateLimits(logger));
     this.#files = { api, apiRoot, botToken: token, directory: attachmentDirectory };
-    this.directory = new TelegramDirectory(this.#files);
+    this.directory = new TelegramDirectory(this.#files, admission);
     const traffic = new DraftTraffic();
     this.#answering = {
       api,
@@ -239,6 +239,10 @@ export class TelegramChannel implements MessagingChannel {
     // First of all, and as it came: what the handlers below make of an update, the receiver tells already.
     this.#bot.use(async (context, next) => {
       if (this.cameBefore(context.update.update_id)) return;
+      if (context.message !== undefined && this.directory.take(context.message)) {
+        this.#journal.write(context.update, true);
+        return;
+      }
       // Telegram does not list the groups a bot is in: each is known by what comes from it, the bot's own joining first.
       const chat = context.chat === undefined ? undefined : knownChat(context.chat);
       if (chat?.kind === "chat") this.#admission.met(chat);

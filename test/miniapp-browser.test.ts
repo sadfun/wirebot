@@ -52,6 +52,7 @@ describe("Browser HTTP app", () => {
       "/api/settings/field",
       "/api/access",
       "/api/access/search",
+      "/api/access/ask",
       "/api/skills",
       "/api/skills/resource?skill=test",
       "/api/usage",
