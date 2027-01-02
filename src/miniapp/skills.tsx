@@ -19,7 +19,6 @@ import remarkGfm from "remark-gfm";
 import type { SharedSkill } from "../agents/shared.js";
 import type { SkillDirectory, SkillDirectoryEntry, SkillFile } from "../agents/skill-browser.js";
 import { call } from "./api.js";
-import { cn } from "./cn.js";
 import { useAppData } from "./data.js";
 import { Sheet } from "./dialogs.js";
 import { ContentHeader, LoadingTab, Page, SplitView, useDesktop } from "./layout.js";
@@ -241,7 +240,7 @@ function SkillDetailMobile({ skill }: { readonly skill: SharedSkill }): ReactEle
           <div className="skillIntro">
             <p className="skillIntro-description">{skill.description}</p>
             <Segmented
-              aria-label="Skill content"
+              label="Skill content"
               options={[
                 { value: "instructions", label: "Instructions" },
                 { value: "files", label: count === undefined ? "Files" : `Files · ${count}` },
@@ -477,7 +476,7 @@ function TreeLevel(props: TreeLevelProps): ReactElement {
           <div key={entry.path}>
             <button
               type="button"
-              className={cn("tree-row", props.selectedPath === entry.path && "tree-selected")}
+              className="tree-row"
               style={indent}
               aria-expanded={isDirectory ? isOpen : undefined}
               aria-current={props.selectedPath === entry.path ? "true" : undefined}
@@ -485,15 +484,8 @@ function TreeLevel(props: TreeLevelProps): ReactElement {
                 isDirectory ? props.onToggle(entry.path) : props.onChoose(entry.path)
               }
             >
-              <span className="tree-glyph" aria-hidden="true">
-                {isDirectory ? (
-                  <ChevronRight className={cn("tree-chevron", isOpen && "tree-chevronOpen")} />
-                ) : undefined}
-              </span>
-              <Icon
-                className={cn("tree-icon", isDirectory && "tree-iconFolder")}
-                aria-hidden="true"
-              />
+              <ChevronRight className="tree-chevron" aria-hidden="true" />
+              <Icon className="tree-icon" aria-hidden="true" />
               <span className="tree-name">{entry.name}</span>
               {entry.type === "file" && entry.size !== null ? (
                 <span className="tree-size">{formatBytes(entry.size)}</span>

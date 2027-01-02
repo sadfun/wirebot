@@ -4,7 +4,6 @@
  * chips, switches, and small status elements. Layout density (phone vs.
  * desktop) comes from the stylesheet.
  */
-import * as SwitchPrimitive from "@radix-ui/react-switch";
 import {
   Check,
   ChevronRight,
@@ -19,6 +18,7 @@ import {
 import {
   type AnchorHTMLAttributes,
   type ButtonHTMLAttributes,
+  type CSSProperties,
   forwardRef,
   type HTMLAttributes,
   type InputHTMLAttributes,
@@ -223,24 +223,21 @@ export function Row(props: RowContent): ReactElement {
 interface SwitchProps {
   readonly id?: string;
   readonly checked: boolean;
-  readonly disabled?: boolean;
-  readonly size?: "m" | "s";
-  readonly onCheckedChange: (checked: boolean) => void;
+  readonly disabled: boolean;
+  readonly onChange: (checked: boolean) => void;
   readonly "aria-label"?: string;
 }
 
-export function Switch(props: SwitchProps): ReactElement {
+export function Switch({ checked, onChange, ...button }: SwitchProps): ReactElement {
   return (
-    <SwitchPrimitive.Root
-      id={props.id}
-      checked={props.checked}
-      disabled={props.disabled === true}
-      onCheckedChange={props.onCheckedChange}
-      aria-label={props["aria-label"]}
-      className={cn("switch", props.size === "s" && "switch-s")}
-    >
-      <SwitchPrimitive.Thumb className="switch-thumb" />
-    </SwitchPrimitive.Root>
+    <button
+      {...button}
+      type="button"
+      className="switch"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+    />
   );
 }
 
@@ -272,7 +269,7 @@ export function ToggleRow(props: ToggleRowProps): ReactElement {
         id={props.id}
         checked={props.checked}
         disabled={props.disabled === true || props.busy === true}
-        onCheckedChange={props.onChange}
+        onChange={props.onChange}
       />
     </div>
   );
@@ -318,9 +315,8 @@ export function CommandChip({ command }: { readonly command: string }): ReactEle
 
 interface FieldProps {
   readonly label: ReactNode;
+  /** The control it is the label of; none when there are several. */
   readonly htmlFor?: string | undefined;
-  /** Rendered as a label element only when the control can be labelled. */
-  readonly as?: "label" | "span";
   readonly hint?: ReactNode;
   readonly issue?: string | undefined;
   readonly className?: string;
@@ -331,7 +327,7 @@ interface FieldProps {
 export function Field(props: FieldProps): ReactElement {
   return (
     <div className={cn("field", props.className)}>
-      {props.as === "span" || props.htmlFor === undefined ? (
+      {props.htmlFor === undefined ? (
         <span className="field-label">{props.label}</span>
       ) : (
         <label className="field-label" htmlFor={props.htmlFor}>
@@ -353,80 +349,62 @@ export function Field(props: FieldProps): ReactElement {
 export interface ChoiceOption<Value extends string> {
   readonly value: Value;
   readonly label: string;
+  /** What it is called where its label is short for it. */
+  readonly name?: string;
+}
+
+interface ChoicesProps<Value extends string> {
+  readonly className: string;
+  /** What is chosen here, for who cannot see it. */
+  readonly label: string;
+  readonly options: readonly ChoiceOption<Value>[];
+  readonly chosen: readonly Value[];
+  readonly disabled?: boolean | undefined;
+  readonly style?: CSSProperties;
+  readonly onPick: (value: Value) => void;
+}
+
+/** Buttons beside each other, of which one is chosen, or several. */
+export function Choices<Value extends string>(props: ChoicesProps<Value>): ReactElement {
+  return (
+    <fieldset className={props.className} style={props.style}>
+      <legend className="srOnly">{props.label}</legend>
+      {props.options.map(({ value, label, name }) => (
+        <button
+          key={value}
+          type="button"
+          aria-pressed={props.chosen.includes(value)}
+          aria-label={name}
+          disabled={props.disabled}
+          onClick={() => props.onPick(value)}
+        >
+          {label}
+        </button>
+      ))}
+    </fieldset>
+  );
 }
 
 interface SegmentedProps<Value extends string> {
+  readonly label: string;
   readonly options: readonly ChoiceOption<Value>[];
   readonly value: Value;
   readonly disabled?: boolean;
-  readonly "aria-label"?: string;
   readonly onChange: (value: Value) => void;
 }
 
 /** Equal segments with a thumb that slides to the chosen one. */
 export function Segmented<Value extends string>(props: SegmentedProps<Value>): ReactElement {
-  const count = props.options.length;
-  const index = props.options.findIndex((option) => option.value === props.value);
+  const { label, options, value, disabled, onChange } = props;
+  const at = options.findIndex((option) => option.value === value);
   return (
-    <fieldset
+    <Choices
       className="segmented"
-      style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}
-    >
-      {props["aria-label"] === undefined ? undefined : (
-        <legend className="srOnly">{props["aria-label"]}</legend>
-      )}
-      {index < 0 ? undefined : (
-        <span
-          className="segmented-thumb"
-          aria-hidden="true"
-          style={{
-            width: `calc((100% - 6px) / ${count})`,
-            transform: `translateX(${index * 100}%)`,
-          }}
-        />
-      )}
-      {props.options.map((option) => {
-        const selected = option.value === props.value;
-        return (
-          <button
-            key={option.value}
-            type="button"
-            className={cn("segmented-item", selected && "segmented-selected")}
-            aria-pressed={selected}
-            disabled={props.disabled}
-            onClick={() => props.onChange(option.value)}
-          >
-            {option.label}
-          </button>
-        );
-      })}
-    </fieldset>
-  );
-}
-
-/** Wrapping pills, one of which is chosen. */
-export function Chips<Value extends string>(props: SegmentedProps<Value>): ReactElement {
-  return (
-    <fieldset className="chips">
-      {props["aria-label"] === undefined ? undefined : (
-        <legend className="srOnly">{props["aria-label"]}</legend>
-      )}
-      {props.options.map((option) => {
-        const selected = option.value === props.value;
-        return (
-          <button
-            key={option.value}
-            type="button"
-            className={cn("chip", selected && "chip-selected")}
-            aria-pressed={selected}
-            disabled={props.disabled}
-            onClick={() => props.onChange(option.value)}
-          >
-            {option.label}
-          </button>
-        );
-      })}
-    </fieldset>
+      style={{ "--count": options.length, "--at": at } as CSSProperties}
+      chosen={[value]}
+      onPick={onChange}
+      {...{ label, options, disabled }}
+    />
   );
 }
 

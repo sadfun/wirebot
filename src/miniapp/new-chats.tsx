@@ -170,7 +170,7 @@ function AgentPicker(props: AgentPickerProps): ReactElement {
             type="button"
             role="radio"
             aria-checked={selected}
-            className={cn("agentCard", selected && "agentCard-selected")}
+            className="agentCard"
             disabled={props.disabled}
             onClick={() => props.onChange(choice.value)}
           >

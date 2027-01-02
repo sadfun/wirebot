@@ -218,7 +218,6 @@ interface ScheduleRowProps {
 
 /** A list row whose copy opens the schedule, and whose switch pauses it. */
 function ScheduleRow({ schedule, selected, busy, onToggle }: ScheduleRowProps): ReactElement {
-  const desktop = useDesktop();
   const active = schedule.status === "active";
   return (
     <div
@@ -241,11 +240,10 @@ function ScheduleRow({ schedule, selected, busy, onToggle }: ScheduleRowProps): 
         <ScheduleState schedule={schedule} />
       </a>
       <Switch
-        size={desktop ? "s" : "m"}
         checked={active}
         disabled={busy}
         aria-label={`${schedule.name}: ${active ? "active" : "paused"}`}
-        onCheckedChange={onToggle}
+        onChange={onToggle}
       />
     </div>
   );

@@ -4,11 +4,10 @@ import type { ReactElement } from "react";
 import { type WeekdayCode, weekdayCodes } from "../automations/rule.js";
 import type { ManagedSchedule } from "../automations/schedules.js";
 import { weekdayNames } from "../automations/words.js";
-import { cn } from "./cn.js";
 import { ExpandableTextarea } from "./dialogs.js";
 import { useDesktop } from "./layout.js";
 import { type Cadence, maximumInterval, type ScheduleDraft, timesText } from "./schedule-draft.js";
-import { Chips, Field, SectionLabel, Segmented } from "./ui.js";
+import { Choices, Field, SectionLabel, Segmented } from "./ui.js";
 
 const runsOptions = [
   { value: "once", label: "Once" },
@@ -30,6 +29,12 @@ const intervalUnits: Readonly<Partial<Record<Cadence, string>>> = {
   daily: "day",
   weekly: "week",
 };
+
+const weekdayOptions = weekdayCodes.map((day) => ({
+  value: day,
+  label: weekdayNames[day].slice(0, 2),
+  name: weekdayNames[day],
+}));
 
 interface ScheduleFieldsProps {
   readonly draft: ScheduleDraft;
@@ -72,7 +77,7 @@ export function ScheduleFields(props: ScheduleFieldsProps): ReactElement {
       </Field>
       <SectionLabel>When</SectionLabel>
       <Segmented
-        aria-label="Runs"
+        label="Runs"
         options={runsOptions}
         value={draft.runs}
         disabled={disabled}
@@ -135,13 +140,14 @@ function RepeatFields(props: TimeFieldsProps): ReactElement {
   const unit = intervalUnits[cadence];
   return (
     <>
-      <Field label="Repeats" as="span">
-        <Chips
-          aria-label="Repeats"
+      <Field label="Repeats">
+        <Choices
+          className="chips"
+          label="Repeats"
           options={cadenceOptions}
-          value={cadence}
+          chosen={[cadence]}
           disabled={disabled}
-          onChange={(chosen) => onChange({ cadence: chosen })}
+          onPick={(picked) => onChange({ cadence: picked })}
         />
       </Field>
       {unit === undefined ? undefined : (
@@ -253,26 +259,15 @@ function WeekdaysField({ draft, disabled, onChange }: TimeFieldsProps): ReactEle
   const toggled = (day: WeekdayCode): readonly WeekdayCode[] =>
     weekdayCodes.filter((code) => days.includes(code) !== (code === day));
   return (
-    <Field label="Days" as="span" hint="Choose one or more days.">
-      <fieldset className="weekdays">
-        <legend className="srOnly">Days of the week</legend>
-        {weekdayCodes.map((day) => {
-          const selected = days.includes(day);
-          return (
-            <button
-              key={day}
-              type="button"
-              className={cn("weekday", selected && "weekday-selected")}
-              aria-pressed={selected}
-              aria-label={weekdayNames[day]}
-              disabled={disabled}
-              onClick={() => onChange({ days: toggled(day) })}
-            >
-              {weekdayNames[day].slice(0, 2)}
-            </button>
-          );
-        })}
-      </fieldset>
+    <Field label="Days" hint="Choose one or more days.">
+      <Choices
+        className="weekdays"
+        label="Days of the week"
+        options={weekdayOptions}
+        chosen={days}
+        disabled={disabled}
+        onPick={(day) => onChange({ days: toggled(day) })}
+      />
     </Field>
   );
 }

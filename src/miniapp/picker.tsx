@@ -15,7 +15,6 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { cn } from "./cn.js";
 import { Sheet } from "./dialogs.js";
 import { useDesktop } from "./layout.js";
 import { type ChoiceOption, RowButton, Spinner } from "./ui.js";
@@ -122,7 +121,7 @@ function OptionList(props: OptionListProps): ReactElement {
             type="button"
             role="option"
             aria-selected={selected}
-            className={cn("option", selected && "option-selected")}
+            className="option"
             onClick={() => props.onPick(option.value)}
           >
             <span className="option-label">{option.label}</span>

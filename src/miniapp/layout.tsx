@@ -54,11 +54,11 @@ function TabBar(): ReactElement {
         return (
           <a
             key={id}
-            className={cn("tabBar-item", selected && "tabBar-selected")}
+            className="tabBar-item"
             aria-current={selected ? "page" : undefined}
             {...routeLink({ tab: id })}
           >
-            <Icon className="tabBar-icon" aria-hidden="true" />
+            <Icon aria-hidden="true" />
             <span>{label}</span>
           </a>
         );
@@ -182,11 +182,11 @@ export function Rail(props: RailProps): ReactElement {
           return (
             <div key={id} className="rail-group">
               <a
-                className={cn("rail-item", selected && "rail-selected")}
+                className="rail-item"
                 aria-current={selected ? "page" : undefined}
                 {...routeLink({ tab: id })}
               >
-                <Icon className="rail-icon" aria-hidden="true" />
+                <Icon aria-hidden="true" />
                 <span className="rail-label">{label}</span>
                 {meta === undefined ? undefined : <span className="rail-meta">{meta}</span>}
               </a>
@@ -195,7 +195,7 @@ export function Rail(props: RailProps): ReactElement {
                   {props.settingsPages.map((entry) => (
                     <a
                       key={entry.page}
-                      className={cn("rail-page", activePage === entry.page && "rail-pageSelected")}
+                      className="rail-page"
                       aria-current={activePage === entry.page ? "page" : undefined}
                       {...routeLink({ tab: "settings", detail: entry.page })}
                     >

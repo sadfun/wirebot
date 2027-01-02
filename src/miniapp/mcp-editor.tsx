@@ -9,7 +9,6 @@ import { Trash2 } from "lucide-react";
 import { type ReactElement, useMemo, useState } from "react";
 import type { McpServerSetting } from "../core/settings-store.js";
 import { ApiError } from "./api.js";
-import { cn } from "./cn.js";
 import { ExpandableTextarea, Sheet } from "./dialogs.js";
 import { messageOf } from "./shared.js";
 import { discardDraft, useUnsavedChanges } from "./telegram.js";
@@ -72,7 +71,8 @@ export function McpServerEditor(props: McpServerEditorProps): ReactElement {
     <Field label={label} htmlFor={`mcp-${key}`} hint={hint} issue={issues.byField[key]}>
       <input
         id={`mcp-${key}`}
-        className={cn("control", issues.byField[key] !== undefined && "control-error")}
+        className="control"
+        aria-invalid={issues.byField[key] !== undefined}
         type={key === "url" ? "url" : "text"}
         autoComplete="off"
         autoCapitalize="none"
@@ -95,6 +95,7 @@ export function McpServerEditor(props: McpServerEditorProps): ReactElement {
         id={`mcp-${key}`}
         label={label}
         className="control-mono"
+        aria-invalid={issues.byField[key] !== undefined}
         rows={3}
         autoComplete="off"
         autoCapitalize="none"
@@ -125,9 +126,9 @@ export function McpServerEditor(props: McpServerEditorProps): ReactElement {
       }
     >
       <div className="stack">
-        <Field label="Type" as="span" issue={issues.byField.type}>
+        <Field label="Type" issue={issues.byField.type}>
           <Segmented
-            aria-label="Type"
+            label="Type"
             options={kinds}
             value={draft.type}
             disabled={props.busy}
