@@ -158,7 +158,8 @@ run's session without changing where the runs write.
   a role, not `@everyone`. Link previews are off. An agent writing through Discord's own API is
   told to ping nobody unless you ask for it.
 - While the agent works, one message shows its progress. The answer is a new message below, and the
-  progress message goes.
+  progress message goes. In [bot mode](../README.md#thread-mode-and-bot-mode) there is no progress
+  message, and what the agent sends stands on its own, not as a reply to yours.
 
 ## Troubleshooting
 

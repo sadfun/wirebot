@@ -43,7 +43,7 @@ export const restartLimit = 3;
 export const cutByRestart = "Wirebot restarted before it was done.";
 
 const goOn =
-  "[Wirebot] Wirebot restarted and cut your turn short: go on where you left off. A command or other action you had started may have finished or may still be running, so before you repeat one that changes state, confirm that it did not. If you were done already, only give your last message again. This is what you were sent for that turn, some of which may not have reached you:";
+  "[Wirebot] Wirebot restarted and cut your turn short: go on where you left off. A command or other action you had started may have finished or may still be running, so before you repeat one that changes state, confirm that it did not. If you were done already, only give your last message again, unless a tool had sent it to the person. This is what you were sent for that turn, some of which may not have reached you:";
 
 /**
  * A person has one turn at a time with an agent in a chat. Another's there, or

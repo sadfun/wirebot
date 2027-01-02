@@ -12,6 +12,8 @@ export type TelegramDestination =
 export interface TelegramPlace {
   readonly chatId: number;
   readonly destination: TelegramDestination;
+  /** What is posted there comes without a sound. */
+  readonly silent?: boolean;
 }
 
 /** Where a message was said; undefined where the bot could not answer it. */
@@ -38,6 +40,7 @@ export function isPersonalChat(place: TelegramPlace): boolean {
 interface TelegramSendParameters {
   readonly message_thread_id?: number;
   readonly direct_messages_topic_id?: number;
+  readonly disable_notification?: boolean;
   readonly reply_parameters?: TelegramReplyParameters;
 }
 
@@ -55,13 +58,14 @@ export function replyingTo(messageId: number): {
 
 export function telegramSendParameters(place: TelegramPlace): TelegramSendParameters {
   const { destination } = place;
+  const sound = place.silent === true ? { disable_notification: true } : {};
   switch (destination.kind) {
     case "topic":
-      return { message_thread_id: destination.messageThreadId };
+      return { message_thread_id: destination.messageThreadId, ...sound };
     case "directMessagesTopic":
-      return { direct_messages_topic_id: destination.directMessagesTopicId };
+      return { direct_messages_topic_id: destination.directMessagesTopicId, ...sound };
     case "chat":
-      return {};
+      return sound;
   }
 }
 

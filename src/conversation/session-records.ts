@@ -1,6 +1,6 @@
 /**
  * What Wirebot keeps of each session beside the agent: the options it last
- * had and the instructions it was given. An agent forgets some of the
+ * had, the instructions it was given and whether it is in bot mode. An agent forgets some of the
  * options when a session closes (Codex its model, effort and mode), so
  * opening one again gives them back.
  */
@@ -37,6 +37,20 @@ export class SessionRecords {
     return (given?.instructions ?? digest("")) === digest(text);
   }
 
+  /** Whether the session began in bot mode. */
+  public isBotMode(ref: SessionRef): boolean {
+    const sql = "select 1 from sessions where key = $key and bot_mode = 1";
+    return this.#database.get(sql, { key: sessionKey(ref) }) !== undefined;
+  }
+
+  public noteBotMode(ref: SessionRef): void {
+    this.#database.run(
+      `insert into sessions (key, options, bot_mode) values ($key, '[]', 1)
+       on conflict do update set bot_mode = 1`,
+      { key: sessionKey(ref) },
+    );
+  }
+
   /** Note the options the session has now. */
   public noteOptions(session: LiveSession): void {
     const options: Options = session.configOptions
@@ -52,7 +66,7 @@ export class SessionRecords {
 
   public noteInstructions(session: LiveSession, text: string): void {
     this.#database.run(
-      `insert into sessions values ($key, '[]', $instructions)
+      `insert into sessions (key, options, instructions) values ($key, '[]', $instructions)
        on conflict do update set instructions = $instructions`,
       { key: sessionKey(session.ref), instructions: digest(text) },
     );

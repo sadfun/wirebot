@@ -35,6 +35,8 @@ export interface Exchange {
   readonly questions: AskedQuestion[];
   /** The names of the files its replies carried. */
   readonly files: string[];
+  /** When the person was shown that the bot writes. */
+  readonly typing: number[];
 }
 
 /** Something the person was asked, and what they answered once they did. */
@@ -73,6 +75,7 @@ export interface OpenedTestChat {
 
 export class TestChannel implements MessagingChannel {
   public readonly name = channelName;
+  public readonly sendsSilently = true;
   /** Whoever writes here is the owner. */
   public readonly access = { isOwner: () => true } as unknown as Access;
   public readonly published: Published[] = [];
@@ -244,6 +247,7 @@ function emptyExchange(): Exchange {
     reactions: [],
     questions: [],
     files: [],
+    typing: [],
   };
 }
 
@@ -270,6 +274,9 @@ function recordingResponder(
       const reason: unknown = signal?.reason;
       asked.answer = reason instanceof WrittenAnswer ? { written: reason.text } : "withdrawn";
       return undefined;
+    },
+    showTyping: async () => {
+      exchange.typing.push(Date.now());
     },
     createStream: () => {
       const stream = recordingStream(exchange);

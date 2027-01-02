@@ -24,6 +24,7 @@ import { compactTruncate } from "../shared/text.js";
 import type { Atomic } from "../storage/database.js";
 import { connectorDisplayName } from "./context.js";
 import type { TaskRequest } from "./delegation-tools.js";
+import { filesSent } from "./history.js";
 import type { Invocation } from "./invocation.js";
 import { cutShort, type Ending } from "./reply.js";
 import {
@@ -754,13 +755,27 @@ export class Delegations {
     return at === undefined ? {} : { last_step_at: at };
   }
 
-  /** What the task's agent wrote last in its work. What a stop cut short comes after that. */
+  /**
+   * What the task's agent said last, since it was last written to, with the
+   * files it sent: in bot mode what it sent last, and the words before a file
+   * that went by itself. What a stop cut short comes after the task's end.
+   */
   private lastMessage(task: Task): string | undefined {
     const { startedAt, endedAt = "", state } = task;
-    const answers = this.#options.transcripts.answers(chatOf(task), startedAt);
-    const next = answers.find(({ at }) => at > endedAt);
+    const said = this.#options.transcripts
+      .since(chatOf(task), startedAt)
+      .filter(({ unsent }) => unsent !== true);
+    const next = said.find(({ role, at }) => role === "agent" && at > endedAt);
     const isCut = state === "stopped" && next?.ended === "stopped";
-    return (isCut ? next : answers.findLast(({ at }) => at <= endedAt))?.text || undefined;
+    const last = isCut ? next : said.findLast(({ role, at }) => role === "agent" && at <= endedAt);
+    if (last === undefined) return undefined;
+    // Its answers since it was last written to, up to that one.
+    const upTo = said.slice(0, said.indexOf(last) + 1);
+    const answers = upTo.slice(upTo.findLastIndex(({ role }) => role !== "agent") + 1);
+    const words = answers.findLastIndex(({ text }) => text.length > 0);
+    const files = answers.slice(Math.max(words, 0)).flatMap(({ files = [] }) => files);
+    const sent = files.length === 0 ? undefined : filesSent(files);
+    return [answers[words]?.text, sent].filter(Boolean).join("\n\n") || undefined;
   }
 
   private task(from: LiveSession, id: string): Task {

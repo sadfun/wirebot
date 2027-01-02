@@ -11,7 +11,14 @@ import { navigateWithUnsavedGuard } from "./telegram.js";
 export const tabs = ["settings", "skills", "schedules", "usage"] as const;
 export type AppTab = (typeof tabs)[number];
 /** Settings pages, in rail order; each is also a deep link (`/app/settings/<page>`). */
-export const settingsPages = ["new-chats", "access", "providers", "mcp", "remote"] as const;
+export const settingsPages = [
+  "new-chats",
+  "communication",
+  "access",
+  "providers",
+  "mcp",
+  "remote",
+] as const;
 export type SettingsPage = (typeof settingsPages)[number];
 
 export interface Route {

@@ -50,13 +50,15 @@ export class DiscordPoster {
   }
 
   /**
-   * Post a text with its files, and buttons under their end. It rejects when
-   * nothing was posted, and resolves with the files that did not go.
+   * Post a text with its files, and buttons under their end, without a sound
+   * when `silent`. It rejects when nothing was posted, and resolves with the
+   * files that did not go.
    */
   public async post(
     text: string,
     attachments: readonly OutboundAttachment[] = [],
     buttons?: readonly DiscordActionRow[],
+    silent = false,
   ): Promise<readonly LostFile[]> {
     const { files, refused } = await this.judge(attachments);
     const words = [text, ...lossNotice(0, refused)].filter((part) => part.length > 0).join("\n\n");
@@ -73,6 +75,7 @@ export class DiscordPoster {
             components: isEnd ? buttons : undefined,
             replyToMessageId: this.#unanswered,
             nonce: SnowflakeUtil.generate().toString(),
+            silent,
           };
           await this.#patience.do(async () => await this.#api.postMessage(message), isAway);
           this.#unanswered = undefined;

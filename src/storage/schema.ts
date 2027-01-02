@@ -86,6 +86,10 @@ export function openStorage(folder: string, logger: Logger): Database {
     (database) => {
       database.run(met);
     },
+    (database) => {
+      // A session keeps the mode it began in: an agent reads its system prompt once.
+      database.run("alter table sessions add column bot_mode integer not null default 0");
+    },
   ];
   const own = join(folder, "wirebot");
   mkdirSync(own, { recursive: true, mode: 0o700 });

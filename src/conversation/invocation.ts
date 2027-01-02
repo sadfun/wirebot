@@ -17,6 +17,8 @@ export interface Invocation {
   readonly personChat?: string | undefined;
   /** The scheduled run the work is, whose messages say so. */
   readonly run?: ScheduledRunName | undefined;
+  /** It is a command of the agent's own, which the agent's harness may answer instead of the agent. */
+  readonly isCommand?: boolean | undefined;
   /** What `Turns` knows its turn by, when that is neither its run nor its chat. */
   readonly turn?: string | undefined;
 }

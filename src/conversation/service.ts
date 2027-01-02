@@ -355,8 +355,10 @@ export class Conversations {
       await this.sendAsGuest(message, request);
       return;
     }
-    const waiting = new WaitingNote(message.invocation);
     const startsOver = this.#startingOver.has(key);
+    const invocation = { ...message.invocation, isCommand: message.isCommand };
+    const botMode = this.#sessions.isBotMode(request, startsOver ? undefined : this.current(key));
+    const waiting = new WaitingNote(invocation, botMode);
     if (this.#restart !== undefined) waiting.show(restartingNote);
     else if (this.#lanes.isBusy(key) && !startsOver) waiting.show(queuedNote);
     // A session that has to open first, or anew on other settings, takes seconds: the reply shows meanwhile.
@@ -380,7 +382,12 @@ export class Conversations {
         request,
         waiting.invocation,
         work,
-        async (session) => await this.promptFor(session, message, await transcribing),
+        async (session) => {
+          const prompt = await this.promptFor(session, message, await transcribing);
+          // It may be another session than the note was for.
+          if (session.botMode) waiting.end();
+          return prompt;
+        },
         waitsBehind,
       );
       waiting.end();

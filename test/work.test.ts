@@ -1,7 +1,9 @@
-import { afterEach, expect, test } from "bun:test";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sessionKey } from "../src/conversation/session.js";
+import { SessionRecords } from "../src/conversation/session-records.js";
 import { reference, until, wirebot } from "./fixtures/wirebot.js";
 
 const folders: string[] = [];
@@ -19,7 +21,7 @@ function lives() {
     cpSync(folder, copy, { recursive: true });
     return wirebot(copy, sessions);
   };
-  return { first: wirebot(folder, sessions), again };
+  return { first: wirebot(folder, sessions), again, folder };
 }
 
 const chat = "slack:C1:1.1";
@@ -175,4 +177,162 @@ test("a task that two people wrote to ends, and is told to who wrote last", asyn
   await until(() => first.said.length === 3);
   expect(first.said.at(-1)).toBe(`${chat}: all done`);
   expect(first.tasks.find(id)).toMatchObject({ state: "done", reported: true });
+});
+
+test("in bot mode a chat gets what its agent sends, and nothing else it writes", async () => {
+  const { first, again } = lives();
+  first.preferences.update((current) => ({ ...current, communicationMode: "bot" }));
+  void first.say(chat, "ann", "why is it red?");
+  const asked = await first.asked("why is it red?");
+  // Who wrote is about to be answered.
+  expect(new Set(first.typing)).toEqual(new Set([chat]));
+  asked.calls("bun test");
+  first.typing.length = 0;
+  asked.calls("wirebot: send_to_user");
+  expect(first.typing).toEqual([chat]);
+  await first.sendToUser(chat, "Checking now.");
+  asked.answer("My own notes.");
+  await until(() => first.conversations.live(chat)?.busy === false);
+  expect(first.said).toEqual([`${chat}: Checking now.`]);
+  // The chat's record tells another agent what was said there, and what was not.
+  const record = first.transcripts.since(chat, "").filter(({ role }) => role === "agent");
+  expect(record.map(({ text, unsent }) => [text, unsent])).toEqual([
+    ["Checking now.", undefined],
+    ["My own notes.", true],
+  ]);
+
+  // The output of an agent's own command comes as plain text, with nobody to send it, amid other work too.
+  void first.say(chat, "ann", "fix it");
+  await first.asked("fix it");
+  await first.sendToUser(chat, "On it.");
+  void first.say(chat, "ann", "/context");
+  (await first.asked("/context")).answer("10% used");
+  await until(() => first.said.length > 2);
+  expect(first.said.at(-1)).toBe(`${chat}: 10% used`);
+
+  // A session keeps the mode it began in, as its system prompt tells of it, after a restart too.
+  first.preferences.update((current) => ({ ...current, communicationMode: "thread" }));
+  await until(() => first.conversations.live(chat)?.busy === false);
+  const second = again();
+  void second.say(chat, "ann", "and now?");
+  (await second.asked("and now?")).answer("still my own");
+  await until(() => second.conversations.live(chat)?.busy === false);
+  expect(second.said).toEqual([]);
+  await second.conversations.reset({ conversationKey: chat, connector: "slack" });
+  void second.say(chat, "ann", "anew");
+  (await second.asked("anew")).answer("green");
+  await until(() => second.said.length > 0);
+  expect(second.said).toEqual([`${chat}: green`]);
+});
+
+test("in bot mode a run's last message is posted all the same, and its agent sends none itself", async () => {
+  const { first } = lives();
+  first.preferences.update((current) => ({ ...current, communicationMode: "bot" }));
+  void first.say(chat, "ann", "watch it");
+  (await first.asked("watch it")).answer("");
+  const session = await until(() => first.conversations.live(chat));
+  await until(() => !session.busy);
+  // A heartbeat waits until its chat has been quiet for a while.
+  first.storage.run("update entries set entry = json_set(entry, '$.at', '2026-01-01T00:00:00Z')");
+  first.schedules.create(soon(), { owner: ann, conversation, session: sessionKey(session.ref) });
+  await Bun.sleep(50);
+  first.start();
+  const run = await first.asked("old words");
+  await expect(first.sendToUser(chat, "Seen to.")).rejects.toThrow("as your last message");
+  run.answer("seen to");
+  await until(() => first.said.length > 0);
+  expect(first.said).toEqual([`${chat}: ⏱ Watch\n\nseen to`]);
+});
+
+test("in bot mode nothing more is sent of work that was stopped", async () => {
+  const { first } = lives();
+  first.preferences.update((current) => ({ ...current, communicationMode: "bot" }));
+  void first.say(chat, "ann", "build it");
+  const asked = await first.asked("build it");
+  const upload = Promise.withResolvers<void>();
+  first.waits.publishing = async () => await upload.promise;
+  const sent = first.sendToUser(chat, "The build.");
+  const next = first.sendToUser(chat, "And its log.");
+  await Bun.sleep(5);
+  await first.conversations.stop(chat);
+  upload.resolve();
+  expect(await sent).toBe("Sent.");
+  await expect(next).rejects.toThrow("was stopped");
+  asked.answer("");
+  await until(() => first.conversations.live(chat) === undefined);
+  expect(first.said).toEqual([`${chat}: The build.`]);
+});
+
+test("in bot mode a command's output comes alone, whatever its agent saw and sent before", async () => {
+  const { first } = lives();
+  first.preferences.update((current) => ({ ...current, communicationMode: "bot" }));
+  void first.say(chat, "ann", "look at it");
+  const image = { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" };
+  (await first.asked("look at it")).calls("Read", [{ type: "content", content: image }]);
+  const upload = Promise.withResolvers<void>();
+  first.waits.publishing = async () => await upload.promise;
+  // The second waits behind the first, which is on its way as the command comes.
+  const sent = [first.sendToUser(chat, "Looking."), first.sendToUser(chat, "Still looking.")];
+  await Bun.sleep(5);
+  void first.say(chat, "ann", "/context");
+  const command = await first.asked("/context");
+  upload.resolve();
+  await Promise.all(sent);
+  command.answer("10% used");
+  await until(() => first.conversations.live(chat)?.busy === false);
+  expect(first.said).toEqual([`${chat}: Looking.`, `${chat}: Still looking.`, `${chat}: 10% used`]);
+  const output = first.transcripts.since(chat, "").at(-1);
+  expect([output?.text, output?.files]).toEqual(["10% used", undefined]);
+});
+
+test("in bot mode a task's words come back to who handed it over, though a file went after them", async () => {
+  const { first, folder } = lives();
+  writeFileSync(join(folder, "report.md"), "# Report");
+  first.preferences.update((current) => ({ ...current, communicationMode: "bot" }));
+  void first.say(chat, "ann", "hand it over");
+  const given = await first.asked("hand it over");
+  const session = await until(() => first.conversations.live(chat));
+  await first.delegations.begin(session, { agent: "codex", task: "dig", start_in_chat: chat });
+  given.answer("");
+  const digging = await first.asked("dig");
+  await first.sendToUser(`${chat}:own`, "Found the leak.");
+  await first.sendToUser(`${chat}:own`, '<attach path="report.md"/>');
+  digging.answer("");
+  expect((await first.asked("dig")).text).toContain("Found the leak.\n\n[Files sent: report.md]");
+});
+
+test("a task's last message is what it said since it was last written to", async () => {
+  const { first } = lives();
+  void first.say(chat, "ann", "hand it over");
+  const given = await first.asked("hand it over");
+  const session = await until(() => first.conversations.live(chat));
+  await first.delegations.begin(session, { agent: "codex", task: "draw it", start_in_chat: chat });
+  given.answer("");
+  const drawing = await first.asked("draw it");
+  // Its work took in a message of the person's, and answered it with a chart alone.
+  const at = new Date().toISOString();
+  for (const entry of [
+    { role: "agent", text: "Still checking." },
+    { role: "user", name: "Ann", text: "just the chart" },
+    { role: "agent", text: "", files: ["image-1.png"] },
+  ] as const) {
+    first.transcripts.append(`${chat}:own`, { at, ...entry });
+  }
+  drawing.answer("");
+  const ended = (await first.asked("has finished")).text;
+  expect(ended).toEndWith("Its last message:\n\n[Files sent: image-1.png]");
+});
+
+test("a session that cannot be kept as it opens is not left open", async () => {
+  const { first } = lives();
+  first.preferences.update((current) => ({ ...current, communicationMode: "bot" }));
+  const full = spyOn(SessionRecords.prototype, "noteBotMode").mockImplementation(() => {
+    throw new Error("The disk is full.");
+  });
+  try {
+    await first.say(chat, "ann", "hello").catch(() => undefined);
+  } finally {
+    full.mockRestore();
+  }
+  expect(first.sessions.all()).toEqual([]);
 });

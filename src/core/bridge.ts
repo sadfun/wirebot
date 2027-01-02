@@ -46,7 +46,7 @@ import { settingsCommand } from "./settings-command.js";
 import { isPrivate, type SignIn } from "./sign-in.js";
 
 const introText =
-  "👋 Hi, I'm Wirebot, a coding agent on this server. Send me a message and I'll work on it, streaming progress and results back into this chat.";
+  "👋 Hi, I'm Wirebot, a coding agent on this server. Send me a message and I'll work on it, and answer in this chat.";
 
 const noWebAppText =
   "The web app has no public address right now. A quick tunnel that went down is opened again within minutes: try again then. Otherwise set PUBLIC_URL to its HTTPS origin, or WIREBOT_TUNNEL=auto on a host that reaches Cloudflare, and restart Wirebot.";

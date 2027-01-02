@@ -33,6 +33,8 @@ export interface TranscriptEntry {
   readonly ended?: "stopped" | "failed" | "limit";
   /** What went wrong, when the agent said. */
   readonly failure?: string;
+  /** Nobody in the chat got the text: an agent's own, as it ended its work in bot mode. */
+  readonly unsent?: boolean;
   readonly text: string;
 }
 
@@ -55,7 +57,7 @@ export interface Unseen {
 
 /** How an agent reads the file of a chat's record that Wirebot names to it. */
 export const recordFormat =
-  "a JSON object per line, #0 the first, with `text` and, for an agent's answer, what it did before it (`did`)";
+  "a JSON object per line, #0 the first, with `text` and, for an agent's answer, what it did before it (`did`); a text that is `unsent` nobody in the chat got";
 
 export class Transcripts {
   readonly #database: Database;
@@ -109,11 +111,11 @@ export class Transcripts {
     return { entries, length: this.length(conversation) };
   }
 
-  /** The answers of agents in the chat since then. */
-  public answers(conversation: string, since: string): readonly TranscriptEntry[] {
+  /** What was said in the chat since then. */
+  public since(conversation: string, since: string): readonly TranscriptEntry[] {
     return this.#database.documents(
       `select entry from entries
-       where chat = $chat and entry ->> 'role' = 'agent' and entry ->> 'at' >= $since
+       where chat = $chat and entry ->> 'at' >= $since
        order by number`,
       { chat: digest(conversation), since },
     );

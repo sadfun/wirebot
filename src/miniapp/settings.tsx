@@ -1,7 +1,7 @@
 /**
  * The Settings tab: a summary home on phones, and a page per topic (new chat
- * defaults, access, providers, MCP servers, remote session) that the desktop rail lists
- * with their current values. Everything shown is the server's settings view;
+ * defaults, communication mode, access, providers, MCP servers, remote
+ * session) that the desktop rail lists with their current values. Everything shown is the server's settings view;
  * every change saves at once and answers with the whole view again.
  */
 import {
@@ -9,6 +9,7 @@ import {
   LogOut,
   type LucideIcon,
   MessageSquarePlus,
+  MessagesSquare,
   MonitorSmartphone,
   Plug,
   UsersRound,
@@ -16,6 +17,7 @@ import {
 import type { ReactElement } from "react";
 import { AccessPage } from "./access-page.js";
 import { call } from "./api.js";
+import { CommunicationPage } from "./communication.js";
 import type { SettingsView } from "./controller.js";
 import { useAppData } from "./data.js";
 import { LoadingTab, Page, useDesktop } from "./layout.js";
@@ -30,6 +32,7 @@ import { Failure, Group, Hint, IconTile, RowLink, Section, ToggleRow, type Tone 
 
 const pageTitles: Readonly<Record<SettingsPage, string>> = {
   "new-chats": "New chats",
+  communication: "Communication mode",
   access: "Access",
   providers: "Providers",
   mcp: "MCP servers",
@@ -38,6 +41,7 @@ const pageTitles: Readonly<Record<SettingsPage, string>> = {
 
 const pageIcons: Readonly<Record<SettingsPage, readonly [LucideIcon, Tone]>> = {
   "new-chats": [MessageSquarePlus, "blue"],
+  communication: [MessagesSquare, "coral"],
   access: [UsersRound, "green"],
   providers: [Cpu, "violet"],
   mcp: [Plug, "amber"],
@@ -83,6 +87,7 @@ interface SettingsPageValue {
 export function settingsPageValues(settings: SettingsView): readonly SettingsPageValue[] {
   const values: Readonly<Record<SettingsPage, string>> = {
     "new-chats": settings.fields.find((field) => field.agent === undefined)?.value ?? "None",
+    communication: settings.communicationMode === "bot" ? "Bot" : "Thread",
     access: "",
     providers: providersSummary(settings),
     mcp: countLabel(settings.mcpServers.length, "server"),
@@ -168,6 +173,8 @@ function PageBody({
   switch (page) {
     case "new-chats":
       return <NewChatDefaults settings={settings} />;
+    case "communication":
+      return <CommunicationPage />;
     case "access":
       return <AccessPage />;
     case "providers":

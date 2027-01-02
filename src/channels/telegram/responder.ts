@@ -64,6 +64,13 @@ export class TelegramResponder implements MessageResponder {
   ): Promise<readonly string[] | undefined> {
     return await this.#answering.questions.ask(this.#person, question, signal);
   }
+
+  public async showTyping(): Promise<void> {
+    const { place } = this.#person;
+    // Telegram takes no actions in a channel's direct messages.
+    if (place.destination.kind === "directMessagesTopic") return;
+    await this.#answering.api.sendChatAction(place.chatId, "typing", telegramSendParameters(place));
+  }
 }
 
 function keyboard(button: ActionButton): InlineKeyboardMarkup {

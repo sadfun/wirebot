@@ -62,23 +62,30 @@ export function handedHistory(
 
 function itemsOf(entry: IndexedEntry, agentName: (id: string) => string): readonly Item[] {
   const heading = `#${entry.index} · ${time(entry.at)} · ${speaker(entry, agentName)}`;
-  const work = (entry.did ?? []).map(
+  const isUnsent = entry.unsent === true;
+  const unsent = isUnsent && entry.text.length > 0 ? [entry.text] : [];
+  const work = [...(entry.did ?? []), ...unsent].map(
     (step): Item => ({
       entry,
       kind: "work",
-      heading: `${heading}, before the answer:`,
+      heading: `${heading}, ${isUnsent ? "at work, not sent to the chat" : "before the answer"}:`,
       text: quoted(step),
     }),
   );
   const notes = [
-    entry.files === undefined ? undefined : `[Files sent: ${entry.files.join(", ")}]`,
+    entry.files === undefined ? undefined : filesSent(entry.files),
     entry.ended === undefined ? undefined : endings[entry.ended],
     entry.failure === undefined ? undefined : `[Error: ${entry.failure}]`,
   ].filter((note): note is string => note !== undefined);
-  const words = [entry.text, ...notes].filter((part) => part.length > 0).join("\n");
+  const words = [isUnsent ? "" : entry.text, ...notes].filter((part) => part.length > 0).join("\n");
   return words.length === 0
     ? work
     : [...work, { entry, kind: "words", heading: `${heading}:`, text: quoted(words) }];
+}
+
+/** The line that names the files that went with an agent's words. */
+export function filesSent(files: readonly string[]): string {
+  return `[Files sent: ${files.join(", ")}]`;
 }
 
 /** Words as someone's: nobody's own line can pass for a heading, and so for another's words. */

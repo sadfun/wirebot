@@ -2,10 +2,12 @@
  * What a person sees while their message waits to reach the agent: behind
  * other work in the chat, for its voice to be transcribed, or for the chat's
  * session to open. The agent's reply takes the note over where it stands; a
- * message that joins running work, whose reply is up already, leaves none.
+ * message that joins running work, whose reply is up already, leaves none. In
+ * bot mode there is no note: the bot is typing.
  */
 import type { MessageResponder, OutboundStream } from "../core/channel.js";
 import type { Invocation } from "./invocation.js";
+import { Typing } from "./typing.js";
 
 export const queuedNote = "Queued behind earlier work…";
 export const answerNote =
@@ -19,13 +21,17 @@ export class WaitingNote {
   /** The message's, whose reply starts as the note. */
   public readonly invocation: Invocation;
   readonly #responder: MessageResponder | undefined;
+  readonly #typing: Typing | undefined;
+  /** In bot mode, where it has no note. */
+  #isWaiting = false;
   #stream: OutboundStream | undefined;
 
-  public constructor(invocation: Invocation) {
+  public constructor(invocation: Invocation, botMode: boolean) {
     const { responder } = invocation;
     this.#responder = responder;
+    this.#typing = botMode ? new Typing(() => responder) : undefined;
     this.invocation =
-      responder === undefined
+      responder === undefined || botMode
         ? invocation
         : {
             ...invocation,
@@ -39,6 +45,13 @@ export class WaitingNote {
 
   /** Without a summary the note is the "Thinking…" a reply starts with. */
   public show(summary?: string): void {
+    if (this.#typing !== undefined) {
+      this.#isWaiting = true;
+      // What it waits for can take long, and nobody writes meanwhile.
+      if (summary === undefined) this.#typing.start();
+      else if (summary !== transcribingNote) this.#typing.stop();
+      return;
+    }
     this.#stream ??= this.#responder?.createStream();
     this.#stream?.show({
       ...(summary === undefined ? {} : { summary }),
@@ -49,7 +62,9 @@ export class WaitingNote {
 
   /** The message waits no more: a note no reply took over says `word`, or goes without one. */
   public end(word = ""): void {
-    const stream = this.#stream;
+    this.#typing?.stop();
+    const stream = this.#isWaiting && word ? this.#responder?.createStream() : this.#stream;
+    this.#isWaiting = false;
     this.#stream = undefined;
     void stream?.complete(word).catch(() => undefined);
   }

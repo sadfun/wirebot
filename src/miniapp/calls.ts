@@ -39,7 +39,9 @@ export function webCalls({ controller, access, schedules, logger }: WebCallsOpti
     settings: () => controller.view(),
     /** The parts of Wirebot's own settings the app edits; one that is left out stays as it is. */
     updateSettings: taking(
-      settingsSchema.pick({ remoteClientContext: true, mcpServers: true }).partial(),
+      settingsSchema
+        .pick({ communicationMode: true, remoteClientContext: true, mcpServers: true })
+        .partial(),
       (update) => controller.updateWirebot(update),
     ),
     /** One of the agents' settings; null goes back to the agent's default. */

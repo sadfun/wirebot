@@ -24,6 +24,12 @@ export interface WirebotTool<Input extends z.ZodObject = z.ZodObject> {
   readonly description: string;
   /** The server checks a call's input against it before `execute` sees it. */
   readonly inputSchema: Input;
+  /**
+   * The agent knows it from the start and calls it without asking anyone:
+   * Claude looks up other tools only once it thinks of them, and Codex asks
+   * the person before one that does not say it is harmless.
+   */
+  readonly atHand?: boolean;
   execute(input: z.infer<Input>, session: LiveSession): Promise<unknown>;
 }
 
@@ -32,25 +38,43 @@ export function wirebotTool<Input extends z.ZodObject>(tool: WirebotTool<Input>)
   return tool;
 }
 
+const atHand = {
+  _meta: { "anthropic/alwaysLoad": true },
+  annotations: { destructiveHint: false, openWorldHint: false },
+};
+
+interface Granted {
+  /** Settles once the agent has opened it, which may be after the agent asked for its tools. */
+  readonly session: Promise<LiveSession>;
+  readonly sendsIn: string | undefined;
+}
+
 /** The longest is a task handed over: its text in any script, escaped as JSON. */
 const maxRequestBytes = 1_024 * 1_024;
 
 export class WirebotMcpServer implements ToolAccess {
   #server: ReturnType<typeof Bun.serve> | undefined;
   readonly #handler: McpHttpHandler;
-  readonly #sessions = new Map<string, Promise<LiveSession>>();
+  readonly #sessions = new Map<string, Granted>();
   #tools: readonly WirebotTool[] = [];
+  #sendTools: ReadonlyMap<string, WirebotTool> = new Map();
 
   public constructor(logger: Logger) {
     this.#handler = createMcpHandler(
       ({ authInfo }) => {
         const server = new McpServer({ name: "wirebot", version: wirebotVersion });
-        const session = authInfo === undefined ? undefined : this.#sessions.get(authInfo.token);
-        if (session === undefined) return server;
-        for (const tool of this.#tools) {
+        const granted = authInfo === undefined ? undefined : this.#sessions.get(authInfo.token);
+        if (granted === undefined) return server;
+        const { session, sendsIn = "" } = granted;
+        const own = this.#sendTools.get(sendsIn);
+        for (const tool of own === undefined ? this.#tools : [own, ...this.#tools]) {
           server.registerTool(
             tool.name,
-            { description: tool.description, inputSchema: tool.inputSchema },
+            {
+              description: tool.description,
+              inputSchema: tool.inputSchema,
+              ...(tool.atHand === true ? atHand : {}),
+            },
             async (input: Record<string, unknown>) => {
               try {
                 const result = await tool.execute(input, await session);
@@ -80,17 +104,24 @@ export class WirebotMcpServer implements ToolAccess {
     return `http://127.0.0.1:${this.#server.port}/mcp`;
   }
 
-  public grant(token: string, session: Promise<LiveSession>): void {
-    this.#sessions.set(token, session);
+  public grant(token: string, session: Promise<LiveSession>, sendsIn?: string): void {
+    this.#sessions.set(token, { session, sendsIn });
   }
 
   public revoke(token: string): void {
     this.#sessions.delete(token);
   }
 
-  /** Serve the tools; sessions opened before this cannot reach it. */
-  public start(tools: readonly WirebotTool[]): void {
+  /**
+   * Serve the tools, and to sessions in bot mode the one of `sendTools` that is
+   * their connector's; sessions opened before this cannot reach it.
+   */
+  public start(
+    tools: readonly WirebotTool[],
+    sendTools: ReadonlyMap<string, WirebotTool> = new Map(),
+  ): void {
     this.#tools = tools;
+    this.#sendTools = sendTools;
     this.#server ??= Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
