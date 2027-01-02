@@ -605,10 +605,10 @@ code {
 }
 
 .btn-m {
-  height: 42px;
+  height: var(--button-height, 42px);
   padding: 0 17px;
   border-radius: 12px;
-  font-size: 15px;
+  font-size: var(--button-text, 15px);
 }
 
 .btn-l {
@@ -792,7 +792,7 @@ img.avatar {
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--card-radius, 18px);
   background: var(--surface);
   box-shadow: var(--shadow-card);
 }
@@ -801,7 +801,7 @@ img.avatar {
   min-width: 0;
   padding: 18px;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--card-radius, 18px);
   background: var(--surface);
   box-shadow: var(--shadow-card);
 }
@@ -810,10 +810,10 @@ img.avatar {
   position: relative;
   display: flex;
   width: 100%;
-  min-height: 54px;
+  min-height: var(--row-height, 54px);
   align-items: center;
   gap: 12px;
-  padding: 11px 16px;
+  padding: var(--row-padding, 11px 16px);
   color: var(--text);
   text-align: left;
 }
@@ -874,13 +874,14 @@ img.avatar {
   min-width: 0;
   align-items: center;
   gap: 8px;
+  font-size: var(--label-text, 1em);
   font-weight: 500;
   line-height: 1.3;
   overflow-wrap: anywhere;
 }
 
 .row-detail {
-  font-size: 13.5px;
+  font-size: var(--detail-text, 13.5px);
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
@@ -907,7 +908,7 @@ img.avatar {
   flex-shrink: 1;
   align-items: center;
   justify-content: flex-end;
-  font-size: 15px;
+  font-size: var(--value-text, 15px);
   color: var(--text-2);
   text-align: right;
   white-space: nowrap;
@@ -1078,17 +1079,17 @@ label.row-copy {
 }
 
 .chips button {
-  height: 36px;
-  padding: 0 15px;
+  height: var(--chip-height, 36px);
+  padding: var(--chip-padding, 0 15px);
   border-radius: 999px;
-  font-size: 14.5px;
+  font-size: var(--chip-text, 14.5px);
   font-weight: 550;
 }
 
 .weekdays button {
-  height: 42px;
+  height: var(--weekday-height, 42px);
   border-radius: 12px;
-  font-size: 13.5px;
+  font-size: var(--weekday-text, 13.5px);
   font-weight: 600;
   color: var(--text-2);
 }
@@ -1116,7 +1117,7 @@ label.row-copy {
 
 .field-label {
   padding: 0 4px;
-  font-size: 14px;
+  font-size: var(--field-text, 14px);
   font-weight: 600;
 }
 
@@ -1146,11 +1147,12 @@ label.row-copy {
   display: block;
   width: 100%;
   min-width: 0;
-  min-height: 48px;
-  padding: 12px 14px;
+  min-height: var(--control-height, 48px);
+  padding: var(--control-padding, 12px 14px);
   border: 1px solid var(--line-strong);
-  border-radius: 13px;
+  border-radius: var(--control-radius, 13px);
   background: var(--surface);
+  font-size: var(--control-text, 1em);
   transition:
     border-color 0.15s var(--ease),
     box-shadow 0.15s var(--ease);
@@ -1175,18 +1177,18 @@ label.row-copy {
 }
 
 .control-textarea {
-  min-height: 104px;
+  min-height: var(--textarea-height, 104px);
   resize: vertical;
   line-height: 1.5;
 }
 
 .control-prompt {
-  min-height: 132px;
+  min-height: var(--prompt-height, 132px);
 }
 
 .control-mono {
   font-family: var(--font-mono);
-  font-size: 14px;
+  font-size: var(--mono-text, 14px);
 }
 
 input:is([type="date"], [type="time"], [type="number"]) {
@@ -1240,6 +1242,7 @@ input:is([type="date"], [type="time"]) {
   border: 1px solid transparent;
   border-radius: 13px;
   background: var(--fill);
+  font-size: var(--search-text, 1em);
   transition:
     border-color 0.15s var(--ease),
     background-color 0.15s var(--ease),
@@ -1280,7 +1283,7 @@ input:is([type="date"], [type="time"]) {
   border: 1px solid var(--line);
   border-radius: 16px;
   background: var(--surface);
-  font-size: 14px;
+  font-size: var(--notice-text, 14px);
   line-height: 1.45;
   color: var(--text-2);
 }
@@ -1292,7 +1295,7 @@ input:is([type="date"], [type="time"]) {
   padding: 11px 14px;
   border-radius: 13px;
   background: var(--tone-soft);
-  font-size: 14px;
+  font-size: var(--notice-text, 14px);
   line-height: 1.45;
   animation: fadeIn 0.2s var(--ease);
 }
@@ -1312,6 +1315,7 @@ input:is([type="date"], [type="time"]) {
   --icon: 20px;
   gap: 12px;
   padding: 14px 16px;
+  font-size: 14px;
   color: var(--text-2);
 }
 
@@ -1412,7 +1416,7 @@ input:is([type="date"], [type="time"]) {
   gap: 12px;
   padding: 14px;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--card-radius, 18px);
   background: var(--surface);
   box-shadow: var(--shadow-card);
   text-align: left;
@@ -1476,7 +1480,7 @@ input:is([type="date"], [type="time"]) {
   gap: 12px;
   padding: 14px 16px;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--card-radius, 18px);
   background: var(--surface);
   box-shadow: var(--shadow-card);
   text-align: left;
@@ -1650,7 +1654,7 @@ input:is([type="date"], [type="time"]) {
   gap: 18px;
   padding: 16px 18px 20px;
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: var(--card-radius, 20px);
   background: var(--surface);
   box-shadow: var(--shadow-card);
 }
@@ -1728,7 +1732,7 @@ input:is([type="date"], [type="time"]) {
 
 .meter-value {
   flex-shrink: 0;
-  font-size: 21px;
+  font-size: var(--meter-text, 21px);
   font-weight: 650;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
@@ -2064,7 +2068,7 @@ input:is([type="date"], [type="time"]) {
 }
 
 .modal-actions .btn {
-  height: 46px;
+  height: var(--button-height, 46px);
 }
 
 .modalBackdrop-sheet {
@@ -2388,6 +2392,34 @@ input:is([type="date"], [type="time"]) {
   grid-template-columns: 252px minmax(0, 1fr);
   overflow: hidden;
   font-size: 14px;
+}
+
+/* What is smaller than on a phone, whose sizes stand where each of these is used. */
+.desk {
+  --card-radius: 16px;
+  --row-height: 50px;
+  --row-padding: 10px 16px;
+  --label-text: 14.5px;
+  --detail-text: 13px;
+  --value-text: 14px;
+  --field-text: 13.5px;
+  --control-height: 40px;
+  --control-padding: 9px 12px;
+  --control-radius: 11px;
+  --control-text: 14.5px;
+  --mono-text: 13px;
+  --search-text: 14px;
+  --textarea-height: 96px;
+  --prompt-height: 140px;
+  --button-height: 38px;
+  --button-text: 14px;
+  --chip-height: 32px;
+  --chip-padding: 0 13px;
+  --chip-text: 13.5px;
+  --weekday-height: 36px;
+  --weekday-text: 13px;
+  --notice-text: 13.5px;
+  --meter-text: 19px;
 }
 
 .desk * {
@@ -2714,18 +2746,15 @@ input:is([type="date"], [type="time"]) {
   --height: 25px;
 }
 
-.listCol-body .row.row-skill {
-  padding: 10px;
+.listCol-body .row-skill {
+  --row-padding: 10px;
+  --label-text: 14px;
+  --detail-text: 12.5px;
 }
 
 .listCol-body .row-skill .row-label {
-  font-size: 14px;
   line-height: inherit;
   white-space: normal;
-}
-
-.listCol-body .row-skill .row-detail {
-  font-size: 12.5px;
 }
 
 .pane {
@@ -2855,6 +2884,15 @@ input:is([type="date"], [type="time"]) {
   color: var(--text-3);
 }
 
+.desk .weekdays {
+  max-width: 380px;
+}
+
+/* A sheet's text fields are as high as their rows. */
+.desk .sheet-body {
+  --textarea-height: 0;
+}
+
 .desk .loadingState {
   min-height: 0;
   flex: 1;
@@ -2863,89 +2901,4 @@ input:is([type="date"], [type="time"]) {
 .desk .paneBody > .placeholder {
   min-height: 100%;
   justify-content: center;
-}
-
-.desk .row {
-  min-height: 50px;
-  padding: 10px 16px;
-}
-
-.desk .row-label {
-  font-size: 14.5px;
-}
-
-.desk .row-detail {
-  font-size: 13px;
-}
-
-.desk .row-value {
-  font-size: 14px;
-}
-
-.desk .group,
-.desk .card,
-.desk .disclosure,
-.desk .agentCard,
-.desk .usageCard {
-  border-radius: 16px;
-}
-
-.desk .control {
-  min-height: 40px;
-  padding: 9px 12px;
-  border-radius: 11px;
-  font-size: 14.5px;
-}
-
-.desk .control-textarea {
-  min-height: 96px;
-}
-
-.desk .control-prompt {
-  min-height: 140px;
-}
-
-.desk .control-mono {
-  font-size: 13px;
-}
-
-.desk .search-input {
-  font-size: 14px;
-}
-
-.desk .btn-m {
-  height: 38px;
-  font-size: 14px;
-}
-
-.desk .chips button {
-  height: 32px;
-  padding: 0 13px;
-  font-size: 13.5px;
-}
-
-.desk .weekdays button {
-  height: 36px;
-  font-size: 13px;
-}
-
-.desk .weekdays {
-  max-width: 380px;
-}
-
-.desk .field-label {
-  font-size: 13.5px;
-}
-
-.desk .sheet-body .control {
-  min-height: 40px;
-}
-
-.desk .meter-value {
-  font-size: 19px;
-}
-
-.desk .callout,
-.desk .notice {
-  font-size: 13.5px;
 }
