@@ -333,6 +333,34 @@ describe("Wirebot with the real agents", () => {
   );
 
   test(
+    "in bot mode both agents write with their tool alone, first that they are on it and then what came out",
+    async () => {
+      await wirebot.controller.updateWirebot({ communicationMode: "bot" });
+      // Whatever comes of it, the chats of the tests after it begin in thread mode.
+      await withEach(async (agent) => {
+        const key = `bot-${agent}`;
+        const chat = talkBeside(key);
+        await moveTo(chat, key, agent);
+        const exchange = await chat.say(
+          `Run the shell command \`sleep 8 && echo MAGNOLIA\`, write what it printed into artifacts/${agent}-flower.txt in the workspace, tell me the word and send me that file.`,
+        );
+        const sent = channel.published.filter((published) => published.chat === key);
+        console.log(report(exchange), JSON.stringify(sent, null, 2));
+        expect(seen(exchange)).toBe("");
+        expect(exchange.progress).toEqual([]);
+        expect(exchange.typing.length).toBeGreaterThan(0);
+        expect(sent.length).toBeGreaterThan(1);
+        expect(sent.at(-1)?.message.text).toContain("MAGNOLIA");
+        const files = sent.flatMap(({ message }) => message.attachments ?? []);
+        expect(files.map(({ filename }) => filename)).toEqual([`${agent}-flower.txt`]);
+      }).finally(
+        async () => void (await wirebot.controller.updateWirebot({ communicationMode: "thread" })),
+      );
+    },
+    6 * minute,
+  );
+
+  test(
     "an open chat of either agent takes up a new MCP server",
     async () => {
       const path = join(data, "magic.cjs");

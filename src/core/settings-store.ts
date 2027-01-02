@@ -32,6 +32,11 @@ const accessRuleSchema = z.strictObject({
 });
 
 export const settingsSchema = z.strictObject({
+  /**
+   * How agents talk in the chats people read. `thread`: all they do and write
+   * is streamed there. `bot`: only what they send with a tool for it.
+   */
+  communicationMode: z.enum(["thread", "bot"]),
   remoteClientContext: z.boolean(),
   /** The agent new chats start with; null means the first one Wirebot runs. */
   defaultAgent: z.string().min(1).max(64).nullable(),
@@ -56,10 +61,12 @@ export const settingsSchema = z.strictObject({
 });
 
 export type WirebotSettings = z.infer<typeof settingsSchema>;
+export type CommunicationMode = WirebotSettings["communicationMode"];
 export type McpServerSetting = z.infer<typeof mcpServerSchema>;
 export type AccessRule = z.infer<typeof accessRuleSchema>;
 
 const defaults: WirebotSettings = {
+  communicationMode: "thread",
   remoteClientContext: true,
   defaultAgent: null,
   agentOptions: {},

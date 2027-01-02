@@ -40,8 +40,12 @@ import type { TranscriptEntry, Transcripts } from "./transcript.js";
 /** Wirebot's MCP server, as sessions reach it: each session holds its own bearer token. */
 export interface ToolAccess {
   readonly url: string;
-  /** Let a token speak for a session, which settles once the agent has opened it. */
-  grant(token: string, session: Promise<LiveSession>): void;
+  /**
+   * Let a token speak for a session, which settles once the agent has opened
+   * it. In bot mode it has the tool that writes to the chats of `sendsIn`, a
+   * connector, too.
+   */
+  grant(token: string, session: Promise<LiveSession>, sendsIn?: string): void;
   revoke(token: string): void;
 }
 
@@ -80,6 +84,7 @@ export interface SessionsOptions {
 
 interface Grant {
   readonly token: string;
+  readonly botMode: boolean;
   bind(session: LiveSession): void;
 }
 
@@ -133,7 +138,7 @@ export class Sessions {
 
   public async create(agentId: string, request: OpenRequest): Promise<LiveSession> {
     const agent = this.#options.agents.get(agentId);
-    const grant = this.grant();
+    const grant = this.grant(request, this.isBotMode(request));
     try {
       const defaults =
         this.#options.settings().agentOptions[this.#options.agents.providerOf(agentId)];
@@ -143,12 +148,13 @@ export class Sessions {
       const { context, params, settings, given } = await this.opening(
         agent,
         request,
-        grant.token,
+        grant,
         Object.entries(starting),
       );
       const response = await context.request("session/new", params);
       const session = this.register(agent, response.sessionId, request, grant);
       session.settings = settings;
+      if (grant.botMode) this.#options.records.noteBotMode(session.ref);
       opened(session, response);
       session.titled = false;
       session.unused = true;
@@ -192,7 +198,7 @@ export class Sessions {
       // A run's session the chat goes on in may ask now; one that may ask goes on so.
       const wanted = request.unattended === true ? (known?.origin ?? request) : request;
       if (known !== undefined) {
-        const { settings } = await this.opening(known.agent, wanted, known.token);
+        const { settings } = await this.opening(known.agent, wanted, known);
         if (this.keeps(known)) {
           if (settings === known.settings || !known.free) return known;
           // An agent takes other MCP servers, and drops the ones gone, only as it opens a session.
@@ -274,8 +280,23 @@ export class Sessions {
    * opens a session.
    */
   public async newInstructions(session: LiveSession): Promise<string | undefined> {
-    const text = await this.instructions(session.agent, session.origin);
+    const text = await this.instructions(session.agent, session.origin, session.botMode);
     return this.#options.records.hasInstructions(session.ref, text) ? undefined : text;
+  }
+
+  /**
+   * Whether a session is in bot mode. It keeps the mode it began in, as its
+   * system prompt tells of it; a new one takes that of the settings, where
+   * people read its chat. What a scheduled run, a hidden task or a guest's
+   * message comes to goes out by itself.
+   */
+  public isBotMode(origin: SessionOrigin, ref?: SessionRef): boolean {
+    if (ref !== undefined) return this.#options.records.isBotMode(ref);
+    return (
+      this.#options.settings().communicationMode === "bot" &&
+      origin.unattended !== true &&
+      this.#options.chatIds(origin) !== undefined
+    );
   }
 
   /** The session was given these instructions. */
@@ -286,11 +307,12 @@ export class Sessions {
   /** Open a session the agent keeps, on the settings as they are. */
   private async open(ref: SessionRef, request: OpenRequest): Promise<LiveSession> {
     const agent = this.#options.agents.get(ref.agent);
-    const session = this.register(agent, ref.sessionId, request, this.grant());
+    const grant = this.grant(request, this.isBotMode(request, ref));
+    const session = this.register(agent, ref.sessionId, request, grant);
     try {
       await this.#options.agents.share(ref.agent);
       const options = this.#options.records.options(ref);
-      const opening = await this.opening(agent, request, session.token, options);
+      const opening = await this.opening(agent, request, grant, options);
       const { sessionId } = ref;
       opened(
         session,
@@ -342,10 +364,13 @@ export class Sessions {
         agentName: agent.name,
         workspace: this.#options.workspace,
         outboundDirectory: this.#options.outboundDirectory,
+        botMode: grant.botMode,
         logger: this.#options.logger,
       },
       {
         accepted: (said, invocation) => keeping(() => record(invocation, said)),
+        sent: ({ text, files }, invocation) =>
+          keeping(() => record(invocation, { role: "agent", text, ...named(files) })),
         answered: (exchanges, invocation) => {
           const { ownerName: name } = invocation;
           keeping(() => {
@@ -424,16 +449,21 @@ export class Sessions {
    * A token to Wirebot's tools for a session about to open. It is granted
    * first, since an agent may connect to its MCP servers while it opens one.
    */
-  private grant(): Grant {
+  private grant({ connector }: OpenRequest, botMode: boolean): Grant {
     const token = crypto.randomUUID();
     const session = Promise.withResolvers<LiveSession>();
-    this.#options.tools.grant(token, session.promise);
-    return { token, bind: session.resolve };
+    this.#options.tools.grant(token, session.promise, botMode ? connector : undefined);
+    return { token, botMode, bind: session.resolve };
   }
 
   /** Wirebot's part of a session's system prompt, with the user's shared instructions. */
-  private async instructions(agent: AcpAgent, origin: SessionOrigin): Promise<string> {
+  private async instructions(
+    agent: AcpAgent,
+    origin: SessionOrigin,
+    botMode: boolean,
+  ): Promise<string> {
     return sessionInstructions({
+      botMode,
       connector: origin.connector,
       chatIds: this.#options.chatIds(origin),
       agentName: agent.name,
@@ -452,12 +482,12 @@ export class Sessions {
   private async opening(
     agent: AcpAgent,
     request: OpenRequest,
-    token: string,
+    { token, botMode }: Pick<Grant, "token" | "botMode">,
     options: readonly (readonly [string, OptionValue])[] = [],
   ) {
     const [context, capabilities] = await Promise.all([agent.context(), agent.capabilities()]);
     const meta = this.#options.agents.profile(agent.id).sessionMeta?.(request.unattended === true);
-    const instructions = await this.instructions(agent, request);
+    const instructions = await this.instructions(agent, request, botMode);
     const wirebot: McpServer = {
       type: "http",
       name: "wirebot",
@@ -499,18 +529,24 @@ function opened(session: LiveSession, response: Opened): void {
 function replyEntry(
   reply: FinishedReply,
 ): Omit<TranscriptEntry, "agent" | "model" | "session"> | undefined {
-  const { at, text, files, did, ended, failure } = reply;
+  const { at, text, unsent, files, did, ended, failure } = reply;
   const said = text.length > 0 || files.length > 0;
   if (!said && did === undefined && failure === undefined) return undefined;
   return {
     at,
     role: "agent",
     text,
-    ...(files.length === 0 ? {} : { files }),
+    ...(unsent ? { unsent } : {}),
+    ...named(files),
     ...(did === undefined ? {} : { did }),
     ...(ended === undefined ? {} : { ended }),
     ...(failure === undefined ? {} : { failure }),
   };
+}
+
+/** The files that went with words, where there were any. */
+function named(files: readonly string[]): Pick<TranscriptEntry, "files"> {
+  return files.length === 0 ? {} : { files };
 }
 
 function bearer(token: string): string {

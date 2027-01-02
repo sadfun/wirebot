@@ -4,7 +4,9 @@
  * the reply; text the agent wrote before a later tool call turns into
  * progress, so the reply is what it wrote after its last tool call. Thoughts,
  * tool calls and the plan show as progress; the files it attached and the
- * images it made go with the reply.
+ * images it made go with the reply. In bot mode the agent writes to the person
+ * with a tool (send-tool.ts), and the reply shows none of this: only that the
+ * agent is about to write, and why its work ended when not by itself.
  */
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -20,14 +22,17 @@ import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { previewText, takeAttachments } from "./attachments.js";
 import { type ImageBlock, imageExtension, planSteps, textOf } from "./content.js";
+import { sendToolName } from "./context.js";
 import type { Invocation } from "./invocation.js";
 import { delivered, lostText, stageFiles } from "./output-files.js";
+import { Typing } from "./typing.js";
 import { WorkLog, type WorkSoFar } from "./work-log.js";
 
 export interface RenderContext {
   readonly agentName: string;
   readonly workspace: string;
   readonly outboundDirectory: string;
+  readonly botMode: boolean;
   readonly logger: Logger;
 }
 
@@ -43,6 +48,8 @@ export interface FinishedReply {
   readonly failure: string | undefined;
   /** What the agent last wrote; to nobody watching, with its attachments as it named them. */
   readonly text: string;
+  /** Nobody in the chat was sent the text: in bot mode it is the agent's own. */
+  readonly unsent: boolean;
   /** The names of the files delivered. */
   readonly files: readonly string[];
   /** What it attached that could not go, and why. */
@@ -68,6 +75,10 @@ export function cutShort(reply: Ending): string | undefined {
 export class ReplyView {
   /** Who the reply is for; follows the newest message that joined it. */
   public invocation: Invocation;
+  /** In bot mode: the text is the output of an agent's own command, which nobody else would show. */
+  public isOutput = false;
+  /** In bot mode: shown while the agent is about to write. */
+  public readonly typing = new Typing(() => this.invocation.responder);
   readonly #result = Promise.withResolvers<FinishedReply>();
   readonly #stream: OutboundStream;
   readonly #context: RenderContext;
@@ -105,6 +116,11 @@ export class ReplyView {
   /** Whether it holds an answer: words no tool call has followed. */
   public get answered(): boolean {
     return this.answerText().length > 0;
+  }
+
+  /** In bot mode the agent's text is its own. */
+  private get isPrivate(): boolean {
+    return this.#context.botMode && !this.isOutput;
   }
 
   /** What the agent has done for it so far. */
@@ -156,6 +172,7 @@ export class ReplyView {
   public setStatus(status: string | undefined): void {
     if (status === this.#status) return;
     this.#status = status;
+    this.typing.stop();
     this.publish();
   }
 
@@ -175,11 +192,16 @@ export class ReplyView {
     }
     if (this.#ended) return undefined;
     this.#ended = true;
+    this.typing.stop();
     const stopReason = idle.stopReason ?? undefined;
     const ended = endingOf(stopReason);
     if (this.unattended) return this.settled({ ended, text: this.lastText() });
     const text = this.answerText();
     try {
+      if (this.isPrivate) {
+        await this.#stream.complete(this.notice(stopReason, false));
+        return this.settled({ ended, text, unsent: true });
+      }
       return this.settled({ ended, ...(await this.deliver(stopReason, text)) });
     } catch (error) {
       this.#context.logger.error("Could not deliver a reply", error);
@@ -197,10 +219,12 @@ export class ReplyView {
   public fail(error: Error): FinishedReply | undefined {
     if (this.#ended) return undefined;
     this.#ended = true;
+    this.typing.stop();
     void this.#stream.complete(this.failureText(error)).catch(() => undefined);
     void this.dispose();
     const text = this.unattended ? this.lastText() : this.answerText();
-    return this.settled({ ended: "failed", failure: error.message, text });
+    const unsent = !this.unattended && this.isPrivate;
+    return this.settled({ ended: "failed", failure: error.message, text, unsent });
   }
 
   private settled(
@@ -209,6 +233,7 @@ export class ReplyView {
     const reply: FinishedReply = {
       at: new Date().toISOString(),
       failure: undefined,
+      unsent: false,
       files: [],
       unattached: undefined,
       did: this.#work.steps(),
@@ -250,14 +275,14 @@ export class ReplyView {
 
   /** Wirebot's word on how the turn ended, under what the agent said or in its place. */
   private notice(stopReason: string | undefined, answered: boolean): string {
-    if (answered) {
-      return stopReason === "max_tokens" || stopReason === "max_turn_requests"
-        ? `(${this.#context.agentName} stopped at its limit for one turn.)`
-        : "";
+    const isLimit = stopReason === "max_tokens" || stopReason === "max_turn_requests";
+    if (isLimit && (answered || this.isPrivate)) {
+      return `(${this.#context.agentName} stopped at its limit for one turn.)`;
     }
+    if (answered) return "";
     if (stopReason === "cancelled") return "Stopped.";
     if (stopReason === "refusal") return `${this.#context.agentName} declined to continue.`;
-    return this.#compacted ? "Context compacted." : "";
+    return this.#compacted && !this.isPrivate ? "Context compacted." : "";
   }
 
   private appendText(messageId: string, content: ContentBlock): void {
@@ -310,7 +335,17 @@ export class ReplyView {
       this.#answer.clear();
     }
     this.#work.apply({ sessionUpdate: "tool_call_update", ...update });
+    this.showWriting(update);
     this.publish();
+  }
+
+  /** In bot mode the agent is typing while it calls its tool for that, and at work while it calls any other. */
+  private showWriting({ toolCallId, status }: ToolCallUpdate): void {
+    const isGoing = status == null || status === "pending" || status === "in_progress";
+    const isSending = this.#work.tools.get(toolCallId)?.title.includes(sendToolName) === true;
+    if (!isSending || !isGoing) this.typing.stop();
+    // Codex tells of a call only once it runs: the message is there by then, and would leave the sign standing.
+    else if (this.#context.botMode && status === "pending") this.typing.start();
   }
 
   private setPlan(plan: readonly ProgressPlanStep[]): void {
@@ -340,7 +375,7 @@ export class ReplyView {
 
   /** Show how far the reply is now, its text without the files it names. */
   public publish(): void {
-    if (this.unattended) return;
+    if (this.unattended || this.#context.botMode) return;
     const thought = [...this.#thoughts.values()].findLast((text) => text.trim().length > 0);
     const summary = this.#status ?? (thought === undefined ? undefined : lastParagraph(thought));
     const progress: ProgressSnapshot = {

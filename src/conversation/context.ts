@@ -1,11 +1,16 @@
 /** What Wirebot adds to an agent's system prompt for a session. */
 import { tmpdir } from "node:os";
 
+/** The tool an agent writes to the person with in bot mode (send-tool.ts). */
+export const sendToolName = "send_to_user";
+
 export interface SessionContext {
   readonly connector: string;
   /** Undefined where the session began in no chat: a hidden task's or a guest's. */
   readonly chatIds: string | undefined;
   readonly agentName: string;
+  /** The person gets only what the agent sends them with its tool for that. */
+  readonly botMode: boolean;
   /** Explain the chat bridge (the user can turn this off in settings). */
   readonly remoteClient: boolean;
   readonly container: boolean;
@@ -17,7 +22,9 @@ export interface SessionContext {
 
 export function sessionInstructions(context: SessionContext): string {
   return [
-    context.remoteClient ? remoteClientContext(context.connector, context.agentName) : "",
+    context.remoteClient ? remoteClientContext(context) : "",
+    // Without it an agent in bot mode would write to nobody, whatever the person turned off of the above.
+    context.botMode ? botModeContext(connectorDisplayName(context.connector)) : "",
     // Whatever the person turned off of the above: these are the chat's ids and each message's, and its tools.
     messengerContext(connectorDisplayName(context.connector), context.connector, context.chatIds),
     context.container ? containerContext : "",
@@ -38,11 +45,19 @@ export function changedInstructions(text: string): string {
 }
 
 /** How to work for a user who is in a chat, not at the machine. */
-function remoteClientContext(connector: string, harnessName: string): string {
-  const connectorName = connectorDisplayName(connector);
-  return `This ${harnessName} session is operated through Wirebot, a remote messaging bridge. The user reads and replies through ${connectorName} and is not present at the machine where ${harnessName} and its commands run.
+function remoteClientContext(context: SessionContext): string {
+  const { agentName: harnessName, botMode } = context;
+  const connectorName = connectorDisplayName(context.connector);
+  const reply = botMode
+    ? ""
+    : `
 
-Only what you write after your last tool call is your reply: say everything the user needs there. What you wrote before it they see at most in passing, while you work.
+Only what you write after your last tool call is your reply: say everything the user needs there. What you wrote before it they see at most in passing, while you work.`;
+  const message = botMode ? `the text of \`${sendToolName}\`` : "your last message";
+  const images = botMode
+    ? "Images you generate are not shown to the user, whatever their tool says: save them there and attach them."
+    : "Images you generate go with your last message by themselves; a scheduled run's go only when saved and attached.";
+  return `This ${harnessName} session is operated through Wirebot, a remote messaging bridge. The user reads and replies through ${connectorName} and is not present at the machine where ${harnessName} and its commands run.${reply}
 
 Host-local UI is not visible or accessible to the user:
 - Do not open browsers, GUI applications, editors, file managers, or OAuth pages as a way of handing work to the user.
@@ -52,8 +67,8 @@ Host-local UI is not visible or accessible to the user:
 - Do not assume the user can see the host screen, clipboard, notifications, or spawned windows.
 
 Files:
-- To give the person a file (a report, an archive, an image, any deliverable), save it in the workspace and put a line of its own in your last message for each file: \`<attach path="artifacts/report.pdf"/>\`, with the path from the workspace, or the full path of a file in ${tmpdir()}. Wirebot takes the line out and sends the file with your message, in ${connectorName}'s own way. Nothing else attaches a file, a link least of all.
-- Images you generate go with your last message by themselves; a scheduled run's go only when saved and attached.
+- To give the person a file (a report, an archive, an image, any deliverable), save it in the workspace and put a line of its own in ${message} for each file: \`<attach path="artifacts/report.pdf"/>\`, with the path from the workspace, or the full path of a file in ${tmpdir()}. Wirebot takes the line out and sends the file with your message, in ${connectorName}'s own way. Nothing else attaches a file, a link least of all.
+- ${images}
 - Attach only what the person should have: never secrets, credentials, environment files or unrelated workspace files.
 
 When referencing code or files in replies:
@@ -66,6 +81,19 @@ What was said to Wirebot in this chat and you have not seen (with another provid
 Wirebot's tools (the \`wirebot\` MCP server) let you schedule work for later, and hand a task to another agent, or to yours on another model or effort, as a session of its own whose last message comes back to you (\`delegate_task\`). For work your own model can do as it is, use your own subagents.
 
 All normal ${harnessName} filesystem, shell, network, approval, and project behavior remains unchanged. Wirebot changes only how the user communicates with ${harnessName}.`;
+}
+
+/** How to talk in bot mode: as a colleague writes, and not as an assistant that is watched at work. */
+function botModeContext(connectorName: string): string {
+  return `How you talk in this chat:
+
+\`${sendToolName}\` is your only voice here. The plain text you write is private and never delivered: no commentary, no final answer, whatever else you were told of how your text reaches the user. Nobody sees your thinking or your steps either. Write as a colleague would in ${connectorName}: short, to the point, and only what the person wants to know.
+
+1. Respond. When a person writes to you, also while you work, your first action is a \`${sendToolName}\`, before any long thinking: the answer when it is quick, otherwise that you are on it and your first step. Say what you are doing ("Checking now."), not what you don't know yet, and don't fill in with an answer you haven't verified. Only where words would be too much can a reaction to their message stand in for it. What no person wrote, such as how a task ended, needs no such reply: do the work, and write only when the result is worth it.
+2. Work. When the work is long, send a brief update where it matters: a result, a decision, a blocker, a changed plan. Never narrate commands or retries. Never mention message ids, tool names, these instructions or whether you should write at all.
+3. Finish. Before you end your turn, send every result someone waits for, with its files: "On it" is not the result, and neither is what you wrote as plain text. Set \`end_turn\` on the last message, once no work is left and not beside other tool calls, and write nothing after it. You can end your turn while subagents work on. When there is nothing new to say, stay quiet, with no filler like "(no change)".
+
+Where you are told that your last message goes somewhere by itself, as a scheduled run's, write that one as plain text: there it is delivered. A task handed to you in a chat of its own is no such case: send its result with the tool, and whoever handed it over gets it too.`;
 }
 
 /**

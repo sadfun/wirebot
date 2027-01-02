@@ -7,6 +7,7 @@ import { ScheduledRunsEngine } from "../../src/automations/engine.js";
 import { Schedules } from "../../src/automations/schedules.js";
 import { AutomationStore } from "../../src/automations/store.js";
 import { Delegations } from "../../src/conversation/delegation.js";
+import { sendTool } from "../../src/conversation/send-tool.js";
 import { Conversations } from "../../src/conversation/service.js";
 import { SessionRecords } from "../../src/conversation/session-records.js";
 import { Sessions } from "../../src/conversation/sessions.js";
@@ -35,6 +36,8 @@ export const reference = (
 interface Asked {
   readonly session: string;
   readonly text: string;
+  /** The agent starts to call a tool. */
+  calls(title: string): void;
   answer(text: string): void;
 }
 
@@ -58,6 +61,8 @@ export function wirebot(data: string, kept: Set<string>) {
   const waits = { opening: async () => {} };
   /** What is in the chats, as `chat: words`. */
   const said: string[] = [];
+  /** The chats the bot was seen typing in. */
+  const typing: string[] = [];
   const asked: Asked[] = [];
   const listeners = new Map<string, Listener>();
 
@@ -68,6 +73,9 @@ export function wirebot(data: string, kept: Set<string>) {
     asked.push({
       session,
       text,
+      calls: (title) => {
+        update("tool_call_update", { toolCallId: crypto.randomUUID(), title, status: "pending" });
+      },
       answer: (words) => {
         const content = { type: "text", text: words };
         update("agent_message_chunk", { messageId: crypto.randomUUID(), content });
@@ -126,6 +134,7 @@ export function wirebot(data: string, kept: Set<string>) {
 
   const responder = (chat: string) => ({
     sendText: async (text: string) => void said.push(`${chat}: ${text}`),
+    showTyping: async () => void typing.push(chat),
     createStream: () => ({
       start: async () => undefined,
       show: () => undefined,
@@ -162,7 +171,7 @@ export function wirebot(data: string, kept: Set<string>) {
     transcripts,
     records: new SessionRecords(storage),
     settings,
-    chatIds: () => undefined,
+    chatIds: ({ conversationKey: chat }) => (chat.startsWith("task:") ? undefined : chat),
     workspace,
     outboundDirectory,
     container: false,
@@ -214,9 +223,13 @@ export function wirebot(data: string, kept: Set<string>) {
     startingOptions: () => ({}),
     logger,
   });
+  const tool = sendTool(channel, { workspace, outboundDirectory });
   return {
     waits,
     said,
+    typing,
+    preferences,
+    transcripts,
     storage,
     conversations,
     delegations,
@@ -235,13 +248,16 @@ export function wirebot(data: string, kept: Set<string>) {
         const at = asked.findIndex(({ text }) => text.includes(words));
         return at >= 0 && asked.splice(at, 1)[0];
       }),
+    /** As an agent does in bot mode, from a chat's session. */
+    sendToUser: async (chat: string, text: string) =>
+      await tool.execute({ text }, await until(() => conversations.live(chat))),
     say: async (chat: string, person: string, text: string) =>
       await conversations.send({
         conversationKey: chat,
         connector,
         sender: person,
         text,
-        isCommand: false,
+        isCommand: text.startsWith("/"),
         syntheticText: false,
         attachments: [],
         invocation: {

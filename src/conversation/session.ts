@@ -55,9 +55,14 @@ export interface SessionOrigin {
   readonly unattended?: boolean;
 }
 
+/** What an agent sent the person, as it was delivered. */
+export type SentMessage = Pick<FinishedReply, "text" | "files">;
+
 export interface SessionEvents {
   /** The agent took in words sent with `prompt`. */
   accepted(said: Incoming, invocation: Invocation): void;
+  /** The agent wrote to the person itself, as it does in bot mode. */
+  sent(message: SentMessage, invocation: Invocation): void;
   /** The person answered the agent's questions. */
   answered(exchanges: readonly Exchange[], invocation: Invocation): void;
   /** A reply ended: delivered, stopped or failed. */
@@ -159,6 +164,11 @@ export class LiveSession implements SessionListener {
     this.unlisten = agent.listen(sessionId, this);
   }
 
+  /** Whether the person gets only what the agent sends them with its tool for that. */
+  public get botMode(): boolean {
+    return this.#render.botMode;
+  }
+
   /** Whether the agent's process ended in the middle of something. */
   public cutShort = false;
 
@@ -228,7 +238,7 @@ export class LiveSession implements SessionListener {
   ): Promise<Sent> {
     const pending: Pending = { invocation, said };
     this.#pending.push(pending);
-    const view = this.#view === undefined ? this.open(invocation) : undefined;
+    const view = this.#view === undefined ? this.open(invocation, said) : undefined;
     try {
       const context = await this.agent.context();
       // ACP answers a prompt once the agent has taken the message in.
@@ -247,6 +257,15 @@ export class LiveSession implements SessionListener {
     } catch (error) {
       return { view, taken: this.refused(pending, view, error) };
     }
+  }
+
+  /** The agent wrote to the person with the tool of bot mode. */
+  public sent(message: SentMessage, invocation: Invocation): void {
+    if (this.#view !== undefined) {
+      this.#view.isOutput = false;
+      this.#view.typing.stop();
+    }
+    this.afterDelivered(() => this.#events.sent(message, invocation));
   }
 
   /** Withdraw the agent's open questions; false when it asks nothing. */
@@ -399,10 +418,11 @@ export class LiveSession implements SessionListener {
     if (this.#view === undefined) {
       // Held until the work before it ended: the work it starts now is its reply,
       // whether or not the agent has reported it running yet.
-      this.open(pending.invocation);
+      this.open(pending.invocation, pending.said);
     } else if (this.#view.invocation !== pending.invocation) {
       // Taken into running work: its reply answers this message now.
       this.#view.invocation = pending.invocation;
+      this.#view.isOutput = pending.invocation.isCommand === true;
       void pending.invocation.acknowledge?.().catch(() => undefined);
     }
     this.settle();
@@ -416,7 +436,7 @@ export class LiveSession implements SessionListener {
     this.#background = Array.isArray(update.background) && update.background.length > 0;
     if (update.state === "running" && this.#view === undefined) {
       // Work the agent started without a message of ours, or before taking it in.
-      this.open(this.#pending[0]?.invocation ?? this.#last);
+      this.open(this.#pending[0]?.invocation ?? this.#last, this.#pending[0]?.said);
     } else if (update.state === "requires_action") {
       this.#view?.setStatus("Waiting for you…");
     } else if (update.state === "idle" && previous !== "idle") {
@@ -432,14 +452,18 @@ export class LiveSession implements SessionListener {
     this.settle();
   }
 
-  /** Show the agent's work in a new reply; the reply keeps what arrives before it is up. */
-  private open(invocation: Invocation): ReplyView {
+  /** Show the agent's work, on words that were `said`, in a new reply; the reply keeps what arrives before it is up. */
+  private open(invocation: Invocation, said?: Incoming): ReplyView {
     const view = new ReplyView(
       invocation.responder?.createStream() ?? silentStream,
       invocation,
       this.#render,
     );
     this.#view = view;
+    // What the agent does later by itself is no command's.
+    view.isOutput = said !== undefined && invocation.isCommand === true;
+    // In bot mode an agent writes back to a person before anything else.
+    if (this.botMode && said?.role === "user") view.typing.start();
     view.publish();
     return view;
   }

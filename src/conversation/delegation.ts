@@ -754,10 +754,12 @@ export class Delegations {
     return at === undefined ? {} : { last_step_at: at };
   }
 
-  /** What the task's agent wrote last in its work. What a stop cut short comes after that. */
+  /** What the task's agent wrote last in its work, in bot mode what it sent last. What a stop cut short comes after that. */
   private lastMessage(task: Task): string | undefined {
     const { startedAt, endedAt = "", state } = task;
-    const answers = this.#options.transcripts.answers(chatOf(task), startedAt);
+    const answers = this.#options.transcripts
+      .answers(chatOf(task), startedAt)
+      .filter(({ unsent }) => unsent !== true);
     const next = answers.find(({ at }) => at > endedAt);
     const isCut = state === "stopped" && next?.ended === "stopped";
     return (isCut ? next : answers.findLast(({ at }) => at <= endedAt))?.text || undefined;

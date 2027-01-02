@@ -15,6 +15,7 @@ import { TelegramChannel } from "./channels/telegram/channel.js";
 import { type AppConfig, type BotConfig, loadAppConfig } from "./config/env.js";
 import { Delegations } from "./conversation/delegation.js";
 import { delegationTools } from "./conversation/delegation-tools.js";
+import { sendTool } from "./conversation/send-tool.js";
 import { Conversations } from "./conversation/service.js";
 import { SessionRecords } from "./conversation/session-records.js";
 import { Sessions } from "./conversation/sessions.js";
@@ -240,11 +241,11 @@ export async function startWirebot(
       startingOptions: (agent) => settings.read().agentOptions[agent] ?? {},
       logger: logger.child({ component: "delegation" }),
     });
-    mcp.start([
-      ...delegationTools(delegations, agents),
-      automationTool(schedules),
-      chatsTool(chats),
-    ]);
+    const sendOptions = { workspace: config.workspace, outboundDirectory };
+    mcp.start(
+      [...delegationTools(delegations, agents), automationTool(schedules), chatsTool(chats)],
+      new Map(channels.map((channel) => [channel.name, sendTool(channel, sendOptions)])),
+    );
 
     const connected = new Map<string, MessagingChannel>();
     const isOwner = ({ provider, id }: ProviderReference): boolean =>
