@@ -4,13 +4,14 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AutomationStore } from "../src/automations/store.js";
+import type { AutomationDefinition } from "../src/automations/types.js";
 import { discordChannelOf } from "../src/channels/discord/chat.js";
 import { slackPlaceOf } from "../src/channels/slack/inbound.js";
 import { telegramPlaceOf } from "../src/channels/telegram/references.js";
 import { SessionRecords } from "../src/conversation/session-records.js";
 import { Tasks } from "../src/conversation/tasks.js";
 import { Transcripts } from "../src/conversation/transcript.js";
-import { Turns } from "../src/conversation/turns.js";
+import { type NewTurn, Turns } from "../src/conversation/turns.js";
 import { Chats } from "../src/core/chats.js";
 import { ConversationStore } from "../src/core/conversation-store.js";
 import { WirebotSettingsStore } from "../src/core/settings-store.js";
@@ -182,6 +183,20 @@ test("all that 0.6 kept arrives, once", () => {
   const again = openStorage(folder, logger);
   expect<unknown>(new AutomationStore(again).getAutomation("backup")).toEqual(due);
   expect(new Transcripts(again, join(folder, "records")).length(chat)).toBe(3);
+});
+
+test("a run that 0.7.0-beta6 left under way keeps to its schedule's model", () => {
+  const folder = newFolder();
+  const database = openStorage(folder, logger);
+  const going = { ...schedule, id: "going", model: "gpt-6" };
+  new AutomationStore(database).keep(going as unknown as AutomationDefinition);
+  const begun = { id: "begun", automationId: "going", status: "running", threadId: "codex/c-1" };
+  database.run("insert into runs (id, run) values ('begun', $run)", { run: JSON.stringify(begun) });
+  const run = { id: "begun", name: "Backup", apart: false, ...codex };
+  const turn = { key: "begun", agent: "codex", chat, connector: "telegram", owner, run };
+  new Turns(database).wait(turn as NewTurn, "go on");
+  new AutomationStore(database);
+  expect(new Turns(database).cutShort[0]?.run?.options).toEqual({ model: "gpt-6" });
 });
 
 test("what 0.5 kept arrives too", () => {

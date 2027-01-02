@@ -4,13 +4,13 @@
  * options when a session closes (Codex its model, effort and mode), so
  * opening one again gives them back.
  */
-import { createHash } from "node:crypto";
 import { isKnown, type OptionValue } from "../acp/options.js";
 import type { Database } from "../storage/database.js";
 import { type LiveSession, type SessionRef, sessionKey } from "./session.js";
+import { digest } from "./transcript.js";
 
 /** By id, in the order the agent lists them, the model first: it decides which efforts there are. */
-type Options = readonly (readonly [string, OptionValue])[];
+export type Options = readonly (readonly [string, OptionValue])[];
 
 export class SessionRecords {
   readonly #database: Database;
@@ -43,10 +43,14 @@ export class SessionRecords {
       .filter(isKnown)
       .toSorted((left, right) => Number(isModel(right)) - Number(isModel(left)))
       .map((option) => [option.configId, option.currentValue]);
+    this.keepOptions(session.ref, options);
+  }
+
+  public keepOptions(ref: SessionRef, options: Options): void {
     this.#database.run(
       `insert into sessions (key, options) values ($key, $options)
        on conflict do update set options = $options where options <> $options`,
-      { key: sessionKey(session.ref), options: JSON.stringify(options) },
+      { key: sessionKey(ref), options: JSON.stringify(options) },
     );
   }
 
@@ -65,8 +69,4 @@ export class SessionRecords {
 
 function isModel(option: { readonly category?: string | null | undefined }): boolean {
   return option.category === "model";
-}
-
-function digest(text: string): string {
-  return createHash("sha256").update(text).digest("hex").slice(0, 32);
 }

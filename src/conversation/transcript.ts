@@ -133,6 +133,6 @@ export class Transcripts {
 }
 
 /** What a chat goes by here, and its file by its name: a key may hold what no file's name can. */
-function digest(conversation: string): string {
-  return createHash("sha256").update(conversation).digest("hex").slice(0, 32);
+export function digest(text: string): string {
+  return createHash("sha256").update(text).digest("hex").slice(0, 32);
 }

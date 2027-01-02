@@ -90,15 +90,12 @@ export class Tasks {
     this.#database.run("insert into tasks (task) values ($task)", { task: JSON.stringify(task) });
   }
 
-  /** Change a task, and return it as it then is; undefined when it is not there. */
-  public change(id: string, change: Partial<Task>): Task | undefined {
+  public change(id: string, change: Partial<Task>): void {
     const known = this.find(id);
-    if (known === undefined) return undefined;
-    const task = { ...known, ...change };
+    if (known === undefined) return;
     this.#database.run("update tasks set task = $task where id = $id", {
       id,
-      task: JSON.stringify(task),
+      task: JSON.stringify({ ...known, ...change }),
     });
-    return task;
   }
 }

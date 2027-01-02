@@ -98,15 +98,15 @@ export class RunMessages {
 
   /** End a run, or a further turn of one's, that a restart cut short and that does not go on. */
   public async giveUp(place: RunPlace, key: string): Promise<void> {
-    const { turns, store, logger } = this.#options;
-    logger.warn("A restart interrupted a scheduled run", { runId: place.run.id });
-    const found = store.findRun(key);
+    const { turns, store } = this.#options;
+    const found = store.findRun(place.run.id);
     void this.keep(() => {
       turns.close(key);
       store.completeRun(key, cutByRestart);
     });
-    // One with more runs to come does its work in the next.
-    if (found?.automation.nextRunAt === null) await this.failure(place, cutByRestart);
+    // One with more runs to come does its work in the next, but none has what a further turn was told.
+    if (key !== place.run.id || found?.automation.nextRunAt === null)
+      await this.failure(place, cutByRestart);
   }
 
   /** Settles once all on its way is posted: one that is kept as posted is not worked again. */

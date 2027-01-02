@@ -52,8 +52,6 @@ export interface OpenRequest extends SessionOrigin {
   readonly starting?: Readonly<Record<string, OptionValue>>;
   /** A guest's message: nothing said in its session is kept. */
   readonly guest?: boolean;
-  /** Nobody can be asked: a scheduled run's session, or a task's it hands on. */
-  readonly unattended?: boolean;
 }
 
 type OptionValues = Readonly<Record<string, OptionValue | undefined>>;
@@ -240,6 +238,18 @@ export class Sessions {
   /** The options a session last had, for a new one in its place. */
   public optionsOf(ref: SessionRef): Readonly<Record<string, OptionValue>> {
     return Object.fromEntries(this.#options.records.options(ref));
+  }
+
+  /**
+   * What a chat has in place of a session it leaves, until its new one is open:
+   * one that its agent does not have, so that its first use starts one. Of the
+   * options on record of the one left it has the first, the model.
+   */
+  public yetToOpen(left: SessionRef): SessionRef {
+    const ref = { agent: left.agent, sessionId: crypto.randomUUID() };
+    const { records } = this.#options;
+    records.keepOptions(ref, records.options(left).slice(0, 1));
+    return ref;
   }
 
   /**

@@ -11,7 +11,3 @@ export class BridgeError extends Error {
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
-
-export function assertNever(value: never): never {
-  throw new BridgeError(`Unexpected value: ${JSON.stringify(value)}`);
-}

@@ -440,7 +440,7 @@ export class LiveSession implements SessionListener {
       this.#render,
     );
     this.#view = view;
-    view.start();
+    view.publish();
     return view;
   }
 

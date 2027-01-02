@@ -33,8 +33,6 @@ export class ScheduledRunsEngine {
   readonly #options: ScheduledRunsEngineOptions;
   /** What is being done about the schedules that are due, by their ids: one thing at a time for each. */
   readonly #inFlight = new Map<string, Promise<void>>();
-  /** How many of their runs work. */
-  #working = 0;
   /** The messengers that are up: a schedule waits for the one it is in. */
   readonly #connected = new Set<string>();
   #timer: NodeJS.Timeout | undefined;
@@ -45,9 +43,10 @@ export class ScheduledRunsEngine {
 
   /** A messenger is up: what is due of its schedules starts. The runs a restart cut short go on by their turns. */
   public start(connector: string): void {
-    const { store, messages } = this.#options;
+    const { store, messages, logger } = this.#options;
     for (const { run, automation } of store.runsWithoutTurn()) {
       if (automation.conversation.provider !== connector) continue;
+      logger.warn("A restart interrupted a scheduled run", { runId: run.id });
       void messages.giveUp(placeOf(automation, run), run.id);
     }
     this.#connected.add(connector);
@@ -91,16 +90,16 @@ export class ScheduledRunsEngine {
       store.pause(automation, notAllowed);
       return;
     }
-    if (this.#working >= maximumAtOnce) return;
+    if (store.atWork.size >= maximumAtOnce) return;
     // A heartbeat continues one of the chat's sessions; a cron run has a session and a lane of its own.
     const ownLane = automation.threadId === null ? `schedule:${id}` : undefined;
     const lane = conversations.takeForRun(automation.conversation.id, ownLane);
     if (lane === undefined) return;
-    this.#working += 1;
+    store.atWork.add(id);
     try {
       await this.work(automation, lane.signal);
     } finally {
-      this.#working -= 1;
+      store.atWork.delete(id);
       lane.release();
     }
   }
@@ -120,8 +119,8 @@ export class ScheduledRunsEngine {
     };
     const answer = this.runAgent(automation, run, signal);
     await answer.catch(() => {
-      // One that failed before it began had its turn all the same.
-      if (!conversations.hasCutShort(signal)) store.claimRun(run);
+      // One that failed before it began had its turn all the same, unless its schedule is another by now.
+      if (!conversations.hasCutShort(signal)) store.claimRun(run, automation);
     });
     await messages.finish(placeOf(automation, run), run.id, signal, answer);
   }
@@ -150,7 +149,7 @@ export class ScheduledRunsEngine {
       },
       signal,
       // Due until it is on its way, also after a restart.
-      kept: ({ ref }) => store.claimRun({ ...run, threadId: sessionKey(ref) }),
+      kept: ({ ref }) => store.claimRun({ ...run, threadId: sessionKey(ref) }, automation),
     });
   }
 

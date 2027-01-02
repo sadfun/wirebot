@@ -17,6 +17,7 @@ import { type OpenedChat, type ProviderReference, sameReference } from "../core/
 import type { Chats } from "../core/chats.js";
 import { commandText } from "../core/command-text.js";
 import type { Asking, Questions } from "../core/questions.js";
+import { KeyedSerialQueue } from "../shared/async.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { compactTruncate } from "../shared/text.js";
@@ -90,6 +91,8 @@ export interface DelegationsOptions {
 export class Delegations {
   readonly #options: DelegationsOptions;
   readonly #tasks: Tasks;
+  /** The chats with something to go on with after a restart, one thing at a time. */
+  readonly #afterRestart = new KeyedSerialQueue();
 
   public constructor(options: DelegationsOptions) {
     this.#options = options;
@@ -109,12 +112,31 @@ export class Delegations {
    */
   public start(connector: string): void {
     for (const turn of this.#options.turns.cutShort) {
-      if (turn.connector === connector) this.inBackground(async () => await this.goOn(turn));
+      if (turn.connector !== connector) continue;
+      this.inOrder(turn, async (isAllowed) => await this.goOn(turn, isAllowed));
     }
     for (const task of this.#tasks.untold()) {
-      if (task.from.connector !== connector) continue;
-      this.inBackground(async () => await this.tellAfterRestart(task));
+      if (task.from.connector === connector) this.tellAfterRestart(task);
     }
+  }
+
+  /**
+   * What a restart left in a chat goes on in the order it came, and the chat
+   * hears of its tasks after that, however long the messenger takes to say
+   * whether one's owner is let in.
+   */
+  private inOrder(
+    { chat, owner }: Pick<Address, "chat" | "owner">,
+    goOn: (isAllowed: boolean) => Promise<void>,
+  ): void {
+    this.inBackground(async () => {
+      // In an object: the next would wait for the whole of it otherwise, not for its place in the chat.
+      const { going } = await this.#afterRestart.run(chat, async () => {
+        const isAllowed = await this.#options.mayGoOn(owner, this.#tasks.personChat(chat));
+        return { going: goOn(isAllowed) };
+      });
+      await going;
+    });
   }
 
   /** Begun once what is being written is kept. */
@@ -126,19 +148,17 @@ export class Delegations {
       });
   }
 
-  /** The task under way whose work a turn is: a scheduled run or another person may work in its chat too. */
-  private taskOf(turn: Turn): Task | undefined {
-    const task = this.#tasks.at(turn.chat);
-    if (turn.run !== undefined || !isFor(task, turn.owner)) return undefined;
+  /** The task under way whose work a turn is: a scheduled run or a person may work in its chat too. */
+  private taskOf({ chat, owner, run, message }: Turn): Task | undefined {
+    const task = this.#tasks.at(chat);
+    if (run !== undefined || message !== undefined || !isFor(task, owner)) return undefined;
     return task.state === "working" ? task : undefined;
   }
 
   /** Send a turn that the restart cut short on, in the session it was in, while its owner may use Wirebot. */
-  private async goOn(turn: WaitingTurn): Promise<void> {
-    const { turns, mayGoOn, chats, logger } = this.#options;
-    const { chat, owner, run } = turn;
-    const personChat = this.#tasks.personChat(chat);
-    const isAllowed = await mayGoOn(owner, personChat);
+  private async goOn(turn: WaitingTurn, isAllowed: boolean): Promise<void> {
+    const { conversations, turns, chats, logger } = this.#options;
+    const { chat, connector, owner, run, message } = turn;
     if (!isAllowed || turn.restarts >= restartLimit) {
       logger.warn("Left a turn alone that a restart cut short", { chat, isAllowed });
       await this.leave(turn, isAllowed);
@@ -158,12 +178,24 @@ export class Delegations {
       return;
     }
     try {
-      await this.tellAt(turn, this.#tasks.at(chat), said, { goesOn: turn });
+      if (message === undefined) {
+        await this.tellAt(turn, this.#tasks.at(chat), said, { goesOn: turn });
+        return;
+      }
+      // Its agent never had it: it goes there as it would have.
+      await conversations.send({
+        ...message,
+        conversationKey: chat,
+        connector,
+        invocation: { ...this.inChat(chat, owner), ownerName: message.sender },
+        guest: false,
+        goesOn: turn,
+      });
     } catch (error) {
       if (this.isStopping) return;
       turns.giveUp(turn);
       if (error instanceof BridgeError && error.code === "REPORTED") return;
-      const responder = chats.responder(personChat, owner);
+      const responder = chats.responder(this.#tasks.personChat(chat), owner);
       await responder.sendText(`Wirebot restarted and could not go on: ${errorMessage(error)}`);
     }
   }
@@ -181,7 +213,7 @@ export class Delegations {
       turns.giveUp(turn);
       if (task !== undefined) this.end(task, { state: "failed", reason: cutByRestart });
     });
-    if (task !== undefined) await this.tellAfterRestart(task);
+    if (task !== undefined) this.tellAfterRestart(task);
     else if (isAllowed) {
       await chats.responder(this.#tasks.personChat(chat), owner).sendText(leftAlone);
     }
@@ -209,14 +241,11 @@ export class Delegations {
   }
 
   /** Its giver goes on with it only while its owner may use Wirebot; a later start looks again. */
-  private async tellAfterRestart(task: Task): Promise<void> {
-    const { owner, personChat } = task.from;
-    if (await this.#options.mayGoOn(owner, personChat)) {
-      await this.report(task);
-      return;
-    }
-    this.#options.logger.warn("Left a task alone: its owner is not allowed any more", {
-      task: task.id,
+  private tellAfterRestart(task: Task): void {
+    const { logger } = this.#options;
+    this.inOrder(task.from, async (isAllowed) => {
+      if (isAllowed) await this.report(task);
+      else logger.warn("Left a task alone: its owner is not allowed any more", { task: task.id });
     });
   }
 
@@ -411,10 +440,11 @@ export class Delegations {
 
   /** Whether a task under way has more to do: a turn, or what a task it handed on comes back with. */
   private goesOn(task: Task): boolean {
-    const chat = chatOf(task);
-    return (
-      this.#options.turns.has(chat, task.from.owner) || this.#tasks.unsettledFrom(chat).length > 0
-    );
+    return this.hasTurn(task) || this.#tasks.unsettledFrom(chatOf(task)).length > 0;
+  }
+
+  private hasTurn(task: Task): boolean {
+    return this.#options.turns.has(chatOf(task), task.opened && task.from.owner);
   }
 
   /** Send a task's session words, those of a turn (`goesOn`) that is on record. Should they not get there, that is its end, unless it is at something else. */
@@ -443,18 +473,18 @@ export class Delegations {
 
   /** A turn in a chat has ended, which is kept with this: a task's, when the chat is one. */
   private turnEnded(session: LiveSession, last: TurnEnd, invocation: Invocation): void {
-    const chat = session.origin.conversationKey;
-    const task = this.#tasks.at(chat);
-    // A scheduled run in a task's chat, or another person's turn there, is no work of the task's.
-    if (invocation.run !== undefined || !isFor(task, invocation.owner)) return;
+    const task = this.#tasks.at(session.origin.conversationKey);
+    // A scheduled run in a task's chat is no work of the task's.
+    if (task === undefined || invocation.run !== undefined) return;
     // Once it was stopped it has ended. Once it has ended, what follows in a chat of its own is
     // between the agent and the person.
     if (task.state === "stopped" || (task.opened !== undefined && task.state !== "working")) return;
     // Sent more that it has not read yet, it goes on: its last turn's end is its own.
-    if (this.#options.turns.has(chat, task.from.owner)) return;
-    const end = endOf(last);
+    if (this.hasTurn(task)) return;
+    // Another person's turn in its chat says nothing of how it did, but may be the last thing it waited for.
+    const end = endOf(isFor(task, invocation.owner) ? last : {});
     // It has handed on some of its work, and goes on when that ends.
-    if (end.state === "done" && this.#tasks.unsettledFrom(chat).length > 0) return;
+    if (end.state === "done" && this.goesOn(task)) return;
     this.end(task, end, last.at);
     const { runsOn } = session;
     this.inBackground(async () => await this.report(task, runsOn));
@@ -863,9 +893,10 @@ function givenBy(from: LiveSession): Task["from"] {
   };
 }
 
-/** Whether a chat is a task's and the person the one it works for, not another in its chat. */
+/** Whether what a chat does for a person is a task's: all is in a hidden one, and in one opened what it does for whom the task works. */
 function isFor(task: Task | undefined, person: ProviderReference | undefined): task is Task {
-  return task !== undefined && person !== undefined && sameReference(person, task.from.owner);
+  if (task === undefined || person === undefined) return false;
+  return task.opened === undefined || sameReference(person, task.from.owner);
 }
 
 function requestOf(task: Task): ChatRequest {
