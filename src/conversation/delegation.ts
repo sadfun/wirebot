@@ -91,6 +91,8 @@ export interface DelegationsOptions {
 export class Delegations {
   readonly #options: DelegationsOptions;
   readonly #tasks: Tasks;
+  /** The chats with something to go on with after a restart, one thing at a time. */
+  readonly #afterRestart = new KeyedSerialQueue();
 
   public constructor(options: DelegationsOptions) {
     this.#options = options;
@@ -106,27 +108,35 @@ export class Delegations {
   /**
    * Go on after a restart in a messenger's chats: with the turns it cut short,
    * a chat's or a task's, and with telling whoever handed them over of the
-   * tasks that had ended. The turns of a chat go on in the order they came,
-   * however long the messenger takes to say whether one's owner is let in.
+   * tasks that had ended.
    */
   public start(connector: string): void {
-    const { turns, mayGoOn } = this.#options;
-    const chats = new KeyedSerialQueue();
-    for (const turn of turns.cutShort) {
+    for (const turn of this.#options.turns.cutShort) {
       if (turn.connector !== connector) continue;
-      this.inBackground(async () => {
-        // In an object: the next would wait for the whole of it otherwise, not for its place in the chat.
-        const { going } = await chats.run(turn.chat, async () => {
-          const isAllowed = await mayGoOn(turn.owner, this.#tasks.personChat(turn.chat));
-          return { going: this.goOn(turn, isAllowed) };
-        });
-        await going;
-      });
+      this.inOrder(turn, async (isAllowed) => await this.goOn(turn, isAllowed));
     }
     for (const task of this.#tasks.untold()) {
-      if (task.from.connector !== connector) continue;
-      this.inBackground(async () => await this.tellAfterRestart(task));
+      if (task.from.connector === connector) this.tellAfterRestart(task);
     }
+  }
+
+  /**
+   * What a restart left in a chat goes on in the order it came, and the chat
+   * hears of its tasks after that, however long the messenger takes to say
+   * whether one's owner is let in.
+   */
+  private inOrder(
+    { chat, owner }: Pick<Address, "chat" | "owner">,
+    goOn: (isAllowed: boolean) => Promise<void>,
+  ): void {
+    this.inBackground(async () => {
+      // In an object: the next would wait for the whole of it otherwise, not for its place in the chat.
+      const { going } = await this.#afterRestart.run(chat, async () => {
+        const isAllowed = await this.#options.mayGoOn(owner, this.#tasks.personChat(chat));
+        return { going: goOn(isAllowed) };
+      });
+      await going;
+    });
   }
 
   /** Begun once what is being written is kept. */
@@ -203,7 +213,7 @@ export class Delegations {
       turns.giveUp(turn);
       if (task !== undefined) this.end(task, { state: "failed", reason: cutByRestart });
     });
-    if (task !== undefined) await this.tellAfterRestart(task);
+    if (task !== undefined) this.tellAfterRestart(task);
     else if (isAllowed) {
       await chats.responder(this.#tasks.personChat(chat), owner).sendText(leftAlone);
     }
@@ -231,14 +241,11 @@ export class Delegations {
   }
 
   /** Its giver goes on with it only while its owner may use Wirebot; a later start looks again. */
-  private async tellAfterRestart(task: Task): Promise<void> {
-    const { owner, personChat } = task.from;
-    if (await this.#options.mayGoOn(owner, personChat)) {
-      await this.report(task);
-      return;
-    }
-    this.#options.logger.warn("Left a task alone: its owner is not allowed any more", {
-      task: task.id,
+  private tellAfterRestart(task: Task): void {
+    const { logger } = this.#options;
+    this.inOrder(task.from, async (isAllowed) => {
+      if (isAllowed) await this.report(task);
+      else logger.warn("Left a task alone: its owner is not allowed any more", { task: task.id });
     });
   }
 

@@ -56,6 +56,25 @@ test("after a restart, messages that waited go to the agent as they came, in the
   expect(second.said).toEqual([`${chat}: done`, `${chat}: one`, `${chat}: two`]);
 });
 
+test("after a restart, a chat goes on with what was cut short before it hears of a task's end", async () => {
+  const { first, again } = lives();
+  void first.say(chat, "ann", "hand it over");
+  const given = await first.asked("hand it over");
+  const session = await until(() => first.conversations.live(chat));
+  await first.delegations.begin(session, { agent: "codex", task: "dig" });
+  given.answer("handed over");
+  void first.say(chat, "ben", "long work");
+  await first.asked("long work");
+  (await first.asked("dig")).answer("dug");
+  await until(() => first.tasks.untold().length > 0);
+  const second = again();
+  second.start();
+  const cut = await second.asked("");
+  expect(cut.text).toContain("long work");
+  cut.answer("done");
+  expect((await second.asked("")).text).toContain("dug");
+});
+
 test("what follows /new is not for the session left, also after a crash before the next is open", async () => {
   const { first, again } = lives();
   void first.say(chat, "ann", "hello");
