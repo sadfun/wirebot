@@ -120,8 +120,8 @@ export class ScheduledRunsEngine {
     };
     const answer = this.runAgent(automation, run, signal);
     await answer.catch(() => {
-      // One that failed before it began had its turn all the same.
-      if (!conversations.hasCutShort(signal)) store.claimRun(run);
+      // One that failed before it began had its turn all the same, unless its schedule is another by now.
+      if (!conversations.hasCutShort(signal)) store.claimRun(run, automation);
     });
     await messages.finish(placeOf(automation, run), run.id, signal, answer);
   }
@@ -150,7 +150,7 @@ export class ScheduledRunsEngine {
       },
       signal,
       // Due until it is on its way, also after a restart.
-      kept: ({ ref }) => store.claimRun({ ...run, threadId: sessionKey(ref) }),
+      kept: ({ ref }) => store.claimRun({ ...run, threadId: sessionKey(ref) }, automation),
     });
   }
 

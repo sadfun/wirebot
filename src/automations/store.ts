@@ -77,13 +77,14 @@ export class AutomationStore {
   }
 
   /**
-   * Take a due run as it begins: it is on record and its schedule moves on, in
-   * one step. False when it is not due any more, as once its schedule was
-   * changed, paused or deleted.
+   * Take a due run as it begins, by its schedule as it was read for it: it is on
+   * record and its schedule moves on, in one step. False when the schedule was
+   * changed, paused or deleted since: while it is due, a run is to come that does
+   * what it says by then.
    */
-  public claimRun(run: AutomationRun): boolean {
+  public claimRun(run: AutomationRun, { nextRunAt, revision }: DueAutomation): boolean {
     const automation = this.getAutomation(run.automationId);
-    if (automation?.nextRunAt !== run.scheduledFor) return false;
+    if (automation?.nextRunAt !== nextRunAt || automation.revision !== revision) return false;
     this.#database.transaction(() => {
       this.keep({
         ...automation,
