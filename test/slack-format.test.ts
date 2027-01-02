@@ -25,6 +25,7 @@ describe("an agent's Markdown in Slack", () => {
       "&lt;!channel> `a < b`\n```\na < b\n> ```\na < b\n```\n&lt;!here>",
     ],
     ["- ```\n  ls\n  ```\n\n<!channel> <T>", "- ```\n  ls\n  ```\n\n&lt;!channel> &lt;T>"],
+    ["\\` <@U1> \\` `<!-- a -->`", "\\` &lt;@U1> \\` `<!-- a -->`"],
   ])("calls nobody in %j, and shows code as it stands", (markdown, block) => {
     expect(escapeForMarkdownBlock(markdown)).toBe(block);
   });

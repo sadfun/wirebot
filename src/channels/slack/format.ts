@@ -107,13 +107,17 @@ function convertWords(text: string): string {
   );
 }
 
+/** The tags that call people. */
+const call = /<(?=@[A-Z0-9]|!(?:channel|everyone|here|subteam)\b)/gu;
+
 /**
  * Write `<` so that Slack's markdown block, which draws Markdown as it is, shows
- * it and reads no tag in it, such as one that calls everyone. In code it stands
- * as it is; but for code in a quote or a list, as how Slack reads that is not known.
+ * it and reads no tag in it. In code it stands as it is; but for code in a quote
+ * or a list, as how Slack reads that is not known. Nor is it sure to see code
+ * where this does, so what would call people is written so everywhere.
  */
 export function escapeForMarkdownBlock(markdown: string): string {
-  return blocksOf(markdown)
+  return blocksOf(markdown.replaceAll(call, "&lt;"))
     .map(({ kind, lines }) => {
       const text = lines.join("\n");
       return kind === "fence" && /^ {0,3}[`~]/u.test(text) ? text : escapeOutsideCode(text);
