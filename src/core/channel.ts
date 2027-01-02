@@ -1,4 +1,5 @@
 import type { Access, Directory } from "./access.js";
+import { commandText } from "./command-text.js";
 
 export interface ConversationAddress {
   readonly channel: string;
@@ -114,6 +115,8 @@ export interface Question {
   readonly skippable?: boolean;
   /** What is written is a secret, which the prompt does not repeat. */
   readonly secret?: boolean;
+  /** What to send to be asked again, for a question of one of Wirebot's commands. */
+  readonly command?: string;
   /** Called once the prompt is in the chat: only a message that comes after that can answer it. */
   readonly shown?: () => void;
 }
@@ -176,14 +179,16 @@ export interface MessageResponder {
   ask(question: Question, signal?: AbortSignal): Promise<readonly string[] | undefined>;
 }
 
-/** Ask for one of the options; undefined when none was picked. */
+/** Ask the sender of a message for one of the options, as `command` does; undefined when none was picked. */
 export async function askChoice(
-  responder: Pick<MessageResponder, "ask">,
+  { address, responder }: Pick<InboundMessage, "address" | "responder">,
+  command: string,
   prompt: string,
   options: readonly ChoiceOption[],
   signal?: AbortSignal,
 ): Promise<string | undefined> {
-  return (await responder.ask({ prompt, options }, signal))?.[0];
+  const question = { prompt, options, command: commandText(address, command) };
+  return (await responder.ask(question, signal))?.[0];
 }
 
 /** Named texts the agent receives beside a message's own words. */

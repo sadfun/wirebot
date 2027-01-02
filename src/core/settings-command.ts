@@ -10,13 +10,15 @@ const backId = "back";
 
 export async function settingsCommand(
   settings: AgentSettings,
-  { address, responder }: InboundMessage,
+  message: InboundMessage,
 ): Promise<void> {
+  const again = commandText(message.address, "config");
   for (;;) {
-    const field = await askField(settings, responder);
+    const field = await askField(settings, message.responder, again);
     if (field === undefined) return;
     const picked = await askChoice(
-      responder,
+      message,
+      "config",
       [`**${nameOf(field)}** — current: ${field.value}`, field.description ?? ""]
         .filter(Boolean)
         .join("\n\n"),
@@ -32,8 +34,8 @@ export async function settingsCommand(
     const choice = field.choices[Number(picked)];
     if (choice === undefined) return;
     await settings.set(field.key, choice.value);
-    await responder.sendText(
-      `✅ Saved. New chats start with it. Send ${commandText(address, "config")} to change another setting.`,
+    await message.responder.sendText(
+      `✅ Saved. New chats start with it. Send ${again} to change another setting.`,
     );
     return;
   }
@@ -43,6 +45,7 @@ export async function settingsCommand(
 async function askField(
   settings: AgentSettings,
   responder: InboundMessage["responder"],
+  command: string,
 ): Promise<SettingField | undefined> {
   const { fields, problems } = await settings.read();
   const picked = await responder.ask({
@@ -57,6 +60,7 @@ async function askField(
       description: field.value,
     })),
     skippable: true,
+    command,
   });
   return fields[Number(picked?.[0])];
 }

@@ -129,7 +129,8 @@ async function ask(message: InboundMessage, models: readonly Model[]): Promise<C
     return undefined;
   }
   const picked = await askChoice(
-    message.responder,
+    message,
+    "model",
     "Which model should this chat use?",
     models.map((model, index) => ({ id: String(index), label: labelOf(model) })),
   );
