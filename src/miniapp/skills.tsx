@@ -14,7 +14,7 @@ import { call } from "./api.js";
 import { cn } from "./cn.js";
 import { useAppData } from "./data.js";
 import { Sheet } from "./dialogs.js";
-import { ContentHeader, ListColHeader, LoadingTab, Page, SplitView, useDesktop } from "./layout.js";
+import { ContentHeader, LoadingTab, Page, SplitView, useDesktop } from "./layout.js";
 import { routeLink, useRoute } from "./route.js";
 import { type AsyncState, messageOf, useAsync } from "./shared.js";
 import {
@@ -50,112 +50,91 @@ export function SkillsTab(): ReactElement {
       />
     );
   }
-  const filtered = filterSkills(skills, query);
-  const selected =
-    selectedName === undefined ? undefined : skills.find((skill) => skill.name === selectedName);
+  const selected = skills.find((skill) => skill.name === selectedName);
+  // A desktop has room for one beside the list, so the first is open from the start.
+  const active = selected ?? (desktop && selectedName === undefined ? skills[0] : undefined);
+  const search = (
+    <SearchField
+      placeholder="Search skills"
+      aria-label="Search skills"
+      value={query}
+      onChange={(event) => setQuery(event.currentTarget.value)}
+    />
+  );
+  const rows = filterSkills(skills, query).map((skill) => (
+    <RowLink
+      key={skill.name}
+      className="row-skill"
+      aria-current={skill === active ? "page" : undefined}
+      before={<SkillIcon skill={skill} />}
+      label={
+        <>
+          {skill.name}
+          {skill.builtIn ? <Badge tone="accent">Built-in</Badge> : undefined}
+        </>
+      }
+      detail={skill.description}
+      chevron={!desktop}
+      {...routeLink({ tab: "skills", detail: skill.name })}
+    />
+  ));
+  const noMatch = <Hint>No skills match “{query}”.</Hint>;
+  const missing = (
+    <Placeholder
+      icon={Sparkles}
+      header="Skill not found"
+      description={`“${selectedName}” is not among the shared skills.`}
+    />
+  );
+
   if (desktop) {
-    const active = selected ?? (selectedName === undefined ? skills[0] : undefined);
     return (
       <SplitView
+        header={search}
         list={
-          <>
-            <ListColHeader>
-              <SearchField
-                placeholder="Search skills"
-                aria-label="Search skills"
-                value={query}
-                onChange={(event) => setQuery(event.currentTarget.value)}
-              />
-            </ListColHeader>
-            <div className="listCol-body">
-              {skills.length === 0 ? (
-                <Hint>No skills yet.</Hint>
-              ) : filtered.length === 0 ? (
-                <Hint>No skills match “{query}”.</Hint>
-              ) : (
-                filtered.map((skill) => (
-                  <a
-                    key={skill.name}
-                    className={cn("listItem", active?.name === skill.name && "listItem-selected")}
-                    aria-current={active?.name === skill.name ? "page" : undefined}
-                    {...routeLink({ tab: "skills", detail: skill.name })}
-                  >
-                    <SkillIcon skill={skill} />
-                    <span className="listItem-copy">
-                      <span className="listItem-name">
-                        {skill.name}
-                        {skill.builtIn ? <Badge tone="accent">Built-in</Badge> : undefined}
-                      </span>
-                      <span className="listItem-detail">{skill.description}</span>
-                    </span>
-                  </a>
-                ))
-              )}
-            </div>
-            <Hint className="listCol-footer">
-              <SkillsFolderNote />
-            </Hint>
-          </>
+          skills.length === 0 ? <Hint>No skills yet.</Hint> : rows.length === 0 ? noMatch : rows
+        }
+        footer={
+          <Hint className="listCol-footer">
+            <SkillsFolderNote />
+          </Hint>
         }
       >
         {active !== undefined ? (
           <SkillDetailDesktop key={active.name} skill={active} />
-        ) : selectedName !== undefined ? (
-          <div className="paneBody">
-            <SkillMissing name={selectedName} />
-          </div>
         ) : (
           <div className="paneBody">
-            <Placeholder
-              icon={Sparkles}
-              header="No skills yet"
-              description={<SkillsFolderNote />}
-            />
+            {selectedName !== undefined ? (
+              missing
+            ) : (
+              <Placeholder
+                icon={Sparkles}
+                header="No skills yet"
+                description={<SkillsFolderNote />}
+              />
+            )}
           </div>
         )}
       </SplitView>
     );
   }
+  if (selected !== undefined) return <SkillDetailMobile key={selected.name} skill={selected} />;
   if (selectedName !== undefined) {
-    return selected === undefined ? (
+    return (
       <Page title={selectedName} back={skillsPage}>
-        <SkillMissing name={selectedName} />
+        {missing}
       </Page>
-    ) : (
-      <SkillDetailMobile key={selected.name} skill={selected} />
     );
   }
   return (
     <Page title="Skills" subtitle={`${skills.length} shared by every provider`}>
-      <SearchField
-        placeholder="Search skills"
-        aria-label="Search skills"
-        value={query}
-        onChange={(event) => setQuery(event.currentTarget.value)}
-      />
+      {search}
       {skills.length === 0 ? (
         <Placeholder icon={Sparkles} header="No skills yet" />
-      ) : filtered.length === 0 ? (
-        <Hint>No skills match “{query}”.</Hint>
+      ) : rows.length === 0 ? (
+        noMatch
       ) : (
-        <Group>
-          {filtered.map((skill) => (
-            <RowLink
-              key={skill.name}
-              className="row-skill"
-              before={<SkillIcon skill={skill} />}
-              label={
-                <>
-                  {skill.name}
-                  {skill.builtIn ? <Badge tone="accent">Built-in</Badge> : undefined}
-                </>
-              }
-              detail={skill.description}
-              chevron
-              {...routeLink({ tab: "skills", detail: skill.name })}
-            />
-          ))}
-        </Group>
+        <Group>{rows}</Group>
       )}
       <Hint>
         <SkillsFolderNote />
@@ -173,23 +152,13 @@ function SkillIcon({ skill }: { readonly skill: SharedSkill }): ReactElement {
 }
 
 /** Where the user's skills and the shared instructions live, and who sees them. */
-export function SkillsFolderNote(): ReactElement {
+function SkillsFolderNote(): ReactElement {
   return (
     <>
       Your skills live in <code>&lt;data dir&gt;/shared/skills</code> (
       <code>/data/shared/skills</code> in Docker), which Wirebot uses with every provider. Its
       instructions are in <code>&lt;data dir&gt;/shared/AGENTS.md</code>.
     </>
-  );
-}
-
-function SkillMissing({ name }: { readonly name: string }): ReactElement {
-  return (
-    <Placeholder
-      icon={Sparkles}
-      header="Skill not found"
-      description={`“${name}” is not among the shared skills.`}
-    />
   );
 }
 

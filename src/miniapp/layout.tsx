@@ -256,21 +256,23 @@ export function ContentHeader({ crumbs, children }: ContentHeaderProps): ReactEl
 }
 
 interface SplitViewProps {
+  readonly header: ReactNode;
   readonly list: ReactNode;
+  readonly footer?: ReactNode;
   readonly wide?: boolean;
   readonly children: ReactNode;
 }
 
-/** Desktop master-detail: a list column beside the detail pane. */
-export function SplitView({ list, wide, children }: SplitViewProps): ReactElement {
+/** Desktop master-detail: a list column beside what is open of it. */
+export function SplitView(props: SplitViewProps): ReactElement {
   return (
-    <div className={cn("split", wide && "split-wide")}>
-      <aside className="listCol">{list}</aside>
-      <div className="pane">{children}</div>
+    <div className={cn("split", props.wide && "split-wide")}>
+      <aside className="listCol">
+        <div className="listCol-header">{props.header}</div>
+        <div className="listCol-body">{props.list}</div>
+        {props.footer}
+      </aside>
+      <div className="pane">{props.children}</div>
     </div>
   );
-}
-
-export function ListColHeader({ children }: { readonly children: ReactNode }): ReactElement {
-  return <div className="listCol-header">{children}</div>;
 }

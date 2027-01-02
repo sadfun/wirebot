@@ -10,7 +10,7 @@ import type { ManagedSchedule } from "../automations/schedules.js";
 import { call } from "./api.js";
 import { cn } from "./cn.js";
 import { useAppData } from "./data.js";
-import { ListColHeader, LoadingTab, Page, SplitView, useDesktop } from "./layout.js";
+import { LoadingTab, Page, SplitView, useDesktop } from "./layout.js";
 import { navigate, routeLink, useRoute } from "./route.js";
 import { ScheduleEditor, schedulesPage } from "./schedule-editor.js";
 import { messageOf, useAction, usePolled } from "./shared.js";
@@ -88,138 +88,111 @@ export function SchedulesTab(): ReactElement {
     ordered.length === 0
       ? undefined
       : `${activeCount} active · ${ordered.length - activeCount} paused`;
-  const editing =
-    detail === undefined || detail === "new"
-      ? undefined
-      : ordered.find((schedule) => schedule.id === detail);
+  const opened = ordered.find((schedule) => schedule.id === detail);
   const noticeLine =
     notice === undefined ? undefined : <Notice tone={notice.tone}>{notice.text}</Notice>;
+  const newRoute = { tab: "schedules", detail: "new" } as const;
   const newLink = (
-    <ButtonLink size="s" {...routeLink({ tab: "schedules", detail: "new" })}>
+    <ButtonLink size="s" {...routeLink(newRoute)}>
       <Plus aria-hidden="true" />
       New
     </ButtonLink>
   );
   const createLink = (
-    <ButtonLink {...routeLink({ tab: "schedules", detail: "new" })}>
+    <ButtonLink {...routeLink(newRoute)}>
       <Plus aria-hidden="true" />
       Create a schedule
     </ButtonLink>
+  );
+  const rows = ordered.map((schedule) => (
+    <ScheduleRow
+      key={schedule.id}
+      schedule={schedule}
+      selected={schedule === opened}
+      busy={toggling.doing?.id === schedule.id}
+      onToggle={() => void toggling.run(schedule)}
+    />
+  ));
+  const editor =
+    opened === undefined && detail !== "new" ? undefined : (
+      <ScheduleEditor key={detail} schedule={opened} onSaved={onSaved} onDeleted={onDeleted} />
+    );
+  const missing = (
+    <Placeholder
+      icon={CalendarClock}
+      header="Schedule not found"
+      description="It may have been deleted."
+    />
+  );
+  const empty = (
+    <Placeholder
+      className={desktop ? undefined : "placeholder-page"}
+      icon={CalendarClock}
+      header="Nothing scheduled yet"
+      description="Create a task and Wirebot will run it even when the chat is quiet."
+      action={createLink}
+    />
   );
 
   if (desktop) {
     return (
       <SplitView
         wide
+        header={
+          <>
+            <span className="listCol-summary">{summary}</span>
+            {newLink}
+          </>
+        }
         list={
           <>
-            <ListColHeader>
-              <span className="listCol-summary">{summary}</span>
-              {newLink}
-            </ListColHeader>
-            <div className="listCol-body">
-              {noticeLine}
-              {ordered.length === 0 ? (
-                <Hint>
-                  Nothing scheduled yet. Create a task and Wirebot will run it even when the chat is
-                  quiet.
-                </Hint>
-              ) : (
-                ordered.map((schedule) => (
-                  <ScheduleItem
-                    key={schedule.id}
-                    schedule={schedule}
-                    selected={detail === schedule.id}
-                    busy={toggling.doing?.id === schedule.id}
-                    compact
-                    onToggle={() => void toggling.run(schedule)}
-                  />
-                ))
-              )}
-            </div>
+            {noticeLine}
+            {rows.length === 0 ? (
+              <Hint>
+                Nothing scheduled yet. Create a task and Wirebot will run it even when the chat is
+                quiet.
+              </Hint>
+            ) : (
+              rows
+            )}
           </>
         }
       >
-        {detail === "new" ? (
-          <ScheduleEditor key="new" schedule={undefined} onSaved={onSaved} onDeleted={onDeleted} />
-        ) : editing !== undefined ? (
-          <ScheduleEditor
-            key={editing.id}
-            schedule={editing}
-            onSaved={onSaved}
-            onDeleted={onDeleted}
-          />
-        ) : detail !== undefined ? (
+        {editor ?? (
           <div className="paneBody">
-            <Placeholder
-              icon={CalendarClock}
-              header="Schedule not found"
-              description="It may have been deleted."
-            />
-          </div>
-        ) : (
-          <div className="paneBody">
-            <Placeholder
-              icon={CalendarClock}
-              header={ordered.length === 0 ? "Nothing scheduled yet" : "Select a schedule"}
-              description={
-                ordered.length === 0
-                  ? "Create a task and Wirebot will run it even when the chat is quiet."
-                  : "Open a schedule from the list to edit it, or create a new one."
-              }
-              action={createLink}
-            />
+            {detail !== undefined ? (
+              missing
+            ) : rows.length === 0 ? (
+              empty
+            ) : (
+              <Placeholder
+                icon={CalendarClock}
+                header="Select a schedule"
+                description="Open a schedule from the list to edit it, or create a new one."
+                action={createLink}
+              />
+            )}
           </div>
         )}
       </SplitView>
     );
   }
-
-  if (detail === "new" || editing !== undefined) {
-    return (
-      <ScheduleEditor
-        key={editing?.id ?? "new"}
-        schedule={editing}
-        onSaved={onSaved}
-        onDeleted={onDeleted}
-      />
-    );
-  }
+  if (editor !== undefined) return editor;
   if (detail !== undefined) {
     return (
       <Page title="Schedule" back={schedulesPage}>
-        <Placeholder
-          icon={CalendarClock}
-          header="Schedule not found"
-          description="It may have been deleted."
-        />
+        {missing}
       </Page>
     );
   }
   return (
     <Page title="Schedules" subtitle={summary} action={newLink}>
       {noticeLine}
-      {ordered.length === 0 ? (
-        <Placeholder
-          className="placeholder-page"
-          icon={CalendarClock}
-          header="Nothing scheduled yet"
-          description="Create a task and Wirebot will run it even when the chat is quiet."
-          action={createLink}
-        />
+      {rows.length === 0 ? (
+        empty
       ) : (
         <section className="section">
-          <Group>
-            {ordered.map((schedule) => (
-              <ScheduleItem
-                key={schedule.id}
-                schedule={schedule}
-                selected={false}
-                busy={toggling.doing?.id === schedule.id}
-                onToggle={() => void toggling.run(schedule)}
-              />
-            ))}
-          </Group>
+          <Group>{rows}</Group>
           <Hint>
             Tap a schedule to edit it. Switch it off to pause without losing the schedule.
           </Hint>
@@ -236,30 +209,20 @@ function without(
   return schedules.filter((schedule) => schedule.id !== id);
 }
 
-interface ScheduleItemProps {
+interface ScheduleRowProps {
   readonly schedule: ManagedSchedule;
   readonly selected: boolean;
   readonly busy: boolean;
-  readonly compact?: boolean;
   readonly onToggle: () => void;
 }
 
-function ScheduleItem({
-  schedule,
-  selected,
-  busy,
-  compact,
-  onToggle,
-}: ScheduleItemProps): ReactElement {
+/** A list row whose copy opens the schedule, and whose switch pauses it. */
+function ScheduleRow({ schedule, selected, busy, onToggle }: ScheduleRowProps): ReactElement {
+  const desktop = useDesktop();
   const active = schedule.status === "active";
   return (
     <div
-      className={cn(
-        "row row-schedule row-withIcon",
-        !active && "row-paused",
-        compact && "schedItem",
-        selected && "schedItem-selected",
-      )}
+      className={cn("row row-schedule row-withIcon", !active && "row-paused")}
       aria-current={selected ? "page" : undefined}
     >
       <span className="row-before">
@@ -278,7 +241,7 @@ function ScheduleItem({
         <ScheduleState schedule={schedule} />
       </a>
       <Switch
-        size={compact ? "s" : "m"}
+        size={desktop ? "s" : "m"}
         checked={active}
         disabled={busy}
         aria-label={`${schedule.name}: ${active ? "active" : "paused"}`}

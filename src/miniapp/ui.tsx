@@ -159,7 +159,7 @@ function monogram(name: string): string {
   return `${(letters[0] ?? "?").toUpperCase()}${(letters[1] ?? "").toLowerCase()}`;
 }
 
-interface RowContentProps {
+interface RowContent {
   readonly label: ReactNode;
   readonly detail?: ReactNode | undefined;
   readonly value?: ReactNode | undefined;
@@ -167,99 +167,57 @@ interface RowContentProps {
   readonly after?: ReactNode | undefined;
   readonly chevron?: boolean | undefined;
   readonly tone?: "default" | "primary" | "muted" | "danger" | undefined;
+  readonly className?: string | undefined;
 }
 
-function RowContent(props: RowContentProps): ReactElement {
-  return (
-    <>
-      {props.before === undefined ? undefined : <span className="row-before">{props.before}</span>}
-      <span className="row-copy">
-        <span className="row-label">{props.label}</span>
-        {props.detail === undefined ? undefined : (
-          <span className="row-detail">{props.detail}</span>
-        )}
-      </span>
-      {props.value === undefined ? undefined : <span className="row-value">{props.value}</span>}
-      {props.after}
-      {props.chevron === true ? (
-        <ChevronRight className="row-chevron" aria-hidden="true" />
-      ) : undefined}
-    </>
-  );
+/** What makes an element a list row, from what the row shows and what else the element takes. */
+function rowProps<Props extends RowContent>(props: Props, isInteractive = false) {
+  const { label, detail, value, before, after, chevron, tone, className, ...element } = props;
+  return {
+    ...element,
+    className: cn(
+      "row",
+      isInteractive && "row-interactive",
+      before !== undefined && "row-withIcon",
+      tone && `row-${tone}`,
+      className,
+    ),
+    children: (
+      <>
+        {before === undefined ? undefined : <span className="row-before">{before}</span>}
+        <span className="row-copy">
+          <span className="row-label">{label}</span>
+          {detail === undefined ? undefined : <span className="row-detail">{detail}</span>}
+        </span>
+        {value === undefined ? undefined : <span className="row-value">{value}</span>}
+        {after}
+        {chevron ? <ChevronRight className="row-chevron" aria-hidden="true" /> : undefined}
+      </>
+    ),
+  };
 }
 
-function rowClass(props: RowContentProps, interactive: boolean, className?: string): string {
-  return cn(
-    "row",
-    interactive && "row-interactive",
-    props.before !== undefined && "row-withIcon",
-    props.tone && `row-${props.tone}`,
-    className,
-  );
-}
-
-type RowLinkProps = RowContentProps &
-  Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "children" | "value"> & { readonly href: string };
+type RowLinkProps = RowContent &
+  Omit<AnchorHTMLAttributes<HTMLAnchorElement>, keyof RowContent | "children">;
 
 /** A tappable list row that navigates. */
-export function RowLink({
-  label,
-  detail,
-  value,
-  before,
-  after,
-  chevron,
-  tone,
-  className,
-  ...props
-}: RowLinkProps): ReactElement {
-  const content = { label, detail, value, before, after, chevron, tone };
-  return (
-    <a className={rowClass(content, true, className)} {...props}>
-      <RowContent {...content} />
-    </a>
-  );
+export function RowLink(props: RowLinkProps): ReactElement {
+  return <a {...rowProps(props, true)} />;
 }
 
-type RowButtonProps = RowContentProps &
-  Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "value">;
+type RowButtonProps = RowContent &
+  Omit<ButtonHTMLAttributes<HTMLButtonElement>, keyof RowContent | "children">;
 
 /** A tappable list row that performs an action. */
-export const RowButton = forwardRef<HTMLButtonElement, RowButtonProps>(function RowButton(
-  { label, detail, value, before, after, chevron, tone, className, type, ...props },
-  ref,
-) {
-  const content = { label, detail, value, before, after, chevron, tone };
-  return (
-    <button
-      ref={ref}
-      type={type ?? "button"}
-      className={rowClass(content, true, className)}
-      {...props}
-    >
-      <RowContent {...content} />
-    </button>
-  );
-});
+export const RowButton = forwardRef<HTMLButtonElement, RowButtonProps>(
+  function RowButton(props, ref) {
+    return <button ref={ref} type="button" {...rowProps(props, true)} />;
+  },
+);
 
 /** A static list row (for example a status line). */
-export function Row({
-  label,
-  detail,
-  value,
-  before,
-  after,
-  chevron: _chevron,
-  tone,
-  className,
-  ...props
-}: RowContentProps & Omit<HTMLAttributes<HTMLDivElement>, "children">): ReactElement {
-  const content = { label, detail, value, before, after, tone };
-  return (
-    <div className={rowClass(content, false, className)} {...props}>
-      <RowContent {...content} />
-    </div>
-  );
+export function Row(props: RowContent): ReactElement {
+  return <div {...rowProps(props)} />;
 }
 
 interface SwitchProps {
