@@ -37,6 +37,7 @@ export const settingsView: SettingsView = {
     },
   ],
   problems: [],
+  communicationMode: "thread",
   remoteClientContext: true,
   mcpServers: [],
 };

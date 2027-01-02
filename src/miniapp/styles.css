@@ -1407,6 +1407,99 @@ input:is([type="date"], [type="time"]) {
   background: var(--accent);
 }
 
+/* ---------------------------------------------------------------------------
+ * Settings: the communication modes, each with a chat drawn in it
+ * ------------------------------------------------------------------------- */
+
+.modePicker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+}
+
+.modeCard {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.modeCard-label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px 16px;
+}
+
+.modeChat {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  height: 232px;
+  padding: 0 16px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  background: var(--fill);
+  border-bottom: 1px solid var(--line);
+}
+
+.modeChat-bubble {
+  max-width: 84%;
+  padding: 7px 11px;
+  align-self: flex-start;
+  background: var(--elevated);
+  border-radius: 14px 14px 14px 5px;
+  box-shadow: var(--shadow-raised);
+}
+
+.modeChat-mine {
+  align-self: flex-end;
+  color: var(--on-accent);
+  background: var(--accent);
+  border-radius: 14px 14px 5px 14px;
+  box-shadow: none;
+}
+
+.modeChat-step {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 2px 0;
+  color: var(--text-2);
+}
+
+.modeChat-step svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--text-3);
+}
+
+.modeChat-code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+/* The answer as it is being written: lines of text, the last one not full yet. */
+.modeChat-answer {
+  gap: 6px;
+  padding: 7px 0 5px;
+}
+
+.modeChat-answer i {
+  height: 6px;
+  background: var(--fill-strong);
+  border-radius: 999px;
+}
+
+.modeChat-answer i:last-child {
+  width: 45%;
+}
+
 /* The row that unfolds the other agents' options, a little larger than those. */
 .disclosure {
   --row-padding: 14px 16px;
@@ -2187,7 +2280,7 @@ input:is([type="date"], [type="time"]) {
 .desk {
   display: grid;
   height: 100dvh;
-  grid-template-columns: 252px minmax(0, 1fr);
+  grid-template-columns: 276px minmax(0, 1fr);
   overflow: hidden;
   font-size: 14px;
   /* What is smaller than on a phone, whose sizes stand where each of these is used. */

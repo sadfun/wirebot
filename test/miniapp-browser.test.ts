@@ -32,6 +32,7 @@ describe("Browser HTTP app", () => {
       "/app/",
       "/app/settings",
       "/app/settings/new-chats",
+      "/app/settings/communication",
       "/app/settings/access",
       "/app/settings/mcp",
       "/app/skills",

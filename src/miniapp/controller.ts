@@ -13,7 +13,11 @@ import type { AgentSettings, SettingField } from "../agents/settings.js";
 import { type SharedSkill, sharedSkills } from "../agents/shared.js";
 import { readSkillResource, type SkillResource } from "../agents/skill-browser.js";
 import type { Conversations } from "../conversation/service.js";
-import type { McpServerSetting, WirebotSettingsStore } from "../core/settings-store.js";
+import type {
+  CommunicationMode,
+  McpServerSetting,
+  WirebotSettingsStore,
+} from "../core/settings-store.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import { wirebotVersion } from "../shared/version.js";
 
@@ -30,6 +34,7 @@ export interface SettingsView {
   readonly agents: readonly AgentView[];
   readonly fields: readonly SettingField[];
   readonly problems: readonly string[];
+  readonly communicationMode: CommunicationMode;
   readonly remoteClientContext: boolean;
   readonly mcpServers: readonly McpServerSetting[];
 }
@@ -43,6 +48,7 @@ export interface AgentUsage {
 
 /** The parts of Wirebot's settings the Mini App edits directly. */
 interface WirebotUpdate {
+  readonly communicationMode?: CommunicationMode | undefined;
   readonly remoteClientContext?: boolean | undefined;
   readonly mcpServers?: readonly McpServerSetting[] | undefined;
 }
@@ -78,6 +84,7 @@ export class MiniAppController {
       agents,
       fields: snapshot.fields,
       problems: snapshot.problems,
+      communicationMode: stored.communicationMode,
       remoteClientContext: stored.remoteClientContext,
       mcpServers: stored.mcpServers,
     };
