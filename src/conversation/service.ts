@@ -973,8 +973,8 @@ export class Conversations {
           // Looked at before its voice is words too: one of theirs that waits already is not overtaken.
           if (!joins(session, invocation)) return { behind: session };
           const prompt = await compose(session);
-          // Let go meanwhile: once more, with the session as it then is.
-          if (!this.#sessions.keeps(session)) continue;
+          // Let go meanwhile, or opened before the settings changed: once more, with the one there is then.
+          if ((await this.chatSession(request)) !== session) continue;
           // Nothing is awaited from here to the sending: the agent may start work of its own at any time.
           work.signal.throwIfAborted();
           if (this.#stopping) throw new BridgeError("Wirebot is stopping.", "STOPPED");

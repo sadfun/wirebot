@@ -55,6 +55,8 @@ interface WithReferences {
 interface Sent {
   readonly place: TelegramPlace;
   readonly from: User;
+  /** Whether a question the bot asked them there was open to it as it came. */
+  readonly answers: boolean;
 }
 
 export class TelegramReceiver {
@@ -111,18 +113,13 @@ export class TelegramReceiver {
   }
 
   /** Bring a message to the core in its sender's order; it is read meanwhile, beside the others. */
-  private async arrive(
-    message: Message,
-    { place, from }: Sent,
-    coming: ReturnType<Read>,
-  ): Promise<void> {
+  private async arrive(message: Message, sent: Sent, coming: ReturnType<Read>): Promise<void> {
     // Its turn hears of a failure; until then it is nobody's.
     coming.catch(() => undefined);
     // An answer does not wait for what is no answer.
     const isUrgent =
-      message.media_group_id === undefined &&
-      (this.reading(message).urgent || this.answers({ place, from }));
-    await this.bring({ place, from }, async () => await coming, isUrgent);
+      message.media_group_id === undefined && (this.reading(message).urgent || sent.answers);
+    await this.bring(sent, async () => await coming, isUrgent);
   }
 
   /** Take it in its sender's turn: in a group nobody waits for another's file. */
@@ -241,19 +238,14 @@ export class TelegramReceiver {
    * also in a topic it opened, so that people can talk there. The one exception
    * answers a question the bot has asked its sender.
    */
-  private isToBot(messages: AlbumMessages, { place, from }: Sent): boolean {
+  private isToBot(messages: AlbumMessages, { place, answers }: Sent): boolean {
     const { botUsername } = this.#reception;
-    if (isPersonalChat(place) || this.answers({ place, from })) return true;
+    if (isPersonalChat(place) || answers) return true;
     return messages.some(
       (message) =>
         matchTelegramCommand(message, botUsername).kind === "command" ||
         callsBot(message, botUsername),
     );
-  }
-
-  /** Whether a question the bot asked them there is open to what they write. */
-  private answers({ place, from }: Pick<Sent, "place" | "from">): boolean {
-    return this.#reception.inbox.awaits(telegramConversationKey(place), String(from.id));
   }
 
   /**
@@ -265,8 +257,9 @@ export class TelegramReceiver {
     if (from === undefined || isTelegramTopicLifecycleMessage(message)) return undefined;
     const place = telegramPlace(message);
     if (place === undefined || !this.letsIn(from, place.chatId)) return undefined;
-    const match = matchTelegramCommand(message, this.#reception.botUsername);
-    return match.kind === "otherBot" ? undefined : { place, from };
+    const { botUsername, inbox } = this.#reception;
+    if (matchTelegramCommand(message, botUsername).kind === "otherBot") return undefined;
+    return { place, from, answers: inbox.awaits(telegramConversationKey(place), String(from.id)) };
   }
 
   /** Say why a message the bot does not take is left, where it is worth saying. */

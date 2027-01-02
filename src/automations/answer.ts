@@ -151,8 +151,7 @@ export class RunMessages {
         ...(files.length === 0 ? {} : { attachments: files }),
         action: { label: "Continue this run", command: { name: "continue", args: run.id } },
       };
-      if (signal.aborted) throw runStopped();
-      const sent = delivered(files, await this.publish(place, message));
+      const sent = delivered(files, await this.publish(place, message, signal));
       return {
         at: new Date().toISOString(),
         role: "agent",
@@ -194,9 +193,14 @@ export class RunMessages {
   private async publish(
     { chat, connector }: RunPlace,
     message: OutboundMessage,
+    signal?: AbortSignal,
   ): Promise<readonly LostFile[]> {
     const channel = this.#options.channels.find(({ name }) => name === connector);
     if (channel === undefined) throw new Error(`No messaging provider for ${connector}`);
-    return await this.#posting.run(chat, async () => await channel.publish(chat, message));
+    return await this.#posting.run(chat, async () => {
+      // Its run may have been stopped while another's answer went out.
+      if (signal?.aborted === true) throw runStopped();
+      return await channel.publish(chat, message);
+    });
   }
 }

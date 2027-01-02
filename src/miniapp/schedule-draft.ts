@@ -65,14 +65,12 @@ export function draftOf(schedule: ManagedSchedule, blank: ScheduleDraft): Schedu
     : { ...draft, ...cadenceOf(schedule.rrule, draft) };
 }
 
-/** What is written that is not as it was saved. */
-export function changesOf(
-  written: Partial<ScheduleDraft>,
-  saved: ScheduleDraft,
-): Partial<ScheduleDraft> {
-  const isChanged = ([field, value]: [string, unknown]): boolean =>
-    JSON.stringify(value) !== JSON.stringify(saved[field as keyof ScheduleDraft]);
-  return Object.fromEntries(Object.entries(written).filter(isChanged));
+/** What of a draft is not as it was saved. The times go together: one alone means another thing among somebody else's. */
+export function changesOf(draft: ScheduleDraft, saved: ScheduleDraft): Partial<ScheduleDraft> {
+  const { name, prompt, ...times } = draft;
+  const isChanged = (part: Partial<ScheduleDraft>): boolean =>
+    JSON.stringify({ ...saved, ...part }) !== JSON.stringify(saved);
+  return Object.assign({}, ...[{ name }, { prompt }, times].filter(isChanged));
 }
 
 /** What keeps the task from being saved. */

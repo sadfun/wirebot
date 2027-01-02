@@ -5,6 +5,7 @@
  * the owner may send.
  */
 import type { AvailableCommand } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import { isAuthRequired } from "../acp/errors.js";
 import type { Agents } from "../agents/registry.js";
 import type { AgentSettings } from "../agents/settings.js";
 import { listingText } from "../automations/listing.js";
@@ -206,17 +207,13 @@ export class Bridge implements Inbox {
       ? conversations.defaultAgent()
       : conversations.agentOf(message.address.key);
     const { signedIn } = await this.#options.signIn.gate(agent, message);
-    if (signedIn === undefined) {
-      // Unless it was stopped meanwhile, or the new session it was for could not be had.
-      if (!came.arrival.signal.aborted) await conversations.send(this.chatMessage(message, came));
+    if (signedIn !== undefined) {
+      // The chat may have moved to another agent meanwhile.
+      if (await signedIn) await this.sendToAgent(message, came);
       return;
     }
-    // The chat may have moved to another agent meanwhile.
-    void signedIn
-      .then(async (mayGoOn) => {
-        if (mayGoOn) await this.sendToAgent(message, came);
-      })
-      .catch(async (error: unknown) => await this.report(message, error));
+    // Unless it was stopped meanwhile, or the new session it was for could not be had.
+    if (!came.arrival.signal.aborted) await conversations.send(this.chatMessage(message, came));
   }
 
   private chatMessage(message: InboundMessage, came: Coming): ChatMessage {
@@ -283,7 +280,12 @@ export class Bridge implements Inbox {
         const startingOver = Promise.all([
           delegations.stopAll(key, true),
           conversations.reset({ conversationKey: key, connector: address.channel }, arrival),
-        ]);
+        ]).catch(async (error: unknown) => {
+          // What was written for the new session is not for the one the chat was to leave,
+          // unless it waits for a sign-in, which the chat is told.
+          if (!isAuthRequired(error)) await conversations.stop(key);
+          throw error;
+        });
         if (first === undefined) {
           arrival.done();
           await startingOver;
@@ -297,11 +299,7 @@ export class Bridge implements Inbox {
           this.sendToAgent(first, came),
         ]);
         going.catch(() => undefined);
-        await startingOver.catch(async (error: unknown) => {
-          // The words are not for the session the chat was to leave.
-          await conversations.stop(key);
-          throw error;
-        });
+        await startingOver.catch(async (error: unknown) => await this.report(message, error));
         await going;
         return;
       }

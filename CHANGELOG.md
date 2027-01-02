@@ -33,7 +33,8 @@ Wirebot is simpler inside: about a seventh less code for the same features. To g
 - A schedule changed, paused or deleted just as it comes due no longer runs as it was, and a run is not worked twice when its end could not be recorded.
 - A heartbeat with a model or effort of its own keeps it also when a task it handed over comes back, and the chat then gets all its own options back.
 - A task that two people in a group wrote to ends and is reported. A stopped task keeps its last words, and one whose follow-up is refused keeps its earlier answer.
-- What you write after `/new` no longer reaches the old session when the new one cannot be opened.
+- What you write after `/new` no longer reaches the old session when the new one cannot be opened, unless it waits for a sign-in.
+- `/stop` and `/new` take back a message that waits for a sign-in too.
 - A file sent before the agent asked something is no longer taken as the answer when its download ends later, and a large file on a slow connection is no longer given up while it is still coming.
 - Progress appears even when its first message could not be posted, and **Continue this run** always stands under the end of a run's message.
 - **Telegram** and **Discord**: names of files in Cyrillic, Chinese and other scripts reach the agent whole. In every messenger a name keeps nothing that a shell would run.

@@ -11,17 +11,22 @@ const chat = "slack:C1:1.1";
 function setup() {
   /** What the agents got, and what a stop did. */
   const log: string[] = [];
-  const onTheirWay: { readonly controller: AbortController; readonly arrival: Arrival }[] = [];
+  const onTheirWay = new Map<Arrival, AbortController>();
   const conversations = {
     sideWork: () => {
       const controller = new AbortController();
-      const arrival = { signal: controller.signal, done: () => undefined };
-      onTheirWay.push({ controller, arrival });
+      const arrival: Arrival = {
+        signal: controller.signal,
+        done: () => void onTheirWay.delete(arrival),
+      };
+      onTheirWay.set(arrival, controller);
       return arrival;
     },
     stop: async (_chat: string, by: Arrival) => {
-      const before = onTheirWay.findIndex(({ arrival }) => arrival === by);
-      for (const { controller } of onTheirWay.slice(0, before)) controller.abort();
+      for (const [arrival, controller] of onTheirWay) {
+        if (arrival === by) break;
+        controller.abort();
+      }
       log.push("stopped");
       return true;
     },
@@ -30,12 +35,14 @@ function setup() {
     words: async ({ text }: { readonly text: string }) => text,
   } as unknown as Conversations;
   const questions = new Questions();
+  /** The sign-in that messages wait for, when there is one. */
+  const waits: { signedIn?: Promise<boolean> } = {};
   const bridge = new Bridge({
     conversations,
     questions,
     isOwner: () => true,
     agents: { get: () => ({}) as AcpAgent },
-    signIn: { takeCode: () => false, gate: async () => ({}) },
+    signIn: { takeCode: () => false, gate: async () => ({ ...waits }) },
     delegations: { stopAll: async () => false },
     chats: { seen: () => undefined },
     logger: new Logger("error"),
@@ -60,7 +67,7 @@ function setup() {
     };
     return { read, files, isRead };
   };
-  return { bridge, questions, log, message, slow };
+  return { bridge, questions, waits, log, message, slow };
 }
 
 test("messages reach the agent in the order they came, however long one takes to read", async () => {
@@ -105,6 +112,20 @@ test("a stop takes back what came before it and is not read yet, and nothing tha
   queued.files.resolve();
   await Bun.sleep(0);
   expect(queued.isRead.now).toBe(true);
+});
+
+test("a stop takes back a message that waits for a sign-in too", async () => {
+  const { bridge, waits, log, message } = setup();
+  const signingIn = Promise.withResolvers<boolean>();
+  waits.signedIn = signingIn.promise;
+  const taking = [bridge.take(chat, async () => message("delete the folder"))];
+  await bridge.take(chat, async () => message("/stop"));
+  taking.push(bridge.take(chat, async () => message("list the folder")));
+  await Bun.sleep(0);
+  delete waits.signedIn;
+  signingIn.resolve(true);
+  await Promise.all(taking);
+  expect(log).toEqual(["stopped", "list the folder"]);
 });
 
 test("who brought a message hears that it could not be read, and the next goes on", async () => {

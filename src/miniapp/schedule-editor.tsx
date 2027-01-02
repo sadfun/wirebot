@@ -106,7 +106,7 @@ export function ScheduleEditor({ schedule, isNew, ...props }: ScheduleEditorProp
 
   const change = (changes: Partial<ScheduleDraft>): void => {
     clear();
-    const left = changesOf({ ...written, ...changes }, saved);
+    const left = changesOf({ ...draft, ...changes }, saved);
     setEdit(Object.keys(left).length === 0 ? undefined : { ...edit, from, written: left });
   };
   const submit = (): void => void save();
