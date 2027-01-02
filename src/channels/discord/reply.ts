@@ -74,6 +74,10 @@ export class DiscordResponder implements MessageResponder {
     const { questions, channelId, userId, answer } = this.#options;
     return await questions.ask(channelId, userId, question, signal, answer);
   }
+
+  public async showTyping(): Promise<void> {
+    await this.#options.api.sendTyping(this.#options.channelId);
+  }
 }
 
 class DiscordReplyStream extends DraftReplyStream {

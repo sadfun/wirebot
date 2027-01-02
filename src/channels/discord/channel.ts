@@ -64,6 +64,7 @@ const requestTimeoutMs = 120_000;
 
 export class DiscordChannel implements MessagingChannel {
   public readonly name = "discord";
+  public readonly sendsSilently = true;
   public readonly directory: DiscordDirectory;
   readonly #client: Client;
   readonly #api: DiscordMessagingApi;
@@ -168,12 +169,12 @@ export class DiscordChannel implements MessagingChannel {
 
   public async publish(
     chat: string,
-    { text, attachments, action }: OutboundMessage,
+    { text, attachments, action, silent }: OutboundMessage,
   ): Promise<readonly LostFile[]> {
     const channelId = discordChannelOf(chat) ?? notItsOwn(chat);
     const poster = new DiscordPoster(this.#api, channelId, this.#logger);
     const buttons = action === undefined ? undefined : [commandRow(action)];
-    return await poster.post(text, attachments, buttons);
+    return await poster.post(text, attachments, buttons, silent);
   }
 
   public responder(chat: string, person: ProviderReference): MessageResponder {

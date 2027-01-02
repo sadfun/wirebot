@@ -86,6 +86,8 @@ export interface OutboundMessage {
   readonly attachments?: readonly OutboundAttachment[];
   /** A button under its end. */
   readonly action?: MessageCommandAction;
+  /** It comes without a sound, where the messenger can do that (`sendsSilently`). */
+  readonly silent?: boolean;
 }
 
 export interface ChoiceOption {
@@ -176,6 +178,8 @@ export interface MessageResponder {
    * stays in the chat without its buttons, saying what became of it.
    */
   ask(question: Question, signal?: AbortSignal): Promise<readonly string[] | undefined>;
+  /** Show for a few seconds that the bot is typing; not there where the messenger has no such thing. */
+  showTyping?(): Promise<void>;
 }
 
 /** Ask for one of the options; undefined when none was picked. */
@@ -296,6 +300,8 @@ export interface MessagingChannel {
   letsIn(person: ProviderReference, chat: string): boolean | Promise<boolean>;
   /** Connect, however long the network takes to come up, unless `ending` is aborted before. */
   start(inbox: Inbox, ending: AbortSignal): Promise<void>;
+  /** Whether it can post a message without a sound (`OutboundMessage.silent`). */
+  readonly sendsSilently?: boolean;
   /** Post a message as the bot, its text and files as one reply's (see `OutboundStream.complete`). */
   publish(chat: string, message: OutboundMessage): Promise<readonly LostFile[]>;
   /**

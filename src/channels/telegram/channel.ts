@@ -49,6 +49,7 @@ const allowedUpdates = [
 
 export class TelegramChannel implements MessagingChannel {
   public readonly name = "telegram";
+  public readonly sendsSilently = true;
   public readonly directory: TelegramDirectory;
   readonly #bot: Bot;
   public readonly access: Access;
@@ -148,7 +149,9 @@ export class TelegramChannel implements MessagingChannel {
   }
 
   public async publish(chat: string, message: OutboundMessage): Promise<readonly LostFile[]> {
-    return await this.#answering.poster.post(telegramPlaceOf(chat) ?? notItsOwn(chat), {
+    const place = telegramPlaceOf(chat) ?? notItsOwn(chat);
+    const silent = message.silent === true;
+    return await this.#answering.poster.post(silent ? { ...place, silent } : place, {
       text: message.text,
       attachments: message.attachments ?? [],
       markup: message.action === undefined ? undefined : commandKeyboard(message.action),

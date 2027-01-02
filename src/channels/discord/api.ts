@@ -28,6 +28,8 @@ export interface DiscordPostOptions {
   readonly replyToMessageId?: string | undefined;
   /** Sent again with the same one after a lost answer, the message is not posted twice. */
   readonly nonce?: string;
+  /** It comes without a notification: the chat is only marked unread. */
+  readonly silent?: boolean;
 }
 
 export interface DiscordUpdateOptions {
@@ -63,12 +65,14 @@ export function discordMessagingApi(client: Client): DiscordMessagingApi {
   };
   // Mention suppression comes from the Client's allowedMentions default.
   return {
-    postMessage: async ({ channelId, content, files, components, replyToMessageId, nonce }) => {
+    postMessage: async (options) => {
+      const { channelId, content, files, components, replyToMessageId, nonce, silent } = options;
       const target = await channel(channelId);
+      const quiet = silent === true ? [MessageFlags.SuppressNotifications as const] : [];
       const send = async (messageReference: string | undefined): Promise<string> => {
         const sent = await target.send({
           content,
-          flags: MessageFlags.SuppressEmbeds,
+          flags: [MessageFlags.SuppressEmbeds, ...quiet],
           ...(files === undefined || files.length === 0
             ? {}
             : {

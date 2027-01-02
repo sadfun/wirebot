@@ -26,6 +26,22 @@ describe("posting in Telegram", () => {
     await new TelegramPoster(api, 50, logger).post(place, { text: "Done", attachments: [] });
     expect(calls).toEqual(["say", "ask", "ask", "say"]);
   });
+
+  it("makes no sound where it is not to", async () => {
+    const sounds: unknown[] = [];
+    const sendRichMessage = async (_chat: number, _message: object, options?: object) => {
+      sounds.push(options);
+      return { message_id: 1 };
+    };
+    const place = { chatId: 1, destination: { kind: "topic", messageThreadId: 2 } } as const;
+    const poster = new TelegramPoster({ sendRichMessage } as unknown as Api, 50, logger);
+    await poster.post({ ...place, silent: true }, { text: "FYI", attachments: [] });
+    await poster.post(place, { text: "Look", attachments: [] });
+    expect(sounds).toEqual([
+      expect.objectContaining({ message_thread_id: 2, disable_notification: true }),
+      expect.not.objectContaining({ disable_notification: true }),
+    ]);
+  });
 });
 
 describe("what Telegram brings", () => {
