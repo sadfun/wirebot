@@ -8,17 +8,14 @@ import type { LostFile, OutboundAttachment } from "../core/channel.js";
 import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { formatBytes } from "../shared/text.js";
-import { splitMarkdown } from "./markdown.js";
 
 export interface ReplyParts {
-  /** Markdown; empty when the reply is its files alone. */
-  readonly text: string;
+  /** The text, cut to what one message takes; none when the reply is its files alone. */
+  readonly texts: readonly string[];
   readonly files: readonly OutboundAttachment[];
 }
 
 export interface ReplyPoster {
-  /** How much text one message takes. */
-  readonly textLimit: number;
   /** How many files one message takes. */
   readonly filesPerMessage: number;
   /** How much they may weigh together, where the messenger limits it: a larger file goes alone. */
@@ -38,11 +35,10 @@ export interface ReplyPoster {
 
 /** Resolves with the files that did not go; rejects when nothing at all did. */
 export async function postReply(
-  { text, files }: ReplyParts,
+  { texts, files }: ReplyParts,
   poster: ReplyPoster,
 ): Promise<readonly LostFile[]> {
-  if (text.length === 0 && files.length === 0) return [];
-  const texts = splitMarkdown(text, poster.textLimit);
+  if (texts.length === 0 && files.length === 0) return [];
   const batches = batched(files, poster);
   const end = { text: texts.at(-1) ?? "", files: batches[0] ?? [] };
   const messages = [

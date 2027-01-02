@@ -14,6 +14,7 @@ import type {
 } from "../../core/channel.js";
 import type { Logger } from "../../shared/logger.js";
 import { encodeCommandAction } from "../command-actions.js";
+import { splitMarkdown } from "../markdown.js";
 import { Patience } from "../patience.js";
 import { lossNotice, postReply, problemOfSize } from "../post-reply.js";
 import { type DiscordActionRow, type DiscordMessagingApi, isAway } from "./api.js";
@@ -58,13 +59,10 @@ export class DiscordPoster {
     buttons?: readonly DiscordActionRow[],
   ): Promise<readonly LostFile[]> {
     const { files, refused } = await this.judge(attachments);
+    const words = [text, ...lossNotice(0, refused)].filter((part) => part.length > 0).join("\n\n");
     const lost = await postReply(
+      { texts: splitMarkdown(words, discordTextLimit), files },
       {
-        text: [text, ...lossNotice(0, refused)].filter((part) => part.length > 0).join("\n\n"),
-        files,
-      },
-      {
-        textLimit: discordTextLimit,
         filesPerMessage,
         bytesPerMessage,
         post: async (content, attached, isEnd) => {

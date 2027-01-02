@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { DraftReplyStream } from "../src/channels/draft-stream.js";
+import { splitMarkdown } from "../src/channels/markdown.js";
 import { postReply } from "../src/channels/post-reply.js";
 import type { LostFile, OutboundAttachment, ProgressSnapshot } from "../src/core/channel.js";
 import { Logger } from "../src/shared/logger.js";
@@ -43,9 +44,8 @@ class RecordingDraftStream extends DraftReplyStream {
     files: readonly OutboundAttachment[],
   ): Promise<readonly LostFile[]> {
     return await postReply(
-      { text, files },
+      { texts: splitMarkdown(text, this.#limit), files },
       {
-        textLimit: this.#limit,
         filesPerMessage: 2,
         post: async (part, attached) => await this.post(part, attached),
         logger: this.logger,
@@ -195,9 +195,8 @@ describe("postReply", () => {
     const posts: [string, number, boolean][] = [];
 
     await postReply(
-      { text: "same\n\nsame", files: attachments("a.png", "b.png") },
+      { texts: ["same", "same"], files: attachments("a.png", "b.png") },
       {
-        textLimit: 5,
         filesPerMessage: 10,
         post: async (text, files, isEnd) => {
           if (text.length > 0 && files.length > 0) throw new Error("refused");
@@ -219,9 +218,8 @@ describe("postReply", () => {
   it("posts nothing about an answer that was lost whole, which fails instead", async () => {
     const posts: string[] = [];
     const posting = postReply(
-      { text: "Done", files: [] },
+      { texts: ["Done"], files: [] },
       {
-        textLimit: 100,
         filesPerMessage: 10,
         post: async (text) => {
           if (text === "Done") throw new Error("refused");

@@ -6,17 +6,43 @@ import { Logger } from "../src/shared/logger.js";
 /** A poster in a Slack that answers a message with what `post` throws, and what stands there then. */
 function poster(post: (body: SlackBody, stands: string[]) => void) {
   const stands: string[] = [];
+  const filesOn: string[] = [];
   const api: Partial<SlackApi> = {
     postMessage: async (_place, body) => {
       post(body, stands);
       return String(stands.push(body.text));
     },
+    updateMessage: async (_channel, ts) => void filesOn.push(ts),
+    uploadFile: async () => "F1",
+    completeUploads: async () => undefined,
   };
   const place = { channel: "C1", threadTs: undefined };
-  return { stands, slack: new SlackPoster(api as SlackApi, place, new Logger("error")) };
+  return { stands, filesOn, slack: new SlackPoster(api as SlackApi, place, new Logger("error")) };
+}
+
+function refusal(error: string): Error {
+  return Object.assign(new Error(error), { data: { ok: false, error } });
 }
 
 describe("posting in Slack", () => {
+  it("posts as plain text what Slack will not draw, and a part it refuses holds up no other", async () => {
+    const { slack, stands, filesOn } = poster(({ text, blocks }) => {
+      if (blocks?.[0]?.type === "markdown") throw refusal("invalid_blocks");
+      if (text.startsWith("b")) throw refusal("msg_too_long");
+    });
+
+    await slack.post(["a", "b", "c"].map((letter) => letter.repeat(2_800)).join("\n\n"), [
+      { path: "/tmp/a.txt", filename: "a.txt", size: 1 },
+    ]);
+
+    expect(stands).toEqual([
+      "a".repeat(2_800),
+      "c".repeat(2_800),
+      "⚠️ 1 part of the reply could not be delivered.",
+    ]);
+    expect(filesOn).toEqual(["2"]);
+  });
+
   it("does not post again what Slack may have taken", async () => {
     const { slack, stands } = poster(({ text }, posted) => {
       posted.push(text);

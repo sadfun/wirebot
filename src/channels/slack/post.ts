@@ -14,6 +14,7 @@ import type {
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { encodeCommandAction } from "../command-actions.js";
+import { splitMarkdown } from "../markdown.js";
 import { Patience } from "../patience.js";
 import { postReply } from "../post-reply.js";
 import { isAway, isFormRefused, type SlackApi, type SlackBody, type SlackPlace } from "./api.js";
@@ -63,9 +64,8 @@ export class SlackPoster {
     button?: Button,
   ): Promise<readonly LostFile[]> {
     return await postReply(
-      { text: markdown, files },
+      { texts: splitMarkdown(markdown, markdownLimit), files },
       {
-        textLimit: markdownLimit,
         filesPerMessage,
         post: async (part, attached, isEnd) =>
           await this.postPart(part, attached, isEnd ? button : undefined),
@@ -74,11 +74,23 @@ export class SlackPoster {
     );
   }
 
-  /** Post mrkdwn in as many messages as it takes, with a button under the last, which it resolves with. */
+  /** Post mrkdwn in as many messages as it takes, with a button under its end: the message it resolves with. */
   public async say(markdown: string, button?: Button): Promise<Posted> {
-    const parts = mrkdwnParts(markdown, sectionByteLimit);
-    for (const part of parts.slice(0, -1)) await this.postText(part);
-    return await this.postText(parts.at(-1) ?? "", button);
+    let end: Posted | undefined;
+    await postReply(
+      { texts: mrkdwnParts(markdown, sectionByteLimit), files: [] },
+      {
+        filesPerMessage,
+        post: async (part, _files, isEnd) => {
+          const posted = await this.postText(part, isEnd ? button : undefined);
+          if (isEnd || end === undefined) end = posted;
+          return [];
+        },
+        logger: this.#logger,
+      },
+    );
+    if (end === undefined) throw new Error("There was nothing to say");
+    return end;
   }
 
   private async postPart(
