@@ -14,7 +14,6 @@ import {
 import type { Access } from "../../core/access.js";
 import type { ConversationAddress } from "../../core/channel.js";
 import { isOwnerCommand } from "../../core/commands.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { compactTruncate } from "../../shared/text.js";
 
@@ -105,7 +104,7 @@ export async function chatFor(
   const threadId = await openThread(message, text).catch((error: unknown) => {
     logger.warn("Could not create an isolated Discord thread", {
       channelId: message.channelId,
-      error: errorMessage(error),
+      error,
     });
     return undefined;
   });
@@ -165,7 +164,7 @@ async function explainThreads(message: Message, logger: Logger): Promise<void> {
   } catch (error) {
     logger.warn("Could not deliver Discord thread permission guidance", {
       channelId: message.channelId,
-      error: errorMessage(error),
+      error,
     });
   }
 }

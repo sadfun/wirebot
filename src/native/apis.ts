@@ -6,7 +6,6 @@
  */
 import { join } from "node:path";
 import type { AppConfig } from "../config/env.js";
-import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { discordApi } from "./discord.js";
 import { slackApi } from "./slack.js";
@@ -63,7 +62,7 @@ export function startNativeApis(config: AppConfig, logger: Logger) {
       logger.warn("The messenger's API for agents could not listen; agents go without it", {
         messenger,
         port,
-        error: errorMessage(error),
+        error,
       });
       return [];
     }

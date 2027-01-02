@@ -4,7 +4,6 @@
  * waits there until the connector has said whether it was Wirebot's.
  */
 import { type Client, Events } from "discord.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import type { Decide, Journal } from "../journal.js";
 
@@ -54,7 +53,7 @@ export class DiscordDispatches {
         this.take(packet as Dispatch);
       } catch (error) {
         this.#logger.warn("A Discord dispatch was left out of the journal", {
-          error: errorMessage(error),
+          error,
         });
       }
     });

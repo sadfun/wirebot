@@ -44,8 +44,12 @@ export class Logger {
     if (priorities[level] < priorities[this.#minimumLevel]) return;
     const line = JSON.stringify(
       { ...this.#context, ...fields, timestamp: new Date().toISOString(), level, message },
-      // As it is, an error would be written as `{}`.
-      (_, value: unknown) => (value instanceof Error ? errorMessage(value) : value),
+      // Of an error only what it says: as it is, it would be written as `{}`, or by a `toJSON`
+      // of its own with the request it came from, token and all.
+      function (this: LogFields, key: string, value: unknown) {
+        const given = this[key];
+        return given instanceof Error ? errorMessage(given) : value;
+      },
     );
     if (level === "error" || level === "warn") console.error(line);
     else console.log(line);

@@ -1,5 +1,4 @@
 /** The files of a Slack message, fetched with the bot's token for the agent. */
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { FileProblem, type IncomingFile, type SavedFiles, saveFiles } from "../incoming-files.js";
 import type { SlackApi } from "./api.js";
@@ -25,7 +24,7 @@ export async function receiveFiles(
     listed.map(async (file) => {
       if (file.file_access !== "check_file_info") return file;
       return await api.fileInfo(file.id).catch((error: unknown) => {
-        logger.warn("Could not ask Slack about a file", { error: errorMessage(error) });
+        logger.warn("Could not ask Slack about a file", { error });
         return file;
       });
     }),

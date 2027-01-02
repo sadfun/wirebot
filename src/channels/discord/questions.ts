@@ -16,7 +16,6 @@ import {
 } from "discord.js";
 import type { ChoiceOption, Question } from "../../core/channel.js";
 import { KeyedSerialQueue } from "../../shared/async.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { truncate } from "../../shared/text.js";
 import { splitMarkdown } from "../markdown.js";
@@ -124,7 +123,7 @@ export class DiscordQuestions {
     }
     // The answer counts whether or not Discord hears in time that the press arrived.
     const acknowledged = interaction.deferUpdate().catch((error: unknown) => {
-      this.#logger.debug("Could not acknowledge an answer", { error: errorMessage(error) });
+      this.#logger.debug("Could not acknowledge an answer", { error });
     });
     await this.#pending.press(
       open,
@@ -161,7 +160,7 @@ export class DiscordQuestions {
     try {
       await this.#api.updateMessage({ channelId, messageId, content, components: [] });
     } catch (error) {
-      this.#logger.warn("Could not close a question's message", { error: errorMessage(error) });
+      this.#logger.warn("Could not close a question's message", { error });
     }
   }
 }

@@ -4,7 +4,6 @@ import type {
   OutboundStream,
   ProgressSnapshot,
 } from "../core/channel.js";
-import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { truncate } from "../shared/text.js";
 import { DraftThrottle } from "./draft-throttle.js";
@@ -47,7 +46,7 @@ export abstract class DraftReplyStream implements OutboundStream {
       async () => await this.draw(),
       (error) => {
         logger.debug(`${channelLabel} progress could not be shown`, {
-          error: errorMessage(error),
+          error,
         });
       },
     );
@@ -107,7 +106,7 @@ export abstract class DraftReplyStream implements OutboundStream {
       this.#messageId = undefined;
     } catch (error) {
       this.logger.warn(`${this.#channelLabel} progress message could not be deleted`, {
-        error: errorMessage(error),
+        error,
       });
     }
   }

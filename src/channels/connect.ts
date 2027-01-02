@@ -1,5 +1,4 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 
 const firstPauseMs = 1_000;
@@ -28,7 +27,7 @@ export async function untilAnswered<T>(
       if (isRefusal(error)) throw error;
       if (performance.now() - asked > heldMs) pauseMs = firstPauseMs;
       logger.warn("The messenger does not answer; it is asked again after a pause", {
-        error: errorMessage(error),
+        error,
         pauseMs,
       });
     }

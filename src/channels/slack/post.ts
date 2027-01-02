@@ -11,7 +11,6 @@ import type {
   MessageCommandAction,
   OutboundAttachment,
 } from "../../core/channel.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { encodeCommandAction } from "../command-actions.js";
 import { splitMarkdown } from "../markdown.js";
@@ -134,7 +133,7 @@ export class SlackPoster {
     } catch (error) {
       if (!isFormRefused(error)) throw error;
       this.#logger.info("Slack refused a markdown block; posting it as text", {
-        error: errorMessage(error),
+        error,
       });
     }
     return await this.say(markdown, button);

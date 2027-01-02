@@ -5,7 +5,6 @@
  */
 import type { SocketModeClient } from "@slack/socket-mode";
 import { trimOldest } from "../../shared/collections.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import type { Journal } from "../journal.js";
 import { wirebotSlashCommand } from "./commands.js";
@@ -94,7 +93,7 @@ export class SlackEnvelopes {
   private acknowledge({ ack, envelope_id: envelopeId }: Envelope): void {
     if (envelopeId === undefined) return;
     void ack().catch((error: unknown) => {
-      this.#logger.debug("Slack envelope acknowledgement failed", { error: errorMessage(error) });
+      this.#logger.debug("Slack envelope acknowledgement failed", { error });
     });
   }
 

@@ -109,7 +109,7 @@ export class DiscordInteractions {
       // The person types on without a list; what they type is taken as it is.
       this.#host.logger.debug("Could not complete a Discord command", {
         command: commandName,
-        error: errorMessage(error),
+        error,
       });
     }
   }

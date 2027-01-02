@@ -4,7 +4,6 @@
  */
 import type { Question } from "../../core/channel.js";
 import { trimOldest } from "../../shared/collections.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import {
   closedQuestionText,
@@ -89,7 +88,7 @@ export class SlackQuestions {
     } catch (error) {
       if (onlyFor === undefined || !isFormRefused(error)) throw error;
       this.#logger.info("Slack refused buttons for one person; everyone sees them", {
-        error: errorMessage(error),
+        error,
       });
       return await this.#api.postMessage(place, openQuestion(question, token, undefined));
     }
@@ -105,7 +104,7 @@ export class SlackQuestions {
     try {
       await this.#api.updateMessage(place.channel, ts, body);
     } catch (error) {
-      this.#logger.warn("An answered question kept its buttons", { error: errorMessage(error) });
+      this.#logger.warn("An answered question kept its buttons", { error });
     }
   }
 }

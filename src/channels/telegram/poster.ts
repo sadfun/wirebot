@@ -6,7 +6,6 @@
 import { type Api, GrammyError, HttpError } from "grammy";
 import type { InlineKeyboardMarkup } from "grammy/types";
 import type { LostFile, OutboundAttachment } from "../../core/channel.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { truncate } from "../../shared/text.js";
 import { closeCode, splitMarkdown } from "../markdown.js";
@@ -254,7 +253,7 @@ class Delivery {
       // The person blocked the bot, or the group put it out: nothing else will pass.
       if (error instanceof GrammyError && [401, 403].includes(error.error_code)) throw error;
       this.#logger.warn("Telegram did not take a message of a reply", {
-        error: errorMessage(error),
+        error,
       });
       this.#failure = error;
       return error;

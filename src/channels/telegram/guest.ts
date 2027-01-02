@@ -12,7 +12,6 @@ import type {
   OutboundStream,
   ProgressSnapshot,
 } from "../../core/channel.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { truncate } from "../../shared/text.js";
 import { DraftThrottle } from "../draft-throttle.js";
@@ -119,7 +118,7 @@ class TelegramGuestReplyStream implements OutboundStream {
       1_000,
       async () => await message.show(() => this.preview()),
       (error) => {
-        logger.debug("Telegram guest progress could not be shown", { error: errorMessage(error) });
+        logger.debug("Telegram guest progress could not be shown", { error });
       },
     );
   }

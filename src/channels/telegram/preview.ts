@@ -12,7 +12,6 @@ import type {
   OutboundStream,
   ProgressSnapshot,
 } from "../../core/channel.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { formatThinkingBlock } from "../progress.js";
 import type { DraftBudget, DraftTraffic, HeldPreview } from "./draft-traffic.js";
@@ -202,7 +201,7 @@ export class TelegramReplyStream implements OutboundStream, HeldPreview {
       await (this.#mode === "rich" ? this.sendRich(draft) : this.sendPlain(draft));
       this.#shown = { ...draft, at: performance.now() };
     } catch (error) {
-      this.#logger.debug("Telegram draft update failed", { error: errorMessage(error) });
+      this.#logger.debug("Telegram draft update failed", { error });
       this.recover(error);
     }
   }

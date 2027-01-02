@@ -5,7 +5,6 @@
  * the chat, and holds up nothing else.
  */
 import type { LostFile, OutboundAttachment } from "../core/channel.js";
-import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { formatBytes } from "../shared/text.js";
 
@@ -66,7 +65,7 @@ export async function postReply(
       failure ??= error;
       poster.logger.warn("A part of a reply could not be posted", {
         files: attached.map((file) => file.filename),
-        error: errorMessage(error),
+        error,
       });
       return false;
     }

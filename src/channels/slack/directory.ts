@@ -6,7 +6,6 @@ import type { WebClient } from "@slack/web-api";
 import { type Directory, type Known, matching, type Subject } from "../../core/access.js";
 import { kept, keptEach } from "../../shared/async.js";
 import { trimOldest } from "../../shared/collections.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { slackErrorCode } from "./api.js";
 import { type SlackStanding, standingOf } from "./authorization.js";
@@ -131,7 +130,7 @@ export class SlackDirectory implements Directory {
         return name;
       },
       (error: unknown) => {
-        this.#logger.debug("Slack did not say a name", { id, error: errorMessage(error) });
+        this.#logger.debug("Slack did not say a name", { id, error });
         return undefined;
       },
     );

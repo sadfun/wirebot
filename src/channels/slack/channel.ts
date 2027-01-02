@@ -21,7 +21,6 @@ import type {
 } from "../../core/channel.js";
 import { notLetInText, takesBack } from "../../core/commands.js";
 import { trimOldest } from "../../shared/collections.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { decodeCommandAction } from "../command-actions.js";
 import { untilAnswered } from "../connect.js";
@@ -129,7 +128,7 @@ export class SlackChannel implements MessagingChannel {
 
   public async stop(): Promise<void> {
     await this.#socket.disconnect().catch((error: unknown) => {
-      this.#logger.debug("Slack socket disconnect failed", { error: errorMessage(error) });
+      this.#logger.debug("Slack socket disconnect failed", { error });
     });
     await this.#inbox?.settled();
     await this.#questions.closeAll();

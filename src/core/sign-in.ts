@@ -354,7 +354,7 @@ export class SignIn {
       }
       account = await login(agent, method, this.presenter(agent, responder));
     } catch (error) {
-      this.#logger.warn("Sign-in failed", { agent: agent.id, error: errorMessage(error) });
+      this.#logger.warn("Sign-in failed", { agent: agent.id, error });
       await responder
         .sendText(
           `${sentence(loginError(error))} Send ${commandText(message.address, `login ${agent.id}`)} to try again.`,
@@ -366,9 +366,7 @@ export class SignIn {
     // Signed in, whether or not the chat hears of it.
     await responder
       .sendText(`✅ ${agent.name} is ${accountSummary(account)}.`)
-      .catch((error: unknown) =>
-        this.#logger.warn("Sign-in notice not delivered", { error: errorMessage(error) }),
-      );
+      .catch((error: unknown) => this.#logger.warn("Sign-in notice not delivered", { error }));
     return true;
   }
 

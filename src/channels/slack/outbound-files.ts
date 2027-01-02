@@ -64,7 +64,7 @@ export async function uploadPrivately(
       await api.completeUploads([{ id, title: filename }]);
       return { ...file, id };
     } catch (error) {
-      logger.warn("Slack attachment upload failed", { file: filename, error: errorMessage(error) });
+      logger.warn("Slack attachment upload failed", { file: filename, error });
       return { filename, reason: reasonOf(error) };
     }
   });
@@ -94,7 +94,7 @@ export async function attachFiles(
     );
     return [];
   } catch (error) {
-    logger.warn("Slack did not attach the files to the reply", { error: errorMessage(error) });
+    logger.warn("Slack did not attach the files to the reply", { error });
     // Without an answer the files may be on the message after all: sent again, they would be there twice.
     if (slackErrorCode(error) === undefined) {
       const reason = reasonOf(error);
@@ -116,7 +116,7 @@ export async function discard(
     await api.deleteFile(id).catch((error: unknown) => {
       logger.debug("An unused Slack upload was not deleted", {
         file: filename,
-        error: errorMessage(error),
+        error,
       });
     });
   });
@@ -140,7 +140,7 @@ async function postApart(
   } catch (error) {
     logger.warn("Slack refused files after the reply", {
       files: files.map((file) => file.filename),
-      error: errorMessage(error),
+      error,
     });
     const [only] = files;
     if (files.length === 1 && only !== undefined) {

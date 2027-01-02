@@ -2,7 +2,6 @@
 import type { Api } from "grammy";
 import type { BotCommand, BotCommandScope, MenuButton } from "grammy/types";
 import { botCommands } from "../../core/commands.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 
 const listed = (commands: typeof botCommands): readonly BotCommand[] =>
@@ -27,7 +26,7 @@ export async function registerCommands(api: Api, logger: Logger): Promise<void> 
     await api.setMyCommands(commands, { scope }).catch((error: unknown) => {
       logger.warn("Could not register Telegram commands", {
         scope: scope.type,
-        error: errorMessage(error),
+        error,
       });
     });
   }
@@ -53,7 +52,7 @@ export async function registerMenuButton(
     await api.setChatMenuButton(button).catch((error: unknown) => {
       logger.warn("Could not register the Telegram menu button", {
         button: button.menu_button.type,
-        error: errorMessage(error),
+        error,
       });
     });
   }

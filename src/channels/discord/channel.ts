@@ -26,7 +26,6 @@ import type {
   ProviderReference,
 } from "../../core/channel.js";
 import { type CommandReading, notLetInText, readCommand, takesBack } from "../../core/commands.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { untilAnswered } from "../connect.js";
 import type { Journal } from "../journal.js";
@@ -140,7 +139,7 @@ export class DiscordChannel implements MessagingChannel {
     // The list replaces the one of before, whatever was on it.
     await client.application.commands.set(menuCommands()).catch((error: unknown) => {
       this.#logger.warn("Could not register Discord application commands", {
-        error: errorMessage(error),
+        error,
       });
     });
     this.#logger.info("Discord bot connected", {
@@ -286,7 +285,7 @@ export class DiscordChannel implements MessagingChannel {
     if (message.channel.isDMBased()) {
       this.access.note(knownPerson(message.author));
       message.reply(notLetInText).catch((error: unknown) => {
-        this.#logger.debug("Could not tell them so", { error: errorMessage(error) });
+        this.#logger.debug("Could not tell them so", { error });
       });
     }
     return false;

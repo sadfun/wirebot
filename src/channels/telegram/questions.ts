@@ -5,7 +5,6 @@
 import type { Api } from "grammy";
 import type { CallbackQuery, InlineKeyboardMarkup } from "grammy/types";
 import type { Question } from "../../core/channel.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { truncate } from "../../shared/text.js";
 import { DraftThrottle } from "../draft-throttle.js";
@@ -130,7 +129,7 @@ export class TelegramQuestions {
       return { messageId: sent.message_id, isRich: true };
     } catch (error) {
       this.#logger.debug("Telegram did not take a rich question; asking in plain text", {
-        error: errorMessage(error),
+        error,
       });
       const plain = truncate(text, plainTextLimit);
       const sent = await this.#api.sendMessage(place.chatId, plain, parameters);
@@ -147,7 +146,7 @@ export class TelegramQuestions {
     };
     return new DraftThrottle(0, update, (error) => {
       // Two presses that undo each other change nothing, which Telegram calls an error.
-      this.#logger.debug("Could not update a question's buttons", { error: errorMessage(error) });
+      this.#logger.debug("Could not update a question's buttons", { error });
     });
   }
 
@@ -163,7 +162,7 @@ export class TelegramQuestions {
     try {
       await this.#api.editMessageText(chatId, posted.messageId, closed);
     } catch (error) {
-      this.#logger.debug("Could not show a question's outcome", { error: errorMessage(error) });
+      this.#logger.debug("Could not show a question's outcome", { error });
       await this.removeButtons(chatId, posted.messageId);
     }
   }

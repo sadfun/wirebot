@@ -16,7 +16,6 @@ import type {
 import { typedCommand } from "../../core/command-text.js";
 import { type CommandReading, notLetInText, readCommand, takesBack } from "../../core/commands.js";
 import { trimOldest } from "../../shared/collections.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { decodeCommandAction } from "../command-actions.js";
 import { AlbumCollector, type AlbumMessages } from "./albums.js";
@@ -290,7 +289,7 @@ export class TelegramReceiver {
     this.#reception.access.note(person);
     this.#logger.debug("Refused someone who is not let in to Telegram", { userId: chat.id });
     this.#reception.answering.api.sendMessage(chat.id, notLetInText).catch((error: unknown) => {
-      this.#logger.debug("Could not tell them so", { error: errorMessage(error) });
+      this.#logger.debug("Could not tell them so", { error });
     });
   }
 

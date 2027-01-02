@@ -70,7 +70,7 @@ export class WirebotMcpServer implements ToolAccess {
       {
         // Codex's MCP client still speaks the 2025 protocol.
         legacy: "stateless",
-        onerror: (error) => logger.debug("MCP request rejected", { error: errorMessage(error) }),
+        onerror: (error) => logger.debug("MCP request rejected", { error }),
       },
     );
   }

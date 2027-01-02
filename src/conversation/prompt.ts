@@ -3,7 +3,6 @@ import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import type { ContentBlock } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { InboundAttachment, MessageContext } from "../core/channel.js";
-import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import type { VoiceTranscriber } from "../transcription/service.js";
 import { connectorDisplayName } from "./context.js";
@@ -116,7 +115,7 @@ export async function withTranscripts(
     return { text: words.join("\n\n"), attachments: listed };
   } catch (error) {
     logger.warn("Voice transcription failed; forwarding the voice message untranscribed", {
-      error: errorMessage(error),
+      error,
     });
     const notice =
       "Note: voice transcription is unavailable, so the voice message is forwarded untranscribed as an audio file.";

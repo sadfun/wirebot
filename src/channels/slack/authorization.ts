@@ -1,6 +1,5 @@
 /** Who is let in to the bot in Slack: its owner, and whom the owner's rules name. */
 import type { Access } from "../../core/access.js";
-import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import type { SlackDirectory } from "./directory.js";
 import { isDirectChat } from "./message.js";
@@ -33,7 +32,7 @@ export class SlackAuthorization {
     try {
       return await this.stillLetsIn(userId, channel);
     } catch (error) {
-      this.#logger.debug("Slack membership lookup failed", { userId, error: errorMessage(error) });
+      this.#logger.debug("Slack membership lookup failed", { userId, error });
       return false;
     }
   }
