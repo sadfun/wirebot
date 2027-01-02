@@ -2,7 +2,7 @@
 
 All notable changes to Wirebot are documented in this file.
 
-## [Unreleased]
+## [0.7.0-beta7] - 2027-01-02
 
 Wirebot is simpler inside: about a seventh less code for the same features. To go back to 0.7.0-beta6 or older after the update, copy the data first: schedules made since would not run there, and work that was cut short would not go on.
 
