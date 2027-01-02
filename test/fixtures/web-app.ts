@@ -12,7 +12,6 @@ import { Logger } from "../../src/shared/logger.js";
 export const testPrincipal: AppPrincipal = {
   owner: { provider: "slack", resource: "user", id: "U_ADMIN" },
   conversation: { provider: "slack", resource: "conversation", id: "slack:D_ADMIN" },
-  deliveryTarget: { provider: "slack", resource: "destination", id: "private-dm-target" },
 };
 
 export const settingsView: SettingsView = {

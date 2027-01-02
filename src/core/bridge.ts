@@ -240,7 +240,6 @@ export class Bridge implements Inbox {
         acknowledge: message.acknowledge,
         owner,
         ownerName: sender.displayName,
-        deliveryTarget: guest ? undefined : address.deliveryTarget,
       },
     };
   }
@@ -448,16 +447,13 @@ export class Bridge implements Inbox {
   private async openBrowserApp(message: InboundMessage): Promise<void> {
     const { browserAuth } = this.#options;
     const publicUrl = this.#options.publicUrl();
-    const { deliveryTarget } = message.address;
-    // A private chat always has one.
-    if (publicUrl === undefined || deliveryTarget === undefined) {
+    if (publicUrl === undefined) {
       await message.responder.sendText(noWebAppText);
       return;
     }
     const token = await browserAuth.issue({
       owner: senderOf(message),
       conversation: messageConversation(message),
-      deliveryTarget,
     });
     // Fragments are left out of HTTP requests, link previews included.
     await message.responder.sendText(

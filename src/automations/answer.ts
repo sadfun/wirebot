@@ -19,12 +19,7 @@ import {
 } from "../conversation/service.js";
 import type { TranscriptEntry, Transcripts } from "../conversation/transcript.js";
 import { cutByRestart, type Turns } from "../conversation/turns.js";
-import type {
-  LostFile,
-  MessagingChannel,
-  OutboundMessage,
-  ProviderReference,
-} from "../core/channel.js";
+import type { LostFile, MessagingChannel, OutboundMessage } from "../core/channel.js";
 import { KeyedSerialQueue, sleep } from "../shared/async.js";
 import { errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
@@ -43,9 +38,9 @@ const keptAgainMs = 30_000;
 export interface RunPlace {
   /** Each of its messages begins with its name, the schedule's. */
   readonly run: Pick<ScheduledRunName, "id" | "name">;
-  readonly target: ProviderReference;
-  /** The chat whose record keeps the answer. */
+  /** The schedule's chat, whose record keeps the answer. */
   readonly chat: string;
+  readonly connector: string;
 }
 
 export interface RunMessagesOptions {
@@ -135,10 +130,11 @@ export class RunMessages {
 
   /** Post a run's answer, once its turn has ended by itself. Resolves with what its chat's record keeps of it. */
   private async post(
-    { run, target }: RunPlace,
+    place: RunPlace,
     { reply, agent, model, sessionId }: RunAnswer,
     signal: AbortSignal,
   ): Promise<TranscriptEntry | undefined> {
+    const { run } = place;
     if (reply.ended === "stopped") throw runStopped();
     // Cut short, it may not have said what it had to: it fails, which its chat is told.
     const reason = cutShort(reply);
@@ -156,7 +152,7 @@ export class RunMessages {
         action: { label: "Continue this run", command: { name: "continue", args: run.id } },
       };
       if (signal.aborted) throw runStopped();
-      const sent = delivered(files, await this.publish(target, message));
+      const sent = delivered(files, await this.publish(place, message));
       return {
         at: new Date().toISOString(),
         role: "agent",
@@ -183,10 +179,11 @@ export class RunMessages {
   }
 
   /** Tell the schedule's chat that a run failed: the run itself may have said nothing. */
-  private async failure({ run, target }: RunPlace, error: string): Promise<void> {
+  private async failure(place: RunPlace, error: string): Promise<void> {
+    const { run } = place;
     const failure = truncate(`Scheduled run failed: ${error}`, failureLength);
     try {
-      await this.publish(target, { text: `⏱ ${run.name}\n\n${failure}` });
+      await this.publish(place, { text: `⏱ ${run.name}\n\n${failure}` });
     } catch (deliveryError) {
       this.#options.logger.error("Could not deliver scheduled-run failure", deliveryError, {
         runId: run.id,
@@ -195,11 +192,11 @@ export class RunMessages {
   }
 
   private async publish(
-    target: ProviderReference,
+    { chat, connector }: RunPlace,
     message: OutboundMessage,
   ): Promise<readonly LostFile[]> {
-    const channel = this.#options.channels.find((candidate) => candidate.name === target.provider);
-    if (channel === undefined) throw new Error(`No messaging provider for ${target.provider}`);
-    return await this.#posting.run(target.id, async () => await channel.publish(target, message));
+    const channel = this.#options.channels.find(({ name }) => name === connector);
+    if (channel === undefined) throw new Error(`No messaging provider for ${connector}`);
+    return await this.#posting.run(chat, async () => await channel.publish(chat, message));
   }
 }

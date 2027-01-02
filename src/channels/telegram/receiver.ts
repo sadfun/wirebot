@@ -28,7 +28,7 @@ import { callsBot, isTelegramTopicLifecycleMessage, normalizeTelegramMessage } f
 import { chatName, personName, telegramChatTitle } from "./names.js";
 import { isPersonalChat, type TelegramPlace, telegramIds, telegramPlace } from "./place.js";
 import { readPress } from "./question-text.js";
-import { telegramConversationKey, telegramDeliveryTarget } from "./references.js";
+import { telegramConversationKey } from "./references.js";
 import { type TelegramAnswering, TelegramResponder } from "./responder.js";
 
 const rememberedRefusals = 500;
@@ -390,13 +390,8 @@ export function isLetIn(access: Access, userId: number, chatId: number | undefin
 
 function placeAddress(
   place: TelegramPlace,
-): Pick<ConversationAddress, "channel" | "key" | "isGuest" | "deliveryTarget"> {
-  return {
-    channel: "telegram",
-    key: telegramConversationKey(place),
-    isGuest: false,
-    deliveryTarget: telegramDeliveryTarget(place),
-  };
+): Pick<ConversationAddress, "channel" | "key" | "isGuest"> {
+  return { channel: "telegram", key: telegramConversationKey(place), isGuest: false };
 }
 
 function addressOf(message: Message, place: TelegramPlace): ConversationAddress {

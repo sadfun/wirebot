@@ -10,7 +10,6 @@ import {
   type Inbox,
   type MessageResponder,
   type MessagingChannel,
-  type NamedChat,
   type OpenedChat,
   type OutboundAttachment,
   type OutboundMessage,
@@ -60,7 +59,7 @@ export function pick(label: RegExp): Chooser {
 
 /** A message Wirebot posted as the bot, and where. */
 export interface Published {
-  readonly target: ProviderReference;
+  readonly chat: string;
   readonly message: OutboundMessage;
   readonly at: number;
 }
@@ -90,8 +89,8 @@ export class TestChannel implements MessagingChannel {
     this.#inbox = inbox;
   }
 
-  public responder(target: ProviderReference): MessageResponder {
-    return recordingResponder(this.exchangeIn(target.id), [], allowOnce);
+  public responder(chat: string): MessageResponder {
+    return recordingResponder(this.exchangeIn(chat), [], allowOnce);
   }
 
   /** What Wirebot wrote by itself in a chat, or answered in one it opened. */
@@ -101,14 +100,14 @@ export class TestChannel implements MessagingChannel {
     return exchange;
   }
 
-  public async publish(target: ProviderReference, message: OutboundMessage): Promise<[]> {
-    this.published.push({ target, message, at: Date.now() });
+  public async publish(chat: string, message: OutboundMessage): Promise<[]> {
+    this.published.push({ chat, message, at: Date.now() });
     return [];
   }
 
   /** A chat's key is its id here, as a messenger's API would name it. */
-  public named(id: string): NamedChat {
-    return { key: id, target: { provider: channelName, resource: "destination", id } };
+  public named(id: string): string {
+    return id;
   }
 
   /** As `named`: a chat's key is its id here; a hidden task's chat is none of the messenger's. */
@@ -117,13 +116,13 @@ export class TestChannel implements MessagingChannel {
   }
 
   public async openChat(
-    beside: ProviderReference,
+    beside: string,
     _owner: ProviderReference,
     title: string,
   ): Promise<OpenedChat | undefined> {
-    const key = `${beside.id}/${this.opened.length + 1}`;
+    const key = `${beside}/${this.opened.length + 1}`;
     this.opened.push({ key, title, exchange: this.exchangeIn(key) });
-    return { key, title, target: { provider: channelName, resource: "destination", id: key } };
+    return { key, title };
   }
 
   public async stop(): Promise<void> {}
@@ -232,7 +231,6 @@ export class Chat {
       title: this.#group ? this.#key : this.#person,
       isPrivate: !this.#group,
       isGuest: false,
-      deliveryTarget: { provider: channelName, resource: "destination", id: this.#key },
     };
   }
 }
