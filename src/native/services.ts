@@ -31,7 +31,16 @@ export async function startServices(
 ): Promise<{ readonly directory: string; stop(): Promise<void> } | undefined> {
   if (Bun.which(runsvdir) === null) return undefined;
   const directory = join(dataDirectory, "services");
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+  try {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+  } catch (error) {
+    // The agents write there: what they left in its place must not keep Wirebot from starting.
+    logger.warn("The agents' services have no folder; nothing supervises them", {
+      directory,
+      error,
+    });
+    return undefined;
+  }
   // As the agents, what runs here cannot change Wirebot's settings in the container (docker/apart).
   const command = [...(container ? ["apart"] : []), runsvdir, directory];
   const env = externalProcessEnvironment({ ...environment, SVDIR: directory });
