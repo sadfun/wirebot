@@ -98,8 +98,7 @@ export class RunMessages {
 
   /** End a run, or a further turn of one's, that a restart cut short and that does not go on. */
   public async giveUp(place: RunPlace, key: string): Promise<void> {
-    const { turns, store, logger } = this.#options;
-    logger.warn("A restart interrupted a scheduled run", { runId: place.run.id });
+    const { turns, store } = this.#options;
     const found = store.findRun(place.run.id);
     void this.keep(() => {
       turns.close(key);

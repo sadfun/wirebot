@@ -43,9 +43,10 @@ export class ScheduledRunsEngine {
 
   /** A messenger is up: what is due of its schedules starts. The runs a restart cut short go on by their turns. */
   public start(connector: string): void {
-    const { store, messages } = this.#options;
+    const { store, messages, logger } = this.#options;
     for (const { run, automation } of store.runsWithoutTurn()) {
       if (automation.conversation.provider !== connector) continue;
+      logger.warn("A restart interrupted a scheduled run", { runId: run.id });
       void messages.giveUp(placeOf(automation, run), run.id);
     }
     this.#connected.add(connector);
