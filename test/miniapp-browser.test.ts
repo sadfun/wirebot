@@ -106,10 +106,12 @@ describe("Browser HTTP app", () => {
 
   test("keeps Telegram signatures, expiry, and to its owner", async () => {
     app = await startTestApp(undefined, true);
-    function signed(userId: number, age = 0) {
+    const now = () => Math.floor(Date.now() / 1000);
+    function signed(userId: number, more: Record<string, string> = {}) {
       const data = new URLSearchParams({
-        auth_date: String(Math.floor(Date.now() / 1000) - age),
+        auth_date: String(now()),
         user: JSON.stringify({ id: userId }),
+        ...more,
       });
       const secret = createHmac("sha256", "WebAppData").update("123456:TEST_BOT_TOKEN").digest();
       const signature = createHmac("sha256", secret)
@@ -125,7 +127,14 @@ describe("Browser HTTP app", () => {
     }
     expect((await call("settings", signed(42))).status).toBe(200);
     expect((await call("settings", signed(43))).status).toBe(403);
-    expect((await call("settings", signed(42, 3601))).status).toBe(401);
+    for (const more of [
+      { auth_date: String(now() - 3601) },
+      { auth_date: String(now() + 60) },
+      { auth_date: "soon" },
+      { user: "null" },
+    ]) {
+      expect((await call("settings", signed(42, more))).status).toBe(401);
+    }
     expect((await call("settings", { ...signed(42), Authorization: "tma forged" })).status).toBe(
       401,
     );

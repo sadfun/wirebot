@@ -1,107 +1,44 @@
+/** Who opened the Mini App, by Telegram's word, which the bot's token signs. */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { BridgeError } from "../shared/errors.js";
 
-const telegramUserSchema = z
-  .object({
-    id: z.number().int().positive().safe(),
-    is_bot: z.boolean().optional(),
-  })
-  .strip();
+const maxAgeSeconds = 60 * 60;
+/** How far ahead of this clock Telegram's may be. */
+const clockSkewSeconds = 30;
 
-export interface TelegramInitDataOptions {
-  readonly botToken: string;
-  readonly maxAgeSeconds: number;
-  readonly now?: Date;
-}
-
-export interface TelegramInitDataUser {
-  readonly id: number;
-}
-
-const MAX_CLOCK_SKEW_SECONDS = 30;
+const userSchema = z.object({
+  id: z.number().int().positive(),
+  is_bot: z.literal(false).optional(),
+});
 
 /**
- * Verifies Telegram's raw WebApp.initData and throws unless it is freshly
- * signed by the bot for a human user: whether that user may use the bot, the
- * bot says. The raw string must be passed as-is by the Mini App, not
- * reconstructed client-side.
+ * The Telegram user whom WebApp.initData names, which the page passes on as it
+ * is; refused unless the bot signed it within the hour. Whether that user may
+ * use the bot, the bot says.
  */
-export function validateTelegramInitData(
-  initData: string,
-  options: TelegramInitDataOptions,
-): TelegramInitDataUser {
-  if (initData.length === 0 || initData.length > 16_384) {
-    throw new BridgeError("Invalid Telegram initialization data", "MINIAPP_UNAUTHORIZED");
+export function telegramUserOf(initData: string, botToken: string): number {
+  const fields = new URLSearchParams(initData);
+  const received = Buffer.from(fields.get("hash") ?? "", "hex");
+  fields.delete("hash");
+  const signed = [...fields].map(([key, value]) => `${key}=${value}`).sort();
+  const secret = createHmac("sha256", "WebAppData").update(botToken).digest();
+  const expected = createHmac("sha256", secret).update(signed.join("\n")).digest();
+  if (received.length !== expected.length || !timingSafeEqual(received, expected)) {
+    throw refused("Invalid Telegram initialization signature");
   }
 
-  const parameters = new URLSearchParams(initData);
-  const seen = new Set<string>();
-  for (const [key] of parameters) {
-    if (seen.has(key)) {
-      throw new BridgeError("Duplicate Telegram initialization field", "MINIAPP_UNAUTHORIZED");
-    }
-    seen.add(key);
+  const age = Date.now() / 1_000 - Number(fields.get("auth_date"));
+  // Said this way round, a date that is no number is refused too.
+  if (!(age >= -clockSkewSeconds && age <= maxAgeSeconds)) {
+    throw refused("Expired Telegram initialization data");
   }
 
-  const receivedHash = parameters.get("hash");
-  if (receivedHash === null || !/^[0-9a-f]{64}$/i.test(receivedHash)) {
-    throw new BridgeError("Invalid Telegram initialization signature", "MINIAPP_UNAUTHORIZED");
-  }
-
-  const signedFields = [...parameters.entries()]
-    .filter(([key]) => key !== "hash")
-    .map(([key, value]) => `${key}=${value}`)
-    .sort()
-    .join("\n");
-  const secret = createHmac("sha256", "WebAppData").update(options.botToken).digest();
-  const expectedHash = createHmac("sha256", secret).update(signedFields).digest();
-  if (!timingSafeEqual(expectedHash, Buffer.from(receivedHash, "hex"))) {
-    throw new BridgeError("Invalid Telegram initialization signature", "MINIAPP_UNAUTHORIZED");
-  }
-
-  const authDate = parseUnixTimestamp(parameters.get("auth_date"));
-  const nowSeconds = Math.floor((options.now ?? new Date()).getTime() / 1_000);
-  const maxAgeSeconds = options.maxAgeSeconds;
-  if (
-    !Number.isSafeInteger(nowSeconds) ||
-    !Number.isSafeInteger(maxAgeSeconds) ||
-    maxAgeSeconds <= 0 ||
-    authDate > nowSeconds + MAX_CLOCK_SKEW_SECONDS ||
-    nowSeconds - authDate > maxAgeSeconds
-  ) {
-    throw new BridgeError("Expired Telegram initialization data", "MINIAPP_UNAUTHORIZED");
-  }
-
-  const rawUser = parameters.get("user");
-  if (rawUser === null) {
-    throw new BridgeError("Telegram user is missing", "MINIAPP_UNAUTHORIZED");
-  }
-
-  let parsedUser: unknown;
-  try {
-    parsedUser = JSON.parse(rawUser);
-  } catch {
-    throw new BridgeError("Invalid Telegram user", "MINIAPP_UNAUTHORIZED");
-  }
-  const userResult = telegramUserSchema.safeParse(parsedUser);
-  if (!userResult.success) {
-    throw new BridgeError("Invalid Telegram user", "MINIAPP_UNAUTHORIZED");
-  }
-  const user = userResult.data;
-  if (user.is_bot === true) {
-    throw new BridgeError("This Telegram user is a bot", "MINIAPP_FORBIDDEN");
-  }
-  return { id: user.id };
+  const user = userSchema.safeParse(JSON.parse(fields.get("user") ?? "null"));
+  if (!user.success) throw refused("Invalid Telegram user");
+  return user.data.id;
 }
 
-function parseUnixTimestamp(value: string | null): number {
-  if (value === null || !/^\d{1,12}$/.test(value)) {
-    throw new BridgeError("Invalid Telegram authentication date", "MINIAPP_UNAUTHORIZED");
-  }
-  const timestamp = Number(value);
-  if (!Number.isSafeInteger(timestamp) || timestamp <= 0) {
-    throw new BridgeError("Invalid Telegram authentication date", "MINIAPP_UNAUTHORIZED");
-  }
-  return timestamp;
+function refused(message: string): BridgeError {
+  return new BridgeError(message, "MINIAPP_UNAUTHORIZED");
 }

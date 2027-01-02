@@ -9,12 +9,11 @@ import {
   telegramDeliveryTarget,
 } from "../channels/telegram/references.js";
 import { BridgeError } from "../shared/errors.js";
-import { validateTelegramInitData } from "./auth.js";
+import { telegramUserOf } from "./auth.js";
 import { type AppPrincipal, type BrowserAuth, sessionLifetimeMs } from "./browser-auth.js";
 import { type WebCallsOptions, webCalls } from "./calls.js";
 
 const MAX_REQUEST_BYTES = 128 * 1_024;
-const MAX_AUTH_AGE_SECONDS = 60 * 60;
 /** How long the answers under way have when the server stops. */
 const lastAnswersMs = 1_000;
 
@@ -161,11 +160,7 @@ export class MiniAppServer {
     if (telegramBotToken === undefined || !authorization.toLowerCase().startsWith("tma ")) {
       throw new BridgeError("Invalid authorization", "MINIAPP_UNAUTHORIZED");
     }
-    const user = validateTelegramInitData(authorization.slice(4), {
-      botToken: telegramBotToken,
-      maxAgeSeconds: MAX_AUTH_AGE_SECONDS,
-    });
-    const person = telegramPerson(user.id);
+    const person = telegramPerson(telegramUserOf(authorization.slice(4), telegramBotToken));
     browserAuth.requireOwner(person);
     return person;
   }
