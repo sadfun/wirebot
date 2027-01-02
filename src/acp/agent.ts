@@ -205,17 +205,13 @@ export class AcpAgent {
     learned.auth = { state: "unauthenticated" };
   }
 
-  /**
-   * What a new session starts with (model, effort, mode…), or what a stored
-   * one has, as resuming it would give it, without resuming it.
-   */
-  public async sessionSetup(sessionId?: SessionId): Promise<SessionSetup> {
+  /** What a new session starts with (model, effort, mode…). */
+  public async sessionSetup(): Promise<SessionSetup> {
     if ((await this.capabilities()).options == null) {
       return { configOptions: [], availableCommands: [] };
     }
     const response = await (await this.context()).request("session/options", {
       cwd: this.command.cwd,
-      ...(sessionId === undefined ? {} : { sessionId }),
     });
     return {
       configOptions: response.configOptions ?? [],

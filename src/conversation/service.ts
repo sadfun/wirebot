@@ -519,7 +519,7 @@ export class Conversations {
           (await this.#sessions.create(agentId, {
             ...request,
             options: { model },
-            ...(known === undefined ? {} : { like: known }),
+            ...(known === undefined ? {} : { starting: this.#sessions.optionsOf(known) }),
           }));
         if (kept !== undefined) await this.#sessions.applyOptions(kept, { model });
         await this.moveTo(key, session.ref);
@@ -542,8 +542,8 @@ export class Conversations {
     await this.holding(works ? undefined : this.tryIdle(key), async () => {
       const known = this.#store.session(key, agentId);
       const kept = known === undefined ? undefined : await this.opened(request, known);
-      const like = left === undefined ? {} : { like: left };
-      const session = kept ?? (await this.#sessions.create(agentId, { ...request, ...like }));
+      const starting = left === undefined ? {} : this.#sessions.optionsOf(left);
+      const session = kept ?? (await this.#sessions.create(agentId, { ...request, starting }));
       if (kept !== undefined && left !== undefined) await this.#sessions.takeOptions(kept, left);
       await this.moveTo(key, session.ref);
     });
@@ -609,23 +609,22 @@ export class Conversations {
       return await this.runIn(session, turn);
     }
     // A heartbeat's model and effort are its run's: the session it revisits gets
-    // its own back. Both, since a new model can take the effort with it.
-    const own = currentValues(session, Object.keys(options));
+    // its own back, which stay on record meanwhile.
     session.lent = true;
     try {
       await this.#sessions.applyOptions(session, options);
       return await this.runIn(session, turn);
     } finally {
-      session.lent = false;
       // A turn that failed let the session go, so it is opened again to take them.
       await this.#sessions
         .resume(ref, request)
-        .then(async (again) => await this.#sessions.applyOptions(again, own))
+        .then(async (again) => await this.#sessions.takeOptions(again, ref))
         .catch((error: unknown) => {
           this.#logger.warn("Could not give a session its options back after a scheduled run", {
             error,
           });
         });
+      session.lent = false;
     }
   }
 
@@ -1141,20 +1140,11 @@ export class Conversations {
     );
   }
 
-  /**
-   * A session's options and commands as they are, or as its next use will have
-   * them, without opening it. One its agent no longer has is started again as
-   * it was, or as any new one when nothing is on record of it: undefined then.
-   */
-  private async setupOf(ref: SessionRef): Promise<SessionSetup | undefined> {
+  /** A session's options and commands as they are, or as its next use will have them, without opening it. */
+  private async setupOf(ref: SessionRef): Promise<SessionSetup> {
     const live = await this.#sessions.find(ref);
     if (live !== undefined) return live;
-    const agent = this.#agents.get(ref.agent);
-    const setup = await agent.sessionSetup(ref.sessionId).catch(async (error: unknown) => {
-      if (!isSessionNotFound(error)) throw error;
-      return this.#sessions.remembers(ref) ? await agent.sessionSetup() : undefined;
-    });
-    if (setup === undefined) return undefined;
+    const setup = await this.#agents.get(ref.agent).sessionSetup();
     return { ...setup, configOptions: this.#sessions.recorded(ref, setup.configOptions) };
   }
 
@@ -1165,7 +1155,7 @@ export class Conversations {
     if (session !== undefined) return session;
     const created = await this.#sessions.create(ref?.agent ?? this.defaultAgent(), {
       ...request,
-      ...(ref === undefined ? {} : { like: ref }),
+      ...(ref === undefined ? {} : { starting: this.#sessions.optionsOf(ref) }),
     });
     this.#store.switchTo(request.conversationKey, created.ref);
     return created;
@@ -1173,10 +1163,10 @@ export class Conversations {
 
   /** A new session on the agent and model of the one the chat was in. */
   private async startedOver(request: ChatRequest, ref: SessionRef): Promise<LiveSession> {
-    const model = findOption((await this.setupOf(ref))?.configOptions ?? [], "model");
+    const model = findOption((await this.setupOf(ref)).configOptions, "model");
     return await this.#sessions.create(ref.agent, {
       ...request,
-      ...(model === undefined ? {} : { preferred: { [model.configId]: model.currentValue } }),
+      ...(model === undefined ? {} : { starting: { [model.configId]: model.currentValue } }),
     });
   }
 
@@ -1224,19 +1214,6 @@ function refuseUntaken(session: LiveSession, options: Readonly<Record<string, Op
         : `${agent.name} did not take the mode ${String(value)}.`,
     );
   }
-}
-
-/** The session's values of the options named, to give them back after a change. */
-function currentValues(
-  session: LiveSession,
-  names: readonly string[],
-): Record<string, OptionValue> {
-  const current: Record<string, OptionValue> = {};
-  for (const name of names) {
-    const option = findOption(session.configOptions, name);
-    if (option !== undefined) current[name] = option.currentValue;
-  }
-  return current;
 }
 
 /**

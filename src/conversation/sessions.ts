@@ -17,10 +17,8 @@ import type {
 import type { AcpAgent } from "../acp/agent.js";
 import { isInvalidParams, sessionNotFound } from "../acp/errors.js";
 import {
-  chosenValue,
   configValue,
   findOption,
-  isKnown,
   type KnownOption,
   type OptionValue,
   selectValues,
@@ -49,10 +47,8 @@ export interface ToolAccess {
 export interface OpenRequest extends SessionOrigin {
   /** Option values for this session, by option id or category, over the user's defaults. */
   readonly options?: OptionValues;
-  /** The same by option id, for values its agent may no longer offer, which it leaves out. */
-  readonly preferred?: Readonly<Record<string, OptionValue>>;
-  /** A session whose options a new one starts with, in place of the user's defaults: one its agent lost. */
-  readonly like?: SessionRef;
+  /** What a new one starts with over the user's defaults, by option id; its agent leaves out what it no longer offers. */
+  readonly starting?: Readonly<Record<string, OptionValue>>;
   /** A guest's message: nothing said in its session is kept. */
   readonly guest?: boolean;
   /** Nobody can be asked: a scheduled run's session, or a task's it hands on. */
@@ -199,16 +195,12 @@ export class Sessions {
       agent.context(),
       agent.capabilities(),
     ]);
-    const before = request.like === undefined ? [] : this.#options.records.options(request.like);
-    const starting =
-      before.length > 0
-        ? before
-        : Object.entries({
-            // Named first too, since a model decides what the others can be.
-            ...request.preferred,
-            ...this.#options.settings().agentOptions[this.#options.agents.providerOf(agent.id)],
-            ...request.preferred,
-          });
+    // Named first too, since a model decides what the others can be.
+    const starting = Object.entries({
+      ...request.starting,
+      ...this.#options.settings().agentOptions[this.#options.agents.providerOf(agent.id)],
+      ...request.starting,
+    });
     for (;;) {
       const opening = await this.opening(capabilities, agent, request, token);
       const { params, settings, instructions } = opening;
@@ -330,20 +322,21 @@ export class Sessions {
     }
   }
 
-  /** Give a session the options another of its provider's has. */
-  public async takeOptions(session: LiveSession, from: SessionRef): Promise<void> {
-    const own = new Map(
-      session.configOptions.filter(isKnown).map((option) => [option.configId, option.currentValue]),
-    );
-    const others = this.#options.records
-      .options(from)
-      .filter(([id, value]) => own.get(id) !== value);
-    await this.applyOptions(session, Object.fromEntries(others));
+  /** The options a session last had, for a new one in its place. */
+  public optionsOf(ref: SessionRef): Readonly<Record<string, OptionValue>> {
+    return Object.fromEntries(this.#options.records.options(ref));
   }
 
-  /** Whether the options a session last had are on record. */
-  public remembers(ref: SessionRef): boolean {
-    return this.#options.records.options(ref).length > 0;
+  /**
+   * Give a session the options on record of one of its provider's, its own or
+   * another's. Each is compared as it is by then: a new model can take the
+   * effort with it.
+   */
+  public async takeOptions(session: LiveSession, from: SessionRef): Promise<void> {
+    for (const [id, value] of this.#options.records.options(from)) {
+      if (findOption(session.configOptions, id)?.currentValue === value) continue;
+      await this.applyOptions(session, { [id]: value });
+    }
   }
 
   /**
@@ -354,12 +347,12 @@ export class Sessions {
     ref: SessionRef,
     options: readonly SessionConfigOption[],
   ): readonly SessionConfigOption[] {
-    const values = new Map(this.#options.records.options(ref));
-    return options.map((option) => {
-      if (!isKnown(option)) return option;
-      const currentValue = chosenValue(option, values.get(option.configId)) ?? option.currentValue;
-      return { ...option, currentValue } as SessionConfigOption;
-    });
+    const values = this.optionsOf(ref);
+    return options.map((option) =>
+      option.configId in values
+        ? ({ ...option, currentValue: values[option.configId] } as SessionConfigOption)
+        : option,
+    );
   }
 
   /**
