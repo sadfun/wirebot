@@ -4,8 +4,8 @@ import type { Logger } from "../shared/logger.js";
 
 const firstPauseMs = 1_000;
 const longestPauseMs = 60_000;
-/** One that was held this long before it failed was heard: what broke it is new trouble, not more of the last. */
-const heldMs = 5_000;
+/** One held for longer than a client's own tries take was heard: what broke it is new trouble, not more of the last. */
+const heldMs = 15_000;
 
 /**
  * Ask a messenger until it answers: the network may come up later than
