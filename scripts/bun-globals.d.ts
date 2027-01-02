@@ -13,6 +13,7 @@ declare const Bun: {
     fetch(request: Request): Response | Promise<Response>;
   }): {
     readonly port: number;
+    readonly url: URL;
     stop(closeActiveConnections?: boolean): Promise<void>;
   };
   build(config: {

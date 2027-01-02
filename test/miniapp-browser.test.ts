@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
+import { get } from "node:http";
 import { settingsView, startTestApp, testPrincipal } from "./fixtures/web-app.js";
 
 let app: Awaited<ReturnType<typeof startTestApp>>;
@@ -45,7 +46,8 @@ describe("Browser HTTP app", () => {
       expect((await request(path, { method: "HEAD" })).status).toBe(200);
     }
     expect((await request("/favicon.ico")).headers.get("content-type")).toBe("image/x-icon");
-    expect((await request("/app/unknown")).status).toBe(404);
+    for (const path of ["/apps", "/miniapp/unknown", "/miniapp/%2e%2e/%2e%2e/package.json"])
+      expect((await request(path)).status).toBe(404);
     expect((await request("/app", { method: "POST" })).status).toBe(405);
     for (const name of [...app.calls, "unknown"]) {
       expect((await call(name, browserHeaders)).status).toBe(401);
@@ -147,6 +149,17 @@ test("a restart of the agents is answered at once, whatever turns they still run
   const { headers } = await signIn();
   expect((await call("restartAgents", headers)).status).toBe(200);
   expect(app.restarts()).toBe(1);
+});
+
+test("an address that is none is answered like any other that is not found", async () => {
+  app = await startTestApp();
+  // It once ended the process. `fetch` would mend it first.
+  const status = await new Promise((resolve) => {
+    get({ host: app.url.hostname, port: app.url.port, path: "//" }, (response) => {
+      resolve(response.statusCode);
+    });
+  });
+  expect(status).toBe(404);
 });
 
 test("a body that is no JSON of a fair size goes no further", async () => {
