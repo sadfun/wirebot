@@ -49,12 +49,7 @@ import { commandButton, SlackPoster } from "./post.js";
 import { isQuestionAction } from "./question-blocks.js";
 import { SlackQuestions } from "./questions.js";
 import { parseSlackDeliveryTarget, slackDeliveryTarget } from "./references.js";
-import {
-  type ResponderOptions,
-  SlackCommandResponder,
-  SlackPressResponder,
-  SlackResponder,
-} from "./reply.js";
+import { type ResponderOptions, SlackCommandResponder, SlackResponder } from "./reply.js";
 
 /**
  * A mention in a channel the bot is in comes as two events. The one named
@@ -330,13 +325,10 @@ export class SlackChannel implements MessagingChannel {
     };
     const read: Read = async () => {
       if (!(await this.letsPress(press))) return undefined;
-      const answering = this.answering(userId, place);
-      const responder = isDirect
-        ? new SlackResponder(answering)
-        : new SlackPressResponder(
-            answering,
-            `${await this.directory.personName(userId)} pressed ${label}.`,
-          );
+      const opening = isDirect
+        ? undefined
+        : `${await this.directory.personName(userId)} pressed ${label}.`;
+      const responder = new SlackResponder({ ...this.answering(userId, place), opening });
       return await this.#inbound.command(command, userId, place, responder);
     };
     await this.#inbox?.take(conversationKey(place), read, { isUrgent: takesBack(command) });

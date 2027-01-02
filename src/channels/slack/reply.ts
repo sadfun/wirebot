@@ -27,14 +27,18 @@ export interface ResponderOptions {
   readonly place: SlackPlace;
   /** Whom the responder answers, and who alone may answer its questions. */
   readonly userId: string;
+  /** Begins the first text, such as whose press of a button it answers: that leaves no trace in a thread. */
+  readonly opening?: string | undefined;
   readonly logger: Logger;
 }
 
 export class SlackResponder implements MessageResponder {
   protected readonly options: ResponderOptions;
+  #opening: string | undefined;
 
   public constructor(options: ResponderOptions) {
     this.options = options;
+    this.#opening = options.opening;
   }
 
   public createStream(): OutboundStream {
@@ -49,7 +53,9 @@ export class SlackResponder implements MessageResponder {
       await api.postEphemeral(place, userId, withButton(text, button));
       return;
     }
-    await new SlackPoster(api, place, logger).say(text, button && linkButton(button));
+    const words = this.#opening === undefined ? text : `${this.#opening} ${text}`;
+    this.#opening = undefined;
+    await new SlackPoster(api, place, logger).say(words, button && linkButton(button));
   }
 
   public async ask(
@@ -58,25 +64,6 @@ export class SlackResponder implements MessageResponder {
   ): Promise<readonly string[] | undefined> {
     const { questions, place, userId } = this.options;
     return await questions.ask(place, userId, question, signal);
-  }
-}
-
-/**
- * Answers a button pressed in a thread. The press leaves no trace there, so
- * the first answer says whose it was.
- */
-export class SlackPressResponder extends SlackResponder {
-  #pressed: string | undefined;
-
-  public constructor(options: ResponderOptions, pressed: string) {
-    super(options);
-    this.#pressed = pressed;
-  }
-
-  public override async sendText(text: string, options?: SendOptions): Promise<void> {
-    const pressed = this.#pressed;
-    this.#pressed = undefined;
-    await super.sendText(pressed === undefined ? text : `${pressed} ${text}`, options);
   }
 }
 
