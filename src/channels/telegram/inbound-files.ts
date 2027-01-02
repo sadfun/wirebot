@@ -39,7 +39,6 @@ export class InboundFiles {
   readonly #source: FileSource;
   readonly #directory: string;
   readonly #logger: Logger;
-  readonly #seen = new Set<string>();
   readonly #downloads: Promise<Download>[] = [];
 
   public constructor(source: FileSource, logger: Logger) {
@@ -49,11 +48,7 @@ export class InboundFiles {
   }
 
   public add(files: readonly TelegramFileReference[]): void {
-    for (const file of files) {
-      if (this.#seen.has(file.uniqueId)) continue;
-      this.#seen.add(file.uniqueId);
-      this.#downloads.push(this.download(file, this.#downloads.length));
-    }
+    for (const file of files) this.#downloads.push(this.download(file, this.#downloads.length));
   }
 
   /** The files once each has come or failed, in the order they were added. */
@@ -69,7 +64,7 @@ export class InboundFiles {
     const description = describeTelegramFile(file);
     try {
       const path = await downloadTelegramFile(file, this.#source, this.#directory, index);
-      const kind = file.nativeImage ? "image" : file.voiceMessage === true ? "voice" : "file";
+      const kind = file.nativeImage ? "image" : file.voiceMessage ? "voice" : "file";
       return { attachment: { kind, path, description } };
     } catch (error) {
       this.#logger.warn("Could not download Telegram attachment", {

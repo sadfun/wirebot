@@ -3,27 +3,14 @@
  * sender's own words, what they reply to, and the files to fetch.
  */
 import type { Message } from "grammy/types";
-import { assertNever } from "../../shared/errors.js";
 import { capitalize, truncate } from "../../shared/text.js";
-import {
-  addLivePhoto,
-  addPhoto,
-  addStandardFile,
-  addSticker,
-  animationName,
-  audioName,
-  type CarriedFiles,
-  type ContextKind,
-  safeFileName,
-  type TelegramFileReference,
-} from "./carried-files.js";
+import { CarriedFiles, type TakeMedia, type TelegramFileReference } from "./carried-files.js";
 import { chatName, describeOrigin, messageActor } from "./names.js";
 import { describeRichBlocks } from "./rich-blocks.js";
 import {
   checklistSummary,
   cleanLines,
   contactSummary,
-  gameSummary,
   indent,
   locationSummary,
   pollSummary,
@@ -92,7 +79,7 @@ export function callsBot(message: Message, botUsername: string): boolean {
   if (isReply) return true;
   // Telegram usernames are [A-Za-z0-9_], so no regex escaping is needed.
   const tag = new RegExp(`(?<!\\w)@${botUsername}\\b`, "iu");
-  const { lines } = describePayload(message, { files: [], fileIds: new Set() }, "current");
+  const { lines } = describePayload(message, new CarriedFiles().of("Telegram"));
   return lines.some((line) => tag.test(line));
 }
 
@@ -103,16 +90,16 @@ export function normalizeTelegramMessage(
 ): NormalizedTelegramMessage {
   // An album's messages reply to one message, and are forwarded from one place.
   const [first] = messages;
-  const state: CarriedFiles = { files: [], fileIds: new Set() };
+  const files = new CarriedFiles();
   const context: string[] = [];
   for (const reference of referenceMessages) {
     if (isTelegramTopicLifecycleMessage(reference)) continue;
     context.push(`Referenced message from ${messageActor(reference)}:`);
-    context.push(...indent(describeMessage(reference, state, "reference")));
+    context.push(...indent(describeMessage(reference, files, "Referenced Telegram")));
   }
-  context.push(...describeReplies(first, state));
+  context.push(...describeReplies(first, files));
 
-  const payloads = messages.map((message) => describePayload(message, state, "current"));
+  const payloads = messages.map((message) => describePayload(message, files.of("Telegram")));
   const media = payloads.flatMap((payload) => payload.media);
   const wordless = !payloads.some((payload) => payload.hasWords);
   const placeholder = wordless && media.length > 0 ? mediaLine(media) : undefined;
@@ -129,7 +116,7 @@ export function normalizeTelegramMessage(
     context: around,
     // Only a message that is nothing but its own media: a voice message replied to is not the sender's words.
     syntheticText: around.length === 0 && (joined.length === 0 || joined === placeholder),
-    files: state.files,
+    files: files.all,
   };
 }
 
@@ -138,20 +125,16 @@ function mediaLine(media: readonly string[]): string {
 }
 
 /** What a message says and carries; the media is named where there are no words. */
-function payloadLines(
-  message: Message,
-  state: CarriedFiles,
-  context: ContextKind,
-): readonly string[] {
-  const { lines, media, hasWords } = describePayload(message, state, context);
+function payloadLines(message: Message, take: TakeMedia): readonly string[] {
+  const { lines, media, hasWords } = describePayload(message, take);
   return hasWords || media.length === 0 ? lines : [...lines, mediaLine(media)];
 }
 
-function describeMessage(message: Message, state: CarriedFiles, context: ContextKind): string[] {
+function describeMessage(message: Message, files: CarriedFiles, origin: string): string[] {
   return cleanLines([
     ...forwarded(message),
-    ...describeReplies(message, state),
-    ...payloadLines(message, state, context),
+    ...describeReplies(message, files),
+    ...payloadLines(message, files.of(origin)),
     ...describeRemainder(message),
   ]);
 }
@@ -163,20 +146,19 @@ function forwarded(message: Message): string[] {
 }
 
 /** What a message replies to, quotes or answers. */
-function describeReplies(message: Message, state: CarriedFiles): string[] {
+function describeReplies(message: Message, files: CarriedFiles): string[] {
   const lines: string[] = [];
   if (
     message.reply_to_message !== undefined &&
     !isTelegramTopicLifecycleMessage(message.reply_to_message)
   ) {
     lines.push(`Replying to ${messageActor(message.reply_to_message)}:`);
-    lines.push(...indent(describeMessage(message.reply_to_message, state, "reply")));
+    lines.push(...indent(describeMessage(message.reply_to_message, files, "Replied-to Telegram")));
   }
   if (message.external_reply !== undefined) {
     lines.push(`External reply to ${describeOrigin(message.external_reply.origin)}:`);
-    lines.push(
-      ...indent(payloadLines(message.external_reply as unknown as Message, state, "external")),
-    );
+    const replied = message.external_reply as unknown as Message;
+    lines.push(...indent(payloadLines(replied, files.of("External-reply Telegram"))));
   }
   if (message.quote !== undefined) {
     lines.push(`Quote: ${message.quote.text}`);
@@ -195,7 +177,7 @@ function describeReplies(message: Message, state: CarriedFiles): string[] {
   return lines;
 }
 
-function describePayload(message: Message, state: CarriedFiles, context: ContextKind): Payload {
+function describePayload(message: Message, take: TakeMedia): Payload {
   const lines: string[] = [];
   const text = message.text?.trim();
   const caption = message.caption?.trim();
@@ -203,86 +185,25 @@ function describePayload(message: Message, state: CarriedFiles, context: Context
   if (caption && caption !== text) lines.push(caption);
   const hasWords =
     (text !== undefined && text.length > 0) || (caption !== undefined && caption.length > 0);
-  const media: string[] = [];
 
   if (message.rich_message !== undefined) {
-    const rich = describeRichBlocks(message.rich_message.blocks, state, context);
+    const rich = describeRichBlocks(message.rich_message.blocks, take);
     lines.push(...(rich.length > 0 ? rich : ["[Rich message]"]));
   }
-  if (message.animation !== undefined) {
-    addStandardFile(
-      state,
-      context,
-      "animation",
-      message.animation,
-      animationName(message.animation),
-    );
-    media.push("Animation");
-  }
-  if (message.audio !== undefined) {
-    addStandardFile(state, context, "audio", message.audio, audioName(message.audio));
-    media.push(message.audio.title ? `Audio: ${message.audio.title}` : "Audio");
-  }
-  if (message.document !== undefined && message.animation === undefined) {
-    addStandardFile(state, context, "document", message.document, "document.bin");
-    media.push(
-      message.document.file_name
-        ? `Document: ${safeFileName(message.document.file_name, "document")}`
-        : "Document",
-    );
-  }
-  if (message.live_photo !== undefined) {
-    addLivePhoto(state, context, message.live_photo, "live photo");
-    media.push("Live photo");
-  } else if (message.photo !== undefined) {
-    addPhoto(state, context, "photo", message.photo);
-    media.push("Photo");
-  }
+  const media = take(message).map(({ kind, title }) =>
+    title ? `${capitalize(kind)}: ${title}` : capitalize(kind),
+  );
   if (message.paid_media !== undefined) {
-    const paidParts = message.paid_media.paid_media.map((paid) => {
-      switch (paid.type) {
-        case "live_photo":
-          addLivePhoto(state, context, paid.live_photo, "paid live photo");
-          return "live photo";
-        case "photo":
-          addPhoto(state, context, "paid photo", paid.photo);
-          return "photo";
-        case "video":
-          addStandardFile(state, context, "paid video", paid.video, "paid-video.mp4");
-          return "video";
-        case "preview":
-          return "locked preview";
-        default:
-          return assertNever(paid);
-      }
-    });
+    const paidParts = message.paid_media.paid_media.flatMap((paid) =>
+      paid.type === "preview" ? "locked preview" : take(paid, "paid").map(({ kind }) => kind),
+    );
     lines.push(`Paid media (${message.paid_media.star_count} Stars): ${paidParts.join(", ")}`);
   }
   if (message.sticker !== undefined) {
-    addSticker(state, context, message.sticker, "sticker");
     lines.push(stickerSummary(message.sticker));
   }
   if (message.story !== undefined) {
     lines.push(`Forwarded story #${message.story.id} from ${chatName(message.story.chat)}`);
-  }
-  if (message.video !== undefined) {
-    addStandardFile(state, context, "video", message.video, "video.mp4");
-    media.push("Video");
-  }
-  if (message.video_note !== undefined) {
-    addStandardFile(
-      state,
-      context,
-      "video note",
-      message.video_note,
-      "video-note.mp4",
-      "video/mp4",
-    );
-    media.push("Video note");
-  }
-  if (message.voice !== undefined) {
-    addStandardFile(state, context, "voice message", message.voice, "voice.ogg", "audio/ogg", true);
-    media.push("Voice message");
   }
   if (message.contact !== undefined) lines.push(contactSummary(message.contact));
   if (message.dice !== undefined) lines.push(`Dice: ${message.dice.emoji} = ${message.dice.value}`);
@@ -290,9 +211,13 @@ function describePayload(message: Message, state: CarriedFiles, context: Context
     lines.push(locationSummary(message.location));
   }
   if (message.venue !== undefined) lines.push(venueSummary(message.venue));
-  if (message.poll !== undefined) lines.push(...pollSummary(message.poll, state, context));
+  if (message.poll !== undefined) lines.push(...pollSummary(message.poll, take));
   if (message.checklist !== undefined) lines.push(...checklistSummary(message.checklist));
-  if (message.game !== undefined) lines.push(...gameSummary(message.game, state, context));
+  if (message.game !== undefined) {
+    const { game } = message;
+    take(game, "game");
+    lines.push(`Game: ${game.title} — ${game.description}`, game.text?.trim() ?? "");
+  }
 
   return { lines: cleanLines(lines), media, hasWords };
 }
