@@ -2,8 +2,6 @@
 import { z } from "zod";
 import type { ProviderReference } from "../core/channel.js";
 
-export type { ProviderReference } from "../core/channel.js";
-
 const isoInstant = z.iso.datetime({ offset: true });
 
 /** A moment in ISO 8601, with its offset from UTC. */
@@ -47,8 +45,7 @@ export interface AutomationDefinition {
   /** None while it is paused, and while its last run is under way. */
   readonly nextRunAt: string | null;
   readonly lastRunAt: string | null;
-  readonly deferredUntil: string | null;
-  /** Why a run that is due waits, or why Wirebot paused the schedule. */
+  /** Why Wirebot paused the schedule. */
   readonly deferralReason: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -60,7 +57,7 @@ export interface AutomationRun {
   readonly id: string;
   readonly automationId: string;
   readonly scheduledFor: string;
-  readonly status: "running" | "succeeded" | "failed" | "interrupted";
+  readonly status: "running" | "succeeded" | "failed";
   readonly startedAt: string;
   readonly finishedAt: string | null;
   readonly threadId: string | null;

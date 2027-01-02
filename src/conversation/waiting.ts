@@ -12,6 +12,8 @@ export const answerNote =
   "Your message waits until the question above is answered, or the work that asks it is stopped.";
 export const restartingNote = "Waiting for the providers to restart…";
 export const transcribingNote = "Transcribing…";
+/** What became of it when Wirebot stops. */
+export const goesOnNote = "Wirebot is stopping. This goes on once it runs again.";
 
 export class WaitingNote {
   /** The message's, whose reply starts as the note. */
@@ -53,19 +55,12 @@ export class WaitingNote {
     void stream?.complete(word).catch(() => undefined);
   }
 
-  /** The note's stream as a reply's, which is up already. */
+  /** The note's stream as a reply's: it has started, and starting it again leaves it as it is. */
   private takeOver(): OutboundStream | undefined {
     const stream = this.#stream;
-    if (stream === undefined) return undefined;
     this.#stream = undefined;
-    return {
-      start: async (progress) => stream.setProgress(progress ?? progressOf()),
-      setProgress: (progress) => stream.setProgress(progress),
-      appendFinal: (delta) => stream.appendFinal(delta),
-      clearFinal: () => stream.clearFinal?.(),
-      complete: async (text, attachments) => await stream.complete(text, attachments),
-      fail: async (message) => await stream.fail(message),
-    };
+    stream?.setProgress(progressOf());
+    return stream;
   }
 }
 

@@ -29,9 +29,8 @@ import { commandText } from "./command-text.js";
 import {
   agentCommandName,
   helpText,
-  isPrivateCommand,
+  isOwnerCommand,
   isWirebotCommand,
-  ownerCommands,
   ownerOnlyText,
   privateChatOnlyText,
   takesBack,
@@ -71,7 +70,7 @@ export class Bridge implements Inbox {
   }
 
   public arriving(chat: string): Arrival {
-    return this.#options.conversations.arriving(chat);
+    return this.#options.conversations.sideWork(chat);
   }
 
   public async received(message: InboundMessage): Promise<void> {
@@ -217,12 +216,8 @@ export class Bridge implements Inbox {
   ): Promise<void> {
     // Nothing of any other command is on its way to an agent, for a stop to end.
     if (!takesBack(command)) message.arrival?.done();
-    if (ownerCommands.has(command.name) && !message.isOwner) {
-      await message.responder.sendText(ownerOnlyText);
-      return;
-    }
-    if (isPrivateCommand(command.name) && !isPrivate(message)) {
-      await message.responder.sendText(privateChatOnlyText);
+    if (isOwnerCommand(command.name) && !(message.isOwner && isPrivate(message))) {
+      await message.responder.sendText(message.isOwner ? privateChatOnlyText : ownerOnlyText);
       return;
     }
     const { conversations, delegations, agents, signIn } = this.#options;
@@ -420,13 +415,10 @@ export class Bridge implements Inbox {
   private async openBrowserApp(message: InboundMessage): Promise<void> {
     const { browserAuth } = this.#options;
     const publicUrl = this.#options.publicUrl();
-    if (publicUrl === undefined) {
+    const { deliveryTarget } = message.address;
+    // A private chat always has one.
+    if (publicUrl === undefined || deliveryTarget === undefined) {
       await message.responder.sendText(noWebAppText);
-      return;
-    }
-    const deliveryTarget = message.address.deliveryTarget;
-    if (deliveryTarget === undefined) {
-      await message.responder.sendText("This messenger does not support browser sign-in yet.");
       return;
     }
     const token = await browserAuth.issue({

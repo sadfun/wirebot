@@ -9,7 +9,7 @@ import { commandText } from "../../core/command-text.js";
 import {
   commandName,
   isConversationCommand,
-  isPrivateCommand,
+  isOwnerCommand,
   privateChatOnlyText,
 } from "../../core/commands.js";
 
@@ -27,13 +27,13 @@ export function parseSlashCommand(typed: string): InboundCommand {
 
 /** Why `/wirebot <name>` cannot run in a channel, if it cannot. */
 export function slashCommandRefusal(name: string): string | undefined {
-  if (isPrivateCommand(name)) return privateChatOnlyText;
+  if (isOwnerCommand(name)) return privateChatOnlyText;
   return isConversationCommand(name) ? whereToType(name) : undefined;
 }
 
 /** Why `@Wirebot /<name>` cannot run in a channel or a thread, if it cannot. */
 export function mentionedCommandRefusal(name: string, inThread: boolean): string | undefined {
-  if (isPrivateCommand(name)) return privateChatOnlyText;
+  if (isOwnerCommand(name)) return privateChatOnlyText;
   // The message starts a thread of its own, so there is nothing yet to stop or to start over.
   return !inThread && (name === "new" || name === "stop") ? whereToType(name) : undefined;
 }

@@ -198,10 +198,13 @@ export async function startWirebot(
       settings: agentSettings,
       store: settings,
       conversations,
-      sessions,
     });
 
     const runMessages = new RunMessages({
+      storage,
+      store: automations,
+      turns,
+      conversations,
       channels,
       transcripts,
       workspace: config.workspace,
@@ -216,10 +219,8 @@ export async function startWirebot(
         logger,
       );
     const scheduledRuns = new ScheduledRunsEngine({
-      storage,
       store: automations,
       conversations,
-      turns,
       mayGoOn,
       messages: runMessages,
       workspace: config.workspace,
@@ -230,7 +231,6 @@ export async function startWirebot(
     const delegations = new Delegations({
       storage,
       agents,
-      sessions,
       conversations,
       transcripts,
       tasks,
@@ -281,9 +281,9 @@ export async function startWirebot(
       browserAuth,
       logger: logger.child({ component: "bridge" }),
     });
-    // Schedules and tasks are stopped first, so that what a stop cuts short goes on after it.
+    // Schedules are stopped first, so that what a stop cuts short goes on after it.
     resources.push(miniApp, ...(tunnel === undefined ? [] : [tunnel]), ...channels);
-    resources.push(scheduledRuns, delegations);
+    resources.push(scheduledRuns);
 
     await miniApp.start();
     // One after another, each with the address of its own time, so that none puts an older one back.
@@ -297,10 +297,10 @@ export async function startWirebot(
       });
     };
     if (tunnel !== undefined) await unlessAborted(ending, tunnel.start(announce));
-    /** What the last stop cut short in a messenger's chats goes on: scheduled runs first, and then all the rest. */
+    /** What the last stop cut short in a messenger's chats goes on, and its schedules run. */
     const goOn = (connector: string): void => {
-      const cutShort = turns.cutShort.filter((turn) => turn.connector === connector);
-      delegations.start(connector, scheduledRuns.start(connector, cutShort));
+      delegations.start(connector);
+      scheduledRuns.start(connector);
     };
     const connect = async (channel: MessagingChannel): Promise<void> => {
       try {

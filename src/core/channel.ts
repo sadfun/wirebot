@@ -256,11 +256,8 @@ export interface Inbox {
 }
 
 /** A chat a messenger opened beside another, for work that runs apart from it. */
-export interface OpenedChat {
-  /** Its id among the chats, as `ConversationAddress.key` names a chat. */
-  readonly key: string;
+export interface OpenedChat extends NamedChat {
   readonly title: string;
-  readonly target: ProviderReference;
 }
 
 export interface MessagingChannel {

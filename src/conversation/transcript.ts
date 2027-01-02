@@ -14,20 +14,17 @@ import type { Database } from "../storage/database.js";
 export interface TranscriptEntry {
   readonly at: string;
   /**
-   * Whose words they are: `user`, a person's to Wirebot; `chat`, a person's in
-   * the chat, though not to Wirebot, as beta15 and before kept them, which no
-   * session is given; `agent`, an agent's; `wirebot`, Wirebot's own, such as how
-   * a task ended.
+   * Whose words they are: `user`, a person's to Wirebot; `agent`, an agent's;
+   * `wirebot`, Wirebot's own, such as how a task ended. Beta15 and before kept
+   * a person's words that were not to Wirebot too, as `chat`, which no session is given.
    */
-  readonly role: "user" | "agent" | "chat" | "wirebot";
+  readonly role: "user" | "agent" | "wirebot";
   /** Who said it, as people there know them. */
   readonly name?: string;
   /** The agent and model that took in or wrote the message, and their session. */
   readonly agent?: string;
   readonly model?: string;
   readonly session?: string;
-  /** The chat an agent sent the message from, when it sent it here from another. */
-  readonly from?: string;
   /** The names of the files that went with an agent's words. */
   readonly files?: readonly string[];
   /** What the agent did before it answered, step by step: its tools, what it wrote on the way. */
@@ -87,19 +84,28 @@ export class Transcripts {
     return last?.length ?? 0;
   }
 
+  /** When the chat's latest entry is from; undefined when it has none. */
+  public lastAt(conversation: string): string | undefined {
+    const last = this.#database.get<{ readonly at: string }>(
+      "select entry ->> 'at' as at from entries where chat = $chat order by number desc limit 1",
+      { chat: digest(conversation) },
+    );
+    return last?.at;
+  }
+
   /**
    * What the chat holds that a session was not given: from position `seen` on,
    * without what the session itself was told and said, or what people said in
    * the chat though not to Wirebot.
    */
   public unseen(conversation: string, session: string, seen: number): Unseen {
-    const rows = this.#database.all<{ readonly number: number; readonly entry: string }>(
-      "select number, entry from entries where chat = $chat and number >= $seen order by number",
-      { chat: digest(conversation), seen },
+    const entries = this.#database.documents<IndexedEntry>(
+      `select json_set(entry, '$.index', number) from entries
+       where chat = $chat and number >= $seen
+         and entry ->> 'role' <> 'chat' and entry ->> 'session' is not $session
+       order by number`,
+      { chat: digest(conversation), seen, session },
     );
-    const entries = rows
-      .map(({ number, entry }): IndexedEntry => ({ ...JSON.parse(entry), index: number }))
-      .filter((entry) => entry.role !== "chat" && entry.session !== session);
     return { entries, length: this.length(conversation) };
   }
 

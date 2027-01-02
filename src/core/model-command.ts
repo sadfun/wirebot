@@ -41,15 +41,11 @@ export async function modelCommand(
     }
     return;
   }
-  if (choice.model === undefined && choice.agent === chatAgent) {
-    const picked = await ask(
-      message,
-      models.filter((model) => model.agent === chatAgent),
-    );
-    if (picked !== undefined) await apply(conversations, message, picked);
-    return;
-  }
-  await apply(conversations, message, choice);
+  // The chat's own provider by its name: which model of it is the question.
+  const own = models.filter((model) => model.agent === chatAgent);
+  const isOpen = choice.model === undefined && choice.agent === chatAgent;
+  const picked = isOpen ? await ask(message, own) : choice;
+  if (picked !== undefined) await apply(conversations, message, picked);
 }
 
 async function apply(

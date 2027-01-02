@@ -274,7 +274,7 @@ Skills, instructions and MCP servers are configured once, and every agent has th
 
 - **Skills** — put a skill in `/data/shared/skills/<name>/SKILL.md`. Wirebot links each into every agent's home, where it reads its own skills; a new session picks up a new skill. Wirebot's built-in skills (in the image) come first, and an agent's own skill of the same name wins over a shared one.
 - **Instructions** — what `/data/shared/AGENTS.md` says goes into every session's system prompt. Each agent reads its own files as it always did, `CLAUDE.md`, `AGENTS.md` and the workspace's, and Wirebot writes none of them. A change reaches an open chat with your next message.
-- **MCP servers** — **Settings → MCP servers** adds HTTP or stdio servers to every agent's sessions. Open chats take a change up at once, and one that is working as soon as it is done, with nothing it was told or set to lost.
+- **MCP servers** — **Settings → MCP servers** adds HTTP or stdio servers to every agent's sessions. An open chat takes a change up with its next message, and one that is working once it is done, with nothing it was told or set to lost.
 
 ## Talking to an agent
 

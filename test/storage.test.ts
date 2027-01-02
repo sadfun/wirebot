@@ -166,7 +166,6 @@ test("all that 0.6 kept arrives, once", () => {
   expect<unknown>(schedules.findRun("ended")).toEqual({ run: ended, automation: over });
   expect<unknown>(schedules.findRun("begun")).toEqual({ run: begun, automation: going });
   // It has no session yet, so it had not begun: it is due again, or the only run there is would be lost.
-  schedules.interruptRun(run.id);
   const due = { ...schedule, nextRunAt: ten };
   expect<unknown>(schedules.getAutomation("backup")).toEqual(due);
   database.close();

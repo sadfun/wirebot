@@ -13,7 +13,7 @@ import {
 } from "discord.js";
 import type { Access } from "../../core/access.js";
 import type { ConversationAddress } from "../../core/channel.js";
-import { ownerCommands } from "../../core/commands.js";
+import { isOwnerCommand } from "../../core/commands.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { compactTruncate } from "../../shared/text.js";
@@ -103,7 +103,7 @@ export async function chatFor(
     return undefined;
   }
   // These are only refused in a server, which takes no thread.
-  if (commandName !== undefined && ownerCommands.has(commandName)) return here;
+  if (commandName !== undefined && isOwnerCommand(commandName)) return here;
   const threadId = await openThread(message, text).catch((error: unknown) => {
     logger.warn("Could not create an isolated Discord thread", {
       channelId: message.channelId,
