@@ -1,6 +1,11 @@
 /** The ACP errors Wirebot answers in its own way. */
 import { RequestError } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 
+/** The agent said no; what fails a request otherwise is that the agent's process ended. */
+export function isRefusal(error: unknown): boolean {
+  return error instanceof RequestError;
+}
+
 /** The agent has no such session (`-32002`), such as one it no longer keeps. */
 export function isSessionNotFound(error: unknown): boolean {
   return error instanceof RequestError && error.code === -32002;

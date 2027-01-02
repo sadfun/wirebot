@@ -9,7 +9,7 @@ import type {
   ContentBlock,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { SessionSetup } from "../acp/agent.js";
-import { isSessionNotFound } from "../acp/errors.js";
+import { isRefusal, isSessionNotFound } from "../acp/errors.js";
 import {
   chosenValue,
   findOption,
@@ -386,7 +386,7 @@ export class Conversations {
       waiting.end();
       // Cut short by a shutdown it goes on after, as the reply of the turn it is in says.
       await sent.taken.catch((error: unknown) => {
-        if (!this.#stopping) throw error;
+        if (!this.#stopping || isRefusal(error)) throw error;
       });
     } catch (error) {
       const isStopped = work.signal.aborted;
@@ -394,7 +394,9 @@ export class Conversations {
       if (isTold && isStopped) waiting.show();
       waiting.end(isStopped ? "Stopped." : "");
       if (isStopped) return;
-      throw this.#stopping ? new BridgeError(sendAgain, "STOPPED", { cause: error }) : error;
+      // What the agent refused may be on record all the same, with the turn it came into.
+      if (!this.#stopping || isRefusal(error)) throw error;
+      throw new BridgeError(sendAgain, "STOPPED", { cause: error });
     } finally {
       work.done();
     }

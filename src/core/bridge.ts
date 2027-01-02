@@ -206,10 +206,9 @@ export class Bridge implements Inbox {
       ? conversations.defaultAgent()
       : conversations.agentOf(message.address.key);
     const { signedIn } = await this.#options.signIn.gate(agent, message);
-    // Stopped meanwhile, or the new session it was for could not be had.
-    if (came.arrival.signal.aborted) return;
     if (signedIn === undefined) {
-      await this.#options.conversations.send(this.chatMessage(message, came));
+      // Unless it was stopped meanwhile, or the new session it was for could not be had.
+      if (!came.arrival.signal.aborted) await conversations.send(this.chatMessage(message, came));
       return;
     }
     // The chat may have moved to another agent meanwhile.
@@ -293,18 +292,17 @@ export class Bridge implements Inbox {
           return;
         }
         // Sent right behind the reset, so that whatever is written meanwhile comes after it.
-        const said = reply("Starting a fresh session.");
-        const sent = this.sendToAgent(first, came);
-        sent.catch(() => undefined);
-        await Promise.all([
-          said,
-          startingOver.catch(async (error: unknown) => {
-            // The words are not for the session the chat was to leave.
-            await conversations.stop(key);
-            throw error;
-          }),
+        const going = Promise.all([
+          reply("Starting a fresh session."),
+          this.sendToAgent(first, came),
         ]);
-        await sent;
+        going.catch(() => undefined);
+        await startingOver.catch(async (error: unknown) => {
+          // The words are not for the session the chat was to leave.
+          await conversations.stop(key);
+          throw error;
+        });
+        await going;
         return;
       }
       case "stop": {
