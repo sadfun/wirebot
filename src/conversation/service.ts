@@ -480,11 +480,17 @@ export class Conversations {
   public async reset(request: ChatRequest, by?: Arrival): Promise<void> {
     const key = request.conversationKey;
     this.#startingOver.add(key);
+    // On record before anything is awaited: what goes on after a crash is not for the session left.
+    this.keep(() => {
+      const left = this.current(key);
+      const next = left && this.#sessions.yetToOpen(left);
+      this.#store.restart(key, next, this.#transcripts.length(key));
+    });
     const resetting = this.#lanes.run(key, async () => {
       await this.cancel(key);
       const ref = this.current(key);
       const [session, begins] = await Promise.all([
-        ref === undefined ? undefined : this.startedOver(request, ref),
+        ref === undefined ? undefined : this.inPlaceOf(ref, request),
         // What is said in the chat while the session opens is the new one's.
         this.closeStopped(key).then(() => this.#transcripts.length(key)),
       ]);
@@ -1191,21 +1197,17 @@ export class Conversations {
     const ref = this.current(request.conversationKey);
     const session = await this.opened(request, ref);
     if (session !== undefined) return session;
-    const created = await this.#sessions.create(ref?.agent ?? this.defaultAgent(), {
-      ...request,
-      ...(ref === undefined ? {} : { starting: this.#sessions.optionsOf(ref) }),
-    });
+    const created = await (ref === undefined
+      ? this.#sessions.create(this.defaultAgent(), request)
+      : this.inPlaceOf(ref, request));
     this.#store.switchTo(request.conversationKey, created.ref);
     return created;
   }
 
-  /** A new session on the agent and model of the one the chat was in. */
-  private async startedOver(request: ChatRequest, ref: SessionRef): Promise<LiveSession> {
-    const model = findOption((await this.setupOf(ref)).configOptions, "model");
-    return await this.#sessions.create(ref.agent, {
-      ...request,
-      ...(model === undefined ? {} : { starting: { [model.configId]: model.currentValue } }),
-    });
+  /** A new session with what is on record of another: its agent and options. */
+  private async inPlaceOf(ref: SessionRef, request: ChatRequest): Promise<LiveSession> {
+    const starting = this.#sessions.optionsOf(ref);
+    return await this.#sessions.create(ref.agent, { ...request, starting });
   }
 
   /**
