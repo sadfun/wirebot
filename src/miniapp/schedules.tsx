@@ -35,6 +35,8 @@ export function SchedulesTab(): ReactElement {
 
   const toggling = useAction(async (schedule: ManagedSchedule) => {
     const status = schedule.status === "active" ? "paused" : "active";
+    // A refusal goes with the next try, so that another one comes into sight again.
+    setNotice((current) => (current?.tone === "danger" ? undefined : current));
     try {
       const updated = await call("updateSchedule", {
         id: schedule.id,

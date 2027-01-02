@@ -18,7 +18,7 @@ import {
 } from "./schedule-draft.js";
 import { ScheduleFields } from "./schedule-fields.js";
 import { useAction } from "./shared.js";
-import { discardDraft, isAnythingUnsaved, notifyHaptic, useUnsavedChanges } from "./telegram.js";
+import { discardDraft, isAnythingUnsaved, useUnsavedChanges } from "./telegram.js";
 import { Button, Failure, Notice, Placeholder } from "./ui.js";
 
 /** The list, which the editor lies under. */
@@ -57,7 +57,6 @@ export function ScheduleEditor({ schedule, isNew, ...props }: ScheduleEditorProp
   const dirty = edit !== undefined;
   // Times left as they were are not sent, so what the schedule waits for stays as it is.
   const moved = isNew || Object.keys(times).length > 0;
-  const [problem, setProblem] = useState<string>();
   const [deleting, setDeleting] = useState(false);
   // One per opened editor: sending the same draft again makes no second schedule.
   const [attempt] = useState(() => crypto.randomUUID());
@@ -67,6 +66,8 @@ export function ScheduleEditor({ schedule, isNew, ...props }: ScheduleEditorProp
     run: save,
     clear,
   } = useAction(async () => {
+    const problem = taskProblem(draft) ?? (moved ? timesProblem(draft) : undefined);
+    if (problem !== undefined) throw new Error(problem);
     const values = {
       name: draft.name.trim(),
       prompt: draft.prompt.trim(),
@@ -98,22 +99,17 @@ export function ScheduleEditor({ schedule, isNew, ...props }: ScheduleEditorProp
   useUnsavedChanges(dirty);
 
   const cancel = (): void => {
+    if (saving || deleting) return;
     const leave = (): void => navigate(schedulesPage.route, { force: true });
     void discardDraft(dirty, leave, "Discard this schedule draft?");
   };
 
   const change = (changes: Partial<ScheduleDraft>): void => {
-    setProblem(undefined);
     clear();
     const left = changesOf({ ...written, ...changes }, saved);
     setEdit(Object.keys(left).length === 0 ? undefined : { ...edit, from, written: left });
   };
-  const submit = (): void => {
-    const found = taskProblem(draft) ?? (moved ? timesProblem(draft) : undefined);
-    setProblem(found);
-    if (found === undefined) void save();
-    else notifyHaptic("warning");
-  };
+  const submit = (): void => void save();
 
   const isGone = schedule === undefined && !isNew;
   // The full-screen editor may hold text that the edit does not have yet.
@@ -127,7 +123,6 @@ export function ScheduleEditor({ schedule, isNew, ...props }: ScheduleEditorProp
         crumbs={existing === undefined ? undefined : ["Editing", existing.name]}
         back={schedulesPage}
         onBack={cancel}
-        busy={saving || deleting}
         action={
           desktop ? (
             <>
@@ -154,7 +149,6 @@ export function ScheduleEditor({ schedule, isNew, ...props }: ScheduleEditorProp
         }
         body="form"
       >
-        {problem === undefined ? undefined : <Notice tone="danger">{problem}</Notice>}
         {isGone ? (
           <Notice tone="danger">
             This schedule has ended or was deleted, so it cannot be saved. You can still copy what

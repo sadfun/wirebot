@@ -14,7 +14,7 @@ interface TelegramWebApp {
     onClick(listener: () => void): void;
   };
   readonly HapticFeedback: {
-    notificationOccurred(type: "error" | "success" | "warning"): void;
+    notificationOccurred(type: "error" | "success"): void;
   };
   ready(): void;
   expand(): void;
@@ -74,7 +74,7 @@ export function paintTelegramChrome(color: string): void {
   }
 }
 
-export function notifyHaptic(type: "error" | "success" | "warning"): void {
+export function notifyHaptic(type: "error" | "success"): void {
   webApp?.HapticFeedback.notificationOccurred(type);
 }
 
