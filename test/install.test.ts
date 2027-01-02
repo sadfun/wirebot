@@ -87,6 +87,10 @@ test("the installer connects the messengers it is given, and keeps what it finds
     expect(compose).toContain(`${line}\n`);
   expect(compose).toContain('"127.0.0.1:8787:8787"');
 
+  // One that ends half-way leaves what runs as it is.
+  expect(await install(["--yes", "--telegram-token=1:bad"])).toStartWith("1 ");
+  expect([file(".env"), file("docker-compose.yml")]).toEqual([env, compose]);
+
   writeFileSync(
     path("docker-compose.yml"),
     compose.replace("127.0.0.1:8787:8787", "0.0.0.0:8800:8787/tcp"),

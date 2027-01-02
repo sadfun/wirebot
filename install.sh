@@ -374,7 +374,7 @@ name_for() {
     *) printf 'wirebot-%s' "$name_dir" ;;
   esac
 }
-compose_image() { # Wirebot's, which write_compose puts first
+compose_image() { # Wirebot's, which compose_file puts first
   sed -n "s/^    image: *[\"']\{0,1\}\([^\"' ]*\).*/\1/p" "$1" | head -n 1
 }
 compose_name() { sed -n 's/^name: *//p' "$1" | head -n 1; }
@@ -428,9 +428,8 @@ identify() {
   [ -n "$PORT" ] || PORT=$(free_port) || die "No port from 8787 to 8886 is free for the web app."
 }
 
-write_compose() {
-  {
-    cat <<EOF
+compose_file() {
+  cat <<EOF
 # Managed by the Wirebot installer: re-running it rewrites this file, but for the name, the image and the port.
 name: $NAME
 services:
@@ -444,7 +443,7 @@ services:
       # Local only: for a reverse proxy or tunnel on this host.
       - "127.0.0.1:$PORT:8787"
 EOF
-    [ "$CADDY" != 1 ] || cat <<EOF
+  [ "$CADDY" != 1 ] || cat <<EOF
   caddy:
     image: caddy:2
     restart: unless-stopped
@@ -456,9 +455,8 @@ EOF
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
 EOF
-    printf 'volumes:\n  wirebot-data:\n'
-    [ "$CADDY" != 1 ] || printf '  caddy-data:\n'
-  } >docker-compose.yml
+  printf 'volumes:\n  wirebot-data:\n'
+  [ "$CADDY" != 1 ] || printf '  caddy-data:\n'
 }
 
 prepare_dir() {
@@ -476,18 +474,12 @@ prepare_dir() {
       warn "Your own docker-compose.yml was saved as docker-compose.yml.bak."
     fi
   fi
-  [ -f .env ] || (umask 077 && : >.env)
-  # The first compose file has no Caddy: the domain is not known until step 5.
-  caddy_choice=$CADDY
-  CADDY=0
-  write_compose
-  CADDY=$caddy_choice
 }
 
 pull_image() {
   SPIN_HINT=pull_hint
-  # This file, with Wirebot alone in it so far, may name the image by a variable; an override adds others.
-  image=$(docker compose -f docker-compose.yml config --images 2>/dev/null) || image=$IMAGE
+  # The image may be named by a variable of .env, which Compose knows; without an .env it has none.
+  image=$(CADDY=0 && compose_file | docker compose -f - config --images 2>/dev/null) || image=$IMAGE
   spin "Downloading the Wirebot image" docker pull "$image" ||
     docker image inspect "$image" >/dev/null 2>&1 || die "Could not pull $image."
   SPIN_HINT=''
@@ -962,7 +954,7 @@ wirebot_up() { health | grep -q '"ok" *: *true'; }
 
 launch() {
   write_env
-  write_compose
+  compose_file >docker-compose.yml
   spin "Starting Wirebot" docker compose up -d --remove-orphans || die "docker compose up failed."
   spin "Waiting for Wirebot to come up" wait_until 60 wirebot_up || {
     docker compose logs --tail 30 wirebot 2>&1 | sed 's/^/    /' >&2
