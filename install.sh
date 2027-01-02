@@ -14,10 +14,8 @@ TG_API=${TELEGRAM_API_BASE:-https://api.telegram.org}
 
 # Settings the installer owns in .env. Every other line of an existing .env is
 # preserved. Each can also arrive through the environment or a flag.
-# The lists of *_ALLOWED_USER_IDS are what images before 0.7 read in the owners' place.
-MANAGED="TELEGRAM_BOT_TOKEN TELEGRAM_OWNER_ID TELEGRAM_ALLOWED_USER_IDS SLACK_BOT_TOKEN
-SLACK_APP_TOKEN SLACK_OWNER_ID SLACK_ALLOWED_USER_IDS DISCORD_BOT_TOKEN DISCORD_OWNER_ID
-DISCORD_ALLOWED_USER_IDS PUBLIC_URL CODEX_API_KEY ANTHROPIC_API_KEY"
+MANAGED="TELEGRAM_BOT_TOKEN TELEGRAM_OWNER_ID SLACK_BOT_TOKEN SLACK_APP_TOKEN SLACK_OWNER_ID
+DISCORD_BOT_TOKEN DISCORD_OWNER_ID PUBLIC_URL CODEX_API_KEY ANTHROPIC_API_KEY"
 for key in $MANAGED; do eval "$key=\${$key:-}"; done
 
 # Compose would take it before the name in docker-compose.yml, and so another Wirebot.
@@ -282,14 +280,11 @@ parse_args() {
       --anthropic-api-key) arg_key=ANTHROPIC_API_KEY ;;
       --telegram-token) arg_key=TELEGRAM_BOT_TOKEN ;;
       --telegram-owner-id) arg_key=TELEGRAM_OWNER_ID ;;
-      --telegram-user-ids) arg_key=TELEGRAM_ALLOWED_USER_IDS ;;
       --slack-bot-token) arg_key=SLACK_BOT_TOKEN ;;
       --slack-app-token) arg_key=SLACK_APP_TOKEN ;;
       --slack-owner-id) arg_key=SLACK_OWNER_ID ;;
-      --slack-user-ids) arg_key=SLACK_ALLOWED_USER_IDS ;;
       --discord-token) arg_key=DISCORD_BOT_TOKEN ;;
       --discord-owner-id) arg_key=DISCORD_OWNER_ID ;;
-      --discord-user-ids) arg_key=DISCORD_ALLOWED_USER_IDS ;;
       *) die "Unknown option: $1 (see --help)" ;;
     esac
     if [ -n "$arg_key" ]; then
@@ -336,33 +331,44 @@ ensure_docker() {
   ok "Docker $(docker version -f '{{.Server.Version}}') with Compose $(docker compose version --short)"
 }
 
+# listed_owner MESSENGER → the first in the lists of an .env of before 0.7, of its admins if it has any, whom
+# Wirebot takes for the owner too (src/config/env.ts). Slack's whole workspace, *, names nobody.
+listed_owner() {
+  sort .env | sed -n -E "s/^$1_(ADMIN|ALLOWED)_USER_IDS=[\"' ]*([^\"', *]*).*/\2/p" | head -n 1
+}
+
 load_env() {
   [ -s .env ] || return 0
   for env_key in $MANAGED; do
-    eval "env_current=\$$env_key"
-    [ -z "$env_current" ] || continue
-    env_line=$(grep -m1 "^$env_key=" .env) || continue
-    env_value=${env_line#*=}
-    # Regenerate an old image's single-owner list when this messenger's owner changes.
-    case $env_key in
-      *_ALLOWED_USER_IDS) grep -Fxq "${env_key%_ALLOWED_USER_IDS}_OWNER_ID=$env_value" .env && continue ;;
-    esac
+    eval "env_value=\$$env_key"
+    [ -z "$env_value" ] || continue
+    env_value=$(sed -n "s/^$env_key=//p" .env | head -n 1)
+    case $env_key in *_OWNER_ID) [ -n "$env_value" ] || env_value=$(listed_owner "${env_key%_OWNER_ID}") ;; esac
     eval "$env_key=\$env_value"
   done
   info "Found an existing .env; keeping its settings unless you change them."
 }
 
+# owners_lists FILE → the lists of before 0.7, as they are when they let in the owners alone
+owners_lists() { sed -n -E 's/^([A-Z]+)_OWNER_ID=/\1_ALLOWED_USER_IDS=/p' "$1"; }
+
 write_env() {
+  # Such a list goes: it would go on letting in a former owner.
+  env_lists=$(owners_lists .env 2>/dev/null || true)
   (
     umask 077
     {
-      [ ! -f .env ] || grep -v -E "^($(echo $MANAGED | tr ' ' '|'))=" .env || true
+      [ ! -f .env ] || grep -v -E "^($(echo $MANAGED | tr ' ' '|'))=" .env | grep -v -F -x "${env_lists:-=}" || true
       for key in $MANAGED; do
         eval "env_value=\$$key"
         [ -z "$env_value" ] || printf '%s=%s\n' "$key" "$env_value"
       done
     } >.env.new
   )
+  # Only until 0.7.0 is the `latest` image: one before it does not start without a list.
+  owners_lists .env.new | while read -r env_list; do
+    grep -q "^${env_list%%=*}=" .env.new || printf '%s\n' "$env_list" >>.env.new
+  done
   mv .env.new .env
 }
 
@@ -557,7 +563,7 @@ detect_telegram_owner() {
 }
 
 setup_telegram() {
-  [ "$AUTO" != 1 ] || [ -n "$TELEGRAM_OWNER_ID$TELEGRAM_ALLOWED_USER_IDS" ] ||
+  [ "$AUTO" != 1 ] || [ -n "$TELEGRAM_OWNER_ID" ] ||
     die "Telegram needs --telegram-token and --telegram-owner-id together when using --yes."
   if [ -z "$TELEGRAM_BOT_TOKEN" ]; then
     say "1. Open ${BOLD}@BotFather$RESET in Telegram: ${CYAN}https://t.me/BotFather$RESET"
@@ -575,11 +581,10 @@ setup_telegram() {
     TELEGRAM_BOT_TOKEN=''
   done
   ok "Connected to @$TG_BOT"
-  [ -n "$TELEGRAM_OWNER_ID$TELEGRAM_ALLOWED_USER_IDS" ] || detect_telegram_owner
-  [ -z "$TELEGRAM_OWNER_ID" ] || matches "$TELEGRAM_OWNER_ID" '^0*[1-9][0-9]*$' ||
+  [ -n "$TELEGRAM_OWNER_ID" ] || detect_telegram_owner
+  matches "$TELEGRAM_OWNER_ID" '^0*[1-9][0-9]*$' ||
     die "The owner's Telegram user ID must be a number, got: $TELEGRAM_OWNER_ID"
-  : "${TELEGRAM_ALLOWED_USER_IDS:=$TELEGRAM_OWNER_ID}"
-  ok "Telegram's owner is ${TELEGRAM_OWNER_ID:-named in .env, as before}"
+  ok "Telegram's owner is $TELEGRAM_OWNER_ID"
 }
 
 check_slack_app() {
@@ -625,7 +630,7 @@ check_slack_member() { # one member ID must be a live human in this workspace
 }
 
 setup_slack() {
-  [ "$AUTO" != 1 ] || { [ -n "$SLACK_BOT_TOKEN" ] && [ -n "$SLACK_APP_TOKEN" ] && [ -n "$SLACK_OWNER_ID$SLACK_ALLOWED_USER_IDS" ]; } ||
+  [ "$AUTO" != 1 ] || { [ -n "$SLACK_BOT_TOKEN" ] && [ -n "$SLACK_APP_TOKEN" ] && [ -n "$SLACK_OWNER_ID" ]; } ||
     die "Slack needs --slack-bot-token, --slack-app-token and --slack-owner-id together when using --yes."
   if [ -z "$SLACK_APP_TOKEN" ] || [ -z "$SLACK_BOT_TOKEN" ]; then
     say "${BOLD}Create the Slack app.$RESET Everything is pre-filled: pick your workspace and click Create."
@@ -661,12 +666,12 @@ setup_slack() {
     SLACK_BOT_TOKEN=''
   done
   ok "Connected to the $SLACK_TEAM workspace"
-  if [ -z "$SLACK_OWNER_ID$SLACK_ALLOWED_USER_IDS" ]; then
+  if [ -z "$SLACK_OWNER_ID" ]; then
     printf '\n'
     say "${BOLD}Who owns it?$RESET In Slack, open your profile > ⋯ > ${BOLD}Copy member ID$RESET (like U0123ABCDEF)."
     say "The bot answers you alone, until you let in others in its settings."
   fi
-  while [ -n "$SLACK_OWNER_ID" ] || [ -z "$SLACK_ALLOWED_USER_IDS" ]; do
+  while :; do
     [ -n "$SLACK_OWNER_ID" ] || {
       ask "Your Slack member ID"
       SLACK_OWNER_ID=$(strip_spaces "$REPLY")
@@ -682,8 +687,7 @@ setup_slack() {
     retry "$ERR"
     SLACK_OWNER_ID=''
   done
-  : "${SLACK_ALLOWED_USER_IDS:=$SLACK_OWNER_ID}"
-  ok "Slack's owner is ${SLACK_OWNER_ID:-named in .env, as before}"
+  ok "Slack's owner is $SLACK_OWNER_ID"
 }
 
 check_discord() {
@@ -726,7 +730,7 @@ discord_intent_enabled() {
 }
 
 setup_discord() {
-  [ "$AUTO" != 1 ] || [ -n "$DISCORD_OWNER_ID$DISCORD_ALLOWED_USER_IDS" ] ||
+  [ "$AUTO" != 1 ] || [ -n "$DISCORD_OWNER_ID" ] ||
     die "Discord needs --discord-token and --discord-owner-id together when using --yes."
   if [ -z "$DISCORD_BOT_TOKEN" ]; then
     say "${BOLD}Create the app.$RESET Name it anything: that is your bot's name."
@@ -745,13 +749,13 @@ setup_discord() {
   done
   ok "Connected to the $DISCORD_APP application"
 
-  if [ -z "$DISCORD_OWNER_ID$DISCORD_ALLOWED_USER_IDS" ]; then
+  if [ -z "$DISCORD_OWNER_ID" ]; then
     printf '\n'
     say "${BOLD}Who owns it?$RESET In Discord: Settings > Advanced > enable Developer Mode,"
     say "then right-click your profile > ${BOLD}Copy User ID$RESET. The bot answers you alone, until you let in"
     say "others in its settings."
   fi
-  while [ -n "$DISCORD_OWNER_ID" ] || [ -z "$DISCORD_ALLOWED_USER_IDS" ]; do
+  while :; do
     [ -n "$DISCORD_OWNER_ID" ] || {
       ask "Your Discord user ID"
       DISCORD_OWNER_ID=$(strip_spaces "$REPLY")
@@ -760,8 +764,7 @@ setup_discord() {
     retry "That doesn't look like a Discord user ID (17 to 20 digits)."
     DISCORD_OWNER_ID=''
   done
-  : "${DISCORD_ALLOWED_USER_IDS:=$DISCORD_OWNER_ID}"
-  ok "Discord's owner is ${DISCORD_OWNER_ID:-named in .env, as before}"
+  ok "Discord's owner is $DISCORD_OWNER_ID"
 
   until discord_intent_enabled; do
     if [ "$AUTO" = 1 ]; then

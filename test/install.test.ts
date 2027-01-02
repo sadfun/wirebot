@@ -116,6 +116,21 @@ test("the installer asks until it has what works, and learns who the owner is fr
   expect(file("docker-compose.yml")).not.toContain("caddy");
 });
 
+test("the installer takes the owners from an .env of 0.6, and keeps its lines, but not a former owner", async () => {
+  const slack =
+    'SLACK_ALLOWED_USER_IDS="U0A, U0B"\nSLACK_ADMIN_USER_IDS=U0B\nSLACK_APP_TOKEN=xapp-1\n';
+  const { install, file } = server(
+    `# mine\nTELEGRAM_BOT_TOKEN=1:good\nTELEGRAM_ALLOWED_USER_IDS=42\nSLACK_BOT_TOKEN=xoxb-1\n${slack}`,
+  );
+  const lines = (): string[] => file(".env").trim().split("\n").sort();
+  const before = lines();
+  expect(await install(["--yes"])).toStartWith("0 ");
+  const after = [...before, "TELEGRAM_OWNER_ID=42", "SLACK_OWNER_ID=U0B"].sort();
+  expect(lines()).toEqual(after);
+  expect(await install(["--yes", "--telegram-owner-id=43"])).toStartWith("0 ");
+  expect(lines()).toEqual(after.map((line) => line.replace("=42", "=43")));
+});
+
 test("the installer says what is wrong with what it is given", async () => {
   const { install } = server();
   const wrong = async (...flags: string[]): Promise<string> => {
