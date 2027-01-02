@@ -30,8 +30,6 @@ interface PostedMessage {
 
 const uploadsAtOnce = 3;
 const largestFile = 1_024 * 1_024 * 1_024;
-/** Finding the file that holds up the others stops here; those left go after the message. */
-const attachDeadlineMs = 120_000;
 /** What Slack may answer for a file it is still taking in, and how long it is waited for. */
 const notReady: ReadonlySet<string | undefined> = new Set([
   "file_not_found",
@@ -76,25 +74,24 @@ export async function uploadPrivately(
   return { uploaded, failures };
 }
 
-/** Put uploaded files on a message, and what it does not take after it; resolves with those that went nowhere. */
+/**
+ * Put uploaded files on a message, or after it when it does not take them: one
+ * refused holds up all. It resolves with those that went nowhere.
+ */
 export async function attachFiles(
   api: SlackApi,
-  message: PostedMessage,
+  { place, ts, body }: PostedMessage,
   files: readonly UploadedFile[],
   logger: Logger,
 ): Promise<readonly LostFile[]> {
   if (files.length === 0) return [];
-  const { place, ts, body } = message;
-  const put = async (list: readonly UploadedFile[]): Promise<void> => {
-    const ids = list.map((file) => file.id);
+  const ids = files.map((file) => file.id);
+  try {
     await patiently(
       async () => await api.updateMessage(place.channel, ts, body, ids),
       (error) => notReady.has(slackErrorCode(error)),
       readyPausesMs.values(),
     );
-  };
-  try {
-    await put(files);
     return [];
   } catch (error) {
     logger.warn("Slack did not attach the files to the reply", { error: errorMessage(error) });
@@ -104,23 +101,8 @@ export async function attachFiles(
       return files.map(({ filename }) => ({ filename, reason }));
     }
   }
-
-  // One file refused holds up all of them, and Slack does not say which it is.
-  const deadline = Date.now() + attachDeadlineMs;
-  const taken: UploadedFile[] = [];
-  const refused: UploadedFile[] = [];
-  for (const file of files) {
-    const goes =
-      files.length > 1 &&
-      Date.now() < deadline &&
-      (await put([...taken, file]).then(
-        () => true,
-        () => false,
-      ));
-    (goes ? taken : refused).push(file);
-  }
-  const failures = await postApart(api, place, refused, logger);
-  await discard(api, refused, logger);
+  const failures = await postApart(api, place, files, logger);
+  await discard(api, files, logger);
   return failures;
 }
 
@@ -147,7 +129,6 @@ async function postApart(
   files: readonly OutboundAttachment[],
   logger: Logger,
 ): Promise<readonly LostFile[]> {
-  if (files.length === 0) return [];
   try {
     // An upload once completed cannot be completed again, so these are new ones.
     const uploads = await fewAtOnce(files, async (file) => ({
@@ -173,12 +154,11 @@ async function postApart(
 
 /** Send a file's bytes, once more when Slack did not say no: nobody sees the first try. */
 async function upload(api: SlackApi, file: OutboundAttachment): Promise<string> {
-  try {
-    return await api.uploadFile(file);
-  } catch (error) {
-    if (slackErrorCode(error) !== undefined) throw error;
-    return await api.uploadFile(file);
-  }
+  return await patiently(
+    async () => await api.uploadFile(file),
+    (error) => slackErrorCode(error) === undefined,
+    [1_000].values(),
+  );
 }
 
 function reasonOf(error: unknown): string {
