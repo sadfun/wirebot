@@ -26,6 +26,8 @@ export interface DiscordPostOptions {
   readonly components?: readonly DiscordActionRow[] | undefined;
   /** The message it answers, in the same channel. */
   readonly replyToMessageId?: string | undefined;
+  /** Sent again with the same one after a lost answer, the message is not posted twice. */
+  readonly nonce?: string;
 }
 
 export interface DiscordUpdateOptions {
@@ -61,7 +63,7 @@ export function discordMessagingApi(client: Client): DiscordMessagingApi {
   };
   // Mention suppression comes from the Client's allowedMentions default.
   return {
-    postMessage: async ({ channelId, content, files, components, replyToMessageId }) => {
+    postMessage: async ({ channelId, content, files, components, replyToMessageId, nonce }) => {
       const target = await channel(channelId);
       const send = async (messageReference: string | undefined): Promise<string> => {
         const sent = await target.send({
@@ -75,6 +77,7 @@ export function discordMessagingApi(client: Client): DiscordMessagingApi {
                 ),
               }),
           ...(components === undefined ? {} : { components }),
+          ...(nonce === undefined ? {} : { nonce, enforceNonce: true }),
           ...(messageReference === undefined
             ? {}
             : { reply: { messageReference, failIfNotExists: false } }),

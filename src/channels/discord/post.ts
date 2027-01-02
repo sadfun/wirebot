@@ -3,7 +3,9 @@ import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  DiscordAPIError,
   type MessageActionRowComponentBuilder,
+  SnowflakeUtil,
 } from "discord.js";
 import type {
   ActionButton,
@@ -14,6 +16,7 @@ import type {
 import type { Logger } from "../../shared/logger.js";
 import { formatBytes } from "../../shared/text.js";
 import { encodeCommandAction } from "../command-actions.js";
+import { answerPauses, patiently } from "../patience.js";
 import { lossNotice, postReply } from "../post-reply.js";
 import type { DiscordActionRow, DiscordMessagingApi } from "./api.js";
 
@@ -31,6 +34,7 @@ export class DiscordPoster {
   readonly #api: DiscordMessagingApi;
   readonly #channelId: string;
   readonly #logger: Logger;
+  readonly #pauses = answerPauses();
   /** The person's message, until one of the bot's has answered it. */
   #unanswered: string | undefined;
 
@@ -66,13 +70,19 @@ export class DiscordPoster {
         filesPerMessage,
         bytesPerMessage,
         post: async (content, attached, isEnd) => {
-          await this.#api.postMessage({
+          const message = {
             channelId: this.#channelId,
             content,
             files: attached,
             components: isEnd ? buttons : undefined,
             replyToMessageId: this.#unanswered,
-          });
+            nonce: SnowflakeUtil.generate().toString(),
+          };
+          await patiently(
+            async () => await this.#api.postMessage(message),
+            (error) => !(error instanceof DiscordAPIError),
+            this.#pauses,
+          );
           this.#unanswered = undefined;
           return [];
         },

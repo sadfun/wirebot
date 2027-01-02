@@ -10,6 +10,7 @@ import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { truncate } from "../../shared/text.js";
 import { closeCode, splitMarkdown } from "../markdown.js";
+import { answerPauses, patiently } from "../patience.js";
 import { lossNotice } from "../post-reply.js";
 import { type Album, albumsOf, ClassicMessages, captionLimit, plainTextLimit } from "./classic.js";
 import {
@@ -82,6 +83,7 @@ class Delivery {
   /** The first message posted: files that come after it answer it. */
   #first: number | undefined;
   #lostTexts = 0;
+  readonly #pauses = answerPauses();
   readonly #lostFiles: LostFile[] = [];
 
   public constructor(api: Api, place: TelegramPlace, placeholder: Placeholder, logger: Logger) {
@@ -181,7 +183,7 @@ class Delivery {
     let failure: unknown;
     for (const [index, chunk] of chunks.entries()) {
       const buttons = index === chunks.length - 1 ? markup : undefined;
-      const failed = await this.attempt(async () => await this.#classic.text(chunk, buttons));
+      const failed = await this.attempt([], async () => await this.#classic.text(chunk, buttons));
       if (failed === undefined) continue;
       failure = failed;
       this.#lostTexts += 1;
@@ -214,14 +216,14 @@ class Delivery {
     const lines = lossNotice(this.#lostTexts, this.#lostFiles);
     if (lines.length === 0) return;
     const notice = truncate(lines.join("\n"), plainTextLimit);
-    const failure = await this.attempt(async () => await this.#classic.text(notice));
+    const failure = await this.attempt([], async () => await this.#classic.text(notice));
     if (this.#first === undefined) throw failure;
   }
 
   private async sendRich(part: RichPart, markup?: InlineKeyboardMarkup): Promise<unknown> {
     // What is only files belongs to the message with the text.
     const answered = part.body.length === 0 ? this.#first : undefined;
-    return await this.attempt(async () => {
+    return await this.attempt(filesOf(part), async () => {
       const sent = await this.#api.sendRichMessage(this.#place.chatId, richMessage(part), {
         ...telegramSendParameters(this.#place),
         ...(answered === undefined ? {} : replyingTo(answered)),
@@ -235,13 +237,22 @@ class Delivery {
     album: Album,
     options?: Parameters<ClassicMessages["album"]>[1],
   ): Promise<unknown> {
-    return await this.attempt(async () => await this.#classic.album(album, options, this.#first));
+    return await this.attempt(
+      album,
+      async () => await this.#classic.album(album, options, this.#first),
+    );
   }
 
-  /** Make one message; what went wrong, or undefined once it is posted. */
-  private async attempt(send: () => Promise<number>): Promise<unknown> {
+  /** Make one message, with these files; what went wrong, or undefined once it is posted. */
+  private async attempt(
+    files: readonly OutboundFile[],
+    send: () => Promise<number>,
+  ): Promise<unknown> {
+    // What the connection broke on may have arrived: a text is worth saying twice, files are not.
+    const passes = (error: unknown): boolean =>
+      error instanceof GrammyError ? error.error_code >= 500 : files.length === 0;
     try {
-      const messageId = await send();
+      const messageId = await patiently(send, passes, this.#pauses);
       this.#first ??= messageId;
       return undefined;
     } catch (error) {

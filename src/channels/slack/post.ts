@@ -13,8 +13,9 @@ import type {
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
 import { encodeCommandAction } from "../command-actions.js";
+import { answerPauses, patiently } from "../patience.js";
 import { postReply } from "../post-reply.js";
-import { isFormRefused, type SlackApi, type SlackBody, type SlackPlace } from "./api.js";
+import { isFormRefused, isRefusal, type SlackApi, type SlackBody, type SlackPlace } from "./api.js";
 import { buttonRows, label, type SlackBlock, type SlackButton, section } from "./blocks.js";
 import { escapeSlackEntities, markdownToMrkdwn, mrkdwnParts } from "./format.js";
 import { commandActionPrefix, linkAction } from "./interaction.js";
@@ -39,6 +40,7 @@ export class SlackPoster {
   readonly #api: SlackApi;
   readonly #place: SlackPlace;
   readonly #logger: Logger;
+  readonly #pauses = answerPauses();
 
   public constructor(api: SlackApi, place: SlackPlace, logger: Logger) {
     this.#api = api;
@@ -137,7 +139,12 @@ export class SlackPoster {
   }
 
   private async postBody(body: SlackBody): Promise<Posted> {
-    return { ts: await this.#api.postMessage(this.#place, body), body };
+    const ts = await patiently(
+      async () => await this.#api.postMessage(this.#place, body),
+      (error) => !isRefusal(error),
+      this.#pauses,
+    );
+    return { ts, body };
   }
 }
 

@@ -6,10 +6,10 @@
  * message goes after it, as a person's upload does.
  */
 
-import { setTimeout as sleep } from "node:timers/promises";
 import type { LostFile, OutboundAttachment } from "../../core/channel.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { Logger } from "../../shared/logger.js";
+import { patiently } from "../patience.js";
 import { type SlackApi, type SlackBody, type SlackPlace, slackErrorCode } from "./api.js";
 
 /** A file in Slack that nobody but the bot has yet. */
@@ -32,12 +32,12 @@ const uploadsAtOnce = 3;
 const largestFile = 1_024 * 1_024 * 1_024;
 /** Finding the file that holds up the others stops here; those left go after the message. */
 const attachDeadlineMs = 120_000;
-const retryDelaysMs = [1_000, 2_000, 4_000];
-/** What Slack may answer for a file it is still taking in. */
+/** What Slack may answer for a file it is still taking in, and how long it is waited for. */
 const notReady: ReadonlySet<string | undefined> = new Set([
   "file_not_found",
   "unable_to_share_files",
 ]);
+const readyPausesMs = [1_000, 2_000, 4_000];
 
 const reasons: Readonly<Record<string, string>> = {
   blocked_file_type: "this workspace does not allow files of its type",
@@ -87,7 +87,11 @@ export async function attachFiles(
   const { place, ts, body } = message;
   const put = async (list: readonly UploadedFile[]): Promise<void> => {
     const ids = list.map((file) => file.id);
-    await onceReady(async () => await api.updateMessage(place.channel, ts, body, ids));
+    await patiently(
+      async () => await api.updateMessage(place.channel, ts, body, ids),
+      (error) => notReady.has(slackErrorCode(error)),
+      readyPausesMs.values(),
+    );
   };
   try {
     await put(files);
@@ -175,19 +179,6 @@ async function upload(api: SlackApi, file: OutboundAttachment): Promise<string> 
     if (slackErrorCode(error) !== undefined) throw error;
     return await api.uploadFile(file);
   }
-}
-
-async function onceReady(work: () => Promise<void>): Promise<void> {
-  for (const delay of retryDelaysMs) {
-    try {
-      await work();
-      return;
-    } catch (error) {
-      if (!notReady.has(slackErrorCode(error))) throw error;
-    }
-    await sleep(delay);
-  }
-  await work();
 }
 
 function reasonOf(error: unknown): string {
