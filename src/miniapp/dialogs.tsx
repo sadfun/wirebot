@@ -9,7 +9,6 @@ import {
   type ReactElement,
   type ReactNode,
   type TextareaHTMLAttributes,
-  useCallback,
   useEffect,
   useId,
   useRef,
@@ -17,7 +16,7 @@ import {
 } from "react";
 import { cn } from "./cn.js";
 import { messageOf } from "./shared.js";
-import { confirmDiscardChanges, useTelegramBackButton, useUnsavedChanges } from "./telegram.js";
+import { discardDraft, useTelegramBackButton, useUnsavedChanges } from "./telegram.js";
 import { Button, Caption } from "./ui.js";
 
 /**
@@ -25,7 +24,7 @@ import { Button, Caption } from "./ui.js";
  * the Telegram BackButton while `enabled` (pass false while a mutation is in
  * flight to make the overlay non-dismissable).
  */
-export function useModalChrome(onClose: () => void, enabled = true): void {
+function useModalChrome(onClose: () => void, enabled = true): void {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const enabledRef = useRef(enabled);
@@ -233,15 +232,8 @@ function FullscreenTextEditor(props: FullscreenTextEditorProps): ReactElement {
   const dirty = value !== props.initialValue;
   useUnsavedChanges(dirty);
 
-  const close = useCallback((): void => {
-    if (!dirty) {
-      props.onCancel();
-      return;
-    }
-    void confirmDiscardChanges(`Discard changes to ${props.label}?`).then((confirmed) => {
-      if (confirmed) props.onCancel();
-    });
-  }, [dirty, props.label, props.onCancel]);
+  const close = (): void =>
+    void discardDraft(dirty, props.onCancel, `Discard changes to ${props.label}?`);
   useModalChrome(close);
 
   useEffect(() => {

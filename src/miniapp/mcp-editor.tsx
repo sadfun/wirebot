@@ -12,7 +12,7 @@ import { ApiError } from "./api.js";
 import { cn } from "./cn.js";
 import { ExpandableTextarea, Sheet } from "./dialogs.js";
 import { messageOf } from "./shared.js";
-import { confirmDiscardChanges, useUnsavedChanges } from "./telegram.js";
+import { discardDraft, useUnsavedChanges } from "./telegram.js";
 import { Button, Field, Notice, Segmented } from "./ui.js";
 
 type Kind = McpServerSetting["type"];
@@ -65,14 +65,7 @@ export function McpServerEditor(props: McpServerEditorProps): ReactElement {
   const issues = issuesOf(props.error, props.index, draft.type);
 
   const close = (): void => {
-    if (props.busy) return;
-    if (!dirty) {
-      props.onClose();
-      return;
-    }
-    void confirmDiscardChanges().then((confirmed) => {
-      if (confirmed) props.onClose();
-    });
+    if (!props.busy) void discardDraft(dirty, props.onClose);
   };
   const update = (patch: Partial<Draft>): void => setDraft((current) => ({ ...current, ...patch }));
   const text = (key: DraftText, label: string, hint: string, placeholder: string): ReactElement => (

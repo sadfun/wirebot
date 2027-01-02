@@ -133,25 +133,26 @@ export function useUnsavedChanges(dirty: boolean): void {
   }, [dirty]);
 }
 
-export async function confirmDiscardChanges(
-  message = "Discard your unsaved changes?",
-): Promise<boolean> {
+/** Does what loses a draft: at once when nothing is written in it, and otherwise when its writer agrees. */
+export async function discardDraft(
+  dirty: boolean,
+  discard: () => void,
+  question = "Discard your unsaved changes?",
+): Promise<void> {
+  if (!dirty || (await agreed(question))) discard();
+}
+
+async function agreed(question: string): Promise<boolean> {
   try {
     if (webApp !== undefined) {
-      return await new Promise((resolve) => webApp.showConfirm(message, resolve));
+      return await new Promise((resolve) => webApp.showConfirm(question, resolve));
     }
   } catch {
     // An older client has no dialog of its own; the browser in it has.
   }
-  return window.confirm(message);
+  return window.confirm(question);
 }
 
 export function navigateWithUnsavedGuard(action: () => void): void {
-  if (unsaved === 0) {
-    action();
-    return;
-  }
-  void confirmDiscardChanges().then((confirmed) => {
-    if (confirmed) action();
-  });
+  void discardDraft(unsaved > 0, action);
 }

@@ -18,7 +18,7 @@ import {
 } from "./schedule-draft.js";
 import { ScheduleFields } from "./schedule-fields.js";
 import { useAction } from "./shared.js";
-import { confirmDiscardChanges, notifyHaptic, useUnsavedChanges } from "./telegram.js";
+import { discardDraft, notifyHaptic, useUnsavedChanges } from "./telegram.js";
 import { Button, Failure, Notice } from "./ui.js";
 
 /** The list, which the editor lies under. */
@@ -90,13 +90,8 @@ export function ScheduleEditor(props: ScheduleEditorProps): ReactElement {
   useUnsavedChanges(dirty);
 
   const cancel = (): void => {
-    if (!dirty) {
-      navigate(schedulesPage.route);
-      return;
-    }
-    void confirmDiscardChanges("Discard this schedule draft?").then((confirmed) => {
-      if (confirmed) navigate(schedulesPage.route, { force: true });
-    });
+    const leave = (): void => navigate(schedulesPage.route, { force: true });
+    void discardDraft(dirty, leave, "Discard this schedule draft?");
   };
 
   const change = (changes: Partial<ScheduleDraft>): void => {
