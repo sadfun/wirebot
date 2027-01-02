@@ -400,6 +400,15 @@ textarea,
   background: var(--tone-soft);
 }
 
+/* What opens beside a field or a row. */
+.popup {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--elevated);
+  box-shadow: var(--shadow-pop);
+  animation: menuIn 0.14s var(--ease);
+}
+
 /* The name of a dialog, or of what a page has in place of its content. */
 .title {
   font-size: 18px;
@@ -1411,35 +1420,24 @@ input:is([type="date"], [type="time"]) {
   background: var(--accent);
 }
 
+/* The row that unfolds the other agents' options, a little larger than those. */
 .disclosure {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
-  text-align: left;
+  --row-padding: 14px 16px;
+  --label-text: 15.5px;
+  --detail-text: 13px;
 }
 
-.disclosure-copy {
-  flex: 1;
-  gap: 2px;
-}
-
-.disclosure-title {
-  font-size: 15.5px;
+.disclosure .row-label {
   font-weight: 550;
+  line-height: inherit;
 }
 
-.disclosure-detail {
-  font-size: 13px;
-  color: var(--text-2);
-}
-
-.disclosure-chevron {
-  color: var(--text-3);
+.disclosure .row-chevron {
+  margin-right: 0;
   transition: transform 0.2s var(--ease);
 }
 
-.disclosure[aria-expanded="true"] .disclosure-chevron {
+.disclosure[aria-expanded="true"] .row-chevron {
   transform: rotate(180deg);
 }
 
@@ -1459,13 +1457,8 @@ input:is([type="date"], [type="time"]) {
   right: 0;
   left: 0;
   max-height: min(380px, 48dvh);
-  overflow-y: auto;
-  overscroll-behavior: contain;
   border: 1px solid var(--line);
   border-radius: 16px;
-  background: var(--elevated);
-  box-shadow: var(--shadow-pop);
-  animation: menuIn 0.14s var(--ease);
 }
 
 .finder-status {
@@ -1539,12 +1532,8 @@ input:is([type="date"], [type="time"]) {
   z-index: 300;
   max-height: 340px;
   padding: 6px;
-  overflow-y: auto;
   border: var(--light, 1px solid var(--line)) var(--dark, none);
   border-radius: 14px;
-  background: var(--elevated);
-  box-shadow: var(--shadow-pop);
-  animation: menuIn 0.14s var(--ease);
 }
 
 .menu .option {
@@ -1612,7 +1601,18 @@ input:is([type="date"], [type="time"]) {
 }
 
 .meter {
+  --bar: var(--accent), #6fb3ff;
   gap: 8px;
+}
+
+.meter-medium {
+  --level: var(--warning);
+  --bar: #f0a12a, #f7c262;
+}
+
+.meter-low {
+  --level: var(--danger);
+  --bar: #e5484d, #ff8a7a;
 }
 
 .meter-head {
@@ -1631,6 +1631,7 @@ input:is([type="date"], [type="time"]) {
   font-weight: 650;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
+  color: var(--level);
 }
 
 .meter-value small {
@@ -1639,14 +1640,6 @@ input:is([type="date"], [type="time"]) {
   font-weight: 500;
   letter-spacing: 0;
   color: var(--text-2);
-}
-
-.meter-value.meter-medium {
-  color: var(--warning);
-}
-
-.meter-value.meter-low {
-  color: var(--danger);
 }
 
 .meter-track {
@@ -1660,19 +1653,8 @@ input:is([type="date"], [type="time"]) {
   display: block;
   height: 100%;
   border-radius: inherit;
+  background: linear-gradient(90deg, var(--bar));
   transition: width 0.5s var(--ease);
-}
-
-.meter-fill.meter-healthy {
-  background: linear-gradient(90deg, var(--accent), #6fb3ff);
-}
-
-.meter-fill.meter-medium {
-  background: linear-gradient(90deg, #f0a12a, #f7c262);
-}
-
-.meter-fill.meter-low {
-  background: linear-gradient(90deg, #e5484d, #ff8a7a);
 }
 
 .meter-foot {

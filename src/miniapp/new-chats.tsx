@@ -17,7 +17,7 @@ import type { SettingsView } from "./controller.js";
 import { useAppData } from "./data.js";
 import { ChoiceRow } from "./picker.js";
 import { messageOf, useAction } from "./shared.js";
-import { Avatar, Group, Hint, Notice, Section, SectionLabel, ToggleRow } from "./ui.js";
+import { Avatar, Group, Hint, Notice, RowButton, Section, SectionLabel, ToggleRow } from "./ui.js";
 
 interface AgentFields {
   readonly id: string;
@@ -113,22 +113,16 @@ export function NewChatDefaults({ settings }: { readonly settings: SettingsView 
         ))
       ) : (
         <Section>
-          <button
-            type="button"
-            className="card disclosure"
-            aria-expanded={othersOpen}
-            onClick={() => setOthersOpen((open) => !open)}
-          >
-            <span className="stack disclosure-copy">
-              <span className="disclosure-title">
-                {`${others.map((agent) => agent.name).join(", ")} options`}
-              </span>
-              <span className="disclosure-detail">
-                {`For chats you move there with ${modelCommand}`}
-              </span>
-            </span>
-            <ChevronDown className="disclosure-chevron" aria-hidden="true" />
-          </button>
+          <Group>
+            <RowButton
+              className="disclosure"
+              label={`${others.map((agent) => agent.name).join(", ")} options`}
+              detail={`For chats you move there with ${modelCommand}`}
+              after={<ChevronDown className="row-chevron" aria-hidden="true" />}
+              aria-expanded={othersOpen}
+              onClick={() => setOthersOpen((open) => !open)}
+            />
+          </Group>
           {othersOpen
             ? others.map((agent) => (
                 <div key={agent.id} className="stack section">

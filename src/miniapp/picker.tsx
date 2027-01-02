@@ -188,7 +188,7 @@ function Menu({
   }, [anchor]);
 
   return createPortal(
-    <div ref={menuRef} className="menu" style={style}>
+    <div ref={menuRef} className="popup menu" style={style}>
       {children}
     </div>,
     document.body,

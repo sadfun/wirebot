@@ -123,22 +123,23 @@ function AgentCard({ agent }: { readonly agent: AgentUsage }): ReactElement {
 function Meter({ meter }: { readonly meter: QuotaMeter }): ReactElement {
   const label = meter.label ?? meter.meterId;
   const percent = meter.usedPercent ?? undefined;
-  const level = meterLevel(meter);
   const amount = amountText(meter);
   const reset = resetText(meter.resetsAt ?? undefined);
   const foot = [percent === undefined ? undefined : amount, reset].filter(isDefined);
   return (
-    <div className="stack meter">
+    <div className={`stack meter meter-${meterLevel(meter)}`}>
       <div className="spread meter-head">
         <span className="meter-name">{label}</span>
-        {percent === undefined ? (
-          <span className={`meter-value meter-${level}`}>{amount ?? statusLabel(meter)}</span>
-        ) : (
-          <span className={`meter-value meter-${level}`}>
-            {percentText(percent)}
-            <small>% used</small>
-          </span>
-        )}
+        <span className="meter-value">
+          {percent === undefined ? (
+            (amount ?? statusLabel(meter))
+          ) : (
+            <>
+              {percentText(percent)}
+              <small>% used</small>
+            </>
+          )}
+        </span>
       </div>
       {percent === undefined ? undefined : (
         <div
@@ -150,7 +151,7 @@ function Meter({ meter }: { readonly meter: QuotaMeter }): ReactElement {
           aria-valuenow={Math.round(clampPercent(percent))}
         >
           <span
-            className={`meter-fill meter-${level}`}
+            className="meter-fill"
             style={{ width: `${Math.max(clampPercent(percent), 1.5)}%` }}
           />
         </div>

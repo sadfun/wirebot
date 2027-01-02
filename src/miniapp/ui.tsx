@@ -20,7 +20,6 @@ import {
   type ButtonHTMLAttributes,
   type CSSProperties,
   forwardRef,
-  type HTMLAttributes,
   type InputHTMLAttributes,
   type ReactElement,
   type ReactNode,
@@ -62,38 +61,18 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   );
 });
 
+interface ButtonLinkProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
+  readonly size?: "s" | "m";
+}
+
 /** A link styled as a button, for actions that navigate. */
-export function ButtonLink({
-  className,
-  variant,
-  size,
-  children,
-  ...props
-}: AnchorHTMLAttributes<HTMLAnchorElement> & {
-  readonly variant?: "primary" | "secondary";
-  readonly size?: "s" | "m" | "l";
-}): ReactElement {
-  return (
-    <a
-      className={cn("btn", `btn-${variant ?? "primary"}`, `btn-${size ?? "m"}`, className)}
-      {...props}
-    >
-      {children}
-    </a>
-  );
+export function ButtonLink({ size = "m", ...props }: ButtonLinkProps): ReactElement {
+  return <a className={`btn btn-primary btn-${size}`} {...props} />;
 }
 
 /** A grouped list card; rows separate themselves with inset rules. */
-export function Group({
-  className,
-  children,
-  ...props
-}: HTMLAttributes<HTMLDivElement>): ReactElement {
-  return (
-    <div className={cn("card group", className)} {...props}>
-      {children}
-    </div>
-  );
+export function Group({ children }: { readonly children: ReactNode }): ReactElement {
+  return <div className="card group">{children}</div>;
 }
 
 export type Tone = "blue" | "violet" | "amber" | "green" | "coral" | "teal" | "gray";
@@ -429,16 +408,13 @@ export function Section({ label, children }: SectionProps): ReactElement {
   );
 }
 
-export function Hint({
-  className,
-  children,
-  ...props
-}: HTMLAttributes<HTMLDivElement>): ReactElement {
-  return (
-    <div className={cn("hint", className)} {...props}>
-      {children}
-    </div>
-  );
+interface HintProps {
+  readonly className?: string;
+  readonly children: ReactNode;
+}
+
+export function Hint({ className, children }: HintProps): ReactElement {
+  return <div className={cn("hint", className)}>{children}</div>;
 }
 
 const noticeIcons = { success: CircleCheck, warning: TriangleAlert, danger: CircleAlert };
@@ -482,12 +458,14 @@ export function Banner({ header, reason }: BannerProps): ReactElement {
   );
 }
 
-interface PlaceholderProps extends HTMLAttributes<HTMLDivElement> {
+interface PlaceholderProps {
+  readonly className?: string | undefined;
   readonly header: ReactNode;
   readonly icon?: LucideIcon;
   readonly tone?: "accent" | "danger";
   readonly description?: ReactNode;
   readonly action?: ReactNode;
+  readonly children?: ReactNode;
 }
 
 /** A centered empty or waiting state: an icon, a line, a sentence, an action. */
@@ -499,10 +477,9 @@ export function Placeholder({
   action,
   className,
   children,
-  ...props
 }: PlaceholderProps): ReactElement {
   return (
-    <div className={cn("stack placeholder", className)} {...props}>
+    <div className={cn("stack placeholder", className)}>
       {Icon === undefined ? undefined : (
         <span className={`tile placeholder-icon tone-${tone}`} aria-hidden="true">
           <Icon />

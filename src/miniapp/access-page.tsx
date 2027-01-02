@@ -244,7 +244,7 @@ function Finder({ access, busy, change }: MessengerSectionProps): ReactElement {
         {open ? (
           // The field keeps the focus, and with it the keyboard of a phone.
           // biome-ignore lint/a11y/noStaticElementInteractions: only its buttons are pressed.
-          <div className="finder-popup" onMouseDown={(event) => event.preventDefault()}>
+          <div className="popup finder-popup" onMouseDown={(event) => event.preventDefault()}>
             {found === undefined || found.length === 0 ? (
               <div className="finder-status" role="status">
                 {error !== undefined && words === query ? (
