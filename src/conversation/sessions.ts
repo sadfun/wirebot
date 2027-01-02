@@ -107,8 +107,6 @@ export class Sessions {
   readonly #unused = new Set<string>();
   /** Hears of each reply as it goes on the chat's record: what it writes is kept with it, or neither is. */
   public whileKept: ReplyListener | undefined;
-  /** Hears of each reply after that, whether it could be kept or not. */
-  public onReply: ReplyListener | undefined;
 
   public constructor(options: SessionsOptions) {
     this.#options = options;
@@ -369,7 +367,6 @@ export class Sessions {
             if (reply.unattached !== undefined) note(reply.unattached);
             this.whileKept?.(session, reply, invocation);
           });
-          this.onReply?.(session, reply, invocation);
         },
         configured: () => {
           if (!session.lent) keeping(() => this.#options.records.noteOptions(session));

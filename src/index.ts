@@ -229,7 +229,6 @@ export async function startWirebot(
     const delegations = new Delegations({
       storage,
       agents,
-      sessions,
       conversations,
       transcripts,
       tasks,

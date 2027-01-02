@@ -92,8 +92,11 @@ export class Turns {
     this.#database.run("delete from turns where id = $id", { id });
   }
 
-  public has(key: string): boolean {
-    return this.#database.get("select 1 from turns where key = $key", { key }) !== undefined;
+  /** Whether a person has a turn in a chat, be it one that waits, with whichever agent; a scheduled run's is not theirs. */
+  public has(chat: string, { id }: ProviderReference): boolean {
+    const theirs = `select 1 from turns
+      where chat = $chat and turn ->> '$.owner.id' = $id and turn ->> 'run' is null`;
+    return this.#database.get(theirs, { chat, id }) !== undefined;
   }
 
   /** Put a turn on record ahead of its words' going out: a restart then sends them, and a stop takes them back. */
@@ -114,9 +117,9 @@ export class Turns {
     this.goesOn(this.wait(turn, words));
   }
 
-  /** A turn has ended. One that waits still goes on: a message came before it. */
-  public end(key: string): void {
-    this.#database.run("delete from turns where key = $key and state = 'working'", { key });
+  /** A turn has ended; false when it had before. One that waits still goes on: a message came before it. */
+  public end(key: string): boolean {
+    return this.#database.run("delete from turns where key = $key and state = 'working'", { key });
   }
 
   /** Someone stopped all turns of a chat; false when there were none. */

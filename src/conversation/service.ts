@@ -28,7 +28,7 @@ import { isCommandName } from "../core/commands.js";
 import type { ConversationStore } from "../core/conversation-store.js";
 import type { WirebotSettings } from "../core/settings-store.js";
 import { KeyedSerialQueue, sleep, withTimeout } from "../shared/async.js";
-import { BridgeError } from "../shared/errors.js";
+import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import type { Atomic } from "../storage/database.js";
 import type { VoiceTranscriber } from "../transcription/service.js";
@@ -36,7 +36,7 @@ import { changedInstructions } from "./context.js";
 import { handedHistory } from "./history.js";
 import type { Invocation } from "./invocation.js";
 import { isInlineImage, messageText, promptBlocks, type Said, withTranscripts } from "./prompt.js";
-import type { FinishedReply } from "./reply.js";
+import type { Ending, FinishedReply } from "./reply.js";
 import {
   type Briefed,
   type LiveSession,
@@ -130,6 +130,11 @@ export interface RunAnswer {
   readonly model?: string | undefined;
 }
 
+/** How a turn ended, and when: as its last reply did, or what began it. */
+export type TurnEnd = Ending & Pick<FinishedReply, "at">;
+
+type TurnListener = (session: LiveSession, end: TurnEnd, invocation: Invocation) => void;
+
 /** What became of words told to a scheduled run: whether its session took them, and how the turn they began ended. */
 export interface RunTold {
   readonly taken: boolean;
@@ -142,6 +147,11 @@ export function runStopped(): BridgeError {
 }
 
 const runStoppedCode = "RUN_STOPPED";
+
+/** Work handed over that was stopped on its way there. */
+export function stoppedBefore(): BridgeError {
+  return new BridgeError("The task was stopped before it began.");
+}
 
 /** Whether a run's error is that it was stopped, not that it failed. */
 export function wasStopped(error: unknown): boolean {
@@ -199,6 +209,10 @@ export interface NewChat {
   readonly said: Incoming;
   readonly context: Readonly<Record<string, string>>;
   readonly invocation: Invocation;
+  /** Ends it while it has not begun. */
+  readonly signal: AbortSignal;
+  /** Kept as its first words go out, with its turn. */
+  begun(session: LiveSession): void;
 }
 
 /** A scheduled run's place in its lane, and what a stop of its chat ends it by. */
@@ -264,6 +278,8 @@ export class Conversations {
   /** A restart under way; new messages and scheduled runs wait for it. */
   #restart: Promise<void> | undefined;
   #stopping = false;
+  /** Hears of each turn that ends in a chat's own session, or in a run's: what it writes is kept with its end. */
+  public onTurnEnd: TurnListener | undefined;
 
   public constructor(options: ConversationsOptions) {
     this.#storage = options.storage;
@@ -281,7 +297,9 @@ export class Conversations {
       if (session.busy || !isChats || invocation.run !== undefined) return;
       // Cut short by the shutdown, be it after this reply, it goes on after.
       const isWhole = reply.ended === undefined && !session.cutShort;
-      if (!this.#stopping || isWhole) this.over(session, invocation);
+      if (this.#stopping && !isWhole) return;
+      this.over(session, invocation);
+      this.onTurnEnd?.(session, reply, invocation);
     };
   }
 
@@ -636,45 +654,38 @@ export class Conversations {
 
   /**
    * Start a chat with a message of its own, in a session with the options it
-   * names. Resolves once the agent has taken the message in; the chat goes on
-   * from there as any other does. One that could not begin is forgotten.
+   * names. Resolves once the message is on its way; the chat goes on from there
+   * as any other does.
    */
-  public async begin(work: NewChat): Promise<LiveSession> {
+  public async begin(work: NewChat): Promise<void> {
     this.refuseWhileRestarting();
     const key = work.chat.conversationKey;
     const opening = this.sideWork(key);
-    let session: LiveSession | undefined;
-    const start = async (): Promise<Sent> => {
-      session = await this.#sessions.create(work.agent, { ...work.chat, options: work.options });
-      refuseUntaken(session, work.options);
-      await this.#sessions.title(session, work.title);
-      this.#store.switchTo(key, session.ref);
-      const blocks = await promptBlocks(work.said.text, [], work.context);
-      // Checked with nothing awaited before the prompt: once sent, a stop cancels the session's work.
-      if (opening.signal.aborted) {
-        throw new BridgeError("The task was stopped before it began.");
+    const start = async (): Promise<void> => {
+      const { options, said, invocation } = work;
+      const session = await this.#sessions.create(work.agent, { ...work.chat, options });
+      const kept = (): boolean => {
+        this.#store.switchTo(key, session.ref);
+        work.begun(session);
+        return true;
+      };
+      try {
+        refuseUntaken(session, options);
+        await this.#sessions.title(session, work.title);
+        const blocks = await promptBlocks(said.text, [], work.context);
+        // Checked with nothing awaited before the prompt: once sent, a stop cancels the session's work.
+        if (opening.signal.aborted || work.signal.aborted) throw stoppedBefore();
+        const prompt = { blocks, said, briefed: undefined, kept };
+        const sent = await this.dispatch(session, prompt, invocation);
+        // It has begun: that its agent does not take it in is how it ends.
+        sent.taken.catch(() => undefined);
+      } catch (error) {
+        await this.#sessions.discard(session);
+        throw error;
       }
-      return await this.dispatch(
-        session,
-        { blocks, said: work.said, briefed: undefined },
-        work.invocation,
-      );
     };
     try {
-      const sent = await this.#lanes.run(key, start);
-      if (session === undefined || !(await sent.taken)) {
-        throw new BridgeError("The task was stopped before it began.");
-      }
-      return session;
-    } catch (error) {
-      if (session !== undefined) {
-        this.#storage.transaction(() => {
-          this.#store.forget(key);
-          this.#turns.endIn(key);
-        });
-        await this.#sessions.discard(session);
-      }
-      throw error;
+      await this.#lanes.run(key, start);
     } finally {
       opening.done();
     }
@@ -998,20 +1009,23 @@ export class Conversations {
     const { briefed } = prompt;
     if (briefed !== undefined) session.briefed = briefed;
     /** Nothing of it reached the agent: the next message brings it again, unless it is under way. */
-    const lost = (): void => {
+    const lost = (end: Ending): void => {
       if (briefed !== undefined && session.briefed === briefed) session.briefed = undefined;
       if (session.busy || this.#stopping) return;
-      this.keep(() => this.over(session, invocation));
+      const at = new Date().toISOString();
+      this.keep(() => {
+        if (this.over(session, invocation)) this.onTurnEnd?.(session, { at, ...end }, invocation);
+      });
     };
     const { view, taken } = await session.prompt(prompt.blocks, prompt.said, invocation);
     const told = taken.then(
       (took) => {
-        if (!took) lost();
+        if (!took) lost({ ended: "stopped", failure: undefined });
         else if (briefed !== undefined) this.keep(() => this.told(session, briefed));
         return took;
       },
       (error: unknown) => {
-        lost();
+        lost({ ended: "failed", failure: errorMessage(error) });
         throw error;
       },
     );
@@ -1030,21 +1044,20 @@ export class Conversations {
   /** Keep what is on its way to a session; false when it is not to be sent. */
   private underWay(session: LiveSession, prompt: Prompt, invocation: Invocation): boolean {
     const turn = turnIn(session.origin, session.ref, invocation);
-    if (turn === undefined) return true;
     return this.#storage.transaction(() => {
       if (prompt.kept?.() === false) return false;
+      if (turn === undefined) return true;
       if (prompt.goesOn !== undefined) return this.#turns.goesOn(prompt.goesOn);
       this.#turns.sent(turn, prompt.said.text);
       return true;
     });
   }
 
-  /** A session's turn has ended: nothing of it is left to go on with. */
-  private over(session: LiveSession, invocation: Invocation): void {
+  /** A session's turn has ended: nothing of it is left to go on with. False when it had ended already. */
+  private over({ origin, ref }: LiveSession, invocation: Invocation): boolean {
     const { owner } = invocation;
-    const { origin, ref } = session;
-    if (owner === undefined) return;
-    this.#turns.end(turnKey(owner, origin.conversationKey, ref.agent, invocation));
+    if (owner === undefined) return false;
+    return this.#turns.end(turnKey(owner, origin.conversationKey, ref.agent, invocation));
   }
 
   /** The agent has what it was told with a message. */
