@@ -12,14 +12,11 @@ const longestWaitSeconds = 300;
 const mostTries = 5;
 /** Calls that are not worth the wait. */
 const passing = new Set([
-  // The poll waits by itself.
-  "getUpdates",
   // They show a moment, and mean nothing after it.
   "sendMessageDraft",
   "sendRichMessageDraft",
   "sendChatAction",
   // The bot works without its menus, and must not start late for them.
-  "getMyCommands",
   "setMyCommands",
   "setChatMenuButton",
 ]);
@@ -34,7 +31,7 @@ export function waitingOutRateLimits(logger: Logger): Transformer {
         return response;
       }
       logger.debug("Telegram asked to wait", { method, seconds });
-      await sleep(seconds * 1_000);
+      await sleep(seconds * 1_000, undefined, { signal: signal as AbortSignal | undefined });
     }
   };
 }
