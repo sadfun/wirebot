@@ -1,11 +1,11 @@
 /**
- * Client routing for the web app and Mini App: one route store, browser
- * paths (`/app/<tab>/<detail>`) or Telegram query parameters, and navigation
- * that runs behind the unsaved-changes guard.
+ * Client routing for the web app and Mini App: one route store, its path
+ * (`/app/<tab>/<detail>`; Telegram opens the app at `/miniapp`), and
+ * navigation that runs behind the unsaved-changes guard.
  */
 import type { MouseEvent } from "react";
 import { useSyncExternalStore } from "react";
-import { navigateWithUnsavedGuard, telegramReady } from "./telegram.js";
+import { navigateWithUnsavedGuard } from "./telegram.js";
 
 export type AppTab = "settings" | "skills" | "schedules" | "usage";
 /** Settings pages, in rail order; each is also a deep link (`/app/settings/<page>`). */
@@ -28,41 +28,29 @@ function isTab(value: string | undefined): value is AppTab {
   return (tabs as readonly string[]).includes(value ?? "");
 }
 
-export function parseRoute(location: Location = window.location): Route {
-  let tab: string | undefined;
-  let detail: string | undefined;
-  if (telegramReady) {
-    const params = new URLSearchParams(location.search);
-    tab = params.get("tab") ?? undefined;
-    detail = params.get("detail") ?? undefined;
-  } else {
-    const [, segment, rest] = location.pathname.split("/").filter((part) => part.length > 0);
-    tab = segment;
-    if (rest !== undefined) {
-      try {
-        detail = decodeURIComponent(rest);
-      } catch {
-        detail = undefined;
-      }
-    }
-  }
+function parseRoute(): Route {
+  const [, tab, encoded] = window.location.pathname.split("/").filter((part) => part !== "");
   if (!isTab(tab)) return { tab: "settings" };
-  if (tab === "settings" && !isSettingsPage(detail)) return { tab };
-  return detail === undefined || detail.length === 0 ? { tab } : { tab, detail };
+  const detail = encoded === undefined ? undefined : decoded(encoded);
+  return tab === "settings" && !isSettingsPage(detail) ? { tab } : { tab, detail };
 }
 
-export function routeHref(route: Route): string {
-  if (telegramReady) {
-    const params = new URLSearchParams({ tab: route.tab });
-    if (route.detail !== undefined) params.set("detail", route.detail);
-    return `/miniapp?${params.toString()}${window.location.hash}`;
+function decoded(part: string): string | undefined {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return undefined;
   }
-  const detail = route.detail === undefined ? "" : `/${encodeURIComponent(route.detail)}`;
-  return `/app/${route.tab}${detail}`;
 }
 
-export function routeEquals(left: Route, right: Route): boolean {
-  return left.tab === right.tab && (left.detail ?? "") === (right.detail ?? "");
+function routeHref({ tab, detail }: Route): string {
+  const path = detail === undefined ? tab : `${tab}/${encodeURIComponent(detail)}`;
+  // Telegram's launch data stays in the address, so that a reload finds it again.
+  return `/app/${path}${window.location.hash}`;
+}
+
+function routeEquals(left: Route, right: Route): boolean {
+  return left.tab === right.tab && left.detail === right.detail;
 }
 
 let current: Route = parseRoute();
