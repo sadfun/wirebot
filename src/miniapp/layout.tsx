@@ -154,6 +154,7 @@ export function ContentHeader({ crumbs, children }: ContentHeaderProps): ReactEl
     <header className="spread contentHeader">
       <div className="crumbs">
         {crumbs.map((crumb, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: breadcrumbs are positional.
           <span key={index} className="crumb">
             {index > 0 ? (
               <span className="crumb-separator" aria-hidden="true">

@@ -55,7 +55,7 @@ export function AccessPage(): ReactElement {
     error,
     run: change,
   } = useAction(async (make: Make) => setView(await make()), { quiet: true });
-  // Once, when the page opens.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: loaded once, when the page opens.
   useEffect(() => void change(() => call("access")), []);
   if (view === undefined) {
     return (

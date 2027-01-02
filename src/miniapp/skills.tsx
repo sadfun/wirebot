@@ -198,6 +198,7 @@ function useDirectories(skill: string): {
       })
       .catch((error: unknown) => keep({ error }));
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: opened once, as the caller appears.
   useEffect(() => open(""), []);
   return { directories, open };
 }

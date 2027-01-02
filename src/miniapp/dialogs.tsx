@@ -26,6 +26,7 @@ import { Button } from "./ui.js";
  */
 function useModalChrome(onClose: (() => void) | undefined): void {
   const close = useLayer(onClose);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the first `close` calls the `onClose` of now too.
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";

@@ -39,6 +39,7 @@ export function useAsync<Value>(
     return () => {
       active = false;
     };
+    // biome-ignore lint/correctness/useExhaustiveDependencies: the caller owns the dependency list.
   }, deps);
   return state;
 }
