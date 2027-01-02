@@ -48,7 +48,7 @@ export interface AutomationDefinition {
   readonly deferralReason: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
-  /** Counts the changes people and agents made; its runs change nothing they wrote. */
+  /** Counts the changes to what people and agents wrote in it. To pause or resume it is none, nor is a run. */
   readonly revision: number;
 }
 

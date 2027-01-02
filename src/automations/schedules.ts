@@ -203,6 +203,8 @@ function changed(
   changes: ScheduleChanges,
   now: Date,
 ): AutomationDefinition {
+  const { status: _, ...content } = changes;
+  const isRewritten = Object.values(content).some((value) => value !== undefined);
   const schedule = requestedSchedule(changes, current.schedule, now);
   const moved = JSON.stringify(schedule) !== JSON.stringify(current.schedule);
   // A one-off given a time is meant to run then, also one that ran and failed.
@@ -218,7 +220,7 @@ function changed(
     schedule,
     status,
     updatedAt: now.toISOString(),
-    revision: current.revision + 1,
+    revision: current.revision + (isRewritten ? 1 : 0),
   };
   // Neither moved nor paused nor resumed, it stays due when it was, a run that waits included.
   if (!moved && status === current.status) return next;
