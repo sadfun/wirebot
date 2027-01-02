@@ -12,7 +12,6 @@ if (loginToken !== null)
 const element = document.getElementById("root");
 if (element === null) throw new Error("Wirebot root element is missing");
 const root = createRoot(element);
-element.className = `appRoot ${webApp ? "telegramApp" : "browserApp"}`;
 
 // Light or dark follows Telegram's theme, or the system's; the colors are Wirebot's own.
 const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
@@ -37,8 +36,8 @@ if (webApp !== undefined) {
 if (webApp === undefined && window.visualViewport !== null) {
   const viewport = window.visualViewport;
   const resize = (): void => {
-    element.style.setProperty("--browser-viewport-height", `${viewport.height}px`);
-    element.style.setProperty("--browser-viewport-top", `${viewport.offsetTop}px`);
+    element.style.setProperty("--sight-height", `${viewport.height}px`);
+    element.style.setProperty("--sight-top", `${viewport.offsetTop}px`);
   };
   resize();
   viewport.addEventListener("resize", resize);
@@ -46,11 +45,9 @@ if (webApp === undefined && window.visualViewport !== null) {
 }
 
 const showApp = (provider: string): void => {
-  element.classList.add("authenticatedApp");
   root.render(<SettingsApp provider={provider} onSignOut={signOut} />);
 };
 const showSignIn = (error?: string): void => {
-  element.classList.remove("authenticatedApp");
   root.render(<SignIn error={error} />);
 };
 

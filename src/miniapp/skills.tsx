@@ -517,7 +517,7 @@ interface LoadedProps<Value> {
 /** What a page waits for, once it is here. */
 function Loaded<Value>({ state, failed, children }: LoadedProps<Value>): ReactNode {
   if (state?.error !== undefined) {
-    return <Banner header={failed} subheader={messageOf(state.error)} />;
+    return <Banner header={failed} reason={messageOf(state.error)} />;
   }
   if (state?.value !== undefined) return children(state.value);
   return (
@@ -535,7 +535,7 @@ function Instructions({ document }: { readonly document: AsyncState<SkillFile> }
         encoding === "utf8" ? (
           renderMarkdown(content, true)
         ) : (
-          <Banner header={failed} subheader="SKILL.md is not a readable text file." />
+          <Banner header={failed} reason="SKILL.md is not a readable text file." />
         )
       }
     </Loaded>

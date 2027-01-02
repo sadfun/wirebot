@@ -160,7 +160,6 @@
 }
 
 html {
-  min-height: 100%;
   background: var(--bg);
   overscroll-behavior-y: none;
   tab-size: 4;
@@ -169,8 +168,6 @@ html {
 }
 
 body {
-  min-width: 0;
-  min-height: 100dvh;
   overflow-x: hidden;
   background: var(--bg);
   color: var(--text);
@@ -263,9 +260,7 @@ fieldset {
   background: var(--accent-soft);
 }
 
-#root,
-.appRoot {
-  min-width: 0;
+#root {
   min-height: 100dvh;
 }
 
@@ -355,7 +350,6 @@ code {
 
 .screen {
   display: flex;
-  min-width: 0;
   min-height: 100dvh;
   flex-direction: column;
 }
@@ -439,9 +433,7 @@ code {
   margin: 14px 0 0 max(10px, env(safe-area-inset-left));
   padding: 4px 8px 4px 2px;
   border-radius: 10px;
-  font-size: 16px;
   font-weight: 500;
-  color: var(--accent-text);
 }
 
 .backLink svg {
@@ -536,7 +528,6 @@ code {
 
 .appFooter-logo {
   height: 18px;
-  color: var(--text-3);
 }
 
 .loadingState {
@@ -699,7 +690,6 @@ code {
 }
 
 .btn-secondary {
-  color: var(--text);
   background: var(--fill);
 }
 
@@ -755,7 +745,6 @@ code {
 .tile svg {
   width: 17px;
   height: 17px;
-  stroke-width: 2;
 }
 
 .avatar {
@@ -823,11 +812,6 @@ img.avatar {
   background: var(--accent-soft);
 }
 
-.badge-success {
-  color: var(--success);
-  background: var(--success-soft);
-}
-
 .badge-warning {
   color: var(--warning);
   background: var(--warning-soft);
@@ -866,16 +850,6 @@ img.avatar {
 .statusPill-warning {
   color: var(--warning);
   background: var(--warning-soft);
-}
-
-.statusPill-danger {
-  color: var(--danger);
-  background: var(--danger-soft);
-}
-
-.statusPill-neutral {
-  color: var(--text-2);
-  background: var(--fill);
 }
 
 .commandChip {
@@ -933,7 +907,6 @@ img.avatar {
   position: relative;
   display: flex;
   width: 100%;
-  min-width: 0;
   min-height: 54px;
   align-items: center;
   gap: 12px;
@@ -998,7 +971,6 @@ img.avatar {
   min-width: 0;
   align-items: center;
   gap: 8px;
-  font-size: 16px;
   font-weight: 500;
   line-height: 1.3;
   overflow-wrap: anywhere;
@@ -1006,14 +978,13 @@ img.avatar {
 
 .row-detail {
   font-size: 13.5px;
-  line-height: 1.4;
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
 
 .row-meta {
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 5px;
   margin-top: 1px;
   font-size: 12.5px;
@@ -1025,6 +996,7 @@ img.avatar {
   width: 13px;
   height: 13px;
   flex-shrink: 0;
+  margin-top: 0.15em;
 }
 
 .row-value {
@@ -1063,11 +1035,7 @@ img.avatar {
   color: var(--text-2);
 }
 
-.row-danger .row-label {
-  color: var(--danger);
-}
-
-.row-toggle .row-copy {
+label.row-copy {
   cursor: pointer;
 }
 
@@ -1088,20 +1056,7 @@ img.avatar {
   text-overflow: ellipsis;
 }
 
-.row-schedule {
-  align-items: center;
-}
-
-.row-schedule .row-meta {
-  align-items: flex-start;
-  line-height: 1.4;
-}
-
-.row-schedule .row-meta svg {
-  margin-top: 0.15em;
-}
-
-.row-schedule .row-reason {
+.row-reason {
   color: var(--warning);
 }
 
@@ -1112,10 +1067,6 @@ img.avatar {
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-}
-
-.row-paused .row-label {
-  color: var(--text-2);
 }
 
 /* ---------------------------------------------------------------------------
@@ -1143,7 +1094,6 @@ img.avatar {
 }
 
 .switch-thumb {
-  display: block;
   width: 27px;
   height: 27px;
   border-radius: 999px;
@@ -1236,7 +1186,6 @@ img.avatar {
   background: var(--surface);
   font-size: 14.5px;
   font-weight: 550;
-  color: var(--text);
   transition:
     background-color 0.15s var(--ease),
     border-color 0.15s var(--ease),
@@ -1268,7 +1217,6 @@ img.avatar {
   padding: 0 4px;
   font-size: 14px;
   font-weight: 600;
-  color: var(--text);
 }
 
 .field-hint {
@@ -1302,9 +1250,6 @@ img.avatar {
   border: 1px solid var(--line-strong);
   border-radius: 13px;
   background: var(--surface);
-  font-size: 16px;
-  line-height: 1.4;
-  color: var(--text);
   transition:
     border-color 0.15s var(--ease),
     box-shadow 0.15s var(--ease);
@@ -1401,8 +1346,6 @@ input:is([type="date"], [type="time"]) {
   border: 1px solid transparent;
   border-radius: 13px;
   background: var(--fill);
-  font-size: 16px;
-  color: var(--text);
   transition:
     border-color 0.15s var(--ease),
     background-color 0.15s var(--ease),
@@ -1477,7 +1420,6 @@ input:is([type="date"], [type="time"]) {
 .callout-accent {
   flex-direction: row;
   align-items: flex-start;
-  gap: 10px;
   border-color: transparent;
   background: var(--accent-soft);
   color: var(--text);
@@ -1499,7 +1441,6 @@ input:is([type="date"], [type="time"]) {
   border-radius: 13px;
   font-size: 14px;
   line-height: 1.45;
-  color: var(--text);
   animation: fadeIn 0.2s var(--ease);
 }
 
@@ -1564,10 +1505,6 @@ input:is([type="date"], [type="time"]) {
   line-height: 1.45;
   color: var(--text-2);
   overflow-wrap: anywhere;
-}
-
-.banner-actions {
-  margin-top: 12px;
 }
 
 .placeholder {
@@ -1659,7 +1596,6 @@ input:is([type="date"], [type="time"]) {
 .agentCard {
   position: relative;
   display: flex;
-  min-width: 0;
   align-items: center;
   gap: 12px;
   padding: 14px;
@@ -1667,7 +1603,6 @@ input:is([type="date"], [type="time"]) {
   border-radius: 18px;
   background: var(--surface);
   box-shadow: var(--shadow-card);
-  color: var(--text);
   text-align: left;
   transition:
     border-color 0.15s var(--ease),
@@ -1729,7 +1664,6 @@ input:is([type="date"], [type="time"]) {
 
 .disclosure {
   display: flex;
-  width: 100%;
   align-items: center;
   gap: 12px;
   padding: 14px 16px;
@@ -1737,13 +1671,11 @@ input:is([type="date"], [type="time"]) {
   border-radius: 18px;
   background: var(--surface);
   box-shadow: var(--shadow-card);
-  color: var(--text);
   text-align: left;
 }
 
 .disclosure-copy {
   display: flex;
-  min-width: 0;
   flex: 1;
   flex-direction: column;
   gap: 2px;
@@ -1807,7 +1739,6 @@ input:is([type="date"], [type="time"]) {
 .finder-kind {
   padding: 12px 16px 4px;
   font-size: 12.5px;
-  line-height: 1.4;
   color: var(--text-2);
 }
 
@@ -1847,8 +1778,6 @@ input:is([type="date"], [type="time"]) {
   gap: 12px;
   padding: 0 14px;
   border-radius: 13px;
-  font-size: 16px;
-  color: var(--text);
   text-align: left;
   transition: background-color 0.12s var(--ease);
 }
@@ -1870,7 +1799,6 @@ input:is([type="date"], [type="time"]) {
 }
 
 .option-label {
-  min-width: 0;
   overflow-wrap: anywhere;
 }
 
@@ -2112,10 +2040,8 @@ input:is([type="date"], [type="time"]) {
 }
 
 .prose {
-  min-width: 0;
   font-size: 15px;
   line-height: 1.65;
-  color: var(--text);
   overflow-wrap: anywhere;
 }
 
@@ -2143,10 +2069,6 @@ input:is([type="date"], [type="time"]) {
 
 .prose h3 {
   font-size: 16px;
-}
-
-.prose h4 {
-  font-size: 15px;
 }
 
 .prose p,
@@ -2212,7 +2134,6 @@ input:is([type="date"], [type="time"]) {
 
 .prose table {
   display: block;
-  width: 100%;
   overflow-x: auto;
   border-collapse: collapse;
   font-size: 14px;
@@ -2268,10 +2189,18 @@ input:is([type="date"], [type="time"]) {
  * Overlays: the confirm dialog, sheets, the full-screen text editor
  * ------------------------------------------------------------------------- */
 
-.modalBackdrop {
+/* Safari's keyboard covers the page without making it smaller, so client.tsx tells what is in sight. */
+.modalBackdrop,
+.editor {
   position: fixed;
+  top: var(--sight-top, 0);
+  right: 0;
+  left: 0;
+  height: var(--sight-height, 100%);
+}
+
+.modalBackdrop {
   z-index: 100;
-  inset: 0;
   display: grid;
   place-items: center;
   padding: 20px;
@@ -2283,7 +2212,6 @@ input:is([type="date"], [type="time"]) {
 
 .modal {
   width: min(100%, 400px);
-  min-width: 0;
   max-height: 100%;
   overflow: auto;
   padding: 22px 22px 18px;
@@ -2351,7 +2279,6 @@ input:is([type="date"], [type="time"]) {
 
 .sheet {
   display: flex;
-  width: 100%;
   min-width: 0;
   max-height: 88dvh;
   flex-direction: column;
@@ -2396,7 +2323,6 @@ input:is([type="date"], [type="time"]) {
 
 .sheet-description {
   font-size: 13.5px;
-  line-height: 1.4;
 }
 
 .sheet-close {
@@ -2469,14 +2395,9 @@ input:is([type="date"], [type="time"]) {
 }
 
 .editor {
-  position: fixed;
   z-index: 200;
-  inset: 0;
   display: grid;
-  min-width: 0;
-  min-height: 100dvh;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  color: var(--text);
   background: var(--bg);
   animation: fadeIn 0.15s var(--ease);
 }
@@ -2527,7 +2448,6 @@ input:is([type="date"], [type="time"]) {
   outline: none;
   font-size: 16px;
   line-height: 1.6;
-  color: var(--text);
   resize: none;
 }
 
@@ -2575,15 +2495,6 @@ input:is([type="date"], [type="time"]) {
   }
 }
 
-/* Safari's keyboard changes the visual viewport without resizing the layout viewport. */
-.browserApp .editor,
-.browserApp .modalBackdrop {
-  top: var(--browser-viewport-top, 0px);
-  bottom: auto;
-  height: var(--browser-viewport-height, 100dvh);
-  min-height: 0;
-}
-
 /* ---------------------------------------------------------------------------
  * Sign-in
  * ------------------------------------------------------------------------- */
@@ -2608,7 +2519,6 @@ input:is([type="date"], [type="time"]) {
 .signIn-logo {
   height: 26px;
   margin-bottom: 28px;
-  color: var(--text);
 }
 
 .signIn h1 {
@@ -2696,7 +2606,6 @@ input:is([type="date"], [type="time"]) {
 
 .rail {
   display: flex;
-  min-width: 0;
   flex-direction: column;
   gap: 18px;
   padding: 20px 12px 14px;
@@ -2711,7 +2620,6 @@ input:is([type="date"], [type="time"]) {
 
 .rail-logo {
   height: 22px;
-  color: var(--text);
 }
 
 .rail-nav {
@@ -2727,7 +2635,6 @@ input:is([type="date"], [type="time"]) {
   gap: 10px;
   padding: 0 10px;
   border-radius: 10px;
-  font-size: 14px;
   font-weight: 550;
   color: var(--text-2);
   transition:
@@ -2780,7 +2687,6 @@ input:is([type="date"], [type="time"]) {
 .rail-page {
   display: flex;
   height: 32px;
-  min-width: 0;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -2807,7 +2713,6 @@ input:is([type="date"], [type="time"]) {
 }
 
 .rail-pageValue {
-  min-width: 0;
   font-size: 12.5px;
   font-weight: 400;
   color: var(--text-3);
@@ -2855,7 +2760,6 @@ input:is([type="date"], [type="time"]) {
 
 .deskContent {
   display: flex;
-  min-width: 0;
   flex-direction: column;
   overflow: hidden;
 }
@@ -2867,7 +2771,6 @@ input:is([type="date"], [type="time"]) {
 .contentHeader {
   display: flex;
   min-height: 60px;
-  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -2879,7 +2782,6 @@ input:is([type="date"], [type="time"]) {
   display: flex;
   min-width: 0;
   align-items: center;
-  font-size: 14px;
   color: var(--text-2);
 }
 
@@ -2917,7 +2819,6 @@ input:is([type="date"], [type="time"]) {
 }
 
 .paneBody {
-  min-height: 0;
   flex: 1;
   padding: 30px 32px 56px;
   overflow: auto;
@@ -2949,7 +2850,6 @@ input:is([type="date"], [type="time"]) {
 
 .listCol {
   display: flex;
-  min-width: 0;
   min-height: 0;
   flex-direction: column;
   border-right: 1px solid var(--line);
@@ -2958,7 +2858,6 @@ input:is([type="date"], [type="time"]) {
 .listCol-header {
   display: flex;
   min-height: 60px;
-  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -2972,7 +2871,6 @@ input:is([type="date"], [type="time"]) {
 
 .listCol-header .search-input {
   height: 38px;
-  font-size: 14px;
 }
 
 .listCol-summary {
@@ -2983,7 +2881,6 @@ input:is([type="date"], [type="time"]) {
 
 .listCol-body {
   display: flex;
-  min-height: 0;
   flex: 1;
   flex-direction: column;
   gap: 2px;
@@ -2997,7 +2894,6 @@ input:is([type="date"], [type="time"]) {
 }
 
 .listCol-footer {
-  flex-shrink: 0;
   padding: 14px 18px 16px;
   border-top: 1px solid var(--line);
   font-size: 12.5px;
@@ -3052,7 +2948,6 @@ input:is([type="date"], [type="time"]) {
 
 .pane {
   display: flex;
-  min-width: 0;
   min-height: 0;
   flex-direction: column;
 }
@@ -3065,7 +2960,6 @@ input:is([type="date"], [type="time"]) {
 }
 
 .skillDesk-main {
-  min-width: 0;
   padding: 30px 36px 48px;
   overflow: auto;
 }
@@ -3095,7 +2989,6 @@ input:is([type="date"], [type="time"]) {
 }
 
 .tree {
-  min-width: 0;
   padding: 20px 10px;
   overflow: auto;
   border-left: 1px solid var(--line);
@@ -3115,13 +3008,11 @@ input:is([type="date"], [type="time"]) {
   display: flex;
   width: 100%;
   height: 30px;
-  min-width: 0;
   align-items: center;
   gap: 6px;
   padding-right: 8px;
   border-radius: 8px;
   font-size: 13px;
-  color: var(--text);
   text-align: left;
 }
 
@@ -3169,7 +3060,6 @@ input:is([type="date"], [type="time"]) {
 }
 
 .tree-name {
-  min-width: 0;
   flex: 1;
   white-space: nowrap;
   overflow: hidden;

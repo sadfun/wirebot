@@ -222,7 +222,7 @@ function ScheduleRow({ schedule, selected, busy, onToggle }: ScheduleRowProps): 
   const active = schedule.status === "active";
   return (
     <div
-      className={cn("row row-schedule row-withIcon", !active && "row-paused")}
+      className={cn("row row-withIcon", !active && "row-muted")}
       aria-current={selected ? "page" : undefined}
     >
       <span className="row-before">

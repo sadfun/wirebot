@@ -166,7 +166,7 @@ interface RowContent {
   readonly before?: ReactNode | undefined;
   readonly after?: ReactNode | undefined;
   readonly chevron?: boolean | undefined;
-  readonly tone?: "default" | "primary" | "muted" | "danger" | undefined;
+  readonly tone?: "primary" | "muted" | undefined;
   readonly className?: string | undefined;
 }
 
@@ -259,7 +259,7 @@ interface ToggleRowProps {
 /** A list row whose action is a switch; the label is the switch's label. */
 export function ToggleRow(props: ToggleRowProps): ReactElement {
   return (
-    <div className={cn("row row-toggle", props.before !== undefined && "row-withIcon")}>
+    <div className={cn("row", props.before !== undefined && "row-withIcon")}>
       {props.before === undefined ? undefined : <span className="row-before">{props.before}</span>}
       <label className="row-copy" htmlFor={props.id}>
         <span className="row-label">{props.label}</span>
@@ -282,7 +282,7 @@ export function Badge({
   tone,
   children,
 }: {
-  readonly tone?: "neutral" | "accent" | "success" | "warning" | "danger";
+  readonly tone?: "neutral" | "accent" | "warning" | "danger";
   readonly children: ReactNode;
 }): ReactElement {
   return <span className={cn("badge", `badge-${tone ?? "neutral"}`)}>{children}</span>;
@@ -293,7 +293,7 @@ export function StatusPill({
   tone,
   children,
 }: {
-  readonly tone: "success" | "warning" | "danger" | "neutral";
+  readonly tone: "success" | "warning";
   readonly children: ReactNode;
 }): ReactElement {
   return (
@@ -503,25 +503,19 @@ export function Failure({ error }: { readonly error: unknown }): ReactElement | 
   return error === undefined ? undefined : <Notice tone="error">{messageOf(error)}</Notice>;
 }
 
-interface BannerProps extends HTMLAttributes<HTMLDivElement> {
-  readonly header: ReactNode;
-  readonly subheader?: ReactNode;
+interface BannerProps {
+  readonly header: string;
+  readonly reason: string;
 }
 
-export function Banner({
-  header,
-  subheader,
-  className,
-  children,
-  ...props
-}: BannerProps): ReactElement {
+/** What could not be shown, in its place, and why. */
+export function Banner({ header, reason }: BannerProps): ReactElement {
   return (
-    <div className={cn("banner", className)} role="alert" {...props}>
+    <div className="banner" role="alert">
       <CircleAlert className="banner-icon" aria-hidden="true" />
       <div className="banner-copy">
         <div className="banner-header">{header}</div>
-        {subheader === undefined ? undefined : <div className="banner-body">{subheader}</div>}
-        {children === undefined ? undefined : <div className="banner-actions">{children}</div>}
+        <div className="banner-body">{reason}</div>
       </div>
     </div>
   );
