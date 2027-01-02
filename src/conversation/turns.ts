@@ -122,6 +122,13 @@ export class Turns {
     return this.#database.get(theirs, { chat, id }) !== undefined;
   }
 
+  /** Whether a chat has a turn or a message on record, but for those of its scheduled runs apart. */
+  public hasAny(chat: string): boolean {
+    const any = `select 1 from turns
+      where chat = $chat and coalesce(turn ->> '$.run.apart', 0) = 0`;
+    return this.#database.get(any, { chat }) !== undefined;
+  }
+
   /** Put a turn on record ahead of its words' going out: a restart then sends them, and a stop takes them back. */
   public wait(turn: NewTurn, ...words: readonly string[]): WaitingTurn {
     const waiting: Turn = { ...turn, words, restarts: 0 };

@@ -619,7 +619,9 @@ export class Conversations {
     if (this.#stopping || this.#restart !== undefined) return "The providers are restarting.";
     if (apart) return undefined;
     const sessions = this.#sessions.of(conversationKey);
-    if (this.#lanes.isBusy(conversationKey) || sessions.some(({ busy }) => busy)) {
+    const isAtWork = this.#lanes.isBusy(conversationKey) || sessions.some(({ busy }) => busy);
+    // After a restart, what it was at is on record before it goes on.
+    if (isAtWork || this.#turns.hasAny(conversationKey)) {
       return "The conversation is busy.";
     }
     const last = this.#transcripts.lastAt(conversationKey);
