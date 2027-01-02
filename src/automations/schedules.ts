@@ -13,7 +13,7 @@ import { BridgeError } from "../shared/errors.js";
 import { inOrder } from "./listing.js";
 import type { ScheduleChanges, ScheduleInput, ScheduleTimes } from "./operations.js";
 import { nextRun } from "./recurrence.js";
-import type { AutomationStore } from "./store.js";
+import { type AutomationStore, isDue } from "./store.js";
 import type { AutomationDefinition, AutomationSchedule } from "./types.js";
 import { momentWords, scheduleWords } from "./words.js";
 
@@ -117,7 +117,6 @@ export class Schedules {
       reasoningEffort: input.reasoning_effort ?? null,
       nextRunAt: requiredNextRun(schedule, now),
       lastRunAt: null,
-      deferredUntil: null,
       deferralReason: null,
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),
@@ -167,6 +166,7 @@ export class Schedules {
 
   private described(automation: AutomationDefinition): ManagedSchedule {
     const { schedule, conversation } = automation;
+    const running = this.#store.isRunning(automation.id);
     const title = this.#chats.titleOf(conversation.id);
     return {
       id: automation.id,
@@ -174,8 +174,8 @@ export class Schedules {
       name: automation.name,
       prompt: automation.prompt,
       status: automation.status,
-      running: this.#store.isRunning(automation.id),
-      reason: automation.deferralReason,
+      running,
+      reason: automation.deferralReason ?? (running ? null : this.waitsFor(automation)),
       when: scheduleWords(schedule),
       ...(schedule.type === "once"
         ? { run_at: schedule.runAt }
@@ -190,6 +190,13 @@ export class Schedules {
       updated_at: automation.updatedAt,
       revision: automation.revision,
     };
+  }
+
+  /** What a run that is due waits for; null while none has to. */
+  private waitsFor(automation: AutomationDefinition): string | null {
+    if (!isDue(automation, new Date())) return null;
+    const { conversation, threadId } = automation;
+    return this.#conversations.holdsUpRun(conversation.id, threadId === null) ?? null;
   }
 }
 
@@ -222,7 +229,6 @@ function changed(
   return {
     ...next,
     nextRunAt: status === "active" ? nextRunAt : null,
-    deferredUntil: null,
     deferralReason: null,
   };
 }

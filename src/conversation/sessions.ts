@@ -124,11 +124,6 @@ export class Sessions {
   readonly #closing = new Map<string, Promise<void>>();
   /** Sessions closed before any message reached them: their agents have nothing to resume. */
   readonly #unused = new Set<string>();
-  /**
-   * Since when each chat's sessions let go were quiet: a chat stays as used as
-   * they were. Kept as long as a quiet session is: past that the chat is quiet anyway.
-   */
-  readonly #letGo = new Map<string, number>();
   readonly #replyKeepers: ReplyListener[] = [];
   readonly #replyListeners: ReplyListener[] = [];
 
@@ -172,16 +167,6 @@ export class Sessions {
   public async ready(session: LiveSession): Promise<boolean> {
     await session.opened().catch(() => undefined);
     return this.#live.get(sessionKey(session.ref))?.session === session;
-  }
-
-  /** How long the chat has had nothing sent and nothing running in any session; zero while it works. */
-  public quietFor(conversationKey: string): number {
-    const now = Date.now();
-    const letGo = this.#letGo.get(conversationKey);
-    return Math.min(
-      letGo === undefined ? Number.POSITIVE_INFINITY : now - letGo,
-      ...this.of(conversationKey).map((session) => session.quietFor),
-    );
   }
 
   public async create(agentId: string, request: OpenRequest): Promise<LiveSession> {
@@ -594,20 +579,10 @@ export class Sessions {
     const { session } = entry;
     if (!this.kept(entry)) return false;
     this.#live.delete(sessionKey(session.ref));
-    this.noteQuiet(session);
     this.#options.tools.revoke(entry.token);
     entry.unlisten();
     clearTimeout(entry.quiet);
     return true;
-  }
-
-  private noteQuiet(session: LiveSession): void {
-    const now = Date.now();
-    const key = session.origin.conversationKey;
-    this.#letGo.set(key, Math.max(this.#letGo.get(key) ?? 0, now - session.quietFor));
-    for (const [chat, since] of this.#letGo) {
-      if (now - since >= quietCloseMs) this.#letGo.delete(chat);
-    }
   }
 
   /**

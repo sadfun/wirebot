@@ -201,9 +201,10 @@ export interface NewChat {
   readonly invocation: Invocation;
 }
 
-export type BackgroundLease =
-  | { readonly acquired: true; readonly release: () => void; readonly signal: AbortSignal }
-  | { readonly acquired: false; readonly reason: string; readonly retryAt: Date };
+/** A scheduled run's place in its lane, and what a stop of its chat ends it by. */
+export interface RunLease extends Lease {
+  readonly signal: AbortSignal;
+}
 
 export interface ModelChoice {
   readonly agent: string;
@@ -233,7 +234,7 @@ export interface ConversationsOptions {
   readonly logger: Logger;
 }
 
-/** A scheduled run waits this long after the user last wrote in its chat. */
+/** A heartbeat waits this long after the last words in its chat. */
 const quietPeriodMs = 30_000;
 /** How long a chat that starts over waits for the word of the work it stopped, to leave it behind too. */
 const stoppingMs = 10_000;
@@ -559,36 +560,34 @@ export class Conversations {
   }
 
   /**
-   * Whether a scheduled run may start now. One that revisits a session of the
-   * chat's (a heartbeat) waits until the chat has had nothing sent and nothing
-   * running for a while, so as not to step on the user, and holds the chat's
-   * lane while it runs. One in a session of its own (a cron run) holds
-   * `ownLane` instead, and the chat goes on meanwhile. A restart waits for
-   * either, as for any lane.
+   * Why a scheduled run of the chat's has to wait; undefined when it may start.
+   * One that revisits a session of the chat's (a heartbeat) waits until the chat
+   * has had nothing said and nothing running for a while, so as not to step on
+   * the user. One `apart`, in a session of its own (a cron run), does not.
    */
-  public tryAcquireBackground(conversationKey: string, ownLane?: string): BackgroundLease {
-    const now = Date.now();
-    if (this.#stopping || this.#restart !== undefined) {
-      const retryAt = new Date(now + quietPeriodMs);
-      return { acquired: false, reason: "The providers are restarting.", retryAt };
+  public holdsUpRun(conversationKey: string, apart: boolean): string | undefined {
+    if (this.#stopping || this.#restart !== undefined) return "The providers are restarting.";
+    if (apart) return undefined;
+    const sessions = this.#sessions.of(conversationKey);
+    if (this.#lanes.isBusy(conversationKey) || sessions.some(({ busy }) => busy)) {
+      return "The conversation is busy.";
     }
-    // A heartbeat continues one of the chat's sessions, so it takes the chat's lane once the
-    // chat is quiet. A cron run's lane is its own, and the engine runs a schedule once at a time.
-    const quietFor =
-      ownLane === undefined ? this.#sessions.quietFor(conversationKey) : Number.POSITIVE_INFINITY;
-    const lease =
-      quietFor < quietPeriodMs ? undefined : this.#lanes.tryAcquire(ownLane ?? conversationKey);
-    if (lease === undefined) {
-      return {
-        acquired: false,
-        reason:
-          quietFor === 0 ? "The conversation is busy." : "The conversation was used recently.",
-        retryAt: new Date(now + quietPeriodMs - Math.min(quietFor, quietPeriodMs - 1_000)),
-      };
-    }
+    const last = this.#transcripts.lastAt(conversationKey);
+    const isQuiet = last === undefined || Date.now() - Date.parse(last) >= quietPeriodMs;
+    return isQuiet ? undefined : "The conversation was used recently.";
+  }
+
+  /**
+   * Take the lane of a scheduled run that may start, to the end of the run: the
+   * chat's, or `ownLane` for one apart, beside which the chat goes on. A restart
+   * waits for either, as for any lane. Undefined while the run has to wait.
+   */
+  public takeForRun(conversationKey: string, ownLane?: string): RunLease | undefined {
+    if (this.holdsUpRun(conversationKey, ownLane !== undefined) !== undefined) return undefined;
+    const lease = this.#lanes.tryAcquire(ownLane ?? conversationKey);
+    if (lease === undefined) return undefined;
     const work = this.sideWork(conversationKey);
     return {
-      acquired: true,
       signal: work.signal,
       release: () => {
         work.done();

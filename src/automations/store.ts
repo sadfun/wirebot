@@ -104,7 +104,6 @@ export class AutomationStore {
       ...automation,
       nextRunAt,
       lastRunAt: run.startedAt,
-      deferredUntil: null,
       deferralReason: storedReason(reason),
     };
     this.#database.transaction(() => {
@@ -121,22 +120,12 @@ export class AutomationStore {
     return claimed;
   }
 
-  /** Let a due run wait. */
-  public deferDue(automation: DueAutomation, until: Date, reason: string): void {
-    this.keep({
-      ...automation,
-      deferredUntil: until.toISOString(),
-      deferralReason: storedReason(reason),
-    });
-  }
-
   /** Stop a schedule whose run may not start. */
   public pause(automation: AutomationDefinition, reason: string): void {
     this.keep({
       ...automation,
       status: "paused",
       nextRunAt: null,
-      deferredUntil: null,
       deferralReason: storedReason(reason),
     });
   }
@@ -225,11 +214,9 @@ export class AutomationStore {
   }
 }
 
-function isDue(automation: AutomationDefinition, at: Date): automation is DueAutomation {
-  const { status, nextRunAt, deferredUntil } = automation;
-  const isPast = (instant: string): boolean => Date.parse(instant) <= at.getTime();
-  if (status !== "active" || nextRunAt === null || !isPast(nextRunAt)) return false;
-  return deferredUntil === null || isPast(deferredUntil);
+export function isDue(automation: AutomationDefinition, at: Date): automation is DueAutomation {
+  const { status, nextRunAt } = automation;
+  return status === "active" && nextRunAt !== null && Date.parse(nextRunAt) <= at.getTime();
 }
 
 /** Whether a schedule has the times that a run's claim left it with: nobody changed it since, or it has none. */

@@ -4,7 +4,12 @@
  * answer, or its failure, in the schedule's chat.
  */
 import { join } from "node:path";
-import { type Conversations, type RunAnswer, runStopped } from "../conversation/service.js";
+import {
+  type Conversations,
+  type RunAnswer,
+  type RunLease,
+  runStopped,
+} from "../conversation/service.js";
 import { parseSessionKey, sessionKey } from "../conversation/session.js";
 import { goOnText, restartLimit, type Turns, type WaitingTurn } from "../conversation/turns.js";
 import type { ProviderReference } from "../core/channel.js";
@@ -150,12 +155,8 @@ export class ScheduledRunsEngine {
       return;
     }
     const lane = this.lease(automation);
-    // As many work as may at once: it stays due.
+    // It stays due.
     if (lane === undefined) return;
-    if (!lane.acquired) {
-      this.#store.deferDue(automation, lane.retryAt, lane.reason);
-      return;
-    }
     try {
       const run: AutomationRun = {
         id: crypto.randomUUID(),
@@ -196,7 +197,7 @@ export class ScheduledRunsEngine {
     }
     // What a task it handed over found waits for the same lane.
     const lane = this.lease(automation, turn.run && sessionKey(turn.run));
-    if (lane?.acquired !== true) return;
+    if (lane === undefined) return;
     this.#cutShort = this.#cutShort.filter((other) => other !== one);
     try {
       await this.work(automation, run, lane.signal, turn);
@@ -208,21 +209,21 @@ export class ScheduledRunsEngine {
   /**
    * A heartbeat continues one of the chat's sessions, so it starts once the
    * chat is quiet; a cron run has a session and a lane of its own. Undefined
-   * while as many work as may at once.
+   * while it has to wait, or as many work as may at once.
    */
   private lease(
     automation: AutomationDefinition,
     ownLane = `schedule:${automation.id}`,
-  ): ReturnType<Conversations["tryAcquireBackground"]> | undefined {
+  ): RunLease | undefined {
     if (this.#working >= maximumAtOnce) return undefined;
-    const lease = this.#conversations.tryAcquireBackground(
+    const lease = this.#conversations.takeForRun(
       automation.conversation.id,
       automation.threadId === null ? ownLane : undefined,
     );
-    if (!lease.acquired) return lease;
+    if (lease === undefined) return undefined;
     this.#working += 1;
     return {
-      ...lease,
+      signal: lease.signal,
       release: () => {
         this.#working -= 1;
         lease.release();

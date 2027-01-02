@@ -47,8 +47,7 @@ export interface AutomationDefinition {
   /** None while it is paused, and while its last run is under way. */
   readonly nextRunAt: string | null;
   readonly lastRunAt: string | null;
-  readonly deferredUntil: string | null;
-  /** Why a run that is due waits, or why Wirebot paused the schedule. */
+  /** Why Wirebot paused the schedule. */
   readonly deferralReason: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;

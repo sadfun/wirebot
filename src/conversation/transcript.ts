@@ -87,6 +87,15 @@ export class Transcripts {
     return last?.length ?? 0;
   }
 
+  /** When the chat's latest entry is from; undefined when it has none. */
+  public lastAt(conversation: string): string | undefined {
+    const last = this.#database.get<{ readonly at: string }>(
+      "select entry ->> 'at' as at from entries where chat = $chat order by number desc limit 1",
+      { chat: digest(conversation) },
+    );
+    return last?.at;
+  }
+
   /**
    * What the chat holds that a session was not given: from position `seen` on,
    * without what the session itself was told and said, or what people said in
