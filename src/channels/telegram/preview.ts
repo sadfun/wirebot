@@ -54,7 +54,7 @@ export class TelegramReplyStream implements OutboundStream, HeldPreview {
   #shown: Draft & { readonly at: number } = nothingShown;
   #inFlight: Promise<void> | undefined;
   #leave: (() => void) | undefined;
-  #typing: NodeJS.Timeout | undefined;
+  #repeating: NodeJS.Timeout | undefined;
 
   public constructor({ api, poster, traffic, logger }: TelegramAnswering, place: TelegramPlace) {
     this.#api = api;
@@ -74,7 +74,10 @@ export class TelegramReplyStream implements OutboundStream, HeldPreview {
     this.#progress = progress;
     if (this.#leave === undefined) {
       this.#leave = this.#traffic.join(this.#place, this);
-      if (this.#mode === "typing") this.startTyping();
+      // Telegram lets go of a draft and of "typing" by itself, however long the agent is silent.
+      this.#repeating = setInterval(() => this.remind(), activityRepeatMs);
+      this.#repeating.unref();
+      this.remind();
     }
     this.draw();
   }
@@ -99,7 +102,7 @@ export class TelegramReplyStream implements OutboundStream, HeldPreview {
   /** End the preview, with no draft left that could reach Telegram after the reply. */
   private async end(): Promise<void> {
     this.#ended.abort();
-    clearInterval(this.#typing);
+    clearInterval(this.#repeating);
     this.#leave?.();
     this.#leave = undefined;
     await this.settled();
@@ -250,18 +253,15 @@ export class TelegramReplyStream implements OutboundStream, HeldPreview {
       return;
     }
     this.#mode = "typing";
-    this.startTyping();
+    this.remind();
   }
 
-  private startTyping(): void {
+  /** Show that the bot is still at work. */
+  private remind(): void {
     // A draft refused as the reply completes would otherwise type on after it.
     if (this.#ended.signal.aborted) return;
-    const type = (): void => {
-      if (!this.#traffic.isHeld(this.#place)) void this.sendActivity("typing");
-    };
-    type();
-    this.#typing = setInterval(type, activityRepeatMs);
-    this.#typing.unref();
+    if (this.#mode !== "typing") this.draw();
+    else if (!this.#traffic.isHeld(this.#place)) void this.sendActivity("typing");
   }
 
   private async sendActivity(action: "typing" | "upload_document"): Promise<void> {
