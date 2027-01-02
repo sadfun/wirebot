@@ -47,7 +47,8 @@ function setup(
     conversations,
     agents,
     settings,
-    signIn: new SignIn({ agents, conversations, settings, logger }),
+    isOwner: () => isOwner,
+    signIn: new SignIn({ agents, conversations, settings, isOwner: () => isOwner, logger }),
     schedules: {} as Schedules,
     delegations: {} as Delegations,
     questions: new Questions(),
@@ -68,7 +69,6 @@ function setup(
     text: `/${command}`,
     command: { name: command, args: "" },
     attachments: [],
-    isOwner,
     responder: {
       sendText,
       createStream: () => {

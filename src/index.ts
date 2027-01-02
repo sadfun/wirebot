@@ -247,9 +247,9 @@ export async function startWirebot(
     ]);
 
     const connected = new Map<string, MessagingChannel>();
-    const browserAuth = new BrowserAuth(
-      ({ provider, id }) => connectors.get(provider)?.access?.owner === id,
-    );
+    const isOwner = ({ provider, id }: ProviderReference): boolean =>
+      connectors.get(provider)?.access?.isOwner(id) === true;
+    const browserAuth = new BrowserAuth(isOwner);
     // The same HTTP application serves browsers and the Telegram Mini App.
     const miniApp = new MiniAppServer({
       host: config.host,
@@ -266,10 +266,12 @@ export async function startWirebot(
       conversations,
       agents,
       settings: agentSettings,
+      isOwner,
       signIn: new SignIn({
         agents,
         conversations,
         settings: agentSettings,
+        isOwner,
         logger: logger.child({ component: "sign-in" }),
       }),
       schedules,

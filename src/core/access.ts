@@ -64,6 +64,10 @@ export class Access {
     this.#database = database;
   }
 
+  public isOwner(personId: string): boolean {
+    return this.owner === personId;
+  }
+
   public rules(): readonly AccessRule[] {
     return this.#settings.read().access[this.#messenger] ?? [];
   }

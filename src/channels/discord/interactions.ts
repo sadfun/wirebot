@@ -31,7 +31,6 @@ export interface InteractionHost {
   readonly questions: DiscordQuestions;
   readonly logger: Logger;
   letsIn(userId: string, place: DiscordPlace): boolean;
-  isOwner(userId: string): boolean;
   responder(chat: ReplyChat, personName: string): DiscordResponder;
   /** Bring the core a command, as `Inbox.take` does. */
   take(channelId: string, command: InboundCommand, read: Read): Promise<void>;
@@ -199,7 +198,6 @@ export class DiscordInteractions {
         ["channel_id", channelId],
         ["user.id", user.id],
       ]),
-      isOwner: this.#host.isOwner(user.id),
     }));
   }
 

@@ -98,7 +98,6 @@ export class SlackChannel implements MessagingChannel {
       api: this.#api,
       web: this.#web,
       directory: this.directory,
-      authorization: this.#authorization,
       botToken: config.botToken,
       attachmentDirectory,
       logger,

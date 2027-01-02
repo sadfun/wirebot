@@ -119,7 +119,6 @@ export class DiscordChannel implements MessagingChannel {
       questions: this.#questions,
       logger,
       letsIn: (userId, place) => isLetIn(this.access, userId, place),
-      isOwner: (userId) => this.isOwner(userId),
       responder: (chat, personName) => this.respond(chat, personName),
       take: async (channelId, command, read) =>
         await this.#inbox?.take(discordChatKey(channelId), read, { isUrgent: takesBack(command) }),
@@ -333,7 +332,6 @@ export class DiscordChannel implements MessagingChannel {
       acknowledge: async () => {
         await message.react("👀");
       },
-      isOwner: this.isOwner(userId),
       responder: this.respond({ ...chat, userId }, displayName),
       ...(command === undefined ? {} : { command }),
       ...content,
@@ -352,10 +350,6 @@ export class DiscordChannel implements MessagingChannel {
         conversation: discordChatKey(chat.channelId),
       }),
     });
-  }
-
-  private isOwner(userId: string): boolean {
-    return this.access.owner === userId;
   }
 
   private wasRecentlyProcessed(key: string): boolean {

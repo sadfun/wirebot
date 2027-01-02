@@ -210,14 +210,14 @@ export interface InboundMessage {
   readonly attachments: readonly InboundAttachment[];
   /** What the agent should know with the message that the sender did not write, such as the message it replies to. */
   readonly context?: MessageContext;
-  /**
-   * Whether the sender is the messenger's owner, who alone runs the owner's
-   * commands. The connector says so; the bridge enforces it once.
-   */
-  readonly isOwner: boolean;
   readonly responder: MessageResponder;
   /** Mark this message 👀: the agent took it into the work under way. */
   readonly acknowledge?: () => Promise<void>;
+}
+
+/** Whoever sent a message, as all of Wirebot names a person. */
+export function senderOf({ address, sender }: InboundMessage): ProviderReference {
+  return { provider: address.channel, resource: "user", id: sender.id };
 }
 
 /**

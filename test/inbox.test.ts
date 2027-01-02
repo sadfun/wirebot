@@ -33,6 +33,7 @@ function setup() {
   const bridge = new Bridge({
     conversations,
     questions,
+    isOwner: () => true,
     agents: { get: () => ({}) as AcpAgent },
     signIn: { takeCode: () => false, gate: async () => ({}) },
     delegations: { stopAll: async () => false },
@@ -46,7 +47,6 @@ function setup() {
     text,
     ...(text.startsWith("/") ? { command: { name: text.slice(1), args: "" } } : {}),
     attachments: [],
-    isOwner: true,
     responder,
   });
   /** A message whose files come only when told to. */

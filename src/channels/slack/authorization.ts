@@ -49,7 +49,7 @@ export class SlackAuthorization {
 
   /** A channel includes local guests. The whole workspace only includes full members. */
   public async stillLetsIn(userId: string, channel: string): Promise<boolean> {
-    const person = () => this.isOwner(userId) || this.#access.has("person", userId);
+    const person = () => this.#access.isOwner(userId) || this.#access.has("person", userId);
     const inChannel = () => !isDirectChat(channel) && this.#access.has("channel", channel);
     const inWorkspace = () => this.#access.has("workspace", this.#directory.signedIn().id);
     if (person()) return true;
@@ -61,10 +61,6 @@ export class SlackAuthorization {
       (standing !== "outsider" && inChannel()) ||
       (standing === "member" && inWorkspace())
     );
-  }
-
-  public isOwner(userId: string): boolean {
-    return this.#access.owner === userId;
   }
 
   private async standing(userId: string): Promise<Standing> {

@@ -121,7 +121,7 @@ test("Telegram takes the owner, those let in, and everyone in a group that is le
     } as unknown as TelegramAnswering,
     logger,
   });
-  const write = async (from: number, chat: number, isBot = false): Promise<boolean | undefined> => {
+  const write = async (from: number, chat: number, isBot = false): Promise<boolean> => {
     received.length = 0;
     const inGroup = { id: chat, type: "supergroup", title: "Team" };
     const message = {
@@ -133,16 +133,16 @@ test("Telegram takes the owner, those let in, and everyone in a group that is le
       entities: [{ type: "bot_command", offset: 0, length: 16 }],
     } as Message;
     await receiver.take({ update_id: 1, message } as Update, () => undefined);
-    return received[0]?.isOwner;
+    return received.length > 0;
   };
   expect(await write(1, 1)).toBe(true);
-  expect(await write(2, 2)).toBe(false);
-  expect(await write(2, -200)).toBe(false);
-  expect(await write(3, -100)).toBe(false);
+  expect(await write(2, 2)).toBe(true);
+  expect(await write(2, -200)).toBe(true);
+  expect(await write(3, -100)).toBe(true);
   expect(sendMessage).not.toHaveBeenCalled();
   // Not by a group in another, nor in private; and never a bot.
-  for (const chat of [-200, 3, 3]) expect(await write(3, chat)).toBeUndefined();
-  expect(await write(4, -100, true)).toBeUndefined();
+  for (const chat of [-200, 3, 3]) expect(await write(3, chat)).toBe(false);
+  expect(await write(4, -100, true)).toBe(false);
   expect(sendMessage.mock.calls).toEqual([[3, notLetInText]]);
   expect(access.met()).toMatchObject([{ kind: "person", id: "3", name: "Somebody" }]);
   const query = { data: "q:0123456789abcdef:0", from: { id: 2 } } as CallbackQuery;

@@ -3,6 +3,7 @@
  * memory, so a test talks to Wirebot as a person does and reads what came back.
  */
 import { setTimeout as sleep } from "node:timers/promises";
+import type { Access } from "../../src/core/access.js";
 import {
   type InboundAttachment,
   type InboundMessage,
@@ -73,6 +74,8 @@ export interface OpenedTestChat {
 
 export class TestChannel implements MessagingChannel {
   public readonly name = channelName;
+  /** Whoever writes here is the owner. */
+  public readonly access = { isOwner: () => true } as unknown as Access;
   public readonly published: Published[] = [];
   public readonly opened: OpenedTestChat[] = [];
   /** What Wirebot wrote in chats without a message to answer, by the chat's key. */
@@ -215,7 +218,6 @@ export class Chat {
       context: {
         "e2e.ids": `E2E ids of this message: chat=${this.#key}, message_id=m${++nextMessage}.`,
       },
-      isOwner: true,
       acknowledge: async () => {
         exchange.reactions.push("👀");
       },

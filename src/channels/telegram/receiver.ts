@@ -171,7 +171,6 @@ export class TelegramReceiver {
           isGuest: true,
         },
         sender: { id: String(from.id), displayName: personName(from) },
-        isOwner: this.isOwner(from),
         responder: new TelegramGuestResponder(answering.api, queryId, this.#logger),
       };
     });
@@ -364,7 +363,6 @@ export class TelegramReceiver {
       context: { ...said.context, ...telegramIds(place, from.id, messageId) },
       address,
       sender: { id: String(from.id), displayName: personName(from) },
-      isOwner: this.isOwner(from),
       responder: new TelegramResponder(this.#reception.answering, {
         place,
         userId: from.id,
@@ -379,10 +377,6 @@ export class TelegramReceiver {
     chatId: number | undefined,
   ): boolean {
     return person.is_bot !== true && isLetIn(this.#reception.access, person.id, chatId);
-  }
-
-  private isOwner({ id }: PersonNamed): boolean {
-    return this.#reception.access.owner === String(id);
   }
 }
 

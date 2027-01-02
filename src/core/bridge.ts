@@ -17,15 +17,16 @@ import { localTimeZone } from "../shared/environment.js";
 import { BridgeError, errorMessage } from "../shared/errors.js";
 import type { Logger } from "../shared/logger.js";
 import { ArrivalQueue, type Coming } from "./arrivals.js";
-import type {
-  ConversationAddress,
-  InboundCommand,
-  InboundMessage,
-  Inbox,
-  ProviderReference,
-  Read,
-  Suggestion,
-  TakeOptions,
+import {
+  type ConversationAddress,
+  type InboundCommand,
+  type InboundMessage,
+  type Inbox,
+  type ProviderReference,
+  type Read,
+  type Suggestion,
+  senderOf,
+  type TakeOptions,
 } from "./channel.js";
 import type { Chats } from "./chats.js";
 import { commandText } from "./command-text.js";
@@ -54,6 +55,8 @@ export interface BridgeOptions {
   readonly conversations: Conversations;
   readonly agents: Agents;
   readonly settings: AgentSettings;
+  /** Whether a person is their messenger's owner, who alone runs the owner's commands. */
+  readonly isOwner: (person: ProviderReference) => boolean;
   readonly signIn: SignIn;
   readonly schedules: Schedules;
   readonly delegations: Delegations;
@@ -220,7 +223,7 @@ export class Bridge implements Inbox {
     const { address, sender, responder } = message;
     const guest = address.isGuest;
     // A guest's message acts for nobody: Wirebot's tools give it no schedules and no chat.
-    const owner = guest ? undefined : messageOwner(message);
+    const owner = guest ? undefined : senderOf(message);
     return {
       conversationKey: address.key,
       connector: address.channel,
@@ -251,7 +254,8 @@ export class Bridge implements Inbox {
     const { arrival } = came;
     // Nothing of any other command is on its way to an agent, for a stop to end.
     if (!takesBack(command)) arrival.done();
-    if (ownerCommands.has(command.name) && !message.isOwner) {
+    const isOwner = this.#options.isOwner(senderOf(message));
+    if (ownerCommands.has(command.name) && !isOwner) {
       await message.responder.sendText(ownerOnlyText);
       return;
     }
@@ -266,7 +270,7 @@ export class Bridge implements Inbox {
     switch (command.name) {
       case "start":
         await reply(
-          `${introText}\n\n${(await signIn.statusLines(message)).join("\n")}\n\n${helpText(address, [], message.isOwner)}`,
+          `${introText}\n\n${(await signIn.statusLines(message)).join("\n")}\n\n${helpText(address, [], isOwner)}`,
         );
         return;
       case "help":
@@ -275,7 +279,7 @@ export class Bridge implements Inbox {
             address,
             // The agent's own commands, as far as it can tell them now.
             (await conversations.commands(key).catch(() => [])).map((entry) => entry.name),
-            message.isOwner,
+            isOwner,
           ),
         );
         return;
@@ -459,7 +463,7 @@ export class Bridge implements Inbox {
       return;
     }
     const token = await browserAuth.issue({
-      owner: messageOwner(message),
+      owner: senderOf(message),
       conversation: messageConversation(message),
       deliveryTarget,
     });
@@ -527,10 +531,6 @@ function agentCommands(
 /** Those that begin as typed go first. */
 function rank(command: AvailableCommand, typed: string): number {
   return command.name.toLowerCase().startsWith(typed) ? 0 : 1;
-}
-
-function messageOwner(message: InboundMessage): ProviderReference {
-  return { provider: message.address.channel, resource: "user", id: message.sender.id };
 }
 
 function messageConversation(message: InboundMessage): ProviderReference {
