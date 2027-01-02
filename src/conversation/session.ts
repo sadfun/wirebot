@@ -221,8 +221,8 @@ export class LiveSession implements SessionListener {
   /**
    * Send a message. It opens a reply when the agent is not working;
    * otherwise the agent takes it into its work, or after it, and the reply
-   * follows it. Resolves once the message is on its way: messages sent one
-   * after another reach the agent in that order.
+   * follows it. Resolves once the message is on its way, or has failed on it:
+   * messages sent one after another reach the agent in that order.
    */
   public async prompt(
     prompt: readonly ContentBlock[],
@@ -250,7 +250,7 @@ export class LiveSession implements SessionListener {
       );
       return { view, taken };
     } catch (error) {
-      return this.refused(pending, view, error);
+      return { view, taken: this.refused(pending, view, error) };
     }
   }
 
@@ -383,7 +383,11 @@ export class LiveSession implements SessionListener {
    * The message did not reach the agent: the reply it opened shows why (unless
    * it already ended, as when the agent's process did), or else the caller.
    */
-  private refused(pending: Pending, view: ReplyView | undefined, error: unknown): never {
+  private async refused(
+    pending: Pending,
+    view: ReplyView | undefined,
+    error: unknown,
+  ): Promise<never> {
     this.forget(pending);
     if (this.#view === view) this.#view = undefined;
     view?.fail(error instanceof Error ? error : new Error(errorMessage(error)));

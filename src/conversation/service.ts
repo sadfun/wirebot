@@ -836,13 +836,19 @@ export class Conversations {
       return true;
     };
     const { goesOn, invocation } = turn;
-    if (turn.signal.aborted || !this.underWay(session, { ...prompt, kept, goesOn }, invocation)) {
+    // The agent may have started work of its own, which would take the prompt in and answer someone else.
+    if (session.busy) throw new BridgeError("The session was busy.");
+    const sent = turn.signal.aborted
+      ? undefined
+      : await this.dispatch(session, { ...prompt, kept, goesOn }, invocation);
+    if (sent?.view === undefined) {
       // Nothing was said: a cron run's new session is not kept.
       if (turn.session === undefined) await this.#sessions.discard(session);
       throw runStopped();
     }
+    await sent.taken;
     // Nobody watches it work: its last message is posted once it is done, or why it is not.
-    return answerOf(session, await this.promptAlone(session, prompt, invocation));
+    return answerOf(session, await sent.view.result);
   }
 
   /** Stop what the chat's sessions do, for someone: from now on none of it goes on after a restart. */
@@ -1035,8 +1041,9 @@ export class Conversations {
 
   /**
    * Send a prompt, and keep that it is under way, unless it is not to be sent
-   * any more. Should that fail, as on a full disk, the person still gets an
-   * answer.
+   * any more. Should that fail, as on a full disk, a person still gets an
+   * answer; what something is to be kept with (`kept`) is not sent without. The
+   * session has been told what goes along once its agent has taken the prompt in.
    */
   private async dispatch(
     session: LiveSession,
@@ -1048,44 +1055,38 @@ export class Conversations {
         return { view: undefined, taken: Promise.resolve(false) };
       }
     } catch (error) {
+      if (prompt.kept !== undefined) throw error;
       this.#logger.error("Could not keep a turn under way", error);
     }
-    return await this.submit(session, prompt, invocation);
-  }
-
-  /** Send a prompt, and note what the session was told with it once the agent has taken it in. */
-  private async submit(
-    session: LiveSession,
-    prompt: Prompt,
-    invocation: Invocation,
-  ): Promise<Sent> {
     const { briefed } = prompt;
     if (briefed !== undefined) session.briefed = briefed;
-    // Nothing of it reached the agent: the next message brings it again, unless it is under way.
+    /** Nothing of it reached the agent: the next message brings it again, unless it is under way. */
     const lost = (): void => {
       if (briefed !== undefined && session.briefed === briefed) session.briefed = undefined;
-    };
-    const failed = (): void => {
-      lost();
       if (session.busy || this.#stopping) return;
-      try {
-        this.over(session, invocation);
-      } catch (error) {
-        this.#logger.error("Could not keep that a turn ended", error);
-      }
+      this.keep(() => this.over(session, invocation));
     };
-    try {
-      const { view, taken } = await session.prompt(prompt.blocks, prompt.said, invocation);
-      const told = taken.then((took) => {
+    const { view, taken } = await session.prompt(prompt.blocks, prompt.said, invocation);
+    const told = taken.then(
+      (took) => {
         if (!took) lost();
-        else if (briefed !== undefined) this.told(session, briefed);
+        else if (briefed !== undefined) this.keep(() => this.told(session, briefed));
         return took;
-      });
-      told.catch(failed);
-      return { view, taken: told };
+      },
+      (error: unknown) => {
+        lost();
+        throw error;
+      },
+    );
+    return { view, taken: told };
+  }
+
+  /** Keep what nothing waits for: the work goes on also when that fails, as on a full disk. */
+  private keep(write: () => void): void {
+    try {
+      this.#storage.transaction(write);
     } catch (error) {
-      failed();
-      throw error;
+      this.#logger.error("Could not keep how a chat's work stands", error);
     }
   }
 
@@ -1109,16 +1110,10 @@ export class Conversations {
     this.#turns.end(turnKey(owner, origin.conversationKey, ref.agent, invocation));
   }
 
-  /** The agent has what it was told with a message. It answers all the same when that is not kept. */
-  private told(session: LiveSession, briefed: Briefed): void {
-    try {
-      this.#store.markSeen(session.origin.conversationKey, session.ref, briefed.upTo);
-      if (briefed.instructions !== undefined) {
-        this.#sessions.instructed(session, briefed.instructions);
-      }
-    } catch (error) {
-      this.#logger.error("Could not keep what a session was told", error);
-    }
+  /** The agent has what it was told with a message. */
+  private told(session: LiveSession, { upTo, instructions }: Briefed): void {
+    this.#store.markSeen(session.origin.conversationKey, session.ref, upTo);
+    if (instructions !== undefined) this.#sessions.instructed(session, instructions);
   }
 
   /**
@@ -1206,25 +1201,6 @@ export class Conversations {
       this.#transcriber,
       this.#logger,
     );
-  }
-
-  /**
-   * Send a message Wirebot writes itself, on record already, and wait for its
-   * reply. It is refused while the agent works, as on work it started by
-   * itself, which would take the message in and answer someone else.
-   */
-  private async promptAlone(
-    session: LiveSession,
-    prompt: Prompt,
-    invocation: Invocation,
-  ): Promise<FinishedReply> {
-    const busy = new BridgeError("The session was busy.");
-    if (session.busy) throw busy;
-    const sent = await this.submit(session, prompt, invocation);
-    await sent.taken;
-    // Always there: a session that is not busy opens a reply for the message.
-    if (sent.view === undefined) throw busy;
-    return await sent.view.result;
   }
 
   /**
